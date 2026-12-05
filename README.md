@@ -86,7 +86,7 @@ Unknown contents are unknown, never empty. Second Nature looks into an unopened 
 
 ## On-screen HUD
 
-![The Vitals panel docked beside the body figure, a wound on each arm and a broken shin](docs/hud/hud.png)
+![The Vitals panel docked beside the body figure, a wound on each arm and a broken shin](docs/modules/autopilot/hud/hud.png)
 
 Two panels stay on screen while you play: **Vitals**, the stats you choose, and the **body figure**, your survivor's outline (male or female, as they are) with each hurt part coloured and their health as a bar. They sit docked side by side under the game's top-left buttons and move together.
 
@@ -100,7 +100,7 @@ Two panels stay on screen while you play: **Vitals**, the stats you choose, and 
 
 **Body figure:** each hurt part is coloured by its worst wound, a bleeding part pulses, and badges say what colour alone cannot: **!** bleeding, **B** bite, **\*** glass or a bullet, **~** infected, **D** deep wound, **/** broken, **^** burn, **x** dirty dressing. Hover a part for its wounds in words, when it heals, when its dressing soaks through and what Second Nature would do for it. Right-click a part for the game's own treatment menu for it, with every treatment the game and other mods offer and Second Nature's one-click entries, including **treat all**; right-click empty space (or anywhere while paused) for the HUD menu, which starts with **treat all** when there is something to treat, greyed out with the reason while paused; click a part for the Health tab. By default it shows only while a wound needs care, and for 20 seconds after, never while you are pointing at it or using its menu; it can also show always, or never. Another mod's body parts are listed under it.
 
-![The HUD settings window: each stat ticked, how it shows, which way it counts, dragged into order](docs/hud/settings-stats.png)
+![The HUD settings window: each stat ticked, how it shows, which way it counts, dragged into order](docs/modules/autopilot/hud/settings-stats.png)
 
 **HUD settings** (from a panel's right-click menu, or the HUD tab of the Second Nature window) has five tabs, with the panels on screen as the live preview. Hover anything for what it does; right-click a row to put it back to its default; the footer resets the tab, or everything on a second click.
 
@@ -110,7 +110,7 @@ Two panels stay on screen while you play: **Vitals**, the stats you choose, and 
 - **Style:** theme (Field, Ember, Contrast, Glass), accent, colours (standard, colour-blind safe: blue, yellow and vermillion, which differ in lightness too, or greys), smooth or stepped colour, quiet when fine, bars (rounded, segments split at the moodle's tiers, slim, none), tier marks, text size (the game's own fonts) and the Vitals background.
 - **Body:** when the figure shows, its size, its own background, its style (silhouette, outline or solid), the health bar (below, above or hidden) and the wound badges.
 
-![Field, Ember, Contrast and Glass](docs/hud/themes.png)
+![Field, Ember, Contrast and Glass](docs/modules/autopilot/hud/themes.png)
 
 Each split-screen player has their own HUD. Settings are kept per computer and per player in `Zomboid/Lua/AutoMindful/hud-N.txt`; settings from before 0.9 carry over.
 
@@ -138,7 +138,7 @@ Every component of a fluid mixture must be safe, including small amounts of harm
 
 Borrowed books, unused food or drink, opening tools, and attributable leftover containers are returned to their original reachable source. Borrowed empty drinking vessels retain their origin through filling and drinking. Your own supplies and worn equipment stay yours. If a return is blocked or its source is no longer reachable, the item stays in inventory and the window explains it. Outside a care trip, the mod does not walk away to return an item. It never moves unrelated inventory.
 
-Supply choices compare the portion that would help your current needs. A useful drink or food that restores both can win; a tiny dual-purpose item does not automatically beat an adequate source. Otherwise, equally useful water choices prefer the largest current reserve, including permitted nearby plumbing. Food choices favor an adequate convenient portion over unnecessary preparation or borrowing, then what will not add unhappiness, then what spoils first. A can counts as food when an opener is in the same cupboard. Calories do not make butter or another rich food win by themselves. See [supply selection](docs/supplies.md) for the policy and examples.
+Supply choices compare the portion that would help your current needs. A useful drink or food that restores both can win; a tiny dual-purpose item does not automatically beat an adequate source. Otherwise, equally useful water choices prefer the largest current reserve, including permitted nearby plumbing. Food choices favor an adequate convenient portion over unnecessary preparation or borrowing, then what will not add unhappiness, then what spoils first. A can counts as food when an opener is in the same cupboard. Calories do not make butter or another rich food win by themselves. See [supply selection](docs/modules/autopilot/supplies.md) for the policy and examples.
 
 Zomboid's separate automatic-drinking option can still use carried water before a care break. Second Nature leaves that preference unchanged. For exclusive control by these care actions, turn off **Automatically drink water when thirsty** under the game's **Options > Accessibility**.
 
@@ -221,8 +221,8 @@ python3 tools/verify.py
 
 The archive contains only Second Nature and its license, under `Contents/mods/SecondNature`. The authoritative version is `mods/SecondNature/42/mod.info`. Game and Workshop libraries remain in their installed locations.
 
-See [verification](docs/verification.md) for the native and portable checks, [0.1.3 verification](docs/verification-0.1.3.md) for the bulk-fluid journeys, [0.1.2 verification](docs/verification-0.1.2.md) for the earlier gameplay scope, and [upstream notes](docs/upstream.md) for Lifestyle's action lifecycle.
+See [verification](docs/modules/autopilot/verification.md) for the native and portable checks, [0.1.3 verification](docs/modules/autopilot/verification-0.1.3.md) for the bulk-fluid journeys, [0.1.2 verification](docs/modules/autopilot/verification-0.1.2.md) for the earlier gameplay scope, and [upstream notes](docs/modules/autopilot/upstream.md) for Lifestyle's action lifecycle.
 
 ## Publish
 
-This public repository owns [workshop-publisher.json](workshop-publisher.json), its existing Workshop item ID, and checked release assets. The shared [Steam Workshop publisher](https://github.com/DevGuyRash/steam-workshop-publisher) remains generic. See [Workshop publishing](docs/workshop.md) for manual local or cloud publishing and authentication.
+This public repository owns [workshop-publisher.json](workshop-publisher.json), its existing Workshop item ID, and checked release assets. The shared [Steam Workshop publisher](https://github.com/DevGuyRash/steam-workshop-publisher) remains generic. See [Workshop publishing](docs/releasing/workshop.md) for manual local or cloud publishing and authentication.

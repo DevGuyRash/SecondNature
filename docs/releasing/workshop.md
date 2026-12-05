@@ -27,7 +27,7 @@ python3 desktop.py probe --app-id 108600
 python3 local.py DevGuyRash/SecondNature v0.1.2 --publish --backend desktop
 ```
 
-The listing text lives in [workshop/description.txt](../workshop/description.txt) (Steam BBCode). Uploads keep the current description unless `--description-file` is given, so add `--description-file /path/to/SecondNature/workshop/description.txt` to the publish command when it changes.
+The listing text lives in [workshop/description.txt](../../workshop/description.txt) (Steam BBCode). Uploads keep the current description unless `--description-file` is given, so add `--description-file /path/to/SecondNature/workshop/description.txt` to the publish command when it changes.
 
 Local release commands reuse the existing GitHub CLI login, and the upload uses the current desktop Steam session. No Steam password or Steam Guard prompt is needed. If the desktop probe fails, resolve the condition in Steam; do not silently switch to SteamCMD. The command runs in the foreground and installs no service. For a packaged local folder, the publisher also supports validation and upload through `folder.py` as described in its agent quickstart.
 
@@ -42,7 +42,7 @@ The first command requests cloud validation. The second requests an upload. You 
 
 ## Keep the existing item
 
-Second Nature's own [workshop-publisher.json](../workshop-publisher.json) maps mod ID `SecondNature` to existing Workshop item [`3847462147`](https://steamcommunity.com/sharedfiles/filedetails/?id=3847462147), under Project Zomboid application ID `108600`. Routine updates preserve the title, description, tags, visibility, and required items. Do not create a replacement item to repair an upload or authentication failure.
+Second Nature's own [workshop-publisher.json](../../workshop-publisher.json) maps mod ID `SecondNature` to existing Workshop item [`3847462147`](https://steamcommunity.com/sharedfiles/filedetails/?id=3847462147), under Project Zomboid application ID `108600`. Routine updates preserve the title, description, tags, visibility, and required items. Do not create a replacement item to repair an upload or authentication failure.
 
 Since 0.4.0 (Second Nature) [Lifestyle: Hobbies](https://steamcommunity.com/sharedfiles/filedetails/?id=3403870858) is optional: Autopilot works without it, and Yoga and Meditation need it. Routine updates keep the listing's required items, so remove Lifestyle from the item's required items on Steam once when publishing 0.4.0 or later. The packaged executable files are under `media/lua/client`, plus one shared file, `media/lua/shared/SecondNatureActions.lua` (door and car actions that re-check when they complete, on a server too). A server only gets the re-check when it lists the mod; it needs no other server-side setup. With Lifestyle, its requirements and host rules still apply.
 
@@ -59,7 +59,7 @@ Staging checks package bytes against the tagged checkout and manifest before the
 
 ## Replace the Workshop logo
 
-The selected logo master is [workshop/logo.png](../workshop/logo.png), and its generated prompt record is [workshop/logo-prompt.md](../workshop/logo-prompt.md). The listing uses [workshop/preview.png](../workshop/preview.png), a 256 × 256 PNG validated by `tools/workshop.py`.
+The selected logo master is [workshop/logo.png](../../workshop/logo.png), and its generated prompt record is [workshop/logo-prompt.md](../../workshop/logo-prompt.md). The listing uses [workshop/preview.png](../../workshop/preview.png), a 256 × 256 PNG validated by `tools/workshop.py`.
 
 The shared publisher preserves the existing listing preview during ordinary content uploads. For an intentional logo replacement, stage the current released content with the new preview, then use the game-based desktop uploader above. Its update path sets content, preview, and change notes while preserving the existing item, title, description, visibility, tags, and required items. This uses the signed-in desktop Steam session and does not start SteamCMD or a separate login. Copy the validated preview to the local Workshop staging folder as well.
 

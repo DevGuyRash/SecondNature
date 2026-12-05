@@ -1,0 +1,136 @@
+# Architecture
+
+Second Nature is one Project Zomboid Build 42 client mod (mod ID `SecondNature`, Workshop item 3847462147). It is built as one shared core and four feature modules on top of it. This page is the map of that design: the layers, the rules that keep them apart, how the mod loads, and how each part is named. The pages linked at the bottom go deeper.
+
+Second Nature was formed by merging four mods by the same author into one. The merge is a rebuild, not a copy: every concern the four handled separately (finding items, moving them, settings, logging, saving, menus, the window kit, zombie awareness, map and container knowledge) is written once, in the core, and every feature uses that one version. The former mods' names are dropped everywhere. They appear only in the legacy-migration step that carries a player's old saves and settings over, and in the history.
+
+## Layers
+
+```
+            ┌──────────────┬──────────────┬──────────────┬──────────────┐
+ Features   │  Autopilot   │  Logistics   │   Defense    │     Map      │
+            │ needs care,  │ loot runs,   │ fight or     │ map search,  │
+            │ training,    │ storage,     │ flee         │ routes,      │
+            │ HUD, rejoin  │ item card    │              │ trips        │
+            └──────┬───────┴──────┬───────┴──────┬───────┴──────┬───────┘
+                   │  depend only on the core, never on each other │
+            ┌──────▼───────────────────────────────────────────────▼───────┐
+ Core       │ UI       theme, kit, menus and icons, toasts, tooltip, HUD   │
+            │ Safety   threat picture, danger levels, safety ladder        │
+            │ Items    wants, container keys, find, capacity, transfer,    │
+            │          result watch, loans and receipts, recipes           │
+            │ World    places, buildings, ways in, vehicles, memory        │
+            │ Body     character adapter, presence, control, actions       │
+            │ Data     store, owner keys, per-character state, settings,   │
+            │          legacy migration                                    │
+            │ Runtime  log, features, hooks, clock, work scheduler         │
+            │ Lang     safe calls, numbers, stable sort, tables, text,     │
+            │          geometry                                            │
+            └──────────────────────────────────────────────────────────────┘
+                                 Project Zomboid (vanilla Lua and Java)
+```
+
+Each core package depends only on the packages drawn below it. The modules sit on top.
+
+## The rules
+
+1. **One source of truth.** A piece of logic exists once. When two features need the same thing, it moves into the core and both use it. A feature never carries a private copy of something the core offers.
+2. **Features depend only on the core.** A feature never `require`s another feature's files and never reads another feature's state. Features cooperate through core contracts: a rung on the safety ladder, a claim on the character, a section on the item tooltip, a record in the world memory. `tools/verify.py` enforces this by scanning every `require`.
+3. **The core never depends on a feature.** Core code is written for any feature that registers with it.
+4. **A switched-off feature does nothing.** Every feature can be switched off on the settings page. A switched-off feature installs no event handler, no wrapper of a game function, no tick, no window, no HUD piece and no menu entry. Features register all of these through `Core/Runtime/Hooks`, which installs nothing for a feature that is off. Switches are read each time a world starts, so a change made at the main menu applies to the next world loaded.
+5. **The character is always explicit.** Every function that acts on a survivor takes the character as an argument, through the `Core/Body` adapter, and never assumes the local player. Menu and update events carry their character and pass it on. Key and mouse events carry none, so `Body.fromInput()` resolves the local player at the controls, in one place. This keeps every behaviour working per character, for split screen today and for characters the mod drives on its own later.
+6. **Client-side.** Second Nature runs on the client and works on servers that do not list it. Logic that needs the server (actions that re-check on completion) lives in `media/lua/shared/SecondNature/` and is used only when the server lists the mod (`Core/Body/Actions.sharedActions()`); otherwise the stock actions are used.
+7. **Old names live only in the legacy step.** `Core/Data/Legacy.lua` and its table in [saved data and migration](../data/index.md) are the only places a former mod name appears. That includes the list of former mod ids that keeps a module off while its former mod is enabled, and the one external interface other mods already use: snapshot packs at `media/knoxatlas/pack.txt`, still read beside `media/secondnature/pack.txt`.
+
+## Folder layout
+
+```
+mods/SecondNature/
+  mod.info, 42/mod.info, common/mod.info
+  common/media/lua/client/SecondNature.lua         the only entry file
+  common/media/lua/client/SecondNature/
+    Core/<Package>/<Service>.lua                   the core (packages above)
+    Autopilot/                                     one folder per feature
+    Logistics/
+    Defense/
+    Map/
+  common/media/lua/shared/SecondNature/            server-checked actions
+  common/media/lua/shared/Translate/EN/UI.json     all text, keys prefixed UI_SecondNature_
+  common/media/ui/SecondNature/                    menu icons and HUD art
+  common/media/textures/SecondNature/              world-space textures
+tests/core, tests/autopilot, tests/logistics, tests/defense, tests/map, tests/support
+tools/                                             build, verify, generators, lab
+docs/                                              these pages
+```
+
+Every Lua path starts with `SecondNature/`. The game merges every enabled mod's `media/lua` into one tree, so a Lua file at the same path in two mods silently replaces one with the other. No mod other than this one ships Lua under `SecondNature/`, so a player who still has one of the former mods enabled loses nothing to a collision. The matching module of Second Nature stays off instead, and says so once, so the same game functions are never hooked twice. Translations are the exception to the path rule: the game reads each mod's own `Translate/EN/UI.json`, so every mod ships that path and none replaces another.
+
+The game runs every Lua file under `client/` and `shared/` at load, whether or not anything requires it. So a module file only defines its tables at load: it registers nothing and changes no game state until its feature's `install` runs. Modules are required as `require "SecondNature/Core/Items/Find"` or `require "SecondNature/Logistics/Jobs"`, and each returns a local table.
+
+The mod defines one Lua global of its own, `SecondNature`: the loaded feature list, the public `SecondNature.status(character)`, and one table per feature for state that must survive a Lua reload. The server-checked actions in `media/lua/shared/SecondNature/` are also globals, because the game rebuilds a networked timed action on the server by its global class name.
+
+## Feature contract
+
+Each feature folder has a `Feature.lua` that returns its declaration:
+
+```lua
+return {
+    id = "logistics",                 -- lower-case, used in setting ids and file paths
+    title = "Logistics",              -- shown on the settings page
+    settings = { ... },               -- its options, in the core settings schema
+    install = function(core) ... end, -- registers hooks, menus, HUD pieces, ladder rungs
+}
+```
+
+`Core/Runtime/Features` calls `install` for each feature that is on, in a fixed order: Autopilot, Logistics, Defense, Map. A feature's `install` receives the core and registers everything through it.
+
+## Load order
+
+1. The game runs every client and shared file. `SecondNature.lua` defines the global and starts the log. `Core/Data/Legacy` snapshots the former mods' Mod Options lines and reads their key bindings now, before the game's options screen can rewrite those files.
+2. At `OnGameBoot` the core registers the settings page and its keybinds. Features that act at the main menu (rejoining a server) register their main-menu hooks, which check the feature's switch each time they run.
+3. When a world starts (`OnInitWorld`), the core reads the switches from the settings page and installs each switched-on feature. Settings-level migration runs here.
+4. At `OnGameStart` the core restores per-character state and starts the work scheduler.
+5. Per character, once its identity is settled (the username on a server, the server's clock for a reset generation), `Core/Data/Legacy` migrates that world's and that character's files, and features receive `onCharacterReady(body)`.
+
+## How the features use each other's strengths
+
+The four former mods each built something the others needed. In the merged design that logic is shared through the core:
+
+| Shared service | Built from | Used by |
+|---|---|---|
+| Threat picture (`Core/Safety/Threat`): every zombie's position, class, pursuit and time to contact, and whether the character has seen it | Defense's sensing and threat model | Autopilot's danger checks and outdoor gates, Logistics' pause rules, Defense's planner; Map's quiet-route sightings take only zombies the character has seen |
+| Safety ladder (`Core/Safety/Ladder`): pause, hide, defend, log off | Autopilot's shelter ladder | Every job. Defense adds "fight or flee" as a rung, so jobs can hand the survivor to it instead of only stopping |
+| Control (`Core/Body/Control`): one owner of the survivor at a time | Defense's take and give back, Autopilot's queue ownership | All features: only the owner moves the survivor or sets its gait |
+| World memory (`Core/World/Memory`): what was seen in which container, labels, empty verdicts, each record marked seen, set by the player, or hinted | Map's container memory, Logistics' labels, Autopilot's scout memory | Item finding for Autopilot's supply trips and Logistics' jobs; Map's search and saved memory use only what was seen |
+| Places and buildings (`Core/World`): rooms, floors, buildings, ways in | Logistics' place graph (Autopilot had a copy), Map's building index, Defense's entries | Every feature |
+| Loans and receipts (`Core/Items/Loans`): take something, use it, put it back | Autopilot's loans, Logistics' gear recovery | Every feature that borrows items |
+| Item tooltip (`Core/UI/Tooltip`): one item card with sections | Logistics' item card, Autopilot's food tooltip | Features add sections instead of each drawing a tooltip |
+| Store (`Core/Data/Store`): checked, two-copy files | Logistics' store, Map's store | All saved data |
+| Recipes (`Core/Items/Recipes`): what each recipe takes and makes | Autopilot's craft kit, Map's recipe index | Autopilot's crafting training, Map's search |
+
+## Pages
+
+- [Core services](../core/index.md): each core package and service, its contract and where it came from.
+- [Modules](../modules/index.md): what each feature does for the player and how it is built.
+- [Saved data and migration](../data/index.md): every file, setting and key the mod saves, and how old saves carry over.
+- [Testing](../testing/index.md): the one verify command and the real-game lab.
+- [Releasing](../releasing/index.md): versions, GitHub releases and the Workshop.
+
+## Status of the merge
+
+The design above is being built in small slices, each landing on `main` with passing checks. Until a slice lands, the former code waits under `imports/<former repository>/` (history only: nothing there is built, shipped or tested). This table records what has landed.
+
+| Part | State |
+|---|---|
+| Histories of the former repositories imported under `imports/` | landed |
+| Architecture and docs index | landed |
+| Lua moved to `SecondNature/`, feature registry, switches, hooks | not yet |
+| Core Lang, Runtime, Data | not yet |
+| Core UI | not yet |
+| Logistics on the core | not yet |
+| Core Items and World shared by Autopilot and Logistics | not yet |
+| Core Safety; Defense on the core; fight or flee as a ladder rung | not yet |
+| Map on the core; world memory shared | not yet |
+| One tooltip | not yet |
+| One verify for everything | not yet |
+| `imports/` removed | not yet |

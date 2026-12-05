@@ -56,19 +56,23 @@ end
 do
     local game, Log = setup()
     local alpha = Log.module("alpha")
-    eq(alpha:levelName(), "normal", "default level")
+    check(alpha:enabled("normal") and not alpha:enabled("detailed"), "default level is normal")
     alpha:detail("d"); alpha:event("e")
     eq(#alpha:recent(10), 1, "normal writes events, not details")
     alpha:setLevel("detailed"); alpha:detail("d2")
     eq(#alpha:recent(10), 2)
-    alpha:setLevel("off"); alpha:event("e2"); alpha:detail("d3"); alpha:warn("w"); alpha:error("x")
-    eq(#alpha:recent(10), 4, "off still writes warnings and errors")
+    alpha:setLevel("off"); alpha:event("e2"); alpha:detail("d3"); alpha:headline("h"); alpha:warn("w"); alpha:error("x")
+    eq(#alpha:recent(10), 2, "off writes nothing: the ring and the file stay as they were")
+    eq(game.console[1], "[SecondNature] alpha WARN w", "off still prints warnings")
+    eq(game.console[2], "[SecondNature] alpha ERROR x", "off still prints errors")
+    eq(#game.console, 2, "off prints no headline")
+    Log.flush(); eq(game.opens, 3, "the two lines from before off are all that was ever written: check, log, index")
     local source = 3
     alpha:setLevel(function() return source end)
     alpha:detail("d4")
-    eq(#alpha:recent(10), 5)
+    eq(#alpha:recent(10), 3)
     source = 1
-    alpha:detail("d5"); eq(#alpha:recent(10), 5, "the source is read again")
+    alpha:detail("d5"); eq(#alpha:recent(10), 3, "the source is read again")
     check(not alpha:enabled("normal") and not alpha:enabled(), "enabled follows the source")
     source = "Detailed"; check(alpha:enabled("detailed"), "names are case-blind")
     alpha:setLevel(function() error("settings not ready") end)
@@ -201,9 +205,21 @@ do
     local game, Log = setup()
     game.silent = true
     local alpha = Log.module("alpha")
-    alpha:event("lost"); Log.flush()
+    alpha:event("pending")
+    check(not Log.flush(), "a disk that keeps quiet is caught by the read-back: flush reports failure")
     eq(game.console[1], "[SecondNature] log folder Zomboid/Lua/SecondNature/log/alpha/ is not writable; alpha lines stay in memory")
+    eq(game.files["SecondNature/log/alpha/log-1.txt"], nil, "nothing was claimed written")
+    game.now = game.now + 15000
+    Log.flush(); eq(#game.console, 1, "said once across retries")
     game.silent = false
+    game.now = game.now + 15000
+    check(Log.flush(), "the disk is back: the check passes and the batch is written")
+    alpha:event("after")
+    Log.flush()
+    local recovered = bareLines(file(game, "alpha", 1))
+    eq(recovered[1], HEADER)
+    eq(recovered[2], "w? alpha #1 I pending", "the line kept while the disk was bad arrives, once")
+    eq(recovered[3], "w? alpha #2 I after"); eq(#recovered, 3)
 
     game, Log = setup()
     game.refuse = true
@@ -373,11 +389,30 @@ do
     Log.guard("zeta.thing", function() error("lost", 0) end)
     eq(bare(core:recent(1)[1]), "w? core #1 E guard.fault consecutive=1 message=lost site=zeta.thing")
 
-    -- errors are written even with logging off, and paths in them are redacted
+    -- with logging off an error is printed, not written; paths in it are redacted
+    local written = #alpha:recent(100)
     alpha:setLevel("off")
     Log.guard("alpha.path", function() error("/home/bob/mod/x.lua:3: nil value", 0) end)
-    check(bare(alpha:recent(1)[1]):find('^w%? alpha #%d+ E guard.fault consecutive=1 message="/home/~/mod/x.lua:3: nil value" site=alpha.path$'),
-        "error written at level off, path redacted: " .. alpha:recent(1)[1])
+    eq(game.console[#game.console], '[SecondNature] alpha ERROR guard.fault consecutive=1 message="/home/~/mod/x.lua:3: nil value" site=alpha.path')
+    eq(#alpha:recent(100), written, "and nothing is written")
+    alpha:setLevel("normal")
+
+    -- the owner is found when the failure happens, so a logger created after the first call still gets it
+    Log.guard("late.tick", function() end)
+    local late = Log.module("late")
+    Log.guard("late.tick", function() error("now", 0) end)
+    eq(bare(late:recent(1)[1]), "w? late #1 E guard.fault consecutive=1 message=now site=late.tick")
+
+    -- a recurrence after a success is logged again, not counted quietly
+    Log.config.repeatEvery = 100
+    local flaky = true
+    local function sometimes() if flaky then error("same text", 0) end end
+    Log.guard("alpha.flaky", sometimes)
+    local n1 = #alpha:recent(100)
+    Log.guard("alpha.flaky", sometimes); eq(#alpha:recent(100), n1, "repeat is quiet")
+    flaky = false; Log.guard("alpha.flaky", sometimes)
+    flaky = true; Log.guard("alpha.flaky", sometimes)
+    eq(#alpha:recent(100), n1 + 1, "the same text after a success is logged again")
     S.pass("guard returns every result, logs once per site and message, rests and recovers a failing site")
 end
 
@@ -390,10 +425,12 @@ do
         alpha:begin("inner"):step("s")
         error("died", 0)
     end)
-    eq(alpha.current, outer, "back at the trace that was open before the call")
     local lines = bareLines(alpha:recent(10))
     eq(lines[4], "w? alpha #4 E guard.fault trace=i2 consecutive=1 message=died site=alpha.work", "the fault is tied to the trace that died")
     eq(lines[5], "w? alpha #5 I trace.finish trace=i2 intent=inner outcome=fault ms=0 message=died")
+    alpha:event("next")
+    eq(bare(alpha:recent(1)[1]), "w? alpha #6 I next trace=i1", "back at the trace that was open before the call")
+    outer:finish("ok")
     S.pass("a failing guarded call closes the traces it opened")
 end
 
@@ -507,4 +544,187 @@ do
     Log.module("core"):event("hello"); Log.flush()
     eq(game.lines("SecondNature/log/core/log-1.txt")[1], "Second Nature log core | game ? | singleplayer")
     S.pass("each module id is one logger with its own folder")
+end
+
+-- Per character: change detection, heartbeats, open traces and recent are kept for each local player.
+do
+    local game, Log = setup()
+    local alpha = Log.module("alpha")
+    local p1 = { getPlayerNum = function() return 1 end }
+    local p2 = { getPlayerNum = function() return 2 end }
+    check(alpha:change("need", "thirsty", { a = 1 }, p1), "player one's first signature")
+    check(alpha:change("need", "ok", { a = 2 }, p2), "player two's is its own, not a change of player one's")
+    check(not alpha:change("need", "thirsty", nil, p1), "player one repeated: not news")
+    check(not alpha:change("need", "ok", nil, p2))
+    check(alpha:change("need", "x", nil), "module-wide is a third state")
+    eq(bare(alpha:recent(3)[1]), "w? alpha #1 I need p=1 a=1")
+    eq(bare(alpha:recent(3)[2]), "w? alpha #2 I need p=2 a=2")
+    alpha:setLevel("detailed")
+    alpha:heartbeat("beat", nil, p1)
+    check(not alpha:heartbeatDue("beat", p1) and alpha:heartbeatDue("beat", p2) and alpha:heartbeatDue("beat"), "a beat is per character")
+    -- traces
+    local t1, t2 = alpha:begin("job", nil, p1), alpha:begin("job", nil, p2)
+    eq(t1.id, "i1"); eq(t2.id, "i2")
+    alpha:event("x", nil, p1); alpha:event("y", nil, p2); alpha:event("z")
+    local lines = bareLines(alpha:recent(4))
+    eq(lines[1], "w? alpha #6 I trace.begin p=2 trace=i2 intent=job")
+    eq(lines[2], "w? alpha #7 I x p=1 trace=i1", "an event of player one belongs to player one's trace")
+    eq(lines[3], "w? alpha #8 I y p=2 trace=i2")
+    eq(lines[4], "w? alpha #9 I z", "an event with no character belongs to no trace here")
+    t1:finish("done")
+    alpha:event("x2", nil, p1); alpha:event("y2", nil, p2)
+    lines = bareLines(alpha:recent(2))
+    eq(lines[1], "w? alpha #11 I x2 p=1"); eq(lines[2], "w? alpha #12 I y2 p=2 trace=i2", "player two's trace is still open")
+    -- recent for one character
+    local mine = alpha:recent(50, nil, p2)
+    for _, line in ipairs(mine) do check(line:find(" p=2", 1, true), "only player two's lines: " .. line) end
+    eq(#mine, 4, "change, trace.begin, y, y2")
+    eq(#alpha:recent(50), 12, "the whole module's view has them all")
+    -- a failing guarded call closes the traces opened inside it for every character
+    Log.guard("alpha.job", function()
+        alpha:begin("a", nil, p1); alpha:begin("b", nil, p2)
+        error("dead", 0)
+    end)
+    alpha:event("p1-after", nil, p1); alpha:event("p2-after", nil, p2)
+    lines = bareLines(alpha:recent(2))
+    check(lines[1]:find("I p1-after p=1", 1, true) and not lines[1]:find("trace=", 1, true), "player one's new traces are closed: " .. lines[1])
+    check(lines[2]:find("I p2-after p=2 trace=i2", 1, true), "player two's older trace stays: " .. lines[2])
+    S.pass("change, heartbeat, traces and recent are kept per character")
+end
+
+-- headline prints as well as writes, and is silent at Off like any event.
+do
+    local game, Log = setup()
+    local alpha = Log.module("alpha")
+    local p1 = { getPlayerNum = function() return 1 end }
+    alpha:headline("job.start", { need = "water" })
+    alpha:headline("job.stop", { reason = "done" }, p1)
+    eq(game.console[1], "[SecondNature] alpha job.start need=water")
+    eq(game.console[2], "[SecondNature] alpha job.stop p=1 reason=done")
+    eq(bare(alpha:recent(2)[1]), "w? alpha #1 I job.start need=water", "and it is in the log")
+    alpha:setLevel("detailed"); alpha:headline("again"); eq(#game.console, 3)
+    alpha:setLevel("off"); alpha:headline("quiet"); eq(#game.console, 3, "silent at off")
+    S.pass("headline is an event that also reaches console.txt")
+end
+
+-- path(): the file the window shows as the current log.
+do
+    local game, Log = setup()
+    local alpha = Log.module("alpha")
+    eq(alpha:path(), "SecondNature/log/alpha/log-1.txt", "before anything is written: the first slot")
+    alpha:event("e"); Log.flush()
+    eq(alpha:path(), "SecondNature/log/alpha/log-1.txt")
+    Log.config.slots, Log.config.slotBytes = 3, 48 + 29
+    alpha:event("e"); alpha:event("e"); Log.flush()
+    eq(alpha:path(), "SecondNature/log/alpha/log-3.txt", "the slot the writer is in")
+    local again = S.fresh(MODULE)
+    again.config.slots = 3
+    eq(again.module("alpha"):path(), "SecondNature/log/alpha/log-1.txt", "a restart: the slot after the index (3 -> 1)")
+    again.config.root = "Other/log/"
+    eq(again.module("alpha"):path(), "Other/log/alpha/log-1.txt", "config.root is honoured")
+    again.module("alpha"):event("e"); again.flush()
+    check(game.files["Other/log/alpha/log-1.txt"], "and the files go there")
+    S.pass("path() names the current log file under the configured root")
+end
+
+-- Warnings, errors and trace lines are never suppressed; closed windows are reported at the next flush.
+do
+    local game, Log = setup()
+    local alpha = Log.module("alpha")
+    Log.config.ringLines = 1000
+    for _ = 1, 70 do alpha:warn("loud") end
+    for _ = 1, 70 do alpha:error("louder") end
+    eq(#alpha:recent(500), 140, "all warnings and errors are kept")
+    local trace = alpha:begin("t")
+    for step = 1, 70 do trace:step("s" .. step) end
+    trace:finish("ok")
+    eq(#alpha:recent(500), 140 + 72, "begin, 70 steps and finish are all kept")
+    -- a closed window is reported by Log.flushDue and by flush, without another line of that event
+    for _ = 1, 70 do alpha:event("spin") end
+    game.now = game.now + 10000
+    Log.flushDue()
+    eq(bare(alpha:recent(1)[1]):match("log.suppressed event=spin lines=10 windowMs=10000") ~= nil, true, "reported at the flush due")
+    local count = #alpha:recent(500)
+    Log.flushDue(); Log.flush()
+    eq(#alpha:recent(500), count, "and forgotten: not reported twice")
+    for _ = 1, 65 do alpha:event("spin2") end
+    game.now = game.now + 9999
+    Log.flush()
+    eq(#alpha:recent(500), count + 60, "an open window is not summarised early")
+    game.now = game.now + 1
+    Log.flush()
+    check(bare(alpha:recent(1)[1]):find("log.suppressed event=spin2 lines=5", 1, true), "flush reports a window that has closed")
+    S.pass("warnings, errors and trace lines are never suppressed and closed windows are drained")
+end
+
+-- Formatting of keys and tables.
+do
+    local game, Log = setup()
+    local alpha = Log.module("alpha")
+    alpha:event("t", { map = { ["/home/alice/x"] = 1, ["a\nb"] = 2 }, zero = { [0] = "x", [1] = "y" }, sparse = { [5] = "z" },
+        mixed = { "a", x = "b" }, dense = { "p", "q" }, empty = {} })
+    eq(bare(alpha:recent(1)[1]), "w? alpha #1 I t dense=[p,q] empty=[] map={/home/~/x=1,a b=2} mixed={1=a,x=b} sparse={5=z} zero={0=x,1=y}")
+    alpha:event("top", { "k", "v", extra = 1, ["bad key\n"] = 2 })
+    eq(bare(alpha:recent(1)[1]), "w? alpha #2 I top 1=k 2=v bad key =2 extra=1", "a mixed table keeps its string keys")
+    alpha:event("clean", { ["/home/bob/key"] = "v" })
+    eq(bare(alpha:recent(1)[1]), "w? alpha #3 I clean /home/~/key=v", "keys are redacted")
+    S.pass("table keys are redacted and cleaned; sparse, zero-based and mixed tables print correctly")
+end
+
+-- Describers that Autopilot's Snapshot and LootBox's Log provided.
+do
+    local game, Log = setup()
+    local D = Log.describe
+    local function object(methods) return setmetatable({}, { __index = function(_, key) return methods[key] end }) end
+    local function const(v) return function() return v end end
+    local function list(...) local items = { ... } return object({ size = const(#items), get = function(_, i) return items[i + 1] end }) end
+    instanceof = function(o, name) return o ~= nil and o.kind == name end
+    local square = object({ getX = const(10), getY = const(20), getZ = const(1), getRoom = const(object({ getName = const("kitchen") })),
+        canStand = const(false), isFree = const(false) })
+    eq(D.square(square), "{10,20,1 room=kitchen cannot-stand occupied}")
+    -- where: vehicle part, main inventory, corpse
+    eq(D.where(object({ getVehiclePart = const(object({ getVehicle = const(object({ getScriptName = const("Base.Van") })), getId = const("TruckBed") })) })),
+        "vehicle:Base.Van/TruckBed")
+    eq(D.where(object({ getParent = const(object({ kind = "IsoPlayer" })) })), "main-inventory")
+    eq(D.where(object({ getParent = const(object({ kind = "IsoDeadBody", getSquare = const(square) })), getType = const("inventorymale") })), "corpse@10,20,1")
+    -- items: food change, fluid closed, holds, ground
+    eq(D.item(object({ kind = "Food", getFullType = const("Base.Apple"), getID = const(5), getHungerChange = const(-0.25),
+        getThirstChange = const(-0.1), isRotten = const(true) })), "{Base.Apple#5 hunger=-0.25 thirst=-0.1 [rotten]}")
+    local fluid = object({ isEmpty = const(false), getPrimaryFluid = const(object({ getFluidTypeString = const("Water") })),
+        getAmount = const(0.5), getCapacity = const(1), isTainted = const(true), canPlayerEmpty = const(false) })
+    eq(D.item(object({ getFullType = const("Base.Bottle"), getID = const(9), getFluidContainer = const(fluid) })),
+        "{Base.Bottle#9 fluid=Water:0.5/1L:TAINTED:closed}")
+    local contents = object({ getItems = const(list(1, 2)), getCapacityWeight = const(3), getCapacity = const(10) })
+    eq(D.item(object({ kind = "InventoryContainer", getFullType = const("Base.Bag"), getID = const(1), getInventory = const(contents),
+        getWorldItem = const(object({ getSquare = const(square) })) })), "{Base.Bag#1 holds=2(3/10) ground=10,20,1}")
+    -- a container with the player asking: effective capacity and LOCKED
+    local box = object({ getType = const("crate"), getSourceGrid = const(square), getContentsWeight = const(3.3), getCapacity = const(50),
+        getEffectiveCapacity = const(40), isLockedToCharacter = const(true), getItems = const(list()) })
+    eq(D.container(box, object({})), "{crate@10,20,1 load=3.3/40 LOCKED items=0}")
+    -- objects: water, tainted, plumbed
+    eq(D.object(object({ getObjectName = const("Sink"), getSquare = const(square), getSpriteName = const("fixtures_sinks_01_0"),
+        getContainerCount = const(1), hasWater = const(true), getFluidAmount = const(5), getFluidCapacity = const(10),
+        isTaintedWater = const(true), getUsesExternalWaterSource = const(true) })),
+        "{Sink at=10,20,1 sprite=fixtures_sinks_01_0 containers=1 water=5/10L TAINTED plumbed}")
+    -- needs with moodle levels, and the player with them
+    CharacterStat = { HUNGER = "H", THIRST = "T" }
+    MoodleType = { HUNGRY = "HG", THIRST = "TH" }
+    local stats = object({ get = function(_, key) return ({ H = 0.18, T = 0.5 })[key] end, getNumVisibleZombies = const(2), getNumChasingZombies = const(1) })
+    local moodles = object({ getMoodleLevel = function(_, m) if m == "HG" then return 1 end end })
+    local inventory = object({ getCapacityWeight = const(7.5), getEffectiveCapacity = const(20) })
+    local player = object({ getX = const(1), getY = const(2), getZ = const(0), getCurrentSquare = const(square), getCurrentStateName = const("IdleState"),
+        getBodyDamage = const(object({ getOverallBodyHealth = const(88.5), getNumPartsBleeding = const(2) })), getStats = const(stats),
+        getMoodles = const(moodles), getPrimaryHandItem = const(object({ getType = const("Axe") })), getInventory = const(inventory),
+        getInventoryWeight = const(99), getMaxWeight = const(99) })
+    eq(D.needs(player), "hunger:0.18/1 thirst:0.5")
+    eq(D.player(player), "{at=1,2,0 tile={10,20,1 room=kitchen cannot-stand occupied} pose=standing state=IdleState hp=88.5 bleeding=2 "
+        .. "needs=hunger:0.18/1 thirst:0.5 hands=Axe+- carry=7.5/20 zombies=2 seen/1 chasing queue=?}")
+    CharacterStat, MoodleType = nil, nil
+    -- the target of a trip
+    eq(D.target({ key = "k1", square = square, unknown = true }), "{key=k1 tile=10,20,1 contents-unconfirmed}")
+    eq(D.target({ key = "k2", remembered = true, part = object({ getId = const("Trunk"), getVehicle = const(object({ getScriptName = const("Base.Van") })) }) }),
+        "{key=k2 remembered vehiclePart=Trunk vehicle=Base.Van}")
+    eq(D.target(nil), "{none}")
+    instanceof = nil
+    S.pass("describers cover needs with moodles, the player's state and load, food, fluid, objects and trip targets")
 end

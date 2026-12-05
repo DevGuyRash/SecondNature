@@ -15,6 +15,11 @@
 --   12:04:33.218 w9d08:41 autopilot #142 I trip.outbound trace=i3 need=water item="Water Bottle"
 --   time         world    module    seq  level (D detail, I event, W warn, E error)  event  key=value ...
 --
+-- A module's level is off, normal or detailed. Off writes no file; warnings and
+-- errors still reach console.txt. Change detection, heartbeats and open traces
+-- are kept per character (the character is always passed in, last, or nil for
+-- the module as a whole).
+--
 -- Nothing here runs at load: no event is subscribed and no file is touched
 -- until a logger is used. Logging never throws: a failure inside it is printed
 -- once and the action that logged carries on.
@@ -78,33 +83,40 @@ end
 
 local value
 
--- A table is shown one level deep: arrays as [a,b], maps as {k=v,k=v} in key order.
-local function shallow(t, depth)
-    local keys, array = {}, true
-    for k in pairs(t) do
-        keys[#keys + 1] = k
-        if type(k) ~= "number" then array = false end
-    end
-    if #keys == 0 then return "[]" end
-    local out = {}
-    if array then
-        for index = 1, #t do
-            out[#out + 1] = depth > 0 and type(t[index]) == "table" and shallow(t[index], depth - 1) or value(t[index], true)
-            if #out >= 30 then out[#out + 1] = "..."; break end
-        end
-        return "[" .. table.concat(out, ",") .. "]"
-    end
+-- Keys as clean text (home folders cut, control characters gone), sorted, with their values.
+local function sortedPairs(t)
     local names = {}
-    for _, k in ipairs(keys) do names[#names + 1] = { safeString(k), k } end
+    for k, v in pairs(t) do names[#names + 1] = { clean(safeString(k)), v } end
     for i = 2, #names do
         local item, j = names[i], i - 1
         while j >= 1 and names[j][1] > item[1] do names[j + 1] = names[j]; j = j - 1 end
         names[j + 1] = item
     end
-    for _, pair in ipairs(names) do
-        local v = t[pair[2]]
-        out[#out + 1] = pair[1] .. "=" .. (depth > 0 and type(v) == "table" and shallow(v, depth - 1) or value(v, true))
+    return names
+end
+
+-- A table is shown one level deep: a dense array as [a,b], anything else (maps, sparse, zero-based
+-- or mixed tables) as {k=v,k=v} in key order.
+local function shallow(t, depth)
+    local count = 0
+    for _ in pairs(t) do count = count + 1 end
+    if count == 0 then return "[]" end
+    local dense = true
+    for index = 1, count do
+        if t[index] == nil then dense = false; break end
+    end
+    local out = {}
+    local function item(v) return depth > 0 and type(v) == "table" and shallow(v, depth - 1) or value(v, true) end
+    if dense then
+        for index = 1, count do
+            if #out >= 30 then out[#out + 1] = "..."; break end
+            out[#out + 1] = item(t[index])
+        end
+        return "[" .. table.concat(out, ",") .. "]"
+    end
+    for _, pair in ipairs(sortedPairs(t)) do
         if #out >= 30 then out[#out + 1] = "..."; break end
+        out[#out + 1] = pair[1] .. "=" .. item(pair[2])
     end
     return "{" .. table.concat(out, ",") .. "}"
 end
@@ -129,17 +141,20 @@ function value(v, inner)
     end
     return text
 end
-Log.value = value
 
--- fields is a map (keys in sorted order) or an ordered list {"key", value, "key", value}.
--- A nil value is skipped, so callers can pass optional evidence without branching.
+-- fields is a map (keys in sorted order) or an ordered list {"key", value, "key", value} (every key a
+-- positive integer). A nil value is skipped, so callers can pass optional evidence without branching.
 local function encode(out, fields)
     if type(fields) ~= "table" then return end
-    local top = 0
+    local top, listy = 0, true
     for k in pairs(fields) do
-        if type(k) == "number" and k > top then top = k end
+        if type(k) == "number" and k >= 1 and k == math.floor(k) then
+            if k > top then top = k end
+        else
+            listy = false
+        end
     end
-    if top > 0 then
+    if listy and top > 0 then
         for index = 1, top, 2 do
             if fields[index] ~= nil and fields[index + 1] ~= nil then
                 out[#out + 1] = clean(fields[index]) .. "=" .. value(fields[index + 1])
@@ -147,14 +162,7 @@ local function encode(out, fields)
         end
         return
     end
-    local names = {}
-    for k, v in pairs(fields) do names[#names + 1] = { safeString(k), v } end
-    for i = 2, #names do
-        local item, j = names[i], i - 1
-        while j >= 1 and names[j][1] > item[1] do names[j + 1] = names[j]; j = j - 1 end
-        names[j + 1] = item
-    end
-    for _, pair in ipairs(names) do out[#out + 1] = clean(pair[1]) .. "=" .. value(pair[2]) end
+    for _, pair in ipairs(sortedPairs(fields)) do out[#out + 1] = pair[1] .. "=" .. value(pair[2]) end
 end
 
 -- Kahlua counts UTF-16 code units. The game writes UTF-8, at most three bytes per unit.
@@ -182,6 +190,8 @@ end
 
 -- Files -----------------------------------------------------------------------------
 -- Everything is relative to Zomboid/Lua and ends in .txt (the game refuses other extensions).
+
+local function dirOf(self) return Log.config.root .. self.id .. "/" end
 
 local function write(name, text, append)
     if not getFileWriter then return false end
@@ -211,15 +221,18 @@ local function note(text)
     if print then print("[SecondNature] " .. text) end
 end
 
--- The game's writer keeps quiet about a failed write (a full disk, a read-only folder), so the
--- first flush of a logger writes a token to a file of its own and reads it back.
+-- The game's writer keeps quiet about a failed write (a full disk, a read-only folder), so before a
+-- logger writes its first batch it writes a token to a file of its own and reads it back. Until that
+-- succeeds the batch stays pending and every later flush tries the check again.
 local function verified(self)
     local token = "ok " .. tostring(now()) .. " " .. self.id
-    local name = self.dir .. "check.txt"
+    local name = dirOf(self) .. "check.txt"
     local back = write(name, token .. "\n", false) and readFirstLine(name)
     if tostring(back) == token then return true end
-    note("log folder " .. Log.redact("Zomboid/Lua/" .. self.dir) .. " is not writable; " .. self.id .. " lines stay in memory")
-    self.warned = true
+    if not self.warned then
+        self.warned = true
+        note("log folder " .. Log.redact("Zomboid/Lua/" .. dirOf(self)) .. " is not writable; " .. self.id .. " lines stay in memory")
+    end
     return false
 end
 
@@ -231,19 +244,30 @@ local function header(self)
         .. (sessionText ~= "" and (" | " .. sessionText) or ""))
 end
 
+-- The slot after the one the index names.
+local function nextSlot(self)
+    local slots = Log.config.slots
+    local number = tonumber(readFirstLine(dirOf(self) .. "index.txt"))
+    if not (number and number >= 1 and number <= slots and number == math.floor(number)) then number = 0 end
+    return number % slots + 1
+end
+
 local function chooseSlot(self)
-    local config = Log.config
-    local number = tonumber(readFirstLine(self.dir .. "index.txt"))
-    if not (number and number >= 1 and number <= config.slots and number == math.floor(number)) then number = 0 end
-    self.slot, self.written = number % config.slots + 1, 0
     if not self.checked then
+        if not verified(self) then return false end
         self.checked = true
-        verified(self)
     end
+    self.slot, self.written = nextSlot(self), 0
+    return true
 end
 
 local function rotate(self)
     self.slot, self.written = self.slot % Log.config.slots + 1, 0
+end
+
+-- The file the next line goes to, relative to Zomboid/Lua (the window that shows "current log file").
+function Logger:path()
+    return dirOf(self) .. "log-" .. (self.slot or nextSlot(self)) .. ".txt"
 end
 
 -- Writes the buffer, slot by slot, and keeps whatever could not be written.
@@ -256,7 +280,8 @@ local function flushNow(self)
         table.insert(lines, 1, string.format("%s %s %s #%d W log.dropped lines=%d", clock(), world(), self.id, self.seq, self.dropped))
         self.dropped = 0
     end
-    if not self.slot then chooseSlot(self) end
+    if not self.slot and not chooseSlot(self) then return false end
+    local dir = dirOf(self)
     local index, count = 1, #lines
     while index <= count do
         local fresh = self.written == 0
@@ -275,8 +300,8 @@ local function flushNow(self)
         else
             local text = table.concat(lines, "\n", index, last) .. "\n"
             if head then text = head .. "\n" .. text end
-            if not (write(self.dir .. "log-" .. self.slot .. ".txt", text, not fresh)
-                and (not fresh or write(self.dir .. "index.txt", self.slot .. "\n", false))) then
+            if not (write(dir .. "log-" .. self.slot .. ".txt", text, not fresh)
+                and (not fresh or write(dir .. "index.txt", self.slot .. "\n", false))) then
                 -- An append can fail after writing part of the batch: start the rest in a fresh slot.
                 if not fresh then rotate(self) end
                 local rest = {}
@@ -296,7 +321,33 @@ local function flushNow(self)
     return true
 end
 
+-- A runaway loop must be visible without becoming the log. Past the budget, lines are counted and
+-- the count is written when the window closes (when the event comes again, or at the next flush).
+local function summarise(self, name, rate, t)
+    self.seq = self.seq + 1
+    self:enqueue(string.format("%s %s %s #%d W log.suppressed event=%s lines=%d windowMs=%d",
+        clock(), world(), self.id, self.seq, name, rate.dropped, Log.config.rateMs), t)
+end
+
+-- Reports and forgets the counters whose window has closed.
+local function drain(self, t)
+    local window, expired = Log.config.rateMs, nil
+    for name, rate in pairs(self.rates) do
+        if t < rate.at or t - rate.at >= window then
+            expired = expired or {}
+            expired[#expired + 1] = name
+        end
+    end
+    if not expired then return end
+    for _, name in ipairs(expired) do
+        local rate = self.rates[name]
+        if rate.dropped > 0 then summarise(self, name, rate, t) end
+        self.rates[name] = nil
+    end
+end
+
 function Logger:flush()
+    drain(self, now())
     if #self.buffer == 0 then return true end
     local ok, done = pcall(flushNow, self)
     if ok and done then
@@ -308,7 +359,10 @@ function Logger:flush()
     self.at = now()
     if not self.failed then
         self.failed = true
-        if not self.warned then note("log write failed for " .. self.id .. (ok and "" or (": " .. clean(done))) .. "; lines are kept in memory") end
+        if not self.warned then
+            self.warned = true
+            note("log write failed for " .. self.id .. (ok and "" or (": " .. clean(done))) .. "; lines are kept in memory")
+        end
     end
     return false
 end
@@ -324,10 +378,10 @@ end
 -- Loggers ----------------------------------------------------------------------------------
 
 local function newLogger(id)
-    return setmetatable({ id = id, dir = Log.config.root .. id .. "/", level = NORMAL,
-        buffer = {}, chars = 0, at = nil, failed = false, dropped = 0,
-        seq = 0, traceCount = 0, current = nil, ring = {}, ringNext = 0, ringCount = 0,
-        slot = nil, written = 0, checked = false, rates = {}, last = {}, beats = {} }, Logger)
+    return setmetatable({ id = id, level = NORMAL,
+        buffer = {}, chars = 0, at = nil, failed = false, warned = false, dropped = 0,
+        seq = 0, traceCount = 0, who = {}, ring = {}, ringNext = 0, ringCount = 0,
+        slot = nil, written = 0, checked = false, rates = {} }, Logger)
 end
 
 -- The logger of one module, or of "core". Its files are created at its first flush.
@@ -354,13 +408,8 @@ local function levelOf(self)
 end
 
 -- level: "off", "normal" or "detailed" (or 1..3), or a function returning one, read at every line.
--- Warnings and errors are written at every level.
+-- Off writes no file and prints nothing except warnings and errors, which still reach console.txt.
 function Logger:setLevel(level) self.level = level end
-
-function Logger:levelName()
-    local number = levelOf(self)
-    return number == OFF and "off" or number == DETAILED and "detailed" or "normal"
-end
 
 -- Whether a line at this level would be written, so a caller can skip building what only it holds.
 function Logger:enabled(minimum)
@@ -369,24 +418,28 @@ function Logger:enabled(minimum)
     return levelOf(self) >= (wanted or NORMAL)
 end
 
--- A runaway loop must be visible without becoming the log. Past the budget, lines are counted
--- and the count is reported when the window closes.
-local function admitted(self, name, t)
-    local config = Log.config
-    local rate = self.rates[name]
-    if not rate or t < rate.at or t - rate.at >= config.rateMs then
-        if rate and rate.dropped > 0 then
-            self.seq = self.seq + 1
-            self:enqueue(string.format("%s %s %s #%d W log.suppressed event=%s lines=%d windowMs=%d",
-                clock(), world(), self.id, self.seq, name, rate.dropped, config.rateMs), t)
-        end
-        rate = { at = t, lines = 0, dropped = 0 }
-        self.rates[name] = rate
+-- Characters ---------------------------------------------------------------------------------------
+-- Change detection, heartbeats and open traces are kept per character, so two local players do not
+-- disturb each other. Every call that has state takes the character last (a player, or nil for the
+-- module as a whole); lines of a character carry p=<player number>.
+
+local function keyOf(character)
+    if character == nil then return "-" end
+    local number = type(character) == "number" and character
+    if not number then
+        local ok, result = pcall(function() return character:getPlayerNum() end)
+        number = ok and tonumber(tostring(result))
     end
-    rate.lines = rate.lines + 1
-    if rate.lines <= config.rateLines then return true end
-    rate.dropped = rate.dropped + 1
-    return false
+    return number and string.format("%d", number) or "-"
+end
+
+local function stateOf(self, who)
+    local state = self.who[who]
+    if not state then
+        state = { last = {}, beats = {} }
+        self.who[who] = state
+    end
+    return state
 end
 
 function Logger:enqueue(line, t)
@@ -407,85 +460,133 @@ function Logger:enqueue(line, t)
     return line
 end
 
-local function emit(self, kind, name, fields, traceId, pre)
-    if kind == "D" then
-        if levelOf(self) < DETAILED then return end
-    elseif kind == "I" then
-        if levelOf(self) < NORMAL then return end
-    end
-    local t = now()
-    name = clean(name)
-    if not admitted(self, name, t) then return end
-    self.seq = self.seq + 1
+-- The text after the level letter: name, p=, trace= and the fields.
+local function compose(self, name, fields, who, extra)
     local parts = {}
-    traceId = traceId or (self.current and self.current.id)
-    if traceId then parts[1] = "trace=" .. traceId end
-    encode(parts, pre)
+    if who ~= "-" then parts[#parts + 1] = "p=" .. who end
+    local state = self.who[who]
+    local traceId = (extra and extra.trace) or (state and state.current and state.current.id)
+    if traceId then parts[#parts + 1] = "trace=" .. traceId end
+    encode(parts, extra and extra.pre)
     encode(parts, fields)
-    local body = #parts > 0 and (name .. " " .. table.concat(parts, " ")) or name
-    local line = self:enqueue(string.format("%s %s %s #%d %s %s", clock(), world(), self.id, self.seq, kind, body), t)
-    if kind == "W" or kind == "E" then
-        if print then print("[SecondNature] " .. self.id .. (kind == "E" and " ERROR " or " WARN ") .. body) end
+    name = clean(name)
+    return #parts > 0 and (name .. " " .. table.concat(parts, " ")) or name
+end
+
+local function console(self, kind, body)
+    if print then
+        print("[SecondNature] " .. self.id .. (kind == "E" and " ERROR " or kind == "W" and " WARN " or " ") .. body)
+    end
+end
+
+-- kind: D detail, I event, W warn, E error. extra: { trace =, pre =, exempt =, console = }.
+local function emit(self, kind, name, fields, who, extra)
+    local level = levelOf(self)
+    local loud = kind == "W" or kind == "E"
+    if level == OFF then
+        if loud then console(self, kind, compose(self, name, fields, who, extra)) end
+        return
+    end
+    if kind == "D" and level < DETAILED then return end
+    local t = now()
+    -- Warnings, errors and trace lines are never suppressed: they are the evidence.
+    if not (loud or (extra and extra.exempt)) then
+        local config = Log.config
+        local rate = self.rates[name]
+        if not rate or t < rate.at or t - rate.at >= config.rateMs then
+            if rate and rate.dropped > 0 then summarise(self, name, rate, t) end
+            rate = { at = t, lines = 0, dropped = 0 }
+            self.rates[name] = rate
+        end
+        rate.lines = rate.lines + 1
+        if rate.lines > config.rateLines then
+            rate.dropped = rate.dropped + 1
+            return
+        end
+    end
+    self.seq = self.seq + 1
+    local body = compose(self, name, fields, who, extra)
+    self:enqueue(string.format("%s %s %s #%d %s %s", clock(), world(), self.id, self.seq, kind, body), t)
+    if loud then
+        console(self, kind, body)
         -- A crash or a quit without saving would take the pending batch with it.
         if not self.failed then self:flush() end
     else
+        if extra and extra.console then console(self, kind, body) end
         flushDue(self, t)
     end
 end
 
-local complained = false
-local function safeEmit(self, kind, name, fields, traceId, pre)
-    local ok, err = pcall(emit, self, kind, name, fields, traceId, pre)
-    if not ok and not complained then
-        complained = true
-        note("log line failed for " .. safeString(name) .. ": " .. safeString(err))
+local complaints, complained = 0, {}
+local function safeEmit(self, kind, name, fields, who, extra)
+    local ok, err = pcall(emit, self, kind, name, fields, who, extra)
+    if not ok then
+        local text = safeString(err)
+        if not complained[text] and complaints < 10 then
+            complained[text] = true
+            complaints = complaints + 1
+            note("log line failed for " .. safeString(name) .. ": " .. text)
+        end
     end
 end
 
-function Logger:event(name, fields) safeEmit(self, "I", name, fields) end
-function Logger:detail(name, fields) safeEmit(self, "D", name, fields) end
-function Logger:warn(name, fields) safeEmit(self, "W", name, fields) end
-function Logger:error(name, fields) safeEmit(self, "E", name, fields) end
+local HEADLINE = { console = true }
+
+function Logger:event(name, fields, character) safeEmit(self, "I", name, fields, keyOf(character)) end
+function Logger:detail(name, fields, character) safeEmit(self, "D", name, fields, keyOf(character)) end
+function Logger:warn(name, fields, character) safeEmit(self, "W", name, fields, keyOf(character)) end
+function Logger:error(name, fields, character) safeEmit(self, "E", name, fields, keyOf(character)) end
+-- An event that is also printed to console.txt, which players attach to bug reports (job start and
+-- stop, alerts). Like any event it is silent at Off.
+function Logger:headline(name, fields, character) safeEmit(self, "I", name, fields, keyOf(character), HEADLINE) end
 
 -- Repeating the same decision is not news. Only a changed signature is logged; the previous one
 -- reports how long it held and how often it was evaluated.
-function Logger:change(name, signature, fields)
+function Logger:change(name, signature, fields, character)
     if not self:enabled(NORMAL) then return false end
-    local t, previous = now(), self.last[name]
+    local who = keyOf(character)
+    local state = stateOf(self, who)
+    local t, previous = now(), state.last[name]
     if previous and previous.signature == signature then
         previous.count = previous.count + 1
         return false
     end
-    self.last[name] = { signature = signature, at = t, count = 1 }
-    local pre = previous and { "heldMs", t - previous.at, "evaluations", previous.count } or nil
-    safeEmit(self, "I", name, fields, nil, pre)
+    state.last[name] = { signature = signature, at = t, count = 1 }
+    local extra = previous and { pre = { "heldMs", t - previous.at, "evaluations", previous.count } } or nil
+    safeEmit(self, "I", name, fields, who, extra)
     return true
 end
 
--- A detailed line at most every heartbeatMs per name. Callers ask first, so a heartbeat they
--- would build for nothing is not built.
-function Logger:heartbeatDue(name)
+-- A detailed line at most every heartbeatMs per name and character. Callers ask first, so a
+-- heartbeat they would build for nothing is not built.
+function Logger:heartbeatDue(name, character)
     if not self:enabled(DETAILED) then return false end
-    local beat, t = self.beats[name], now()
+    local state = self.who[keyOf(character)]
+    local beat, t = state and state.beats[name], now()
     return not (beat and t >= beat and t - beat < Log.config.heartbeatMs)
 end
 
-function Logger:heartbeat(name, fields)
-    if not self:heartbeatDue(name) then return end
-    self.beats[name] = now()
-    safeEmit(self, "D", name, fields)
+function Logger:heartbeat(name, fields, character)
+    if not self:heartbeatDue(name, character) then return end
+    local who = keyOf(character)
+    stateOf(self, who).beats[name] = now()
+    safeEmit(self, "D", name, fields, who)
 end
 
--- The last count lines of this session, oldest first. With needle, only lines containing it
--- (plain text), so one view can show one player's or one trace's lines.
-function Logger:recent(count, needle)
+-- The last count lines of this session, oldest first: the whole module's, or one character's. With
+-- needle, only lines containing it (plain text), so one view can show one trace's lines.
+function Logger:recent(count, needle, character)
     local result, size = {}, Log.config.ringLines
+    local tag = character ~= nil and (" p=" .. keyOf(character)) or nil
     for offset = self.ringCount - 1, 0, -1 do
         -- (Kahlua's % keeps the sign of a negative left side, so wrap by hand.)
         local at = self.ringNext - offset
         if at < 1 then at = at + size end
         local line = self.ring[at]
-        if line and (not needle or line:find(needle, 1, true)) then result[#result + 1] = line end
+        if line and (not needle or line:find(needle, 1, true))
+            and (not tag or line:find(tag .. " ", 1, true) or line:sub(-#tag) == tag) then
+            result[#result + 1] = line
+        end
     end
     count = count or 80
     while #result > count do table.remove(result, 1) end
@@ -495,34 +596,37 @@ end
 -- Traces ---------------------------------------------------------------------------------------
 -- begin(intent) .. step(name) .. finish(outcome): every line between carries trace=<id>, and a
 -- trace begun inside another names it as parent=<id>. While a trace is open, lines the logger
--- writes without a trace of their own belong to it.
+-- writes for the same character without a trace of their own belong to it.
 
-function Logger:begin(intent, fields)
+function Logger:begin(intent, fields, character)
     self.traceCount = self.traceCount + 1
-    local trace = setmetatable({ id = "i" .. self.traceCount, intent = tostring(intent), logger = self,
-        began = now(), parent = self.current }, Trace)
-    safeEmit(self, "I", "trace.begin", fields, trace.id,
-        { "intent", trace.intent, "parent", trace.parent and trace.parent.id or nil })
-    self.current = trace
+    local who = keyOf(character)
+    local state = stateOf(self, who)
+    local trace = setmetatable({ id = "i" .. self.traceCount, serial = self.traceCount, intent = tostring(intent),
+        logger = self, who = who, began = now(), parent = state.current }, Trace)
+    safeEmit(self, "I", "trace.begin", fields, who, { trace = trace.id, exempt = true,
+        pre = { "intent", trace.intent, "parent", trace.parent and trace.parent.id or nil } })
+    state.current = trace
     return trace
 end
 
 function Trace:step(name, fields)
     if self.done then return end
-    safeEmit(self.logger, "I", "trace.step", fields, self.id, { "step", name })
+    safeEmit(self.logger, "I", "trace.step", fields, self.who, { trace = self.id, exempt = true, pre = { "step", name } })
 end
 
 function Trace:finish(outcome, fields)
     if self.done then return end
     self.done = true
     local logger = self.logger
-    safeEmit(logger, "I", "trace.finish", fields, self.id,
-        { "intent", self.intent, "outcome", outcome, "ms", now() - self.began })
-    if logger.current == self then
+    safeEmit(logger, "I", "trace.finish", fields, self.who, { trace = self.id, exempt = true,
+        pre = { "intent", self.intent, "outcome", outcome, "ms", now() - self.began } })
+    local state = logger.who[self.who]
+    if state and state.current == self then
         -- A parent may have finished first; never go back to a finished one.
         local parent = self.parent
         while parent and parent.done do parent = parent.parent end
-        logger.current = parent
+        state.current = parent
     end
 end
 
@@ -536,10 +640,13 @@ function Log.flush()
     return all
 end
 
--- Flushes the loggers whose time or size threshold has passed.
+-- Reports the closed rate windows and flushes the loggers whose time or size threshold has passed.
 function Log.flushDue()
     local t = now()
-    for _, logger in pairs(loggers) do flushDue(logger, t) end
+    for _, logger in pairs(loggers) do
+        drain(logger, t)
+        flushDue(logger, t)
+    end
 end
 
 -- A new world or a new connection: everything pending is written, and each module's next
@@ -549,45 +656,40 @@ function Log.session(text)
     sessionText = text and clean(text) or sessionText
     for _, logger in pairs(loggers) do
         logger.slot, logger.written, logger.seq, logger.traceCount = nil, 0, 0, 0
-        logger.current, logger.rates, logger.last, logger.beats = nil, {}, {}, {}
+        logger.who, logger.rates = {}, {}
         logger.ring, logger.ringNext, logger.ringCount = {}, 0, 0
     end
 end
 
-function Log.path(id, slot)
-    return "SecondNature/log/" .. tostring(id) .. "/log-" .. tostring(slot) .. ".txt"
-end
-
 -- Guards -----------------------------------------------------------------------------------------------
 
-local function ownerOf(site)
-    local prefix = tostring(site):match("^([^%.:/]+)")
-    return prefix and loggers[prefix] or Log.module("core")
+-- Ends the traces opened after serial, for every character: the call that opened them has failed.
+local function closeSince(logger, serial, message)
+    for _, state in pairs(logger.who) do
+        while state.current and state.current.serial > serial do
+            local open = state.current
+            open:finish("fault", { message = message })
+            if state.current == open then state.current = open.parent end
+        end
+    end
 end
 
-local function failure(state, site, err, depth)
+local function failure(state, site, err, serial)
     local config = Log.config
-    local logger = state.logger
+    -- The owner is found now, so a module whose logger came after the first guarded call still gets its faults.
+    local logger = loggers[state.prefix] or Log.module("core")
     state.fails = state.fails + 1
     local message = clean(safeString(err))
-    local key = message
-    if not state.seen[key] then
-        state.distinct = state.distinct + 1
-        if state.distinct > 20 then key = "(other)" end
-    end
-    local count = (state.seen[key] or 0) + 1
-    state.seen[key] = count
+    if state.distinct >= 20 and not state.seen[message] then state.seen, state.distinct = {}, 0 end
+    if not state.seen[message] then state.distinct = state.distinct + 1 end
+    local count = (state.seen[message] or 0) + 1
+    state.seen[message] = count
     if count == 1 then
         logger:error("guard.fault", { site = site, message = message, consecutive = state.fails })
     elseif count % config.repeatEvery == 0 then
         logger:warn("guard.fault.repeat", { site = site, message = message, count = count })
     end
-    -- Whatever trace the failed call left open ends here.
-    while logger.current and logger.current ~= depth do
-        local open = logger.current
-        open:finish("fault", { message = message })
-        if logger.current == open then logger.current = open.parent end
-    end
+    closeSince(logger, serial, message)
     if state.fails >= config.restAfter then
         state.off = now() + config.restMs
         logger:warn("guard.rest", { site = site, failures = state.fails, restMs = config.restMs })
@@ -598,30 +700,32 @@ local function failure(state, site, err, depth)
     end
 end
 
-local function finish(state, site, depth, ok, ...)
+local function finish(state, site, serial, ok, ...)
     if ok then
-        if state.fails > 0 then state.fails = 0 end
+        if state.fails > 0 then state.fails, state.seen, state.distinct = 0, {}, 0 end
         return ...
     end
-    failure(state, site, (...), depth)
+    failure(state, site, (...), serial)
 end
 
 -- Calls fn(...) and returns everything it returns. A failure is logged once per site and message
--- (then every repeatEvery-th time) and ends any trace the call left open. A site that fails
--- restAfter times in a row rests for restMs (calls return nothing), then is tried once again; one
--- success clears the count. Log.onRest(site) is told once per site, for the UI to say so.
+-- (then every repeatEvery-th time; a success lets the same message be logged again) to the logger
+-- named by the site's first word, otherwise to "core", and ends any trace the call left open. A site
+-- that fails restAfter times in a row rests for restMs (calls return nothing), then is tried once
+-- again; one success clears the count. Log.onRest(site) is told once per site, for the UI to say so.
 function Log.guard(site, fn, ...)
     local state = sites[site]
     if not state then
-        state = { logger = ownerOf(site), fails = 0, seen = {}, distinct = 0 }
+        state = { prefix = tostring(site):match("^([^%.:/]+)"), fails = 0, seen = {}, distinct = 0 }
         sites[site] = state
     end
     if state.off then
         if now() < state.off then return end
         state.off = nil
     end
-    local depth = state.logger.current
-    return finish(state, site, depth, pcall(fn, ...))
+    local owner = loggers[state.prefix]
+    local serial = owner and owner.traceCount or 0
+    return finish(state, site, serial, pcall(fn, ...))
 end
 
 -- fn wrapped so it can be handed to an event or stored as a method.
@@ -694,6 +798,7 @@ function describers.square(square)
     local room = get(square, "getRoom")
     add(out, "room", room and get(room, "getName") or get(square, "isOutside") == true and "outside" or nil)
     if get(square, "canStand") == false then out[#out + 1] = "cannot-stand" end
+    if get(square, "isFree", false) == false then out[#out + 1] = "occupied" end
     return braces(out)
 end
 
@@ -721,6 +826,7 @@ local function fluidText(fluid)
     local name = primary and (get(primary, "getFluidTypeString") or get(primary, "getTranslatedName")) or "unknown"
     return tostring(name) .. ":" .. tostring(number(get(fluid, "getAmount"), 3) or "?") .. "/"
         .. tostring(number(get(fluid, "getCapacity")) or "?") .. "L" .. (get(fluid, "isTainted") == true and ":TAINTED" or "")
+        .. (get(fluid, "canPlayerEmpty") == false and ":closed" or "")
 end
 
 function describers.item(item, player)
@@ -738,6 +844,8 @@ function describers.item(item, player)
     flag(flags, "broken", get(item, "isBroken"))
     flag(flags, "sealed", get(item, "isSealed"))
     if isType(item, "Food") then
+        add(out, "hunger", number(get(item, "getHungerChange"), 3))
+        add(out, "thirst", number(get(item, "getThirstChange"), 3))
         flag(flags, "rotten", get(item, "isRotten"))
         flag(flags, "frozen", get(item, "isFrozen"))
         flag(flags, "burnt", get(item, "isBurnt"))
@@ -793,6 +901,12 @@ function describers.object(object)
     add(out, "at", xyz(get(object, "getSquare")))
     add(out, "sprite", get(object, "getSpriteName"))
     add(out, "containers", get(object, "getContainerCount"))
+    local fluid = get(object, "getFluidContainer")
+    if get(object, "hasWater") == true or fluid then
+        add(out, "water", tostring(number(get(object, "getFluidAmount")) or "?") .. "/" .. tostring(number(get(object, "getFluidCapacity")) or "?") .. "L")
+        flag(out, "TAINTED", get(object, "isTaintedWater"))
+        flag(out, "plumbed", get(object, "getUsesExternalWaterSource"))
+    end
     flag(out, "open", get(object, "IsOpen"))
     flag(out, "locked", get(object, "isLocked"))
     return braces(out)
@@ -840,40 +954,72 @@ function describers.posture(player)
     return "standing"
 end
 
-local stats = { { "hunger", "HUNGER" }, { "thirst", "THIRST" }, { "endurance", "ENDURANCE" }, { "fatigue", "FATIGUE" },
-    { "boredom", "BOREDOM" }, { "stress", "STRESS" }, { "pain", "PAIN" }, { "panic", "PANIC" }, { "unhappy", "UNHAPPINESS" },
-    { "sick", "SICKNESS" } }
+-- name, stat, moodle: thirst:0.18/1 is 18% thirst showing the first moodle.
+local stats = { { "hunger", "HUNGER", "HUNGRY" }, { "thirst", "THIRST", "THIRST" }, { "endurance", "ENDURANCE" },
+    { "fatigue", "FATIGUE" }, { "boredom", "BOREDOM" }, { "stress", "STRESS" }, { "pain", "PAIN" }, { "panic", "PANIC" },
+    { "unhappy", "UNHAPPINESS" }, { "sick", "SICKNESS" } }
 
--- The survivor's needs as name:value pairs.
 function describers.needs(player)
-    local source, out = get(player, "getStats"), {}
+    local source, moodles, out = get(player, "getStats"), get(player, "getMoodles"), {}
     for _, row in ipairs(stats) do
         local key = CharacterStat and CharacterStat[row[2]]
         local v = key and source and get(source, "get", key)
-        if type(v) == "number" then out[#out + 1] = row[1] .. ":" .. number(v) end
+        if type(v) == "number" then
+            local moodle = row[3] and MoodleType and MoodleType[row[3]]
+            local level = moodle and moodles and get(moodles, "getMoodleLevel", moodle)
+            out[#out + 1] = row[1] .. ":" .. number(v) .. (level and ("/" .. level) or "")
+        end
     end
     return table.concat(out, " ")
 end
 
+-- Where it is, how it stands, its needs, what it holds and carries, what it is doing.
 function describers.player(player)
     if player == nil then return "{none}" end
     local out = {}
     add(out, "at", xyz(player))
+    local square = get(player, "getCurrentSquare") or get(player, "getSquare")
+    add(out, "tile", square and describers.square(square) or nil)
     add(out, "pose", describers.posture(player))
-    local room = get(get(get(player, "getCurrentSquare"), "getRoom"), "getName")
-    add(out, "room", room)
-    local health = get(get(player, "getBodyDamage"), "getOverallBodyHealth")
-    add(out, "hp", number(health, 1))
+    add(out, "state", get(player, "getCurrentStateName"))
+    local body = get(player, "getBodyDamage")
+    add(out, "hp", number(get(body, "getOverallBodyHealth"), 1))
+    local bleeding = get(body, "getNumPartsBleeding")
+    if type(bleeding) == "number" and bleeding > 0 then add(out, "bleeding", bleeding) end
+    add(out, "needs", describers.needs(player))
     local primary, secondary = get(player, "getPrimaryHandItem"), get(player, "getSecondaryHandItem")
     if primary or secondary then
         add(out, "hands", tostring(primary and get(primary, "getType") or "-") .. "+" .. tostring(secondary and get(secondary, "getType") or "-"))
     end
-    local weight = number(get(player, "getInventoryWeight"), 1)
-    if weight then add(out, "carry", weight .. "/" .. tostring(number(get(player, "getMaxWeight"), 0) or "?")) end
+    -- The container's own weight first (LootBox), the player's totals as the fallback (Autopilot).
+    local inventory = get(player, "getInventory")
+    local used = number(get(inventory, "getCapacityWeight"), 1) or number(get(player, "getInventoryWeight"), 1)
+    local capacity = number(get(inventory, "getEffectiveCapacity", player), 0) or number(get(player, "getMaxWeight"), 0)
+    if used then add(out, "carry", used .. "/" .. tostring(capacity or "?")) end
     local source = get(player, "getStats")
     local seen, chasing = get(source, "getNumVisibleZombies") or 0, get(source, "getNumChasingZombies") or 0
     if seen > 0 or chasing > 0 then add(out, "zombies", seen .. " seen/" .. chasing .. " chasing") end
+    flag(out, "too-dark", get(player, "tooDarkToRead"))
+    flag(out, "aiming", get(player, "isAiming"))
     add(out, "queue", describers.queue(player))
+    return braces(out)
+end
+
+-- A trip's destination (a table a module builds: key, square, unknown, remembered, part, item,
+-- container, object): what it is, how sure we are of it, and what is there.
+function describers.target(target)
+    if target == nil then return "{none}" end
+    local out = {}
+    add(out, "key", target.key)
+    add(out, "tile", xyz(target.square))
+    out[#out + 1] = target.unknown and "contents-unconfirmed" or target.remembered and "remembered" or "known-stock"
+    if target.part then
+        add(out, "vehiclePart", get(target.part, "getId"))
+        add(out, "vehicle", get(get(target.part, "getVehicle"), "getScriptName"))
+    end
+    if target.item then add(out, "item", describers.item(target.item)) end
+    if target.container then add(out, "container", describers.container(target.container))
+    elseif target.object then add(out, "object", describers.object(target.object)) end
     return braces(out)
 end
 

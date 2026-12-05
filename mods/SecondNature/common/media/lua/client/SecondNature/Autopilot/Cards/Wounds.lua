@@ -3,7 +3,7 @@
 local Clock = require "SecondNature/Autopilot/Clock"
 local Controller = require "SecondNature/Autopilot/Controller"
 local Options = require "SecondNature/Autopilot/Options"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 local Treat = require "SecondNature/Autopilot/Treat"
 local CareMenu = require "SecondNature/Autopilot/CareMenu"
 local Wounds = require "SecondNature/Autopilot/Wounds"
@@ -43,14 +43,14 @@ function Card.glance(m)
     if m.care == 0 then return nil end
     local bleeding = first.part:bleeding() and not first.part:bandaged()
     local player = m.player
-    local action = first.plan and first.plan.count > 0 and {text = "Treat", disabled = not m.allowed, tip = m.allowed and Treat.tip(first.plan) or m.why,
+    local action = first.plan and first.plan.count > 0 and {text = "Treat", disabled = not m.allowed, tipRich = m.allowed and Treat.tip(first.plan) or m.why,
         onClick = function()
             if m.care > 1 and not bleeding then Treat.request(player, nil) else Treat.request(player, first.part) end
         end}
     if action and m.care > 1 and not bleeding then action.text = "Treat all" end
     local text = bleeding and ("Bleeding: " .. first.name) or (m.care .. (m.care == 1 and " wound needs care" or " wounds need care"))
-    local spans = bleeding and {{"Bleeding", colors.bad}, {": ", colors.muted}, {first.name, colors.text}}
-        or {{tostring(m.care), colors.text}, {m.care == 1 and " wound needs care" or " wounds need care", colors.muted}}
+    local spans = bleeding and {{"Bleeding", colors.bad}, {": ", colors.dim}, {first.name, colors.text}}
+        or {{tostring(m.care), colors.text}, {m.care == 1 and " wound needs care" or " wounds need care", colors.dim}}
     return {text = text, spans = spans, tone = bleeding and "bad" or m.worst, urgent = bleeding, action = action}
 end
 
@@ -76,15 +76,15 @@ end
 -- What comes next for a part, in one line: text, colour and the same in spans.
 local function nextLine(wound)
     local plan = wound.plan
-    if wound.treating then return "Being seen to now.", colors.recovery end
+    if wound.treating then return "Being seen to now.", colors.accent end
     if plan and #plan.steps > 0 then
         local text = "Next: " .. plan.steps[1]
-        local spans = {{"Next: ", colors.muted}, {plan.steps[1], colors.text}}
+        local spans = {{"Next: ", colors.dim}, {plan.steps[1], colors.text}}
         if #plan.steps > 1 then
             text = text .. ", then " .. (#plan.steps - 1) .. " more"
-            spans[#spans + 1] = {", then " .. (#plan.steps - 1) .. " more", colors.muted}
+            spans[#spans + 1] = {", then " .. (#plan.steps - 1) .. " more", colors.dim}
         end
-        return text, colors.muted, spans
+        return text, colors.dim, spans
     end
     if plan and #plan.missing > 0 then
         return "Needs " .. plan.missing[1] .. ", none nearby.", colors.warn,
@@ -96,31 +96,31 @@ local function nextLine(wound)
         -- Undressed it heals many times slower: the time a dressing would give first.
         local a, b = when(wound.healDressed)
         parts[#parts + 1] = heals:lower() .. " in about " .. Clock.game(wound.healDressed) .. " once dressed; " .. Clock.game(wound.heal) .. " undressed"
-        for _, span in ipairs({{heals, colors.good}, {" in about ", colors.muted}, a, {" once dressed", colors.muted}, b,
+        for _, span in ipairs({{heals, colors.good}, {" in about ", colors.dim}, a, {" once dressed", colors.dim}, b,
             {"; " .. Clock.game(wound.heal) .. " undressed", colors.faint}}) do spans[#spans + 1] = span end
     elseif wound.heal then
         local a, b = when(wound.heal)
         parts[#parts + 1] = heals:lower() .. " in about " .. Clock.game(wound.heal)
-        for _, span in ipairs({{heals, colors.good}, {" in about ", colors.muted}, a, b}) do spans[#spans + 1] = span end
+        for _, span in ipairs({{heals, colors.good}, {" in about ", colors.dim}, a, b}) do spans[#spans + 1] = span end
     end
     if wound.bone then
         -- The broken bone: the time a splint would give, else as it is.
         local a, b = when(wound.boneSplinted or wound.bone)
         parts[#parts + 1] = "bone mends in about " .. Clock.game(wound.boneSplinted or wound.bone) .. (wound.boneSplinted and " once splinted" or "")
-        if #spans > 0 then spans[#spans + 1] = {"; ", colors.muted} end
-        for _, span in ipairs({{#spans > 0 and "bone mends" or "Bone mends", colors.good}, {" in about ", colors.muted}, a,
-            {wound.boneSplinted and " once splinted" or "", colors.muted}, b}) do spans[#spans + 1] = span end
+        if #spans > 0 then spans[#spans + 1] = {"; ", colors.dim} end
+        for _, span in ipairs({{#spans > 0 and "bone mends" or "Bone mends", colors.good}, {" in about ", colors.dim}, a,
+            {wound.boneSplinted and " once splinted" or "", colors.dim}, b}) do spans[#spans + 1] = span end
     end
     if wound.dirtyIn then
         local a, b = when(wound.dirtyIn)
         parts[#parts + 1] = "dressing soaks through in about " .. Clock.game(wound.dirtyIn)
-        if #spans > 0 then spans[#spans + 1] = {"; ", colors.muted} end
-        for _, span in ipairs({{#spans > 0 and "dressing soaks through" or "Dressing soaks through", colors.warn}, {" in about ", colors.muted}, a, b}) do
+        if #spans > 0 then spans[#spans + 1] = {"; ", colors.dim} end
+        for _, span in ipairs({{#spans > 0 and "dressing soaks through" or "Dressing soaks through", colors.warn}, {" in about ", colors.dim}, a, b}) do
             spans[#spans + 1] = span
         end
     end
-    if #parts == 0 then return wound.danger > 0 and "Nothing to do for it right now." or "Healing.", wound.danger > 0 and colors.muted or colors.good end
-    spans[#spans + 1] = {".", colors.muted}
+    if #parts == 0 then return wound.danger > 0 and "Nothing to do for it right now." or "Healing.", wound.danger > 0 and colors.dim or colors.good end
+    spans[#spans + 1] = {".", colors.dim}
     return Theme.joinSpans(spans), colors.good, spans
 end
 
@@ -135,14 +135,14 @@ function Card.rows(window, m, rows)
         local healthTone = m.health < 40 and colors.bad or m.health < 75 and colors.warn or colors.good
         local bleeding = m.bleeding or 0
         local summary = "Health " .. m.health .. "%"
-        local spans = {{"Health ", colors.muted}, {m.health .. "%", healthTone}}
+        local spans = {{"Health ", colors.dim}, {m.health .. "%", healthTone}}
         if bleeding > 0 then
             local parts = bleeding .. (bleeding == 1 and " part" or " parts")
             summary = summary .. ", bleeding from " .. parts
-            spans[#spans + 1] = {", bleeding from ", colors.muted}
+            spans[#spans + 1] = {", bleeding from ", colors.dim}
             spans[#spans + 1] = {parts, colors.bad}
         end
-        spans[#spans + 1] = {".", colors.muted}
+        spans[#spans + 1] = {".", colors.dim}
         rows[#rows + 1] = {kind = "text", text = summary .. ".", spans = spans, color = bleeding > 0 and colors.bad or healthTone}
     end
     if not m.allowed then rows[#rows + 1] = {kind = "text", text = m.why, color = colors.bad}
@@ -163,15 +163,15 @@ function Card.rows(window, m, rows)
             local bleeder = Treat.bleedingElsewhere(player, wound.part)
             local tip = Treat.tip(plan, bleeder and "Any wound that is bleeding is dressed first." or nil)
             tips[#tips + 1] = wound.name .. ": " .. Treat.cost(plan)
-            buttons[#buttons + 1] = {text = wound.treating and "Treating" or "Treat", color = tones[tone] or colors.recovery,
-                disabled = not m.allowed or wound.treating, tip = tip, onClick = function() Treat.request(player, wound.part) end}
+            buttons[#buttons + 1] = {text = wound.treating and "Treating" or "Treat", color = tones[tone] or colors.accent,
+                disabled = not m.allowed or wound.treating, tipRich = tip, onClick = function() Treat.request(player, wound.part) end}
         end
         if wound.covered or (plan and plan.count > 0) then
             -- Quiet until it matters: shown on hover unless the dressing is dirty or soaking through.
             local due = wound.covered and (wound.part:isBandageDirty() or (wound.dirtyIn and wound.dirtyIn < 180))
-            buttons[#buttons + 1] = {text = "Dressing", menu = true, color = colors.muted, disabled = not m.allowed,
+            buttons[#buttons + 1] = {text = "Dressing", menu = true, color = colors.dim, disabled = not m.allowed,
                 hoverOnly = not due and not (plan and plan.count > 0),
-                tip = wound.covered and "Choose a fresh dressing for this part." or "Choose what to dress it with.",
+                tipRich = wound.covered and "Choose a fresh dressing for this part." or "Choose what to dress it with.",
                 onClick = function() dressingMenu(window, player, wound) end}
         end
         local detail = {}
@@ -182,35 +182,35 @@ function Card.rows(window, m, rows)
         end
         if wound.boneSplinted then
             local a, b = when(wound.boneSplinted)
-            detail[#detail + 1] = {{"Bone mends", colors.good}, {" in about ", colors.muted}, a, b, {" once splinted; ", colors.muted},
+            detail[#detail + 1] = {{"Bone mends", colors.good}, {" in about ", colors.dim}, a, b, {" once splinted; ", colors.dim},
                 {Clock.game(wound.bone) .. " unsplinted.", colors.faint}}
         elseif wound.bone then
             local a, b = when(wound.bone)
-            detail[#detail + 1] = {{"Bone mends", colors.good}, {" in about ", colors.muted}, a, b, {" unsplinted.", colors.muted}}
+            detail[#detail + 1] = {{"Bone mends", colors.good}, {" in about ", colors.dim}, a, b, {" unsplinted.", colors.dim}}
         end
         if wound.healDressed then
             local a, b = when(wound.healDressed)
-            detail[#detail + 1] = {{wound.bone and "Wounds heal" or "Heals", colors.good}, {" in about ", colors.muted}, a, b, {" once dressed; ", colors.muted},
+            detail[#detail + 1] = {{wound.bone and "Wounds heal" or "Heals", colors.good}, {" in about ", colors.dim}, a, b, {" once dressed; ", colors.dim},
                 {Clock.game(wound.heal) .. " undressed.", colors.faint}}
         elseif wound.heal then
             local a, b = when(wound.heal)
-            detail[#detail + 1] = {{wound.bone and "Wounds heal" or "Heals", colors.good}, {" in about ", colors.muted}, a, b, {" at this rate.", colors.muted}}
+            detail[#detail + 1] = {{wound.bone and "Wounds heal" or "Heals", colors.good}, {" in about ", colors.dim}, a, b, {" at this rate.", colors.dim}}
         end
         if wound.dirtyIn then
             local a, b = when(wound.dirtyIn)
-            detail[#detail + 1] = {{"The dressing soaks through", colors.warn}, {" in about ", colors.muted}, a, b, {".", colors.muted}}
+            detail[#detail + 1] = {{"The dressing soaks through", colors.warn}, {" in about ", colors.dim}, a, b, {".", colors.dim}}
         end
         rows[#rows + 1] = {kind = "wound", title = wound.name, tags = tags, sub = sub, subSpans = subSpans, subColor = subColor,
-            color = tones[tone], buttons = buttons, tip = #detail > 0 and Theme.rich(detail) or nil}
+            color = tones[tone], buttons = buttons, tipRich = #detail > 0 and Theme.rich(detail) or nil}
     end
     if treatable > 1 then
         rows[#rows + 1] = {kind = "buttons", buttons = {{text = "Treat all " .. treatable, color = colors.bad, disabled = not m.allowed,
-            tip = "Every wound in turn, most dangerous first: <LINE> " .. table.concat(tips, " <LINE> "),
+            tipRich = "Every wound in turn, most dangerous first: <LINE> " .. table.concat(tips, " <LINE> "),
             onClick = function() Treat.request(player, nil) end}}}
     end
     local option, text = Options.option("recoveryFirstAid"), Options.windowText.recoveryFirstAid
-    rows[#rows + 1] = {kind = "setting", label = "Autopilot treats wounds by itself", tip = text and text[2], toggle = option:getValue() == true,
-        onClick = function() Options.set("recoveryFirstAid", option:getValue() ~= true); window:invalidate() end}
+    rows[#rows + 1] = {kind = "setting", label = "Autopilot treats wounds by itself", tipRich = text and text[2], toggle = option:getValue() == true,
+        run = function() Options.set("recoveryFirstAid", option:getValue() ~= true); window:invalidate() end}
 end
 
 return Card

@@ -17,7 +17,7 @@ require "ISUI/ISToolTip"
 local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Style = require "SecondNature/Autopilot/Hud/Style"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local Panel = ISPanel:derive("SecondNatureHudPanel")
 Panel.snap = 16

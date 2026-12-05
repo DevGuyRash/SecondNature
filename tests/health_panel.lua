@@ -27,8 +27,8 @@ local Clock = require "SecondNature/Autopilot/Clock"
 
 -- ------------------------------------------------------------ health panel
 do
-    package.loaded["ISUI/ISButton"], package.loaded["ISUI/ISToolTip"] = true, true
-    local Theme = require "SecondNature/Autopilot/Theme"
+    package.loaded["ISUI/ISButton"], package.loaded["ISUI/ISToolTip"], package.loaded["ISUI/ISContextMenu"] = true, true, true
+    local Theme = require "SecondNature/Core/UI/Theme"
     local function widget(x, y, w, h)
         local b = {x = x, y = y, width = w, height = h, visible = true, Type = "ISButton"}
         function b:initialise() end

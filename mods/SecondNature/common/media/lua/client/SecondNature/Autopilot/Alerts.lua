@@ -4,7 +4,7 @@
 local HUD = require "SecondNature/Autopilot/CompletionHUD"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local Alerts = {}
 local active = {}

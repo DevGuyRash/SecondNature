@@ -78,10 +78,10 @@ end
 
 -- "In 2h (40m real) at normal speed." for a tooltip: the game time plain, the real part quieter.
 function Clock.tip(minutes)
-    local Theme = require "SecondNature/Autopilot/Theme"
+    local Theme = require "SecondNature/Core/UI/Theme"
     local game, realTime = Clock.parts(minutes)
     local c = Theme.colors
-    return Theme.rich({{{"In ", c.muted}, {game, c.text}, {" (" .. realTime .. " real)", c.faint}, {" at normal speed.", c.muted}}})
+    return Theme.rich({{{"In ", c.dim}, {game, c.text}, {" (" .. realTime .. " real)", c.faint}, {" at normal speed.", c.dim}}})
 end
 
 return Clock

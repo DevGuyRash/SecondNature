@@ -8,7 +8,8 @@ local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Clock = require "SecondNature/Autopilot/Clock"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
 
 local MoodleClock = {}
 
@@ -188,7 +189,7 @@ function MoodleClock.read(player)
         local level = Safe.read(function() return moodles:getMoodleLevel(moodleType) end, 0) or 0
         if level > 0 then
             local entry = {name = kind.name, level = level, lines = kind.lines, falling = kind.falling,
-                label = Theme.plain(Safe.read(function() return moodles:getMoodleDisplayString(moodleType) end, kind.name)),
+                label = Look.plain(Safe.read(function() return moodles:getMoodleDisplayString(moodleType) end, kind.name)),
                 good = Safe.read(function() return moodles:getGoodBadNeutral(moodleType) end, 2) == 1}
             entry.value = kind.value and Safe.read(function() return kind.value(player) end, nil)
             if type(entry.value) ~= "number" then entry.value = nil end

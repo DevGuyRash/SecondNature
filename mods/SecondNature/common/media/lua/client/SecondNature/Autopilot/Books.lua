@@ -25,7 +25,8 @@ local Registry = require "SecondNature/Autopilot/Registry"
 local Options = require "SecondNature/Autopilot/Options"
 local Clock = require "SecondNature/Autopilot/Clock"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
 
 local Handles = require "SecondNature/Autopilot/Handles"
 local Safe = require "SecondNature/Core/Lang/Safe"
@@ -484,7 +485,7 @@ function Books.line(player, id)
                 first = where and ("Reads " .. name .. " next (" .. where .. ")") or ("No " .. name .. " found")
             end
             text = first
-            tone = colors.muted
+            tone = colors.dim
             if blocked then text, tone = text .. ". " .. Books.blockedText[blocked], colors.warn end
             spans = {{text, tone}}
         else
@@ -495,7 +496,7 @@ function Books.line(player, id)
                     text = name .. " read, " .. multiplierText(current) .. " until level " .. math.min(10, volume.record.to)
                     tone = colors.good
                 else
-                    text, tone = name .. " read", colors.muted
+                    text, tone = name .. " read", colors.dim
                 end
                 spans = {{text, tone}}
             end
@@ -516,7 +517,7 @@ local function untrainedRows(player, now)
         local line = not owned and Books.line(player, entry.id)
         if line then
             local level = Safe.read(function() return player:getPerkLevel(entry.perk) end, 0)
-            rows[#rows + 1] = {id = entry.id, title = Theme.skillName(entry.id) .. " " .. level,
+            rows[#rows + 1] = {id = entry.id, title = Look.skillName(entry.id) .. " " .. level,
                 text = line.text, spans = line.spans, tone = line.tone}
         end
     end

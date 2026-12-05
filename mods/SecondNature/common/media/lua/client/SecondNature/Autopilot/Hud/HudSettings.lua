@@ -476,9 +476,9 @@ end
 -- good, warning and bad as single colours (badges, tooltips): from the ramp.
 function HudSettings.tones(playerNum)
     local ramp = HudSettings.get(playerNum, "palette")
-    local Theme = require "SecondNature/Autopilot/Theme"
+    local Theme = require "SecondNature/Core/UI/Theme"
     return {good = Style.rampInto({}, ramp, 0), warn = Style.rampInto({}, ramp, 0.5), bad = Style.rampInto({}, ramp, 1),
-        muted = Theme.colors.muted}
+        muted = Theme.colors.dim}
 end
 
 function HudSettings.forget() stores, looks = {}, {} end

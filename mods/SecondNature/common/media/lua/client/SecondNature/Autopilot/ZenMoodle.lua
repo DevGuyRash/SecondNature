@@ -2,7 +2,7 @@
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Info = require "SecondNature/Autopilot/WellnessInfo"
 local Clock = require "SecondNature/Autopilot/Clock"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 local Registry = require "SecondNature/Autopilot/Registry"
 local Zen = {}
 local numerals = {"I", "II", "III", "IV"}

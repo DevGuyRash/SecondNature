@@ -7,7 +7,7 @@ SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
 SecondNatureContractHarnessOnly = nil
 local T, C = SecondNatureTest, SecondNatureTest.controller
-for _, name in ipairs({"ISCollapsableWindow", "ISPanel", "ISButton", "ISContextMenu", "ISToolTip", "ISToolTipInv"}) do package.loaded["ISUI/" .. name] = true end
+for _, name in ipairs({"ISCollapsableWindow", "ISPanel", "ISPanelJoypad", "ISButton", "ISContextMenu", "ISToolTip", "ISToolTipInv", "ISLabel", "ISRichTextPanel", "ISTextEntryBox"}) do package.loaded["ISUI/" .. name] = true end
 package.loaded["PZAPI/ModOptions"] = true
 package.loaded["ISMeditation/ZenWellnessContextMenu"] = true
 package.loaded["XpSystem/ISUI/ISCharacterInfo"] = true
@@ -67,6 +67,11 @@ function Widget:drawRect() end
 function Widget:drawRectBorder() end
 function Widget:drawTextureScaledAspect() end
 function Widget:setWantKeyEvents(v) self.wantsKeys = v end
+function Widget:instantiate() if not self.created and self.createChildren then self.created = true; self:createChildren() end end
+function Widget:noBackground() self.background = false end
+function Widget:isReallyVisible() return self.visible and (not self.parent or self.parent:isReallyVisible()) end
+function Widget:isMouseOver() return false end
+function Widget:drawTextCentre() end
 local drawn
 function Widget:drawText(text, x, y, _, _, _, _, font)
     if drawn then drawn[#drawn + 1] = {text=text, left=x, right=x + getTextManager():MeasureStringX(font, text), y=y, width=self.width} end
@@ -75,6 +80,7 @@ function Widget:drawTextRight(text, x, y, _, _, _, _, font)
     if drawn then drawn[#drawn + 1] = {text=text, left=x - getTextManager():MeasureStringX(font, text), right=x, width=self.width} end
 end
 ISPanel = Widget:derive("ISPanel")
+ISPanelJoypad = ISPanel:derive("ISPanelJoypad")
 ISButton = Widget:derive("ISButton")
 function ISButton:new(x, y, w, h, title, target, callback)
     local o = Widget.new(self, x, y, w, h)
@@ -155,6 +161,8 @@ function ISContextMenu.get() lastMenu = ISContextMenu:new(); return lastMenu end
 function ISContextMenu:addSubMenu(option, menu) option.subOption = menu.id end
 function ISContextMenu:getSubMenu(id) return menus[id] end
 function ISContextMenu:setOptionChecked(option, value) option.checkMark = value end
+function ISContextMenu:bringToTop() end
+function ISContextMenu:hideAndChildren() self.hidden = true end
 
 -- What the screen drew: rectangles with the colour they used.
 local rects
@@ -170,7 +178,8 @@ local Jobs = require "SecondNature/Autopilot/Jobs"
 local Window = require "SecondNature/Autopilot/Window"
 local WorldMenu = require "SecondNature/Autopilot/WorldMenu"
 local Options = require "SecondNature/Autopilot/Options"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
 local Views = require "SecondNature/Autopilot/Views"
 
 -- What the screen drew: rectangles with the colour they used (set by each check).
@@ -198,7 +207,7 @@ do
         assert(Registry.icon(id) == oldIcons[id], "icon of " .. id)
     end
     for name, texture in pairs(oldStock) do assert(Theme.stock[name] == texture, "fallback texture of " .. name) end
-    assert(Theme.defaultIcon == "Mindful" and Theme.stock.Mindful == "FavoriteStar")
+    assert(Look.defaultIcon == "Mindful" and Theme.stock.Mindful == "FavoriteStar")
     for id, title in pairs(oldTitles) do assert(Registry.title(id) == title, id) end
     for id, title in pairs(oldCardTitles) do assert(Registry.sessionTitle(id) == title, id) end
     assert(Registry.title("meditateTo") == "Meditation" and Registry.title("yogaTo") == "Yoga", "a tier goal is named by its practice")
@@ -308,9 +317,7 @@ end
 -- A refused tier goal leaves the Start list and the menus standing ------------------
 do
     assert(Jobs.tiers(p0 or T.playerNew(), {}, "nothing")[1] == nil, "no goal job for a skill: no tiers, no error")
-    local menu = ISContextMenu:new()
-    Jobs.fillTiers(menu, nil, {})
-    assert(#menu.options == 0)
+    assert(#Jobs.tierEntries({}) == 0)
     passed("a missing tier goal job is skipped, not thrown over")
 end
 
@@ -467,14 +474,14 @@ do
     for _, case in ipairs(cases) do
         window.status = {active=true, mode=case[1], cycle=case[2], progress=progress}
         local drawn = {}
-        function window.strip:drawRect(x, y, w, h, a, r, g, b) drawn[#drawn + 1] = {x=x, y=y, w=w, h=h, r=r, g=g, b=b} end
-        window.strip:prerender()
+        function window.window.strip:drawRect(x, y, w, h, a, r, g, b) drawn[#drawn + 1] = {x=x, y=y, w=w, h=h, r=r, g=g, b=b} end
+        window.window.strip:prerender()
         local colour, expected = case[4], case[3]
-        assert(drawn[1].w == 3 and drawn[1].h == window.strip.height and same(drawn[1], colour[1], colour[2], colour[3]), case[1] .. " stripe")
+        assert(drawn[1].w == 3 and drawn[1].h == window.window.strip.height and same(drawn[1], colour[1], colour[2], colour[3]), case[1] .. " stripe")
         local fill
-        for _, rect in ipairs(drawn) do if rect.y == window.strip.height - 3 and rect.h == 3 then fill = rect end end
+        for _, rect in ipairs(drawn) do if rect.y == window.window.strip.height - 3 and rect.h == 3 then fill = rect end end
         if expected then
-            assert(fill and fill.w == (window.strip.width - 3) * progress[expected].fraction and same(fill, colour[1], colour[2], colour[3]),
+            assert(fill and fill.w == (window.window.strip.width - 3) * progress[expected].fraction and same(fill, colour[1], colour[2], colour[3]),
                 case[1] .. " fills " .. expected)
         else
             assert(fill == nil, case[1] .. " has no skill bar")
@@ -579,7 +586,7 @@ end
 do
     assert(Registry.define({id="plain", kind="chore", title="Plain chore"}))
     local entry = Registry.get("plain")
-    assert(entry.icon == Theme.defaultIcon and entry.listed == true and entry.run == nil and #Registry.skillsOf("plain") == 0)
+    assert(entry.icon == Look.defaultIcon and entry.listed == true and entry.run == nil and #Registry.skillsOf("plain") == 0)
     assert(Registry.define({id="named", kind="training", skills={"Stubbing"}, run=function() end}))
     assert(Registry.title("named") == "Stubbing" and Registry.icon("named") == "Stubbing", "title and icon come from the first skill")
     assert(Registry.define({id="planned", kind="training", title="Planned", skills={"Planning"}, exposure="still", unattended=true,
@@ -632,12 +639,10 @@ do
     for _, refusal in ipairs(fresh.rejected) do if refusal.id == "yoga" then problem = refusal.problem end end
     assert(fresh.get("yoga") == nil and problem == "phase code sleeping is already worded", "a built-in declaration is held to the Log tab's codes: " .. tostring(problem))
     assert(fresh.get("recovery") and fresh.isMode("recovery"), "the rest still load")
-    assert(Theme.colors.recovery == fresh.color("recovery") and fresh.color("yoga") == nil and Theme.colors.yoga == nil,
-        "Theme reads the registry that is loaded now, not the first one")
+    assert(fresh.color("yoga") == nil, "the refused declaration has no colour")
     package.loaded["SecondNature/Autopilot/Registry"] = keep["SecondNature/Autopilot/Registry"]
     package.loaded["SecondNature/Autopilot/Activities/Yoga"] = keep["SecondNature/Autopilot/Activities/Yoga"]
-    assert(Theme.colors.yoga ~= nil, "and follows it back")
-    passed("a Registry-only reload keeps the reserved codes for built-ins and Theme follows the reload")
+    passed("a Registry-only reload keeps the reserved codes for built-ins")
 end
 do
     -- What the plan runs is decided when the entry is defined: methods added to the stored table afterwards run nothing.

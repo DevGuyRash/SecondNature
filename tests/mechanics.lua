@@ -866,6 +866,7 @@ test("a car's menu offers to use it for Mechanics with an icon that no other opt
     reset()
     local textures = {}
     function getTexture(name) textures[name] = textures[name] or {path = name, getName = function() return name end}; return textures[name] end
+    package.loaded["ISUI/ISContextMenu"], package.loaded["ISUI/ISToolTip"] = true, true
     ISToolTip = {new = function() return {initialise = function() end, setName = function(self, name) self.name = name end} end}
     function getMouseXScaled() return 0 end
     function getMouseYScaled() return 0 end
@@ -906,13 +907,13 @@ test("the Start list and the Chores list name both, each with an icon of its own
     assert(ids.generator and ids.generator.entry.kind == "chore" and ids.generator.entry.icon == "Generator")
     local seen = {}
     for _, entry in ipairs(Registry.all()) do
-        local texture = require("SecondNature/Autopilot/Theme").stock[entry.icon]
+        local texture = require("SecondNature/Core/UI/Theme").stock[entry.icon]
         if entry.id ~= "tier" and texture and entry.kind == "chore" then
             assert(not seen[texture], "two chores share the icon " .. texture)
             seen[texture] = entry.id
         end
     end
-    assert(require("SecondNature/Autopilot/Theme").stock.Mechanics == "Item_Wrench" and require("SecondNature/Autopilot/Theme").stock.Generator == "Item_Generator")
+    assert(require("SecondNature/Core/UI/Theme").stock.Mechanics == "Item_Wrench" and require("SecondNature/Core/UI/Theme").stock.Generator == "Item_Generator")
 end)
 
 -- Generators ----------------------------------------------------------------------------------------------------------------------

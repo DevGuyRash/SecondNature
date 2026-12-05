@@ -5,7 +5,7 @@
 -- requires the Registry, which would be a require cycle in the game's load order).
 local Firearms = require "SecondNature/Autopilot/Firearms"
 local Progress = require "SecondNature/Autopilot/Progress"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 -- What the Start row says about what is at hand, kept for a few seconds: reading the bags is
 -- not free and the window asks on every refresh.
@@ -37,7 +37,7 @@ local function describe(player, status)
         local level = "Level " .. progress.level
         local xp = string.format(", %s of %s XP", Progress.number(math.floor(progress.current)), Progress.number(progress.required))
         sub = level .. xp
-        spans = {{level, colors.text}, {xp, colors.muted}}
+        spans = {{level, colors.text}, {xp, colors.dim}}
     elseif progress then
         sub, spans = "Level 10", {{"Level 10", colors.text}}
     end
@@ -47,15 +47,15 @@ local function describe(player, status)
         local current = status.plan.current
         local pace = current.perMinute and string.format(", about %s XP a minute", Progress.number(math.floor(current.perMinute + 0.5))) or ""
         sub = sub .. ". " .. tostring(current.label) .. pace
-        spans[#spans + 1] = {". ", colors.muted}
+        spans[#spans + 1] = {". ", colors.dim}
         spans[#spans + 1] = {tostring(current.label) .. pace, colors.text}
     else
         local text, ready = carried(player)
         if text then
             sub = sub .. ". " .. (ready and "Ready: " or "") .. text
-            spans[#spans + 1] = {". ", colors.muted}
+            spans[#spans + 1] = {". ", colors.dim}
             if ready then spans[#spans + 1] = {"Ready: ", colors.good} end
-            spans[#spans + 1] = {text, ready and colors.muted or colors.warn}
+            spans[#spans + 1] = {text, ready and colors.dim or colors.warn}
             tone = not ready and "warn" or nil
         end
     end

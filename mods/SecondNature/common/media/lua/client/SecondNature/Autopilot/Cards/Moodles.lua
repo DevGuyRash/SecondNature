@@ -4,7 +4,7 @@
 -- (MoodleClock). Each says when it is gone altogether the same way, last tier
 -- or not.
 local Clock = require "SecondNature/Autopilot/Clock"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 local Registry = require "SecondNature/Autopilot/Registry"
 local ZenMoodle = require "SecondNature/Autopilot/ZenMoodle"
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
@@ -75,13 +75,13 @@ end
 -- says so ("Last tier, gone in 40m"), a game moodle on its first "Clears in".
 local function goneLine(rows, minutes, words)
     local game, realTime = Clock.parts(minutes)
-    rows[#rows + 1] = {kind = "text", color = colors.muted, spans = {{words},
+    rows[#rows + 1] = {kind = "text", color = colors.dim, spans = {{words},
         {game, colors.text}, {" (" .. realTime .. " real)", colors.faint}, {"."}}}
 end
 
 local function timeSpans(minutes, words)
     local game, realTime = Clock.parts(minutes)
-    return {{words, colors.muted}, {game, colors.text}, {" (" .. realTime .. " real)", colors.faint}}
+    return {{words, colors.dim}, {game, colors.text}, {" (" .. realTime .. " real)", colors.faint}}
 end
 
 local function lifestyleRows(rows, entry)
@@ -90,13 +90,13 @@ local function lifestyleRows(rows, entry)
     if t.held then
         rows[#rows + 1] = {kind = "bar", label = entry.label, color = Registry.color("meditation"), fraction = 1,
             rightSpans = {{"held while you meditate", Registry.color("meditation")}}}
-        rows[#rows + 1] = {kind = "text", color = colors.muted, spans = {{"Lasts "}, {game, colors.text}, {" (" .. realTime .. " real)", colors.faint},
+        rows[#rows + 1] = {kind = "text", color = colors.dim, spans = {{"Lasts "}, {game, colors.text}, {" (" .. realTime .. " real)", colors.faint},
             {" after you stop" .. (t.next > 0 and ", then a tier at a time." or ".")}}}
         return
     end
     local fraction = math.max(0, math.min(1, zenFraction(t)))
     rows[#rows + 1] = {kind = "bar", label = entry.label, color = Theme.timeLeft(fraction), fraction = fraction,
-        rightSpans = {{game, colors.text}, {" left", colors.muted}, {" (" .. realTime .. " real)", colors.faint}}}
+        rightSpans = {{game, colors.text}, {" left", colors.dim}, {" (" .. realTime .. " real)", colors.faint}}}
     goneLine(rows, t.gone, t.next == 0 and "Last tier, gone in " or "All tiers gone in ")
 end
 
@@ -104,9 +104,9 @@ local function gameRows(rows, entry)
     local right
     if entry.worse then right = timeSpans(entry.worse, "worse in ")
     elseif entry.gone and entry.level > 1 then right = timeSpans(entry.ease, "eases in ")
-    elseif entry.gone then right = {{"easing", colors.muted}}
+    elseif entry.gone then right = {{"easing", colors.dim}}
     elseif entry.clock and not entry.measured then right = {{"timing it", colors.faint}}
-    elseif entry.clock then right = {{entry.level >= 4 and "at its worst" or "holding", colors.muted}}
+    elseif entry.clock then right = {{entry.level >= 4 and "at its worst" or "holding", colors.dim}}
     else right = {{"tier " .. entry.level .. " of 4", colors.faint}} end
     local color = entry.good and colors.good or Theme.timeLeft(1 - entry.severity)
     rows[#rows + 1] = {kind = "bar", label = entry.label, color = color, fraction = math.max(0.04, entry.severity), rightSpans = right}

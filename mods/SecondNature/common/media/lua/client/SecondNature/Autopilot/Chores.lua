@@ -19,7 +19,7 @@ local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Wants = require "SecondNature/Autopilot/Wants"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local Chores = {}
 
@@ -409,10 +409,10 @@ local function describer(spec, peek)
         local found = peek(player)
         if found > 0 then
             local text = spec.ready(found)
-            return {sub = text, subSpans = {{"Ready: ", colors.good}, {text, colors.muted}}}
+            return {sub = text, subSpans = {{"Ready: ", colors.good}, {text, colors.dim}}}
         end
         local text = Chores.nothing(spec, player)
-        return {sub = text, subSpans = {{text, colors.muted}}, tone = "warn"}
+        return {sub = text, subSpans = {{text, colors.dim}}, tone = "warn"}
     end
 end
 

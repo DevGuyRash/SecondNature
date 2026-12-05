@@ -2,7 +2,7 @@
 -- mouse, files, the stat registry, moodles and one survivor. Shared by
 -- tests/hud.lua and tests/hud_studio.lua; returns the state they steer.
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
-package.loaded["ISUI/ISPanel"], package.loaded["ISUI/ISToolTip"] = true, true
+package.loaded["ISUI/ISPanel"], package.loaded["ISUI/ISToolTip"], package.loaded["ISUI/ISContextMenu"] = true, true, true
 -- The figure's wound and treatment rules have their own tests; stand-ins here.
 package.loaded["SecondNature/Autopilot/Wounds"] = {read = function() return {} end}
 package.loaded["SecondNature/Autopilot/FirstAid"] = {partName = function(part) return part.name end, danger = function() return 0 end}

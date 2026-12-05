@@ -16,7 +16,7 @@ local Metrics = require "SecondNature/Autopilot/Hud/Metrics"
 local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
 local Style = require "SecondNature/Autopilot/Hud/Style"
 local Hud = require "SecondNature/Autopilot/Hud/Hud"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 do
     -- Every stat the game registers is a metric, another mod's too (in Other,

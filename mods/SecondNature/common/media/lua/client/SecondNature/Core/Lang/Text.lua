@@ -20,6 +20,11 @@ function Text.split(s, sep)
     end
 end
 
+-- "west point" as "West point".
+function Text.capital(s)
+    return string.upper(string.sub(s, 1, 1)) .. string.sub(s, 2)
+end
+
 function Text.startsWith(s, prefix) return string.sub(s, 1, #prefix) == prefix end
 
 -- Text safe to hand to ISRichTextPanel and ISToolTip.description. Those read "<...>" as a command and decode only

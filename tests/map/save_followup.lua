@@ -1,0 +1,265 @@
+-- What a save may leave behind, and what it may not hold up: a save stopped after a new cell's file was written still finds the
+-- cell at the next load; a places write that was refused stays pending and is told; no whole save, import or file read runs in
+-- one frame. Expected values are worked out by hand from the requirement, never from the code under test.
+--   lua5.1 tests/map/save_followup.lua
+local T = loadTest and loadTest("map/lib.lua") or dofile("tests/map/lib.lua")
+local test, eq = T.test, T.eq
+T.quietLog()
+T.S.load("core/ui/doubles.lua")
+
+local game = T.installGame()
+local function wipe() game.files = {} end
+
+local Memory = require "SecondNature/Map/Memory"
+local Files = require "SecondNature/Map/Files"
+local Places = require "SecondNature/Map/Places"
+local Packs = require "SecondNature/Map/Packs"
+local Work = require "SecondNature/Core/Runtime/Work"
+local Kit = require "SecondNature/Core/UI/Kit"
+local Game = T.loadKeepingEnv("SecondNature/Map/Game")
+
+local function crate(n, x, y)
+    return { key = tostring(x) .. "," .. tostring(y) .. ",0:crate:" .. tostring(n), x = x, y = y, z = 0, type = "crate", items = {}, count = 0, at = 1 }
+end
+
+-- Memory -------------------------------------------------------------------------------------------------------------
+test("a save stopped after a new cell's file was written (read back) still finds the cell's containers at the next load", function()
+    wipe() Memory.reset()
+    -- Two cells: 0_0 and 1_0 (a cell is 300 squares).
+    Memory.observe(crate(1, 5, 5), true)
+    Memory.observe(crate(2, 305, 5), true)
+    local step, result = Memory.saveJob(Memory.cutBegin())
+    local guard = 0
+    while result.written < 1 do
+        guard = guard + 1
+        assert(guard < 100000, "the first cell file was never written")
+        assert(not step(), "the save ended before a cell file was written")
+    end
+    result.abandon()
+    -- The game ends here: the second cell file and whatever else was left is not on disk.
+    Memory.reset()
+    Memory.load()
+    local found = 0
+    for _, cell in pairs(Memory.cells) do for _ in pairs(cell) do found = found + 1 end end
+    assert(found >= 1, "the cell whose file was written is found at the next load: " .. found)
+    eq(Memory.cells["0_0"] ~= nil or Memory.cells["1_0"] ~= nil, true)
+end)
+
+test("no cell file is written when the catalog of cells could not be written: no cell is hidden from the next load", function()
+    wipe() Memory.reset()
+    Memory.observe(crate(1, 5, 5), true)
+    local real = getFileWriter
+    getFileWriter = function(path, ...)
+        if string.find(path, "/cells.", 1, true) then return nil end
+        return real(path, ...)
+    end
+    local step, result = Memory.saveJob(Memory.cutBegin())
+    Work.finish(step)
+    getFileWriter = real
+    eq(result.written, 0, "no cell file")
+    assert(result.failed > 0, "said not whole")
+    eq(Files.exists("seen-0_0"), false)
+    eq(Memory.dirtyCells["0_0"], true, "the cell waits for the next round")
+    eq(Memory.dirty, true)
+end)
+
+-- Places -------------------------------------------------------------------------------------------------------------
+test("a places write that was refused stays pending, is returned to the caller, and is written again by the next save", function()
+    wipe() Places.load()
+    Game.loaded = true
+    game.refuse = true
+    local place, saved = Places.add("Home", 5, 5, 0)
+    eq(place.name, "Home", "the place is kept in memory")
+    eq(saved, false, "the refused write is returned")
+    eq(Places.dirty, true, "and stays pending")
+    eq(Places.saveRoute("Run", { stops = { { id = 1, name = "Home", x = 5, y = 5 } }, vias = {}, avoid = {} }), false, "a route that was not written says so")
+    local removed, wrote = Places.remove(place)
+    eq(removed, true) eq(wrote, false, "a removal that was not written says so") eq(Places.dirty, true)
+    Places.add("Shed", 9, 9, 0)
+    -- The disk is back: the next save round finds the pending edits and writes them.
+    game.refuse = false
+    T.fullSave(Game, "test")
+    eq(Places.dirty, false, "written, so no longer pending")
+    Places.load()
+    eq(#Places.list, 1) eq(Places.list[1].name, "Shed") eq(#Places.routes, 1) eq(Places.routes[1].name, "Run")
+    Game.loaded = false
+end)
+
+test("an edit left to the caller's one write is pending until that write is made", function()
+    wipe() Places.load()
+    local place = Places.add("Home", 5, 5, 0)
+    eq(Places.dirty, false)
+    local ok = Places.change(place, "tags", { "a" }, true)
+    eq(ok, true) eq(Places.dirty, true, "pending until saved")
+    eq(Places.save(), true) eq(Places.dirty, false)
+end)
+
+-- Saves in frames -----------------------------------------------------------------------------------------------------
+-- The game's clock moves by a millisecond every time it is read, so the time a frame spends is counted by what the steps ask
+-- of it, the same in both lanes.
+local function ticking()
+    local saved = getTimestampMs
+    getTimestampMs = function() game.now = game.now + 1 return game.now end
+    return function() getTimestampMs = saved end
+end
+local function manyCells(cells, per)
+    Memory.reset()
+    for c = 0, cells - 1 do
+        for n = 1, per do Memory.observe(crate(c * 1000 + n, c * 300 + (n % 290) + 1, 5), true) end
+    end
+end
+local function rowsOnDisk()
+    Memory.reset() Memory.load()
+    local n = 0
+    for _, cell in pairs(Memory.cells) do for _ in pairs(cell) do n = n + 1 end end
+    return n
+end
+
+test("the save of the game of many dirty cells never spends more than the frame's budget in one Work.tick, and is done by the end", function()
+    wipe() Places.load() Game.loaded = true
+    manyCells(60, 30)
+    local restore = ticking()
+    local run = Game.save("game saved")
+    local frames, worst = 0, 0
+    while not run.finished do
+        frames = frames + 1
+        assert(frames < 20000, "the save never ended")
+        local before = game.now
+        Work.tick(10, 4)
+        if game.now - before > worst then worst = game.now - before end
+    end
+    restore()
+    -- The front budget is 10 ms; a step in progress may end past it, never a second job begun.
+    assert(worst <= 10 + 12, "a frame spent " .. worst .. " ms")
+    assert(frames >= 10, "spread over frames: " .. frames)
+    eq(Work.busy("map.fullSave"), false)
+    eq(rowsOnDisk(), 60 * 30, "every container is on disk")
+    Game.loaded = false
+end)
+
+test("the save of the game is a job that Work.finish can run to its end", function()
+    wipe() Places.load() Game.loaded = true
+    manyCells(5, 20)
+    local run = Game.save("game saved")
+    eq(type(run.step), "function") eq(run.finished, false, "not whole inside the call")
+    Work.cancel("map.fullSave")
+    Work.finish(run.step)
+    eq(run.finished, true)
+    eq(rowsOnDisk(), 100)
+    Game.loaded = false
+end)
+
+test("a death and a disconnect are saved before the call returns, from what changed since the last round", function()
+    for _, why in ipairs({ "death", "disconnected" }) do
+        wipe() Places.load() Game.loaded = true
+        manyCells(3, 10)
+        local run = Game.save(why)
+        eq(run.finished, true, why)
+        eq(Work.busy("map.fullSave"), false)
+        eq(rowsOnDisk(), 30, why)
+        -- Nothing changed since: the next one has no cell to write.
+        Memory.reset() Memory.load()
+        local again = Game.save(why)
+        eq(again.finished, true) eq(again.cells, 0, "no cell file is written again")
+        Game.loaded = false
+    end
+end)
+
+-- Files and imports in steps ----------------------------------------------------------------------------------------
+local function importFile(n)
+    local lines = { '{"t":"secondnature.map","format":1}' }
+    for i = 1, n do lines[#lines + 1] = '{"t":"place","name":"P' .. i .. '","x":' .. i .. ',"y":' .. (i % 97) .. ',"z":0}' end
+    lines[#lines + 1] = "#end"
+    return table.concat(lines, "\n")
+end
+
+test("a plain file is read a hundred lines a step, and a file too long, cut short or missing says so", function()
+    wipe()
+    game.files["SecondNature/map/import.txt"] = importFile(1000)
+    local step, out = Files.readFileJob("import.txt", 20000)
+    local steps = 0
+    repeat steps = steps + 1 until step()
+    assert(steps >= 20, "steps: " .. steps)
+    eq(#out.rows, 1001) eq(out.bad, 0) eq(out.why, nil)
+    eq(select(2, Files.readFile("nothing.txt")), "missing")
+    eq(select(2, Files.readFile("import.txt", 500)), "too long")
+    game.files["SecondNature/map/cut.txt"] = '{"t":"a"}\n{"t":"b"}'
+    eq(select(2, Files.readFile("cut.txt")), "cut short")
+    game.files["SecondNature/map/bad.txt"] = '{"t":"a"}\nnot json\n#end'
+    local rows, why, bad = Files.readFile("bad.txt")
+    eq(#rows, 1) eq(why, nil) eq(bad, 1)
+end)
+
+test("an import of 10,000 rows takes many frames to read, plan and write, and is put in place once, at the end", function()
+    wipe() Places.load() Game.loaded = true
+    Places.add("Mine", 1, 1, 0)
+    game.files["SecondNature/map/import.txt"] = importFile(10000)
+    local asked = nil
+    local ask = Kit.confirm
+    Kit.confirm = function(spec) asked = spec end
+    local restore = ticking()
+    local frames = 0
+    local function frame()
+        frames = frames + 1
+        assert(frames < 100000, "never ended")
+        Work.tick(10, 4)
+    end
+    Game.importPlaces()
+    while not asked do
+        eq(#Places.list, 1, "nothing is put in place while it is read and planned")
+        frame()
+    end
+    local reading = frames
+    assert(reading >= 20, "read and planned over frames: " .. reading)
+    eq(#Places.list, 1)
+    asked.yes()
+    local seen = {}
+    while Work.busy("map.importApply") do
+        seen[#seen + 1] = #Places.list
+        frame()
+    end
+    restore()
+    Kit.confirm = ask
+    assert(frames - reading >= 20, "applied over frames: " .. (frames - reading))
+    for _, n in ipairs(seen) do eq(n, 1, "the list is the old one until the end") end
+    eq(#Places.list, 10001, "applied once")
+    Places.load()
+    eq(#Places.list, 10001, "and on disk")
+    Game.loaded = false
+end)
+
+test("an import's plan and its writing are many steps of a hundred rows, and the places are replaced by the last", function()
+    wipe() Places.load()
+    Places.add("Mine", 1, 1, 0)
+    game.files["SecondNature/map/import.txt"] = importFile(10000)
+    local rows = Files.readFile("import.txt", 20000)
+    eq(#rows, 10001)
+    local plan, steps = nil, 0
+    local step, out = Places.importPlanJob(rows, 0)
+    repeat steps = steps + 1 until step()
+    plan = out.plan
+    assert(steps >= 100, "plan steps: " .. steps)
+    eq(#plan.places, 10000)
+    local apply, aout = Places.importApplyJob(plan)
+    steps = 0
+    repeat
+        steps = steps + 1
+        local last = apply()
+        if not last then eq(#Places.list, 1, "step " .. steps) else break end
+    until false
+    assert(steps >= 100, "apply steps: " .. steps)
+    eq(aout.ok, true) eq(#Places.list, 10001)
+end)
+
+test("a source is forgotten by a job: its kept copy emptied in steps, the answer told when it ends", function()
+    wipe() Game.loaded = true
+    Files.save("pack-x", { { t = "kept", n = 1 } })
+    local done = nil
+    eq(Game.forgetSource("x", function(ok) done = ok end), true, "begun")
+    for _ = 1, 2000 do if done ~= nil then break end Work.tick(10, 4) end
+    eq(done, true)
+    eq(#(Files.load("pack-x")), 0, "its kept copy is emptied")
+    Game.loaded = false
+end)
+
+T.finish()

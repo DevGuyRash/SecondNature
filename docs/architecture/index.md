@@ -88,8 +88,8 @@ return {
 
 1. The game runs every client and shared file. `SecondNature.lua` defines the global. `Core/Runtime/Log` does nothing at load: each module logs through its own logger from its first line, and the runtime calls `Log.session` when a world starts and `Log.flush` on save, on disconnect and every minute.
 2. At `OnGameBoot` the core registers the settings page and its keybinds, reads the saved values and brings an older page up to date. Features that act at the main menu (rejoining a server) register their main-menu hooks, which check the feature's switch each time they run.
-3. When a world starts (`OnInitWorld`), the core reads the switches from the settings page and installs each switched-on feature.
-4. At `OnGameStart` the core restores per-character state and starts the work scheduler.
+3. When a world starts (`OnInitWorld`), the core reads the switches from the settings page and installs each switched-on feature and applies the look (`core.size`, `core.contrast`) and the HUD's persistence.
+4. At `OnGameStart` the core restores per-character state, starts the work scheduler and runs each installed feature's `gameStart` (a mod loaded into a running world does this itself, once).
 5. Per character, once its identity is settled (the username on a server, the server's clock for a reset generation), per-character state is read from its file, and features receive `onCharacterReady(body)`.
 
 ## How the features use each other's strengths
@@ -131,7 +131,8 @@ The design above is being built in small slices, each landing on `main` with pas
 | Logistics on the core | landed: `Logistics/` (its places and item finding stay in the module until the next slice), no migration from the former mod |
 | Core Items and World shared by Autopilot and Logistics | not yet |
 | Core Safety; Defense on the core; fight or flee as a ladder rung | not yet |
-| Map on the core; world memory shared | not yet |
+| Map on the core (search, routes and trips, its memory kept per world) | landed |
+| World memory with provenance and buildings and ways in shared with the other modules | not yet |
 | One tooltip | not yet |
 | One verify for everything | not yet |
 | `imports/` removed | not yet |

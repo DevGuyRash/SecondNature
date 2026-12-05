@@ -41,9 +41,15 @@ eq(page.modOptionsID, "SecondNature", "its id")
 eq(page.name, "Second Nature", "its title")
 local kinds = {}
 for _, item in ipairs(page.data) do kinds[#kinds + 1] = item.type .. ":" .. tostring(item.id or item.name or item.text and "d") end
-eq(table.concat(kinds, ","), table.concat({ "description:d", "tickbox:modules.alpha", "tickbox:modules.beta", "title:Alpha",
+eq(table.concat(kinds, ","), table.concat({ "description:d", "tickbox:modules.alpha", "tickbox:modules.beta", "title:Look", "combobox:core.size", "combobox:core.contrast", "title:Alpha",
     "description:d", "tickbox:alpha.enabled", "tickbox:alpha.off", "slider:alpha.radius", "combobox:alpha.mode", "keybind:alpha.open",
-    "textentry:alpha.note", "button:alpha.go", "title:Beta" }, ","), "switches first, then a titled section per module")
+    "textentry:alpha.note", "button:alpha.go", "title:Beta" }, ","), "switches first, then the core's Look section, then a titled section per module")
+eq(table.concat(page.dict["core.size"].values, "|"), "Normal|Large", "the core's size: normal, large")
+eq(table.concat(page.dict["core.contrast"].values, "|"), "Normal|High", "the core's contrast: normal, high")
+eq(Settings.get("core.size"), "normal", "normal size by default")
+eq(Settings.get("core.contrast"), "normal", "normal contrast by default")
+check(Settings.set("core.size", "large") and Settings.get("core.size") == "large", "the size can be chosen")
+check(Settings.set("core.contrast", "high") and Settings.get("core.contrast") == "high", "and the contrast")
 local alpha = page.dict["modules.alpha"]
 eq(alpha.name, "Alpha", "a switch is labelled by the module's title")
 eq(alpha.value, true, "on by default")
@@ -57,7 +63,7 @@ eq(page.dict["alpha.note"].value, "hello", "text default")
 page.dict["alpha.go"].onclick()
 eq(fired[1], "go", "a button runs its action")
 Settings.register(decls)
-eq(#page.data, 13, "registering again adds nothing")
+eq(#page.data, 16, "registering again adds nothing")
 Settings.register({ { id = "gamma", title = "Gamma", settings = { { id = "x", kind = "tick", default = true, label = "X" } } } })
 eq(page.dict["modules.gamma"].name, "Gamma", "a module declared later is added")
 eq(page.data[#page.data].id, "gamma.x", "after the others")
@@ -213,7 +219,7 @@ eq(hiddenPage.dict["beta.key"], nil, "and its key is not among the game's keys")
 check(hiddenPage.dict["alpha.x"] and hiddenPage.dict["gamma.g"], "a module that is on does")
 local titles = {}
 for _, item in ipairs(hiddenPage.data) do if item.type == "title" then titles[#titles + 1] = item.name end end
-eq(table.concat(titles, ","), "Alpha,Gamma", "only the sections of modules that are on are titled")
+eq(table.concat(titles, ","), "Look,Alpha,Gamma", "the core's section, then only the sections of modules that are on")
 PZAPI.ModOptions:load()
 eq(Settings.get("modules.beta"), false, "the switch is read from the file")
 -- The game's own save (not ours) keeps the hidden module's saved lines, each on a line of its own.

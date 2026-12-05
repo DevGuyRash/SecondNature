@@ -170,6 +170,54 @@ Features.boot({ core = core })
 eq(Features.on("autopilot"), false, "switched on again: still off")
 eq(Features.status()[1].why, "install failed, see the log", "and the reason is the install, not the switch")
 
+-- `off(core)`: called once, under a guard, when a module installed earlier is found switched off at a boot; not for a module
+-- that never installed, not again while it stays off, again after it was switched on and off once more; a throw is logged
+-- and goes no further.
+S.game()
+Log = S.fresh(LOG)
+game = S.events({ "OnGameStart", "OnPlayerUpdate", "OnTickEvenPaused" })
+Hooks = S.fresh "SecondNature/Core/Runtime/Hooks"
+Features = S.fresh "SecondNature/Core/Runtime/Features"
+installed, handled = {}, {}
+local undone, offCore = {}, nil
+local function withOff(id)
+    return decl(id, { off = function(c) undone[#undone + 1] = id; offCore = c end })
+end
+Features.declare(withOff("autopilot"))
+Features.declare(withOff("logistics"))
+Features.declare(decl("defense", { off = function() undone[#undone + 1] = "defense"; error("restore bug") end }))
+Features.declare(decl("map"))
+-- Off at its first boot: it never installed, so there is nothing to put back.
+local only = { logistics = false }
+local function wants(id) return only[id] ~= false end
+Features.boot({ core = core, switch = wants })
+eq(#undone, 0, "a module that never installed is not asked to put anything back")
+only.logistics = nil
+Features.boot({ core = core, switch = wants })
+eq(#undone, 0, "nothing is undone while modules stay on")
+only.autopilot = false
+Features.boot({ core = core, switch = wants })
+eq(table.concat(undone, ","), "autopilot", "a module installed earlier and now off is asked once")
+eq(offCore, core, "with the core, as install gets it")
+Features.boot({ core = core, switch = wants })
+eq(#undone, 1, "not again while it stays off")
+only.autopilot = nil
+Features.boot({ core = core, switch = wants })
+eq(Features.on("autopilot"), true, "switched back on")
+eq(#undone, 1, "and not undone by that")
+only.autopilot = false
+Features.boot({ core = core, switch = wants })
+eq(table.concat(undone, ","), "autopilot,autopilot", "undone again after it was on again")
+-- A module whose off throws: logged once, the others still handled, the module still off.
+only = { autopilot = false, defense = false, map = false }
+Features.boot({ core = core, switch = wants })
+eq(table.concat(undone, ","), "autopilot,autopilot,defense", "a throwing off was called")
+eq(Features.on("defense"), false, "its module is off all the same")
+eq(Features.on("map"), false, "and a module without an off function is simply off")
+eq(faults(Log, "feature", "feature:defense:off"), 1, "the fault is logged once, against the off site")
+Features.boot({ core = core, switch = wants })
+eq(#undone, 3, "and none of them is asked again")
+
 -- Boot subscribes the clock's tick, once however often it runs, and the clock advances from it.
 S.game()
 Log = S.fresh(LOG)

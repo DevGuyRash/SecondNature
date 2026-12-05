@@ -41,6 +41,23 @@ function Tables.isEmpty(t)
     return true
 end
 
+-- The position of the first element equal to `value`, or nil.
+function Tables.indexOf(list, value)
+    for i = 1, #list do
+        if list[i] == value then return i end
+    end
+    return nil
+end
+
+-- Moves list[from] so that it ends up at index `to` (kept within the list). False when nothing moved.
+function Tables.move(list, from, to)
+    if from < 1 or from > #list then return false end
+    to = math.max(1, math.min(#list, to))
+    if from == to then return false end
+    table.insert(list, to, table.remove(list, from))
+    return true
+end
+
 -- A Lua array from a Java list (size/get, 0-based) or from a Lua array; nil and missing lists give {}. Entries that
 -- are nil are left out, so the result has no holes.
 function Tables.list(source)

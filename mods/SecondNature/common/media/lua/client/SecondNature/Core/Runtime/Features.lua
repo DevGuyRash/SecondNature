@@ -4,10 +4,13 @@
 -- order, whether it runs, and calls `install(core)` for those that do.
 --   Features.declare(decl)       -> decl, or nil and why
 --   Features.boot(opts)          opts.switch(id) -> bool (nil or no function: on; the Settings service supplies it);
---                                opts.core is handed to `install`
+--                                opts.core is handed to `install`; opts.each() is called every frame after the clock's tick
 --   Features.on(id)              whether the module is installed and on
 --   Features.status()            list of { id, title, on, why }, in install order
 -- Boot also subscribes `Work.tick` (front jobs 10 ms a frame, background 4 ms) and `Clock.tick` to OnTickEvenPaused, the one per-frame tick the clock advances from.
+-- A declaration may also have `off = function(core)`: called once, under Log.guard("feature:<id>:off"), when a module that
+-- was installed earlier in this Lua state is found switched off at a boot (not again until it is switched on again), so it can
+-- put back what it changed in the game (state its wrappers cannot undo by passing through).
 -- A module that is off registers nothing: it is switched off in Hooks before anything of it can subscribe. Boot may run
 -- again at the next world; a module that was installed and is now off has its handlers taken out and its wrappers pass
 -- through, and one switched back on gets its handlers back (it is not installed twice).
@@ -80,7 +83,11 @@ function Features.boot(opts)
     opts = opts or {}
     logger()
     -- The one per-frame tick the runtime owns: the clock advances from it. A repeat boot replaces it.
-    Hooks.on("core", "OnTickEvenPaused", Clock.tick, "clock")
+    -- (`opts.each`, when there is one, is the runtime's own per-frame check, run after the clock's tick under its own guard.)
+    Hooks.on("core", "OnTickEvenPaused", function()
+        Clock.tick()
+        if type(opts.each) == "function" then Log.guard("feature:each", opts.each) end
+    end, "clock")
     -- The work scheduler runs from the same tick, and its frame ends with the drawing (a repeat boot replaces both).
     Hooks.on("core", "OnTickEvenPaused", function() Work.tick(Features.FRONT_MS, Features.BACK_MS) end, "work")
     Hooks.on("core", "OnPostUIDraw", Work.endFrame, "work.end")
@@ -91,6 +98,10 @@ function Features.boot(opts)
         local s = state[id]
         if not wanted then
             Hooks.off(id)
+            if s and s.installed and not s.failed and not s.undone and type(decl.off) == "function" then
+                s.undone = true
+                Log.guard("feature:" .. id .. ":off", decl.off, opts.core or {})
+            end
             local why = "switched off in the settings"
             if settle(id, false, why) then logger():event("feature.off", { id = id, why = why }) end
         elseif s and s.installed then
@@ -100,6 +111,7 @@ function Features.boot(opts)
                 settle(id, false, "install failed, see the log")
             else
                 Hooks.enable(id)
+                s.undone = false
                 if settle(id, true, "on") then logger():event("feature.on", { id = id }) end
             end
         else

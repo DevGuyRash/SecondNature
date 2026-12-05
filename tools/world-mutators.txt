@@ -1,0 +1,2157 @@
+# Names that change the world or send to the server, built by `python3 tools/worldcalls.py --game DIR --write-mutators`
+# from javap -p of the CLASSES of tools/worldcalls.py and the vanilla Lua. name<TAB>where
+AIAttachLureAction.complete	vanilla shared/TimedActions/Fishing/TimedActions/AIAttachLureAction.lua
+AIRemoveLureAction.complete	vanilla shared/TimedActions/Fishing/TimedActions/AIRemoveLureAction.lua
+AddChumToWaterAction.complete	vanilla shared/TimedActions/Fishing/TimedActions/AddChumToWaterAction.lua
+AddDeviceText	VehiclePart
+AddItem	ItemContainer
+AddItemBlind	ItemContainer
+AddItems	ItemContainer
+AddNoiseToken	GlobalObject
+AddRoom	IsoBuilding
+AddSpecialObject	IsoGridSquare
+AddSpecialTileObject	IsoGridSquare
+AddStairs	IsoGridSquare
+AddTileObject	IsoGridSquare
+AddToMeta	IsoMetaGrid
+AddUniqueToBuildingList	IsoCell
+AddWorldInventoryItem	IsoGridSquare
+AddWorldSound	GlobalObject
+AdminContextMenu.setForceLockDoor	vanilla client/DebugUIs/AdminContextMenu.lua
+AnimalContextMenu.onAttachAnimal	vanilla client/ISUI/Animal/ISAnimalContextMenu.lua
+AnimalContextMenu.onButcherAnimal	vanilla client/ISUI/Animal/ISAnimalContextMenu.lua
+AnimalContextMenu.onButcherAnimalFromInv	vanilla client/ISUI/Animal/ISAnimalContextMenu.lua
+AnimalContextMenu.onDetachAnimal	vanilla client/ISUI/Animal/ISAnimalContextMenu.lua
+AnimalContextMenu.onDetachAnimalTree	vanilla client/ISUI/Animal/ISAnimalContextMenu.lua
+AnimalContextMenu.onFeedAnimalFood	vanilla client/ISUI/Animal/ISAnimalContextMenu.lua
+AnimalContextMenu.onGetAnimalBones	vanilla client/ISUI/Animal/ISAnimalContextMenu.lua
+AnimalContextMenu.onGetAnimalBonesFromInv	vanilla client/ISUI/Animal/ISAnimalContextMenu.lua
+AnimalContextMenu.onGiveWater	vanilla client/ISUI/Animal/ISAnimalContextMenu.lua
+AnimalContextMenu.onKillAnimalConfirm	vanilla client/ISUI/Animal/ISAnimalContextMenu.lua
+AnimalContextMenu.onLure	vanilla client/ISUI/Animal/ISAnimalContextMenu.lua
+AnimalContextMenu.onMilkAnimal	vanilla client/ISUI/Animal/ISAnimalContextMenu.lua
+AnimalContextMenu.onPetAnimal	vanilla client/ISUI/Animal/ISAnimalContextMenu.lua
+AnimalContextMenu.onPickupAnimal	vanilla client/ISUI/Animal/ISAnimalContextMenu.lua
+AnimalContextMenu.onShearAnimal	vanilla client/ISUI/Animal/ISAnimalContextMenu.lua
+ApplyInBedOffset	IsoGameCharacter
+BaseHandler.onMenuOptionSelected	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+BaseHandler.toPlayerInventory	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+Burn	IsoDeadBody,IsoGridSquare
+BurnTick	IsoGridSquare
+BurnWalls	IsoGridSquare
+BurnWallsTCOnly	IsoGridSquare
+ButcheringUtil.addAnimalPart	vanilla shared/Definitions/animal/ButcheringUtil.lua
+ButcheringUtil.butcherAnimalFromGround	vanilla shared/Definitions/animal/ButcheringUtil.lua
+ButcheringUtil.createAnimalForHook	vanilla shared/Definitions/animal/ButcheringUtil.lua
+ButcheringUtil.getAnimalBones	vanilla shared/Definitions/animal/ButcheringUtil.lua
+ButcheringUtil.updateCorpseDatas	vanilla shared/Definitions/animal/ButcheringUtil.lua
+CEjectMagazine.invoke	vanilla client/ISUI/ISFirearmRadialMenu.lua
+CFarming_Interact.onContextKey	vanilla client/Farming/CFarming_Interact.lua
+CInsertMagazine.invoke	vanilla client/ISUI/ISFirearmRadialMenu.lua
+CLoadBulletsInMagazine.invoke	vanilla client/ISUI/ISFirearmRadialMenu.lua
+CLoadRounds.invoke	vanilla client/ISUI/ISFirearmRadialMenu.lua
+CRack.invoke	vanilla client/ISUI/ISFirearmRadialMenu.lua
+CUnloadRounds.invoke	vanilla client/ISUI/ISFirearmRadialMenu.lua
+CleanBandages.onCleanAll	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+CleanBandages.onCleanMultiple	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+CleanBandages.onCleanOne	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+CleanBandages.setSubmenu	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ClearEquippedCache	IsoGameCharacter
+ClearTileObjects	IsoGridSquare
+ClearTileObjectsExceptFloor	IsoGridSquare
+ClearVariable	IsoGameCharacter
+ContextMenuCode.OnButcherHook	vanilla client/ContextMenuCode.lua
+ContextMenuCode.OpenCloseAmphoraLid	vanilla client/ContextMenuCode.lua
+ContextMenuCode.OpenCloseLid	vanilla client/ContextMenuCode.lua
+ContextMenuCode.TakeBricks	vanilla client/ContextMenuCode.lua
+ContextMenuCode.TakeDispenserBottle	vanilla client/ContextMenuCode.lua
+ContextMenuCode.TakeGoldBars	vanilla client/ContextMenuCode.lua
+ContextMenuCode.TakeHay	vanilla client/ContextMenuCode.lua
+ContextMenuCode.TakeHayDouble	vanilla client/ContextMenuCode.lua
+ContextualActionHandlers.OpenButcherHook	vanilla client/TimedActions/ISContextualActions.lua
+ContextualActionHandlers.OpenHutch	vanilla client/TimedActions/ISContextualActions.lua
+Create	IsoMetaGrid
+CreateBuilding	IsoRoom
+CreateChumFromGroundSandAction.complete	vanilla shared/TimedActions/Fishing/TimedActions/CreateChumFromGroundSandAction.lua
+CreateFrom	IsoBuilding
+CreateRandomSurvivor	IsoWorld
+CreateStep1	IsoMetaGrid
+CreateStep2	IsoMetaGrid
+CreateSwarm	IsoWorld
+Damage	BaseVehicle,IsoObject
+DebugContextMenu.OnBBQZeroFuel	vanilla client/DebugUIs/DebugContextMenu.lua
+DebugContextMenu.OnFireplaceZeroFuel	vanilla client/DebugUIs/DebugContextMenu.lua
+DebugContextMenu.OnGetBuildingKey	vanilla client/DebugUIs/DebugContextMenu.lua
+DebugContextMenu.OnGetDoorKey	vanilla client/DebugUIs/DebugContextMenu.lua
+DebugContextMenu.onAddEnclosure	vanilla client/DebugUIs/DebugContextMenu.lua
+DebugContextMenu.setForceLockDoor	vanilla client/DebugUIs/DebugContextMenu.lua
+DebugIsoRegionsEdit.run	vanilla shared/DebugCommands/DebugIsoRegionsEdit.lua
+DeleteAllMovingObjects	IsoCell
+DeleteTileObject	IsoGridSquare
+FillContainers	IsoBuilding
+FireBrushUI.addExplosion	vanilla client/DebugUIs/BrushTool/FireBrushUI.lua
+FireBrushUI.addFire	vanilla client/DebugUIs/BrushTool/FireBrushUI.lua
+FireBrushUI.addSmoke	vanilla client/DebugUIs/BrushTool/FireBrushUI.lua
+FireBrushUI.removeFire	vanilla client/DebugUIs/BrushTool/FireBrushUI.lua
+FireBrushUI.removeSmoke	vanilla client/DebugUIs/BrushTool/FireBrushUI.lua
+FishingRod.removeLure	vanilla shared/Fishing/FishingRod.lua
+GraveHelper.onBuryAnimalCorpse	vanilla shared/Util/GraveHelper.lua
+GraveHelper.updateGrave	vanilla shared/Util/GraveHelper.lua
+HApplyBandage.perform	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+HApplyPoultice.perform	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+HCleanBurn.perform	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+HDisinfect.perform	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+HRemoveBandage.perform	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+HRemoveBullet.perform	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+HRemoveGlass.perform	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+HRemoveSplint.perform	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+HRemoveStitch.perform	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+HSplint.perform	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+HStitch.perform	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+Handler.perform	vanilla client/ISUI/LootWindow/Handlers/ClothingDryerToggle.lua,vanilla client/ISUI/LootWindow/Handlers/ClothingWasherToggle.lua,vanilla client/ISUI/LootWindow/Handlers/CombinationWasherDryerToggle.lua,vanilla client/ISUI/LootWindow/Handlers/MannequinSwitchOutfit.lua,vanilla client/ISUI/LootWindow/Handlers/MannequinWearAll.lua,vanilla client/ISUI/LootWindow/Handlers/PutOut.lua,vanilla client/ISUI/LootWindow/Handlers/RemoveCampfire.lua,vanilla client/ISUI/LootWindow/Handlers/StoveToggle.lua,vanilla client/ISUI/LootWindow/Handlers/VehicleCloseTrunk.lua,vanilla client/ISUI/LootWindow/Handlers/VehicleLockTrunk.lua
+ISAddGasolineToVehicle.complete	vanilla shared/Vehicles/TimedActions/ISAddGasolineToVehicle.lua
+ISAddGasolineToVehicle.runAgain	vanilla shared/Vehicles/TimedActions/ISAddGasolineToVehicle.lua
+ISAddGasolineToVehicle.serverStop	vanilla shared/Vehicles/TimedActions/ISAddGasolineToVehicle.lua
+ISAddGasolineToVehicle.update	vanilla shared/Vehicles/TimedActions/ISAddGasolineToVehicle.lua
+ISAddTakeDispenserBottle.complete	vanilla shared/TimedActions/ISAddTakeDispenserBottle.lua
+ISAddWaterToTrough.relaunch	vanilla shared/FeedingTrough/TimedActions/ISAddWaterToTrough.lua
+ISAdmPanelClimate.onClick	vanilla client/ISUI/AdminPanel/ISAdmPanelClimate.lua
+ISAdmPanelClimate.onMadeActive	vanilla client/ISUI/AdminPanel/ISAdmPanelClimate.lua
+ISAdmPanelWeather.onClick	vanilla client/ISUI/AdminPanel/ISAdmPanelWeather.lua
+ISAnimalTracksMenu.inspect	vanilla client/Foraging/ISAnimalTracksMenu.lua
+ISAnimalTracksMenu.inspectIsoTrack	vanilla client/Foraging/ISAnimalTracksMenu.lua
+ISAttachTrailerToVehicle.attachTrailer	vanilla client/Vehicles/TimedActions/ISAttachTrailerToVehicle.lua
+ISAttachTrailerToVehicle.detachTrailer	vanilla client/Vehicles/TimedActions/ISAttachTrailerToVehicle.lua
+ISBBQInsertPropaneTank.complete	vanilla shared/TimedActions/ISBBQInsertPropaneTank.lua
+ISBBQMenu.onDisplayInfo	vanilla client/ISUI/ISBBQMenu.lua
+ISBBQMenu.onExtinguish	vanilla client/ISUI/ISBBQMenu.lua
+ISBBQMenu.onInsertPropaneTank	vanilla client/ISUI/ISBBQMenu.lua
+ISBBQMenu.onRemovePropaneTank	vanilla client/ISUI/ISBBQMenu.lua
+ISBBQMenu.onToggle	vanilla client/ISUI/ISBBQMenu.lua
+ISBarricadeAction.complete	vanilla shared/TimedActions/ISBarricadeAction.lua
+ISBaseTimedAction.addAfter	vanilla shared/TimedActions/ISBaseTimedAction.lua
+ISButcherHookUI.addCorpseAction	vanilla client/ISUI/Animal/ISButcherHookUI.lua
+ISButcherHookUI.onBleedAnimal	vanilla client/ISUI/Animal/ISButcherHookUI.lua
+ISButcherHookUI.onRemoveHead	vanilla client/ISUI/Animal/ISButcherHookUI.lua
+ISButcherHookUI.onRemoveLeather	vanilla client/ISUI/Animal/ISButcherHookUI.lua
+ISButcherHookUI.onRemoveMeat	vanilla client/ISUI/Animal/ISButcherHookUI.lua
+ISButcherHookUI.onSelectBucketForBlood	vanilla client/ISUI/Animal/ISButcherHookUI.lua
+ISButcherHookUI.removeCorpseAction	vanilla client/ISUI/Animal/ISButcherHookUI.lua
+ISButtonPrompt.cmdToggleLight	vanilla client/ISUI/ISButtonPrompt.lua
+ISButtonPrompt.cmdToggleStove	vanilla client/ISUI/ISButtonPrompt.lua
+ISButtonPrompt.smashWindow	vanilla client/ISUI/ISButtonPrompt.lua
+ISCampingMenu.onAddFuel	vanilla shared/Camping/ISCampingMenu.lua
+ISCampingMenu.onDisplayInfo	vanilla shared/Camping/ISCampingMenu.lua
+ISCampingMenu.onLightFromKindle	vanilla shared/Camping/ISCampingMenu.lua
+ISCampingMenu.onLightFromLiterature	vanilla shared/Camping/ISCampingMenu.lua
+ISCampingMenu.onLightFromPetrol	vanilla shared/Camping/ISCampingMenu.lua
+ISCampingMenu.onPutOutCampfire	vanilla shared/Camping/ISCampingMenu.lua
+ISCampingMenu.onRemoveCampfire	vanilla shared/Camping/ISCampingMenu.lua
+ISCampingMenu.walkToCampfire	vanilla shared/Camping/ISCampingMenu.lua
+ISCharacterScreen.onCutHair	vanilla client/XpSystem/ISUI/ISCharacterScreen.lua
+ISCharacterScreen.onTrimBeard	vanilla client/XpSystem/ISUI/ISCharacterScreen.lua
+ISCleanBandage.complete	vanilla shared/TimedActions/ISCleanBandage.lua
+ISClearAshes.complete	vanilla shared/TimedActions/ISClearAshes.lua
+ISCloseVehicleDoor.complete	vanilla shared/Vehicles/TimedActions/ISCloseVehicleDoor.lua
+ISConfigHeadlight.perform	vanilla client/Vehicles/TimedActions/ISConfigHeadlight.lua
+ISConsolidateDrainable.runAgain	vanilla shared/TimedActions/ISConsolidateDrainable.lua
+ISContextMenu.onGetUpAndThen	vanilla client/ISUI/ISContextMenu.lua
+ISCraftLogicPanel.ItemSlotAddItems	vanilla client/Entity/ISUI/Components/Crafting/ISCraftLogicPanel.lua
+ISCraftingUI.ReturnItemToContainer	vanilla client/ISUI/ISCraftingUI.lua
+ISDPadWheels.onEquipPrimary	vanilla client/ISUI/ISDPadWheels.lua
+ISDPadWheels.onToggleLight	vanilla client/ISUI/ISDPadWheels.lua
+ISDeflateTire.complete	vanilla shared/Vehicles/TimedActions/ISDeflateTire.lua
+ISDeflateTire.serverStop	vanilla shared/Vehicles/TimedActions/ISDeflateTire.lua
+ISDeflateTire.update	vanilla shared/Vehicles/TimedActions/ISDeflateTire.lua
+ISDesignationZoneAnimalZoneUI.onClick	vanilla client/ISUI/Animal/ISDesignationAnimalZoneUI.lua
+ISDesignationZoneAnimalZoneUI.queueCheckHutchDoor	vanilla client/ISUI/Animal/ISDesignationAnimalZoneUI.lua
+ISDesignationZoneAnimalZoneUI.queueOpenAnimalInfo	vanilla client/ISUI/Animal/ISDesignationAnimalZoneUI.lua
+ISDestroyStuffAction.complete	vanilla shared/TimedActions/ISDestroyStuffAction.lua
+ISDetachTrailerFromVehicle.perform	vanilla client/Vehicles/TimedActions/ISDetachTrailerFromVehicle.lua
+ISDisassembleMenu.disassemble	vanilla client/ISUI/ISDisassembleMenu.lua
+ISDismantleAction.complete	vanilla shared/TimedActions/ISDismantleAction.lua
+ISDropAnimalCorpseAndThen.complete	vanilla shared/TimedActions/Animals/ISDropAnimalCorpseAndThen.lua
+ISDropVehicleItemAction.complete	vanilla shared/TimedActions/ISDropVehicleItemAction.lua
+ISDropWorldItemAction.complete	vanilla shared/TimedActions/ISDropWorldItemAction.lua
+ISEnterVehicle.perform	vanilla client/Vehicles/TimedActions/ISEnterVehicle.lua
+ISEnterVehicle.start	vanilla client/Vehicles/TimedActions/ISEnterVehicle.lua
+ISEntityUI.GenericCraftStart	vanilla client/Entity/ISEntityUI.lua
+ISEntityUI.GenericCraftTransferAndStart	vanilla client/Entity/ISEntityUI.lua
+ISEntityUI.HandcraftStart	vanilla client/Entity/ISEntityUI.lua
+ISEntityUI.HandcraftStartMultiple	vanilla client/Entity/ISEntityUI.lua
+ISEntityUI.ItemSlotAddItems	vanilla client/Entity/ISEntityUI.lua
+ISEntityUI.ItemSlotRemoveItems	vanilla client/Entity/ISEntityUI.lua
+ISEntityUI.ItemSlotRemoveSingleItem	vanilla client/Entity/ISEntityUI.lua
+ISExitVehicle.perform	vanilla client/Vehicles/TimedActions/ISExitVehicle.lua
+ISExitVehicle.start	vanilla client/Vehicles/TimedActions/ISExitVehicle.lua
+ISFarmingMenu.onAphidsCure	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onAphidsCureSquareSelected	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onCompost	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onCompostSquareSelected	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onFertilize	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onFertilizeSquareSelected	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onFliesCure	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onFliesCureSquareSelected	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onHarvest	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onHarvestSquareSelected	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onInfo	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onInfoSquareSelected	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onMildewCure	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onMildewCureSquareSelected	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onSeed	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onSeedSquareSelected	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onShovel	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onShovelSquareSelected	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onSlugsCure	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onSlugsCureSquareSelected	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onWater	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.onWaterSquareSelected	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFarmingMenu.walkToPlant	vanilla client/Farming/ISUI/ISFarmingMenu.lua
+ISFeedingTroughMenu.onAddWater	vanilla client/FeedingTrough/ISUI/ISFeedingTroughMenu.lua
+ISFeedingTroughMenu.onEmptyWater	vanilla client/FeedingTrough/ISUI/ISFeedingTroughMenu.lua
+ISFillGrave.changeSprite	vanilla shared/TimedActions/ISFillGrave.lua
+ISFitnessUI.equipItems	vanilla client/ISUI/ISFitnessUI.lua
+ISFixGenerator.continueFixing	vanilla shared/TimedActions/ISFixGenerator.lua
+ISFixVehiclePartAction.complete	vanilla shared/TimedActions/ISFixVehiclePartAction.lua
+ISFluidContainerMenu.emptyFluidContainer	vanilla client/ISUI/ISFluidContainerMenu.lua
+ISFluidContainerMenu.showUI	vanilla client/ISUI/ISFluidContainerMenu.lua
+ISFluidSlot.onButtonClick	vanilla client/Entity/ISUI/Controls/ISFluidSlot.lua
+ISFluidTransferUI.onButton	vanilla client/Fluids/ISFluidTransferUI.lua
+ISForageIcon.doForage	vanilla client/Foraging/ISForageIcon.lua
+ISGameDebugPanel.onClick	vanilla client/DebugUIs/DebugMenu/General/ISGameDebugPanel.lua
+ISGrabCorpseAction.PerformGrabCorpse	vanilla shared/TimedActions/ISGrabCorpseAction.lua
+ISGrabItemAction.checkQueueList	vanilla client/TimedActions/ISGrabItemAction.lua
+ISGrabItemAction.perform	vanilla client/TimedActions/ISGrabItemAction.lua
+ISGrabItemAction.transferItem	vanilla client/TimedActions/ISGrabItemAction.lua
+ISHealthPanel.AcceptedMedicalCheck	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+ISHealthPanel.onCheatCurrentPlayer	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+ISHealthPanel.onCheatOtherPlayer	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+ISHealthPanel.toPlayerInventory	vanilla client/XpSystem/ISUI/ISHealthPanel.lua
+ISHotbar.attachItem	vanilla client/Hotbar/ISHotbar.lua
+ISHotbar.equipItem	vanilla client/Hotbar/ISHotbar.lua
+ISHotbar.removeItem	vanilla client/Hotbar/ISHotbar.lua
+ISHotbar.savePosition	vanilla client/Hotbar/ISHotbar.lua
+ISHutchMenu.onInfo	vanilla client/ISUI/Hutch/ISHutchMenu.lua
+ISHutchMenu.onPutAnimalInsideHutch	vanilla client/ISUI/Hutch/ISHutchMenu.lua
+ISHutchMenu.onToggleDoor	vanilla client/ISUI/Hutch/ISHutchMenu.lua
+ISHutchMenu.onToggleEggHatchDoor	vanilla client/ISUI/Hutch/ISHutchMenu.lua
+ISHutchNestBox.onButtonGrab	vanilla client/ISUI/Hutch/ISHutchUI.lua
+ISHutchRoost.onButtonGrab	vanilla client/ISUI/Hutch/ISHutchUI.lua
+ISHutchUI.onCleanFloor	vanilla client/ISUI/Hutch/ISHutchUI.lua
+ISHutchUI.onCleanNest	vanilla client/ISUI/Hutch/ISHutchUI.lua
+ISInflateTire.complete	vanilla shared/Vehicles/TimedActions/ISInflateTire.lua
+ISInflateTire.serverStop	vanilla shared/Vehicles/TimedActions/ISInflateTire.lua
+ISInflateTire.update	vanilla shared/Vehicles/TimedActions/ISInflateTire.lua
+ISInsertMagazine.loadAmmo	vanilla shared/TimedActions/ISInsertMagazine.lua
+ISInsertMagazine.perform	vanilla shared/TimedActions/ISInsertMagazine.lua
+ISInstallVehiclePart.complete	vanilla shared/Vehicles/TimedActions/ISInstallVehiclePart.lua
+ISInventoryMenuElements.ContextMedia	vanilla client/Context/Inventory/InvContextMedia.lua
+ISInventoryPage.onBackpackRightMouseDown	vanilla client/ISUI/ISInventoryPage.lua
+ISInventoryPage.transferAll	vanilla client/ISUI/ISInventoryPage.lua
+ISInventoryPane.onConfirmDelete	vanilla client/ISUI/ISInventoryPane.lua
+ISInventoryPane.onMouseDoubleClick	vanilla client/ISUI/ISInventoryPane.lua
+ISInventoryPane.transferItemsByWeight	vanilla client/ISUI/ISInventoryPane.lua
+ISInventoryPaneContextMenu.OnCraft	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.OnCraftComplete	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.OnTriggerRemoteController	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.addLure	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.applyBandage	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.changeHook	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.changeLine	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.dropItem	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.dryMyself	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.eatItem	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.equipHeavyItem	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.equipWeapon	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.getEatingMask	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.hurricaneLanternExtinguish	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.litCandleExtinguish	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onAddItemInEvoRecipe	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onCheckMap	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onClothingItemExtra	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onConsolidate	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onConsolidateAll	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onDebugCloneItem	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onDrinkFluid	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onDrinkForThirst	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onDumpContents	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onDyeHair	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onEjectMagazine	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onEmptyWaterContainer	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onFix	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onGrabHalfItems	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onInsertMagazine	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onInspectClothing	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onInspectTrack	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onLoadBulletsInMagazine	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onLoadBulletsIntoFirearm	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onMoveItemsTo	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onPlaceCarBatteryCharger	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onPlaceTrap	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onPutItems	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onRackGun	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onRemoveUpgradeWeapon	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onResearchRecipe	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onSetAlarm	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onSetBombTimerClick	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onStopAlarm	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onTransferWater	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onUnloadBulletsFromFirearm	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onUnloadBulletsFromMagazine	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onUpgradeWeapon	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onWringClothing	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.onWriteSomething	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.readItem	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.removeLure	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.removePatch	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.repairClothing	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.takePill	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.transferIfNeeded	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.unequipItem	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryPaneContextMenu.wearItem	vanilla client/ISUI/ISInventoryPaneContextMenu.lua
+ISInventoryTransferAction.new	vanilla client/TimedActions/ISInventoryTransferAction.lua
+ISLightFromKindle.perform	vanilla shared/Camping/TimedActions/ISLightFromKindle.lua
+ISLightSourceRadialMenu.onEquipLight	vanilla client/ISUI/ISLightSourceRadialMenu.lua
+ISLightbarUI.setLightbarLightsMode	vanilla client/Vehicles/ISUI/ISLightbarUI.lua
+ISLightbarUI.setLightbarSirenMode	vanilla client/Vehicles/ISUI/ISLightbarUI.lua
+ISLockDoors.complete	vanilla shared/Vehicles/TimedActions/ISLockDoors.lua
+ISLockVehicleDoor.complete	vanilla shared/Vehicles/TimedActions/ISLockVehicleDoor.lua
+ISLogSystem.sendLog	vanilla shared/Logs/ISLogSystem.lua
+ISMakeUpUI.onApplyMakeUp	vanilla client/ISUI/ISMakeUpUI.lua
+ISMap.initMapData	vanilla client/ISUI/Maps/ISMap.lua
+ISMap.revealOnWorldMap	vanilla client/ISUI/Maps/ISMap.lua
+ISMicrowaveUI.onClick	vanilla client/ISUI/Fireplace/ISMicrowaveUI.lua
+ISMoveableSpriteProps.pickUpMoveableInternal	vanilla shared/Moveables/ISMoveableSpriteProps.lua
+ISMoveableSpriteProps.placeMoveable	vanilla shared/Moveables/ISMoveableSpriteProps.lua
+ISMoveableSpriteProps.placeMoveableInternal	vanilla shared/Moveables/ISMoveableSpriteProps.lua
+ISMoveableSpriteProps.playScrapSuccessSound	vanilla shared/Moveables/ISMoveableSpriteProps.lua
+ISMoveableSpriteProps.repairHaloNoteCheck	vanilla shared/Moveables/ISMoveableSpriteProps.lua
+ISMoveableSpriteProps.rotateMoveableInternal	vanilla shared/Moveables/ISMoveableSpriteProps.lua
+ISMoveableSpriteProps.scrapHaloNoteCheck	vanilla shared/Moveables/ISMoveableSpriteProps.lua
+ISMoveableSpriteProps.scrapObject	vanilla shared/Moveables/ISMoveableSpriteProps.lua
+ISMoveableSpriteProps.scrapObjectInternal	vanilla shared/Moveables/ISMoveableSpriteProps.lua
+ISMoveableSpriteProps.walkToAndEquip	vanilla shared/Moveables/ISMoveableSpriteProps.lua
+ISMultiStageBuild.consumeMaterial	vanilla shared/BuildingObjects/TimedActions/ISMultiStageBuild.lua
+ISOpenCloseLid.complete	vanilla shared/TimedActions/ISOpenCloseLid.lua
+ISOpenCloseVehicleWindow.complete	vanilla shared/Vehicles/TimedActions/ISOpenCloseVehicleWindow.lua
+ISOpenVehicleDoor.complete	vanilla shared/Vehicles/TimedActions/ISOpenVehicleDoor.lua
+ISOvenUI.onClick	vanilla client/ISUI/Fireplace/ISOvenUI.lua
+ISPaintAction.complete	vanilla shared/BuildingObjects/TimedActions/ISPaintAction.lua
+ISPathFindAction.pathAdjacentToMultiTileObject	vanilla client/Vehicles/TimedActions/ISPathFindAction.lua
+ISPickAxeGroundCoverItem.complete	vanilla shared/TimedActions/ISPickAxeGroundCoverItem.lua
+ISPickUpGroundCoverItem.complete	vanilla shared/TimedActions/ISPickUpGroundCoverItem.lua
+ISPickupDung.complete	vanilla shared/TimedActions/ISPickupDung.lua
+ISPickupDung.pickUpDung	vanilla shared/TimedActions/ISPickupDung.lua
+ISPlaceCarBatteryChargerAction.complete	vanilla shared/TimedActions/ISPlaceCarBatteryChargerAction.lua
+ISPlaceFishingNetAction.complete	vanilla shared/TimedActions/Fishing/TimedActions/ISPlaceFishingNetAction.lua
+ISPlasterAction.complete	vanilla shared/BuildingObjects/TimedActions/ISPlasterAction.lua
+ISPlayerStatsUI.onChangeWeight	vanilla client/ISUI/PlayerStats/ISPlayerStatsUI.lua
+ISPlumbItem.complete	vanilla shared/TimedActions/ISPlumbItem.lua
+ISReadABook.complete	vanilla shared/TimedActions/ISReadABook.lua
+ISRefuelFromGasPump.complete	vanilla shared/Vehicles/TimedActions/ISRefuelFromGasPump.lua
+ISRefuelFromGasPump.serverStop	vanilla shared/Vehicles/TimedActions/ISRefuelFromGasPump.lua
+ISRefuelFromGasPump.update	vanilla shared/Vehicles/TimedActions/ISRefuelFromGasPump.lua
+ISReloadWeaponAction.BeginAutomaticReload	vanilla shared/TimedActions/ISReloadWeaponAction.lua
+ISReloadWeaponAction.OnPlayerAttackFinished	vanilla shared/TimedActions/ISReloadWeaponAction.lua
+ISReloadWeaponAction.OnPressRackButton	vanilla shared/TimedActions/ISReloadWeaponAction.lua
+ISReloadWeaponAction.OnPressReloadButton	vanilla shared/TimedActions/ISReloadWeaponAction.lua
+ISReloadWeaponAction.ReloadBestMagazine	vanilla shared/TimedActions/ISReloadWeaponAction.lua
+ISReloadWeaponAction.loadAmmo	vanilla shared/TimedActions/ISReloadWeaponAction.lua
+ISReloadWeaponAction.new	vanilla shared/TimedActions/ISReloadWeaponAction.lua
+ISReloadWeaponAction.perform	vanilla shared/TimedActions/ISReloadWeaponAction.lua
+ISRemoveBush.complete	vanilla shared/TimedActions/ISRemoveBush.lua
+ISRemoveGrass.complete	vanilla shared/TimedActions/ISRemoveGrass.lua
+ISRemoveHeadFromAnimal.complete	vanilla shared/TimedActions/Animals/ISRemoveHeadFromAnimal.lua
+ISRemoveItemTool.onClick	vanilla client/DebugUIs/ISRemoveItemTool.lua
+ISRemoveItemTool.removeItem	vanilla client/DebugUIs/ISRemoveItemTool.lua
+ISRemoveLeatherFromAnimal.complete	vanilla shared/TimedActions/Animals/ISRemoveLeatherFromAnimal.lua
+ISRemoveMeatFromAnimal.complete	vanilla shared/TimedActions/Animals/ISRemoveMeatFromAnimal.lua
+ISRepairEngine.complete	vanilla shared/Vehicles/TimedActions/ISRepairEngine.lua
+ISRepairLightbar.complete	vanilla shared/Vehicles/TimedActions/ISRepairLightbar.lua
+ISResearchRecipe.sendShowText	vanilla shared/TimedActions/ISResearchRecipe.lua
+ISRestAction.resetResting	vanilla shared/TimedActions/ISRestAction.lua
+ISScything.getGrass	vanilla shared/TimedActions/ISScything.lua
+ISShovelGround.shovelGround	vanilla shared/BuildingObjects/TimedActions/ISShovelGround.lua
+ISSpawnVehicleUI.onClick	vanilla client/DebugUIs/ISSpawnVehicleUI.lua
+ISStartCraftProcessorAction.perform	vanilla shared/Entity/TimedActions/ISStartCraftProcessorAction.lua
+ISTakeBricks.complete	vanilla shared/TimedActions/ISTakeBricks.lua
+ISTakeCarBatteryChargerAction.complete	vanilla shared/TimedActions/ISTakeCarBatteryChargerAction.lua
+ISTakeEngineParts.complete	vanilla shared/Vehicles/TimedActions/ISTakeEngineParts.lua
+ISTakeGasolineFromVehicle.complete	vanilla shared/Vehicles/TimedActions/ISTakeGasolineFromVehicle.lua
+ISTakeGasolineFromVehicle.runAgain	vanilla shared/Vehicles/TimedActions/ISTakeGasolineFromVehicle.lua
+ISTakeGasolineFromVehicle.serverStop	vanilla shared/Vehicles/TimedActions/ISTakeGasolineFromVehicle.lua
+ISTakeTrap.complete	vanilla shared/TimedActions/ISTakeTrap.lua
+ISThumpableSpriteProps.scrapObjectViaCursor	vanilla shared/Moveables/ISMoveableSpriteProps.lua
+ISTimedActionQueue.add	vanilla
+ISTimedActionQueue.addAfter	vanilla
+ISTimedActionQueue.addGetUpAndThen	vanilla client/TimedActions/ISTimedActionQueue.lua
+ISTimedActionQueue.clear	vanilla
+ISTimedActionQueue.queueActions	vanilla client/TimedActions/ISTimedActionQueue.lua
+ISTransferAction.transferItem	vanilla shared/TimedActions/ISTransferAction.lua
+ISTriggerThunderUI.onClick	vanilla client/DebugUIs/ISTriggerThunderUI.lua
+ISUninstallVehiclePart.complete	vanilla shared/Vehicles/TimedActions/ISUninstallVehiclePart.lua
+ISUnlockVehicleDoor.complete	vanilla shared/Vehicles/TimedActions/ISUnlockVehicleDoor.lua
+ISVehicleACUI.changeKnob	vanilla client/Vehicles/ISUI/ISVehicleACUI.lua
+ISVehicleACUI.onClick	vanilla client/Vehicles/ISUI/ISVehicleACUI.lua
+ISVehicleAnimalUI.onAnimalInfo	vanilla client/ISUI/ISVehicleAnimalUI.lua
+ISVehicleAnimalUI.onGrabAnimal	vanilla client/ISUI/ISVehicleAnimalUI.lua
+ISVehicleAnimalUI.onRemoveAnimal	vanilla client/ISUI/ISVehicleAnimalUI.lua
+ISVehicleBloodUI.close	vanilla client/Vehicles/ISUI/ISVehicleBloodUI.lua
+ISVehicleHSV.close	vanilla client/Vehicles/ISUI/ISVehicleColor.lua
+ISVehicleHSV.onButtonNextSkin	vanilla client/Vehicles/ISUI/ISVehicleColor.lua
+ISVehicleMechanics.onCheatGetKey	vanilla client/Vehicles/ISUI/ISVehicleMechanics.lua
+ISVehicleMechanics.onCheatHotwire	vanilla client/Vehicles/ISUI/ISVehicleMechanics.lua
+ISVehicleMechanics.onCheatRemoveAux	vanilla client/Vehicles/ISUI/ISVehicleMechanics.lua
+ISVehicleMechanics.onCheatRepair	vanilla client/Vehicles/ISUI/ISVehicleMechanics.lua
+ISVehicleMechanics.onCheatRepairPart	vanilla client/Vehicles/ISUI/ISVehicleMechanics.lua
+ISVehicleMechanics.onCheatSetConditionAux	vanilla client/Vehicles/ISUI/ISVehicleMechanics.lua
+ISVehicleMechanics.onCheatSetContentAmountAux	vanilla client/Vehicles/ISUI/ISVehicleMechanics.lua
+ISVehicleMechanics.onCheatSetRustAux	vanilla client/Vehicles/ISUI/ISVehicleMechanics.lua
+ISVehicleMechanics.onConfigHeadlight	vanilla client/Vehicles/ISUI/ISVehicleMechanics.lua
+ISVehicleMechanics.onRepairEngine	vanilla client/Vehicles/ISUI/ISVehicleMechanics.lua
+ISVehicleMechanics.onRepairLightbar	vanilla client/Vehicles/ISUI/ISVehicleMechanics.lua
+ISVehicleMechanics.onTakeEngineParts	vanilla client/Vehicles/ISUI/ISVehicleMechanics.lua
+ISVehicleMechanics.setVisible	vanilla client/Vehicles/ISUI/ISVehicleMechanics.lua
+ISVehicleMenu.onAddAnimalFromHandsInTrailer	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onAddAnimalInTrailer	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onCheckAnimalInside	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onCloseDoor	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onDisableAlarm	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onEnableAlarm	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onEnterAux	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onEnterAux2	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onExit	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onExitAux	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onHorn	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onHornStart	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onHornStop	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onHotwire	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onLightbar	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onLockDoor	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onMechanic	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onOpenDoor	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onRemoveAnimalFromTrailer	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onRemoveBurntVehicle	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onShutOff	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onStartEngine	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onSwitchSeat	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onToggleHeadlights	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onToggleTrunkLocked	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onUnlockDoor	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onWalkPath	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.onWash	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.processEnter	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.processEnter2	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.processShiftEnter	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehicleMenu.transferSeatItems	vanilla client/Vehicles/ISUI/ISVehicleMenu.lua
+ISVehiclePartMenu.onAddFuelNew	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehiclePartMenu.onAddGasoline	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehiclePartMenu.onDeflateTire	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehiclePartMenu.onInflateTire	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehiclePartMenu.onInstallPart	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehiclePartMenu.onLockDoor	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehiclePartMenu.onLockDoors	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehiclePartMenu.onOpenCloseWindow	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehiclePartMenu.onPumpGasoline	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehiclePartMenu.onSmashWindow	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehiclePartMenu.onTakeFuelNew	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehiclePartMenu.onTakeGasoline	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehiclePartMenu.onUninstallPart	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehiclePartMenu.onUnlockDoor	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehiclePartMenu.toPlayerInventory	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehiclePartMenu.toPlayerInventoryTag	vanilla client/Vehicles/ISUI/ISVehiclePartMenu.lua
+ISVehicleTrailerUtils.walkToTrailer	vanilla client/Vehicles/ISVehicleTrailerUtils.lua
+ISWallpaperAction.complete	vanilla shared/BuildingObjects/TimedActions/ISWallpaperAction.lua
+ISWashVehicle.perform	vanilla shared/Vehicles/TimedActions/ISWashVehicle.lua
+ISWashYourself.complete	vanilla shared/TimedActions/ISWashYourself.lua
+ISWidgetHandCraftControl.startHandcraft	vanilla client/Entity/ISUI/CraftRecipe/ISWidgetHandCraftControl.lua
+ISWidgetTitleHeader.onFavouritesClick	vanilla client/Entity/ISUI/Controls/ISWidgetTitleHeader.lua
+ISWorldItemIcon.doPickup	vanilla client/Foraging/ISWorldItemIcon.lua
+ISWorldItemIconTrack.doPickup	vanilla client/Foraging/ISWorldItemIconTrack.lua
+ISWorldMap.ToggleWorldMap	vanilla client/ISUI/Maps/ISWorldMap.lua
+ISWorldMap.onConfirmForget	vanilla client/ISUI/Maps/ISWorldMap.lua
+ISWorldObjectContextMenu.doAddFuelGenerator	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.doChopTree	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.doCleanBlood	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.doCleanGraffiti	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.doCreateChumOptions_makeChum	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.doRemoveGrass	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.doRemovePlant	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.emptyRainCollector	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.equip	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.equip2	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.getUpAndThen	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onActivateGenerator	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onAddBaitToFishingNet	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onAddBaitToWater	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onAddCompost	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onAddFluidFromItem	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onAddSheet	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onAddSheetRope	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onAttachAnimalToTree	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onBurnCorpse	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onBuryCorpse	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onButcherHook	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onCheckDigitalCode	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onCheckFishingNet	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onClearAshes	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onClimbLadder	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onClimbOverFence	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onClimbSheetRope	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onClimbThroughWindow	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onConfirmSleep	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onDrink	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onExtendedPlacement	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onFillGrave	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onFishingNet	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onFixGenerator	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onFluidEmpty	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onFluidInfo	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onFluidTransfer	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onForceOpen	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onGetCompost	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onGetOnBed	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onGrabAllWItems	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onGrabCorpseItem	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onGrabHalfWItems	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onGrabWItem	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onInfoGenerator	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onInsertFuel	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onLightBattery	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onLightBulb	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onLightModify	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onLockDoor	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onMicrowaveSetting	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onOpenCloseCurtain	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onOpenCloseDoor	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onOpenCloseWindow	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onPickupBrokenGlass	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onPickupGroundCoverItem	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onPlugGenerator	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onPlumbItem	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onPutDigitalPadlock	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onPutPadlock	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onRemoveBrokenGlass	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onRemoveCurtain	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onRemoveDigitalPadlock	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onRemoveFishingNet	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onRemoveFuel	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onRemoveGroundCoverItemHammerOrPickAxe	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onRemoveGroundCoverItemPickAxe	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onRemoveGroundCoverItemStump	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onRemovePadlock	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onRemoveSheetRope	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onRest	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onRestPathFound	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onSetComboWasherDryerMode	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onSetDigitalCode	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onSleepWalkToComplete	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onSmashWindow	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onStoveSetting	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onTakeFuelNew	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onTakeGenerator	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onTakeTrap	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onTakeWater	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onThrowCorpseOverFence	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onThrowCorpseThroughWindow	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onToggleClothingDryer	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onToggleClothingWasher	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onToggleComboWasherDryer	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onToggleLight	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onToggleStove	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onToggleThumpableLight	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onUnLockDoor	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onUnbarricade	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onUnbarricadeMetal	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onUnbarricadeMetalBar	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onWakeOther	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onWalkTo	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onWashClothing	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onWashYourself	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.onWaterDispenserBottle	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+ISWorldObjectContextMenu.transferIfNeeded	vanilla client/ISUI/ISWorldObjectContextMenu.lua
+IsoRegionsWindow.onMapMouseDown	vanilla client/DebugUIs/DebugMenu/IsoRegions/IsoRegionsWindow.lua
+ItemUtils.checkWeapon	vanilla shared/Items/ItemUtils.lua
+Kill	IsoGameCharacter
+KillCell	IsoWorld
+MoveForward	IsoGameCharacter
+PlaceLot	IsoCell
+RWMChannel.doDeletePresetButton	vanilla client/RadioCom/RadioWindowModules/RWMChannel.lua
+RWMChannel.doTuneInButton	vanilla client/RadioCom/RadioWindowModules/RWMChannel.lua
+RWMChannel.onChildSave	vanilla client/RadioCom/RadioWindowModules/RWMChannel.lua
+RWMChannelTV.doTuneInButton	vanilla client/RadioCom/RadioWindowModules/RWMChannelTV.lua
+RWMGridPower.toggleOnOff	vanilla client/RadioCom/RadioWindowModules/RWMGridPower.lua
+RWMMedia.addMediaAux	vanilla client/RadioCom/RadioWindowModules/RWMMedia.lua
+RWMMedia.removeMedia	vanilla client/RadioCom/RadioWindowModules/RWMMedia.lua
+RWMMedia.togglePlayMedia	vanilla client/RadioCom/RadioWindowModules/RWMMedia.lua
+RWMMicrophone.onMuteButton	vanilla client/RadioCom/RadioWindowModules/RWMMicrophone.lua
+RWMPower.addBattery	vanilla client/RadioCom/RadioWindowModules/RWMPower.lua
+RWMPower.removeBattery	vanilla client/RadioCom/RadioWindowModules/RWMPower.lua
+RWMPower.toggleOnOff	vanilla client/RadioCom/RadioWindowModules/RWMPower.lua
+RWMVolume.addHeadphone	vanilla client/RadioCom/RadioWindowModules/RWMVolume.lua
+RWMVolume.onSpeakerButton	vanilla client/RadioCom/RadioWindowModules/RWMVolume.lua
+RWMVolume.onVolumeChange	vanilla client/RadioCom/RadioWindowModules/RWMVolume.lua
+RWMVolume.removeHeadphone	vanilla client/RadioCom/RadioWindowModules/RWMVolume.lua
+Remove	InventoryItem,IsoCell,ItemContainer
+RemoveAll	ItemContainer
+RemoveAttachedAnim	IsoObject
+RemoveAttachedAnims	IsoObject
+RemoveFromContainer	InventoryItem
+RemoveFromMeta	IsoMetaGrid
+RemoveOneOf	ItemContainer
+RemoveTileObject	IsoGridSquare
+RemoveTileObjectErosionNoRecalc	IsoGridSquare
+RemoveZombiesIndiscriminate	GameTime
+Reset	IsoDeadBody,IsoPlayer,SandboxOptions,WorldMapVisited
+ResetIsoWorldRegion	IsoGridSquare
+SendCommandToServer	GlobalObject
+SetBLightLevel	IsoGridSquare
+SetContainerPosition	InventoryItem
+SetCutawayRoomsForPlayer	IsoCell
+SetGLightLevel	IsoGridSquare
+SetName	IsoObject
+SetOnFire	IsoGameCharacter
+SetRLightLevel	IsoGridSquare
+SetVariable	IsoGameCharacter
+ShotgunStep.playerUpdate	vanilla client/Tutorial/Steps.lua
+SpawnItem	ItemContainer
+SpawnWorldInventoryItem	IsoGridSquare
+StashDebug.onClick	vanilla client/DebugUIs/StashDebug.lua
+SyncXp	GlobalObject
+SynchSpawn	InventoryItem
+Use	InventoryItem
+UseAndSync	InventoryItem
+UseForCrafting	InventoryItem
+UseItem	InventoryItem
+add	ModData
+add2TileBench	IsoRoom
+addAccountToAccountList	GlobalObject
+addAggro	IsoZombie
+addAllBurntVehicles	GlobalObject
+addAllSmashedVehicles	GlobalObject
+addAllVehicles	GlobalObject
+addAnimal	GlobalObject
+addAnimalFromHandsInTrailer	BaseVehicle
+addAnimalInTrailer	BaseVehicle
+addAreaHighlight	GlobalObject
+addAreaHighlightForPlayer	GlobalObject
+addArmMuscleStrain	IsoGameCharacter
+addAshes	IsoGridSquare
+addAttachedAnimSprite	IsoObject
+addAttachedAnimSpriteByName	IsoObject
+addAttachedAnimSpriteInstance	IsoObject
+addAttachedAnimal	IsoPlayer
+addBackMuscleStrain	IsoGameCharacter
+addBasicPatch	IsoGameCharacter
+addBlood	IsoGameCharacter
+addBloodFromVehicleImpact	IsoGameCharacter,IsoZombie
+addBloodSplat	GlobalObject
+addBodyVisualFromItemType	IsoGameCharacter
+addBothArmMuscleStrain	IsoGameCharacter
+addBrokenGlass	IsoGridSquare
+addBuildingKeyToGloveBox	BaseVehicle
+addCarCrash	GlobalObject
+addCellToSave	IsoMetaGrid
+addChild	IsoObject,VehiclePart
+addCombatMuscleStrain	IsoGameCharacter
+addCorpse	IsoGridSquare
+addDamageFrontHitAChr	BaseVehicle
+addDamageRearHitAChr	BaseVehicle
+addData	UIWorldMapV1
+addDeferredCharacter	IsoGridSquare
+addDirt	IsoGameCharacter
+addDoor	IsoBuilding
+addEngineSpeed	BaseVehicle
+addExtraItem	InventoryItem
+addFloodLights	IsoGridSquare
+addFloor	IsoGridSquare
+addFluid	IsoObject
+addFootstepParametersIfNeeded	IsoZombie
+addFreezer	IsoGridSquare
+addGrindstone	IsoGridSquare
+addHandPress	IsoGridSquare
+addHeatSource	IsoCell
+addHole	IsoGameCharacter
+addHoleFromZombieAttacks	IsoGameCharacter
+addImagePyramid	UIWorldMapV3
+addImages	UIWorldMapV1
+addImpulse	BaseVehicle
+addItem	ItemContainer
+addItemToObjectSurface	IsoObject
+addItemToSpawnAtDeath	IsoZombie
+addItems	ItemContainer
+addItemsToProcessItems	ItemContainer
+addKeyToGloveBox	BaseVehicle
+addKeyToSquare	BaseVehicle
+addKeyToSquare2	BaseVehicle
+addKeyToWorld	BaseVehicle
+addKnownMediaLine	IsoGameCharacter
+addLamppost	IsoCell
+addLeftArmMuscleStrain	IsoGameCharacter
+addLineChatElement	IsoGameCharacter
+addListener	WorldMapSymbols
+addLoom	IsoGridSquare
+addLotsOfDirt	IsoGameCharacter
+addLuaTrait	IsoWorld
+addMechanicsItem	IsoPlayer
+addMetalWorkbench	IsoRoom
+addModernPotteryWheel	IsoRoom
+addMovingObject	IsoCell
+addNeckMuscleStrain	IsoGameCharacter
+addOldPotteryWheel	IsoRoom
+addOnDiedListener	IsoGameCharacter
+addOption	ServerOptions
+addPhysicsObject	GlobalObject
+addPlayer	SafeHouse
+addPlayerCutawayFlag	IsoGridSquare
+addPointConstraint	BaseVehicle
+addPotteryWheel	IsoRoom
+addRandomBloodDirtHolesEtc	IsoZombie
+addRandomDamageFromCrash	BaseVehicle
+addRandomVisualBandages	IsoZombie
+addRandomVisualDamages	IsoZombie
+addReadLiterature	IsoGameCharacter
+addReadMap	IsoGameCharacter
+addReadPrintMedia	IsoGameCharacter
+addRightLegMuscleStrain	IsoGameCharacter
+addRole	GlobalObject
+addRoom	IsoMetaChunk
+addRoomToCollapseRect	BuildingDef
+addRoomsOf	BuildingDef
+addRoomsToAdjacentCells	IsoMetaGrid
+addSafeHouse	SafeHouse
+addSecondaryContainer	IsoObject
+addSelectedZoneForHighlight	IsoPlayer
+addServerToAccountList	GlobalObject
+addSheetRope	IsoObject
+addSound	GlobalObject
+addSpinningWheel	IsoGridSquare
+addSquare	IsoRoom
+addStiffness	IsoGameCharacter
+addStreet	EditStreetsV1
+addStreetData	WorldMapStreetsV1
+addStump	IsoGridSquare
+addSymbol	WorldMapSymbols
+addText	WorldMapSymbols
+addTexture	WorldMapSymbols
+addTicket	GlobalObject
+addTileObject	IsoCell,IsoGridSquare
+addToProcessIsoObject	IsoCell
+addToProcessIsoObjectRemove	IsoCell
+addToProcessItems	IsoCell
+addToProcessItemsRemove	IsoCell
+addToProcessWorldItems	IsoCell
+addToProcessWorldItemsRemove	IsoCell
+addToStaticUpdaterObjectList	IsoCell
+addToWindowList	IsoCell
+addToWorld	BaseVehicle,IsoDeadBody,IsoObject
+addTranslatedText	WorldMapSymbols
+addUndergroundBlock	IsoGridSquare
+addUntranslatedText	WorldMapSymbols
+addUserlog	GlobalObject
+addVariableToSyncList	GlobalObject
+addVehicle	GlobalObject
+addVehicleDebug	GlobalObject
+addVehicleKeyAsLoot	ItemPickerJava
+addVirtualZombie	GlobalObject
+addVisualBandage	IsoZombie
+addVisualDamage	IsoGameCharacter
+addWarningPoint	GlobalObject
+addWindow	IsoBuilding
+addWorkstationEntity	IsoGridSquare
+addWorldSoundUnlessInvisible	IsoGameCharacter,IsoPlayer
+addXp	GlobalObject
+addXpMultiplier	GlobalObject
+addXpNoMultiplier	GlobalObject
+addZombieSitting	GlobalObject
+addZombiesEating	GlobalObject
+addZombiesInBuilding	GlobalObject
+addZombiesInOutfit	GlobalObject
+addZombiesInOutfitArea	GlobalObject
+addZone	IsoMetaChunk,IsoMetaGrid
+applyAccumulatedImpulsesFromHitObjectsToPhysics	BaseVehicle
+applyAllImpulsesFromProneCharacters	BaseVehicle
+applyCharacterTraitsRecipes	IsoGameCharacter
+applyDamage	IsoGameCharacter
+applyDamageFromVehicleHit	IsoGameCharacter,IsoPlayer
+applyIdealDirection	IsoGameCharacter
+applyImpulseFromHitCorpse	BaseVehicle
+applyImpulseFromHitObject	BaseVehicle
+applyImpulseFromHitPedestrian	BaseVehicle
+applyImpulseFromHitPlant	BaseVehicle
+applyImpulseGeneric	BaseVehicle
+applyMaxSharpness	InventoryItem
+applyProfessionRecipes	IsoGameCharacter
+applySettings	SandboxOptions
+applyTraits	IsoGameCharacter
+breakConstraint	BaseVehicle
+breakConstraintOnServer	BaseVehicle
+breakingObjects	BaseVehicle
+breakpoint	GlobalObject
+burnCorpse	IsoGameCharacter
+centerOn	UIWorldMapV1
+changeOption	ServerOptions
+changeRotStage	IsoDeadBody
+changeState	IsoGameCharacter
+changeTransmission	BaseVehicle
+clear	IsoGameCharacter,IsoRoom,ItemContainer,WorldMapSymbols
+clearAggroList	IsoZombie
+clearAttachedAnimSprite	IsoObject
+clearAttachedItems	IsoGameCharacter
+clearCacheGridSquare	IsoCell
+clearData	UIWorldMapV1
+clearDefaultAnnotations	WorldMapSymbols
+clearDiedBody	IsoGameCharacter
+clearFallDamage	IsoGameCharacter
+clearFlags	VehiclePart
+clearHandToHandAttack	IsoPlayer
+clearHitInfo	IsoGameCharacter
+clearImages	UIWorldMapV3
+clearItemsToSpawnAtDeath	IsoZombie
+clearKnownInCells	WorldMapVisited
+clearKnownInSquares	WorldMapVisited
+clearKnownMediaLines	IsoGameCharacter
+clearOnOverlay	IsoObject
+clearPVPEvents	GlobalObject
+clearPassenger	BaseVehicle
+clearPlayerCutawayFlag	IsoGridSquare
+clearPuddles	IsoGridSquare
+clearRooms	IsoMetaChunk
+clearSafehouseList	SafeHouse
+clearStreetData	WorldMapStreetsV1
+clearUserAnnotations	WorldMapSymbols
+clearVariable	IsoGameCharacter
+clearVariables	IsoGameCharacter
+clearVisitedInCells	WorldMapVisited
+clearVisitedInSquares	WorldMapVisited
+clearWater	IsoGridSquare
+clearWornItems	IsoGameCharacter
+clearZones	IsoMetaChunk
+closeAnimationRecorder	IsoMovingObject
+closeWindow	IsoGameCharacter
+consumeHunger	Food
+corpseStorageCheck.onDropCorpseInto	vanilla shared/BodyDragging/corpseStorageCheck.lua
+create	ModData
+createAndStoreDefaultDeadBody	InventoryItem
+createAnimalCorpseFromItem	IsoGridSquare
+createBuildAction	GlobalObject
+createCloneItem	InventoryItem
+createContainersFromSpriteProperties	IsoObject
+createCorpse	IsoGridSquare
+createEditorStreet	EditStreetsV1
+createFluidContainersFromSpriteProperties	IsoObject
+createHordeFromTo	GlobalObject
+createHordeInAreaTo	GlobalObject
+createImpulse	BaseVehicle
+createItemTransaction	GlobalObject
+createKeyRing	IsoGameCharacter
+createLights	IsoRoom
+createNewGridSquare	IsoCell
+createNewScriptItem	GlobalObject
+createPhysics	BaseVehicle
+createPlayerStats	IsoPlayer
+createQRCodeTex	GlobalObject
+createRandomDeadBody	GlobalObject
+createRegionFile	GlobalObject
+createSignalDevice	VehiclePart
+createSpotLight	VehiclePart
+createSpotLightColor	VehiclePart
+createTile	GlobalObject
+createVehicleKey	BaseVehicle
+createWorld	GlobalObject
+createZombie	GlobalObject
+damage	VehiclePart
+damageCheck	InventoryItem
+damageFromHitChr	BaseVehicle
+damageObjects	BaseVehicle
+damagePlayers	BaseVehicle
+damageSpriteSheetRopeFromBottom	IsoGridSquare
+deleteAccountToAccountList	GlobalObject
+deleteAllGameModeSaves	GlobalObject
+deleteDatabase	GlobalObject
+deletePlayerFromDatabase	GlobalObject
+deleteRole	GlobalObject
+deleteSandboxPreset	GlobalObject
+deleteSave	GlobalObject
+deleteServerToAccountList	GlobalObject
+destroyFarmingPlant	IsoGridSquare
+destroyFence	IsoObject
+dropHandItemForHandToHand	IsoGameCharacter
+dropHandItems	IsoGameCharacter
+dropHeavyItems	IsoGameCharacter
+dropHeldItemsServer	IsoGameCharacter
+dropPrimaryHandItem	IsoGameCharacter
+dropSecondaryHandItem	IsoGameCharacter
+dumpContentsInSquare	IsoObject,ItemContainer
+emptyFluid	IsoObject
+emptyIt	ItemContainer
+emptyLiquid	InventoryItem
+fillContainer	ItemPickerJava
+fillContainerType	ItemPickerJava
+getModData	IsoObject
+getOrCreate	ModData
+getPipedFuelAmount	IsoObject
+lockServerUpdate	BaseVehicle
+luautils.equipItems	vanilla shared/luautils.lua
+luautils.walk	vanilla shared/luautils.lua
+luautils.walkAdj	vanilla shared/luautils.lua
+luautils.walkAdjAltTest	vanilla shared/luautils.lua
+luautils.walkAdjFence	vanilla shared/luautils.lua
+luautils.walkAdjObject	vanilla shared/luautils.lua
+luautils.walkAdjSquares	vanilla shared/luautils.lua
+luautils.walkAdjSquaresExcluded	vanilla shared/luautils.lua
+luautils.walkAdjTest	vanilla shared/luautils.lua
+luautils.walkAdjWall	vanilla shared/luautils.lua
+luautils.walkAdjWindowOrDoor	vanilla shared/luautils.lua
+luautils.walkToContainer	vanilla shared/luautils.lua
+luautils.walkToObject	vanilla shared/luautils.lua
+luautils.weaponLowerCondition	vanilla shared/luautils.lua
+moveFluidToTemporaryContainer	IsoObject
+moveRole	GlobalObject
+moveUnmodded	IsoMovingObject,IsoPlayer,IsoZombie
+moveView	UIWorldMapV1
+openURl	GlobalObject
+openWindow	IsoGameCharacter
+placeWallAndDoorCheck	IsoGridSquare
+putInVehicle	IsoCell
+putKeyInIgnition	BaseVehicle
+putKeyOnDoor	BaseVehicle
+putKeyToContainer	BaseVehicle
+putKeyToContainerServer	BaseVehicle
+putKeyToWorld	BaseVehicle
+putKeyToZombie	BaseVehicle
+putOption	ServerOptions
+putOutCampfire	IsoGridSquare
+putSaveOption	ServerOptions
+remove	IsoGameCharacter,ModData
+removeAction	GlobalObject
+removeAllAttachedAnimals	IsoPlayer
+removeAllContainers	IsoObject
+removeAllDung	IsoGridSquare
+removeAllItems	ItemContainer
+removeAllVehicles	GlobalObject
+removeAllWorldObjects	IsoGridSquare
+removeAnimal	GlobalObject
+removeAnimalFromTrailer	BaseVehicle
+removeAttachedAnimal	IsoPlayer
+removeAttachedItem	IsoGameCharacter
+removeBlood	IsoGridSquare
+removeCorpse	IsoGridSquare
+removeDeadBodies	IsoDeadBody
+removeDeadBody	IsoDeadBody
+removeErosionObject	IsoGridSquare
+removeFromHands	IsoGameCharacter
+removeFromSquare	IsoMovingObject,IsoObject
+removeFromStaticUpdaterObjectList	IsoCell
+removeFromWindowList	IsoCell
+removeFromWorld	BaseVehicle,IsoDeadBody,IsoGameCharacter,IsoMovingObject,IsoObject,IsoPlayer,IsoZombie
+removeFromWorldToMeta	IsoObject
+removeGlassAttachments	IsoGridSquare
+removeGraffiti	IsoGridSquare
+removeGrass	IsoGridSquare
+removeGrime	IsoGridSquare
+removeHeatSource	IsoCell
+removeItemTransaction	GlobalObject
+removeItemWithID	ItemContainer
+removeItemWithIDRecurse	ItemContainer
+removeItemsFromProcessItems	ItemContainer
+removeKeyFromDoor	BaseVehicle
+removeKeyFromIgnition	BaseVehicle
+removeKnownMediaLine	IsoGameCharacter
+removeLamppost	IsoCell
+removeOnFireLightSource	IsoGameCharacter
+removePlayer	SafeHouse
+removeRenderEffect	IsoObject
+removeRoom	IsoMetaChunk
+removeRoomsFromAdjacentCells	IsoMetaGrid
+removeSafeHouse	SafeHouse
+removeSaveFile	IsoPlayer
+removeSheetRope	IsoObject
+removeSquare	IsoRoom
+removeStreet	EditStreetsV1
+removeSymbol	WorldMapSymbols
+removeSymbolByIndex	WorldMapSymbols
+removeTicket	GlobalObject
+removeUnderground	IsoGridSquare
+removeUserlog	GlobalObject
+removeVehicle	GlobalObject
+removeWorldObject	IsoGridSquare
+removeWornItem	IsoGameCharacter
+removeZone	IsoMetaChunk,IsoMetaGrid
+removeZonesForLotDirectory	IsoMetaGrid,IsoWorld
+repair	BaseVehicle,VehiclePart
+replaceGrownAnimalInTrailer	BaseVehicle
+replaceItem	IsoObject
+replaceItemInContainer	GlobalObject
+replaceWith	GlobalObject
+request	ModData
+requestMedicalCheck	GlobalObject
+requestPVPEvents	GlobalObject
+requestRoles	GlobalObject
+requestServerItemsForContainer	ItemContainer
+requestSync	ItemContainer
+requestTrading	GlobalObject
+requestUserlog	GlobalObject
+requestUsers	GlobalObject
+reset	IsoObject,ItemContainer
+resetAimingDelay	IsoGameCharacter
+resetBeardGrowingTime	IsoGameCharacter
+resetBodyDamageRemote	IsoGameCharacter
+resetDisplayName	IsoPlayer
+resetEquippedHandsModels	IsoGameCharacter
+resetForReuse	IsoZombie
+resetHairGrowingTime	IsoGameCharacter
+resetMinMaxLevel	BuildingDef
+resetModel	IsoGameCharacter
+resetModelNextFrame	IsoGameCharacter
+resetRegionFile	GlobalObject,ServerOptions
+resetSelectedZonesForHighlight	IsoPlayer
+resetSleepingPillsTaken	IsoPlayer
+resetTimers	GlobalObject
+resetToDefault	SandboxOptions
+resetView	UIWorldMapV1
+sendAddAnimalFromHandsInTrailer	GlobalObject
+sendAddAnimalInTrailer	GlobalObject
+sendAddItemToContainer	GlobalObject
+sendAddItemsToContainer	GlobalObject
+sendAddObjectToMap	GlobalObject
+sendAnimalGenome	GlobalObject
+sendAttachedItem	GlobalObject
+sendButcherAnimal	GlobalObject
+sendClientCommand	GlobalObject
+sendClientCommandV	GlobalObject
+sendClothing	GlobalObject
+sendCorpse	GlobalObject
+sendDamage	GlobalObject
+sendDebugStory	GlobalObject
+sendEquip	GlobalObject
+sendFactionChangeOwner	GlobalObject
+sendFactionChangeTag	GlobalObject
+sendFactionChangeTitle	GlobalObject
+sendFactionCreate	GlobalObject
+sendFactionDisband	GlobalObject
+sendFactionInvite	GlobalObject
+sendFactionRemoveMember	GlobalObject
+sendFactionStatsChange	GlobalObject
+sendFeedAnimalFromHand	GlobalObject
+sendForagePool	GlobalObject
+sendForageRequestZone	GlobalObject
+sendForageSpot	GlobalObject
+sendGoogleAuth	GlobalObject
+sendHitPlayer	GlobalObject
+sendHitVehicle	GlobalObject
+sendHitZombie	GlobalObject
+sendHumanVisual	GlobalObject
+sendHutchGrabAnimal	GlobalObject
+sendHutchGrabCorpseAction	GlobalObject
+sendHutchRemoveAnimalAction	GlobalObject
+sendIconFound	GlobalObject
+sendItemListNet	GlobalObject
+sendItemStats	GlobalObject
+sendItemsInContainer	GlobalObject
+sendObjectChange	IsoObject
+sendPersonalColor	GlobalObject
+sendPickupAnimal	GlobalObject
+sendPickupAnimalFromTrap	GlobalObject
+sendPing	GlobalObject
+sendPlaySound	GlobalObject
+sendPlayerEffects	GlobalObject
+sendPlayerExtraInfo	GlobalObject
+sendPlayerNutrition	GlobalObject
+sendPlayerStat	GlobalObject
+sendPlayerStatsChange	GlobalObject
+sendRemoveAndGrabAnimalFromTrailer	GlobalObject
+sendRemoveAnimalFromTrailer	GlobalObject
+sendRemoveItemFromContainer	GlobalObject
+sendRemoveItemsFromContainer	GlobalObject
+sendReplaceItemInContainer	GlobalObject
+sendRequestInventory	GlobalObject
+sendSafehouseChangeMember	GlobalObject
+sendSafehouseChangeOwner	GlobalObject
+sendSafehouseChangeRespawn	GlobalObject
+sendSafehouseChangeTitle	GlobalObject
+sendSafehouseClaim	GlobalObject
+sendSafehouseInvite	GlobalObject
+sendSafehouseRelease	GlobalObject
+sendSafezoneClaim	GlobalObject
+sendSecretKey	GlobalObject
+sendServerCommand	GlobalObject
+sendServerCommandV	GlobalObject
+sendSwitchSeat	GlobalObject
+sendSyncPlayerFields	GlobalObject
+sendToServer	SandboxOptions
+sendVisual	GlobalObject
+sendWarManagerUpdate	GlobalObject
+set	IsoGameCharacter,IsoGridSquare,SandboxOptions
+setAcceptItemFunction	ItemContainer
+setActivated	InventoryItem
+setActivatedRemote	InventoryItem
+setActive	ItemContainer
+setActiveInBullet	BaseVehicle
+setActivePlayer	GlobalObject
+setActualWeight	InventoryItem
+setAddThumpWorldSound	BaseVehicle
+setAddedToModelManager	IsoGameCharacter,IsoPlayer
+setAdjacentSquare	IsoGridSquare
+setAdmin	GlobalObject
+setAge	InventoryItem,IsoGameCharacter
+setAgeFactor	ItemContainer
+setAggroTarget	GlobalObject
+setAimAtFloor	IsoGameCharacter
+setAimingDelay	IsoGameCharacter
+setAlarmed	BaseVehicle,BuildingDef
+setAlcoholPower	InventoryItem
+setAlcoholic	InventoryItem
+setAllChatMuted	IsoPlayer
+setAllExplored	BuildingDef,IsoBuilding
+setAllModelsVisible	VehiclePart
+setAllowConversation	IsoGameCharacter
+setAlpha	IsoObject
+setAlphaAndTarget	IsoObject
+setAlphaToTarget	IsoObject
+setAlreadyReadPages	IsoGameCharacter
+setAlwaysDayCheat	IsoGameCharacter
+setAlwaysKnockedDown	IsoZombie
+setAmbient	GameTime
+setAmbientMax	GameTime
+setAmbientMin	GameTime
+setAmmoType	InventoryItem
+setAngleFromAim	IsoPlayer
+setAngles	BaseVehicle
+setAnimForecasted	IsoGameCharacter
+setAnimRecorderActive	IsoMovingObject
+setAnimalCheat	IsoGameCharacter
+setAnimalData	IsoDeadBody
+setAnimalExtraValuesCheat	IsoGameCharacter
+setAnimalHatch	Food
+setAnimalHatchBreed	Food
+setAnimalTracks	InventoryItem
+setAnimated	IsoGameCharacter
+setAnimating	IsoObject
+setAnimatingBackwards	IsoGameCharacter
+setAnimationRecorderActive	GlobalObject
+setAsSurvivor	IsoZombie
+setAsleep	IsoGameCharacter
+setAsleepTime	IsoPlayer
+setAttachedAnimSprite	IsoObject
+setAttachedItem	IsoGameCharacter
+setAttachedItems	IsoDeadBody,IsoGameCharacter
+setAttachedSlot	InventoryItem
+setAttachedSlotType	InventoryItem
+setAttachedToModel	InventoryItem
+setAttachmentReplacement	InventoryItem
+setAttachmentType	InventoryItem
+setAttachmentsHandler	IsoWorld
+setAttachmentsProvided	InventoryItem
+setAttackAnimThrowTimer	IsoPlayer
+setAttackDidDamage	IsoZombie
+setAttackFromBehind	IsoPlayer
+setAttackOutcome	IsoZombie
+setAttackStarted	IsoPlayer
+setAttackTargetSquare	IsoGameCharacter
+setAttackType	IsoPlayer
+setAttackVariationX	IsoPlayer
+setAttackVariationY	IsoPlayer
+setAttackedBy	IsoGameCharacter
+setAuthorizeMeleeAction	IsoPlayer
+setAuthorizeShoveStomp	IsoPlayer
+setAuthorizedHandToHand	IsoPlayer
+setAuthorizedHandToHandAction	IsoPlayer
+setAutoAge	Food,InventoryItem
+setAutoDrink	IsoPlayer
+setAutoWalk	IsoGameCharacter
+setAutoWalkDirection	IsoGameCharacter
+setAvoidDamage	IsoGameCharacter
+setBackgroundRGBA	UIWorldMapV1
+setBadCold	Food
+setBadInMicrowave	Food
+setBandagePower	InventoryItem
+setBannedAttacking	IsoPlayer
+setBaseHunger	Food
+setBaseQuality	BaseVehicle
+setBecomeCrawler	IsoZombie
+setBed	IsoGameCharacter
+setBedType	IsoGameCharacter
+setBeenMovingFor	IsoGameCharacter
+setBeenSprintingFor	IsoGameCharacter
+setBehaviorStep	GlobalObject
+setBeingFilled	InventoryItem
+setBetaDelta	IsoGameCharacter
+setBetaEffect	IsoGameCharacter
+setBiomeMap	IsoWorld
+setBlendFunc	IsoGridSquare
+setBlending	IsoWorld
+setBlink	IsoObject
+setBlockMovement	IsoPlayer
+setBlood	InventoryItem
+setBloodClothingType	InventoryItem
+setBloodImpactX	IsoGameCharacter
+setBloodImpactY	IsoGameCharacter
+setBloodImpactZ	IsoGameCharacter
+setBloodIntensity	BaseVehicle
+setBloodLevel	InventoryItem
+setBloodSplat	IsoGameCharacter
+setBodyToEat	IsoZombie
+setBoolean	UIWorldMapV1
+setBoredomChange	InventoryItem
+setBounds	WorldMapVisited
+setBoundsFromData	UIWorldMapV1
+setBoundsFromWorld	UIWorldMapV1
+setBoundsInCells	UIWorldMapV1
+setBoundsInSquares	UIWorldMapV1
+setBrakeForce	InventoryItem
+setBraking	BaseVehicle
+setBrakingForce	BaseVehicle
+setBreakSound	InventoryItem
+setBroken	InventoryItem
+setBuildCheat	IsoGameCharacter
+setBuilding	RoomDef
+setBuildings	IsoCell
+setBumpDone	IsoGameCharacter
+setBumpFall	IsoGameCharacter
+setBumpFallType	IsoGameCharacter
+setBumpStaggered	IsoGameCharacter
+setBumpType	IsoGameCharacter
+setBumpedChr	IsoGameCharacter
+setBurnt	InventoryItem
+setBurntString	InventoryItem
+setCacheChunk	IsoCell
+setCacheGridSquare	IsoCell
+setCacheGridSquareLocal	IsoCell
+setCacheIsFree	IsoGridSquare
+setCachedIsFree	IsoGridSquare
+setCalender	GameTime
+setCalories	Food
+setCanBeActivated	InventoryItem
+setCanBeFrozen	Food
+setCanBeRemote	InventoryItem
+setCanCrawlUnderVehicle	IsoZombie
+setCanHearAll	IsoPlayer
+setCanSee	IsoGridSquare
+setCanSeeAll	IsoPlayer
+setCanShout	IsoGameCharacter
+setCanUseBrushTool	IsoGameCharacter
+setCanUseDebugContextMenu	IsoGameCharacter
+setCanUseLootLog	IsoGameCharacter
+setCanUseLootZed	IsoGameCharacter
+setCanWalk	IsoZombie
+setCapacity	ItemContainer
+setCarbohydrates	Food
+setCategory	VehiclePart
+setCell	IsoMetaGrid
+setCellData	IsoMetaGrid
+setChanceToSpawnDamaged	InventoryItem
+setCharacterGender	IsoGameCharacter
+setCharacterOnlineID	IsoDeadBody
+setCharacterPosition	BaseVehicle
+setCharacterPositionToAnim	BaseVehicle
+setChef	Food
+setChildSprites	IsoObject
+setChosenAlarmSound	BaseVehicle
+setClearSpottedTimer	IsoPlayer
+setClickSound	IsoGameCharacter
+setClientForce	BaseVehicle
+setClimbOverWallStruggle	IsoPlayer
+setClimbOverWallSuccess	IsoPlayer
+setClimbRopeTime	IsoGameCharacter
+setCloseKilled	IsoMovingObject
+setCloseSound	ItemContainer
+setClothingItem_Back	IsoGameCharacter
+setClothingItem_Feet	IsoGameCharacter
+setClothingItem_Hands	IsoGameCharacter
+setClothingItem_Head	IsoGameCharacter
+setClothingItem_Legs	IsoGameCharacter
+setClothingItem_Torso	IsoGameCharacter
+setCollidable	IsoMovingObject
+setCollideType	IsoMovingObject
+setCollidedE	IsoMovingObject
+setCollidedN	IsoMovingObject
+setCollidedObject	IsoMovingObject
+setCollidedS	IsoMovingObject
+setCollidedThisFrame	IsoMovingObject
+setCollidedW	IsoMovingObject
+setCollidedWithDoor	IsoMovingObject
+setCollisionMode	IsoGridSquare
+setColor	BaseVehicle,InventoryItem
+setColorBlue	InventoryItem
+setColorGreen	InventoryItem
+setColorHSV	BaseVehicle
+setColorRed	InventoryItem
+setCombatSpeed	IsoPlayer
+setCompostTime	Food
+setCondition	InventoryItem,VehiclePart
+setConditionFrom	InventoryItem
+setConditionFromHeadCondition	InventoryItem
+setConditionFromModData	InventoryItem
+setConditionLowerNormal	InventoryItem
+setConditionLowerOffroad	InventoryItem
+setConditionMax	InventoryItem
+setConditionNoSound	InventoryItem
+setConditionTo	InventoryItem
+setConditionWhileLoading	InventoryItem
+setContainer	InventoryItem,IsoDeadBody,IsoObject
+setContainerCapacity	VehiclePart
+setContainerContentAmount	VehiclePart
+setContainerPosition	ItemContainer
+setContainerX	InventoryItem
+setContainerY	InventoryItem
+setControllerDeadZone	GlobalObject
+setCooked	InventoryItem
+setCookedInMicrowave	Food
+setCookedString	InventoryItem
+setCookingFactor	ItemContainer
+setCookingTime	InventoryItem
+setCoopPVP	IsoPlayer
+setCorpseSicknessRate	IsoGameCharacter
+setCouldSee	IsoGridSquare
+setCount	InventoryItem
+setCountDownSound	InventoryItem
+setCrawler	IsoZombie
+setCrawlerType	IsoZombie
+setCrawling	IsoDeadBody
+setCriticalHit	IsoGameCharacter
+setCurrent	IsoMovingObject
+setCurrentAmmoCount	InventoryItem
+setCurrentKey	BaseVehicle
+setCurrentLightX	IsoCell
+setCurrentLightY	IsoCell
+setCurrentLightZ	IsoCell
+setCurrentSimulationLevel	IsoMovingObject
+setCurrentSquare	IsoMovingObject
+setCurrentSquareFromPosition	IsoMovingObject
+setCurrentSteering	BaseVehicle
+setCurrentTotalAnimalSize	BaseVehicle
+setCurrentUses	Food,InventoryItem
+setCurrentUsesFloat	InventoryItem
+setCurrentUsesFrom	InventoryItem
+setCurrentVerticalAimAngle	IsoGameCharacter
+setCustomColor	InventoryItem,IsoObject
+setCustomEatSound	Food
+setCustomMenuOption	InventoryItem
+setCustomName	InventoryItem,ItemContainer
+setCustomTemperature	ItemContainer
+setCustomWeight	InventoryItem
+setDamage	IsoObject
+setDangerLevels	IsoGameCharacter
+setDangerUpdate	IsoCell
+setDarkMulti	IsoGridSquare
+setDarkStep	IsoGridSquare
+setDatetimeCreated	SafeHouse
+setDawn	GameTime
+setDay	GameTime
+setDeathDragDown	IsoGameCharacter
+setDeathTime	IsoDeadBody
+setDebugMonitor	IsoGameCharacter
+setDebugPhysicsRender	BaseVehicle
+setDebugToggleControllerPluggedIn	GlobalObject
+setDebugZ	BaseVehicle
+setDefaultRoleFor	GlobalObject
+setDefaultState	IsoGameCharacter
+setDefaultsToCurrentValues	SandboxOptions
+setDeferredMovementEnabled	IsoGameCharacter
+setDelayToSleep	IsoGameCharacter
+setDelta	VehiclePart
+setDepressDelta	IsoGameCharacter
+setDepressEffect	IsoGameCharacter
+setDescription	InventoryItem
+setDescriptor	IsoGameCharacter
+setDestroyed	IsoMovingObject
+setDeviceData	VehiclePart
+setDialogMood	IsoPlayer
+setDieCount	IsoGameCharacter
+setDir	IsoObject
+setDirectionAngle	IsoGameCharacter
+setDirt	InventoryItem
+setDirty	ItemContainer
+setDisplayCategory	InventoryItem
+setDisplayName	IsoPlayer
+setDisplayedArea	UIWorldMapV3
+setDoColor	BaseVehicle
+setDoDeathSound	IsoGameCharacter
+setDoRender	IsoDeadBody,IsoObject
+setDoingExtendedPlacement	InventoryItem
+setDouble	UIWorldMapV1
+setDrag	IsoCell
+setDragCharacter	IsoPlayer
+setDragObject	IsoPlayer
+setDrawDirty	ItemContainer
+setDrawWorld	IsoWorld
+setDressInRandomOutfit	IsoZombie
+setDropShadowWidth	UIWorldMapV1
+setDurability	InventoryItem,VehiclePart
+setDusk	GameTime
+setE	IsoGridSquare
+setEatBodyTarget	IsoZombie
+setEatingZombies	IsoMovingObject
+setEditingRagdoll	IsoGameCharacter
+setEmitterOwner	IsoWorld
+setEndChange	Food
+setEnduranceChange	Food
+setEngineFeature	BaseVehicle
+setEngineLoudness	InventoryItem,VehiclePart
+setEngineSpeed	BaseVehicle
+setEquipParent	InventoryItem
+setEvolvedRecipeName	InventoryItem
+setExplored	IsoObject,ItemContainer,RoomDef
+setExplosionSound	InventoryItem
+setExposed	EditStreetsV1,WorldMapStreetsV1
+setExtraInfoFlags	IsoPlayer
+setFactionPvp	IsoPlayer
+setFakeDead	IsoDeadBody,IsoZombie
+setFallOnFront	IsoDeadBody,IsoGameCharacter
+setFallTime	IsoGameCharacter
+setFarmingCheat	IsoGameCharacter
+setFastMoveCheat	IsoGameCharacter
+setFatigueChange	InventoryItem
+setFavorite	InventoryItem
+setFeelersize	IsoMovingObject
+setFemale	IsoGameCharacter
+setFemaleEtc	IsoZombie
+setFertilized	Food
+setFertilizedTime	Food
+setFireKillRate	IsoGameCharacter
+setFireMode	IsoGameCharacter
+setFireSpreadProbability	IsoGameCharacter
+setFirstUpdate	IsoMovingObject
+setFishingCheat	IsoGameCharacter
+setFishingStage	IsoPlayer
+setFitnessSpeed	IsoPlayer
+setFlag	VehiclePart
+setFluReduction	Food
+setFollowDeadCount	IsoPlayer
+setFollowID	IsoPlayer
+setFollowingTarget	IsoGameCharacter
+setFoodSicknessChange	Food,InventoryItem
+setFoodType	Food
+setForceBrake	BaseVehicle
+setForceEatingAnimation	IsoZombie
+setForceFakeDead	IsoZombie
+setForceOverrideAnim	IsoPlayer
+setForceWakeUpTime	IsoGameCharacter
+setForceX	IsoMovingObject
+setForceY	IsoMovingObject
+setForwardDirection	IsoDeadBody,IsoGameCharacter
+setForwardDirectionAngle	IsoDeadBody
+setForwardDirectionFromAnimAngle	IsoGameCharacter
+setForwardDirectionFromIsoDirection	IsoGameCharacter
+setForwardIsoDirection	IsoGameCharacter,IsoObject
+setFreezerPosition	ItemContainer
+setFreezingTime	Food
+setFrozen	Food
+setGameMode	IsoWorld
+setGameSpeed	GlobalObject
+setGeneralCondition	VehiclePart
+setGeneralPartCondition	BaseVehicle
+setGhostMode	IsoPlayer
+setGodMod	IsoGameCharacter
+setGoodCar	BaseVehicle
+setGoodHot	Food
+setGrappleThrowIntoContainer	IsoGameCharacter
+setGrappleThrowOutWindow	IsoGameCharacter
+setGrappleThrowOverFence	IsoGameCharacter
+setGunType	InventoryItem
+setH	SafeHouse
+setHaloNote	IsoGameCharacter
+setHasBeenLooted	ItemContainer
+setHasBeenVisited	BuildingDef
+setHasFlies	IsoGridSquare
+setHasObstacleOnPath	IsoPlayer
+setHaveBeenRepaired	InventoryItem
+setHaveElectricity	IsoGridSquare
+setHeadCameraZ	IsoGameCharacter
+setHeadCondition	InventoryItem
+setHeadConditionFromCondition	InventoryItem
+setHeadLookAround	IsoGameCharacter
+setHeadLookAroundDirection	IsoGameCharacter
+setHeadlightsOn	BaseVehicle
+setHeadlightsOnSilently	BaseVehicle
+setHealth	IsoGameCharacter
+setHealthCheat	IsoGameCharacter
+setHeartDelay	IsoPlayer
+setHeartDelayMax	IsoPlayer
+setHeat	Food
+setHeight	IsoCell
+setHelicopterDay	GameTime
+setHelicopterEndHour	GameTime
+setHelicopterStartHour	GameTime
+setHerbalistType	Food
+setHideEquippedHandL	IsoGameCharacter
+setHideEquippedHandR	IsoGameCharacter
+setHideWeaponModel	IsoGameCharacter
+setHighlightColor	IsoObject
+setHighlightRenderOnce	IsoObject
+setHighlighted	IsoObject
+setHitDir	IsoGameCharacter,IsoMovingObject
+setHitForce	IsoMovingObject
+setHitFromAngle	IsoMovingObject
+setHitFromBehind	IsoGameCharacter
+setHitHeadWhileOnFloor	IsoZombie
+setHitLegsWhileOnFloor	IsoZombie
+setHitPoints	SafeHouse
+setHitReaction	IsoGameCharacter
+setHitTime	IsoZombie
+setHotwired	BaseVehicle
+setHotwiredBroken	BaseVehicle
+setHourSeenToCurrent	IsoGridSquare
+setHoursSurvived	GameTime,IsoPlayer
+setHungChange	Food
+setHurtSound	IsoGameCharacter
+setHydroPowerOn	IsoWorld
+setID	InventoryItem,IsoGridSquare
+setIDCount	IsoMovingObject
+setIcon	InventoryItem
+setIconsForTexture	InventoryItem
+setIdealDirection	IsoGameCharacter
+setIgnoreAutoVault	IsoPlayer
+setIgnoreContextKey	IsoPlayer
+setIgnoreInputsForDirection	GlobalObject
+setIgnoreMovement	IsoGameCharacter,IsoPlayer
+setIgnoreStaggerBack	IsoGameCharacter
+setImmortalTutorialZombie	IsoZombie
+setImpulsex	IsoMovingObject
+setImpulsey	IsoMovingObject
+setInfected	InventoryItem
+setInitialMass	BaseVehicle
+setInitialised	InventoryItem
+setInitiateAttack	IsoPlayer
+setInstance	GameTime,IsoPlayer
+setInvPageDirty	IsoPlayer
+setInvalidateCacheForAllChunks	BuildingDef,RoomDef
+setInvalidateNextRender	IsoDeadBody
+setInventory	IsoGameCharacter
+setInventoryItem	VehiclePart
+setInverseCoughProbability	InventoryItem
+setInverseCoughProbabilitySmoker	InventoryItem
+setInvincible	IsoGameCharacter
+setInvisible	IsoGameCharacter
+setInvulnerable	IsoGameCharacter
+setIsAiming	IsoGameCharacter
+setIsAnimal	IsoGameCharacter
+setIsCookable	InventoryItem
+setIsCraftingConsumed	InventoryItem
+setIsDevice	ItemContainer
+setIsDissolved	IsoGridSquare
+setIsFarming	IsoPlayer
+setIsLuringAnimals	IsoPlayer
+setIsResting	IsoGameCharacter
+setIsSeen	IsoGridSquare
+setIsoWorldRegion	IsoGridSquare
+setItemCapacity	InventoryItem
+setItemContainer	VehiclePart
+setItemHeat	InventoryItem
+setItemType	InventoryItem
+setItemWhenDry	InventoryItem
+setItems	ItemContainer
+setJawStabAttach	IsoZombie
+setJobDelta	InventoryItem
+setJobType	InventoryItem
+setJoypadIgnoreAim	GlobalObject
+setJoypadIgnoreAimUntilCentered	GlobalObject
+setJustMoved	IsoPlayer
+setKeyId	BuildingDef,InventoryItem,IsoObject
+setKeyIsOnDoor	BaseVehicle
+setKeySpawned	BuildingDef
+setKeysInIgnition	BaseVehicle
+setKilledBy	IsoDeadBody
+setKilledByFall	IsoDeadBody,IsoGameCharacter
+setKnifeDeath	IsoZombie
+setKnockedDown	IsoGameCharacter
+setKnowAllRecipes	IsoGameCharacter
+setKnownInCells	WorldMapVisited
+setKnownInSquares	WorldMapVisited
+setLampostTotalB	IsoGridSquare
+setLampostTotalG	IsoGridSquare
+setLampostTotalR	IsoGridSquare
+setLast	IsoMovingObject
+setLastAged	InventoryItem
+setLastAngle	IsoPlayer
+setLastAttackWasHandToHand	IsoPlayer
+setLastBump	IsoGameCharacter
+setLastChatMessage	IsoGameCharacter
+setLastCheatToggleMillis	IsoPlayer
+setLastCollideTime	IsoMovingObject
+setLastCollidedN	IsoGameCharacter
+setLastCollidedW	IsoGameCharacter
+setLastCookMinute	Food
+setLastFallSpeed	IsoGameCharacter
+setLastHeardSound	IsoGameCharacter
+setLastHitCharacter	IsoGameCharacter
+setLastHitCount	IsoGameCharacter
+setLastHourSleeped	IsoGameCharacter
+setLastLocalEnemies	IsoGameCharacter
+setLastRemoteUpdate	IsoPlayer
+setLastRendered	IsoObject
+setLastRenderedRendered	IsoObject
+setLastSpokenLine	IsoGameCharacter
+setLastSpotted	IsoPlayer
+setLastTargettedBy	IsoMovingObject
+setLastTimeOfDay	GameTime
+setLastUpdated	VehiclePart
+setLastVisited	SafeHouse
+setLastX	IsoMovingObject
+setLastY	IsoMovingObject
+setLastZ	IsoMovingObject
+setLastZombieKills	IsoGameCharacter
+setLeaveBodyTimedown	IsoGameCharacter
+setLegsSprite	IsoGameCharacter
+setLevelUpMultiplier	IsoGameCharacter
+setLightActive	VehiclePart
+setLightDistance	InventoryItem
+setLightInfluenceB	IsoGridSquare
+setLightInfluenceG	IsoGridSquare
+setLightInfluenceR	IsoGridSquare
+setLightInfoServerGUIOnly	IsoGridSquare
+setLightInfoUpdate	IsoCell
+setLightSource	IsoObject
+setLightStrength	InventoryItem
+setLightbarLightsMode	BaseVehicle
+setLightbarSirenMode	BaseVehicle
+setLightcache	IsoGridSquare
+setLimpulsex	IsoMovingObject
+setLimpulsey	IsoMovingObject
+setLipids	Food
+setLit	IsoObject
+setLlx	IsoGameCharacter
+setLly	IsoGameCharacter
+setLlz	IsoGameCharacter
+setLocalPlayer	IsoPlayer
+setLocation	SafeHouse
+setLocked	BaseVehicle
+setLuaPlayerDesc	IsoWorld
+setLuaPosX	IsoWorld
+setLuaPosY	IsoWorld
+setLuaPosZ	IsoWorld
+setLuaSpawnCellX	IsoWorld
+setLuaSpawnCellY	IsoWorld
+setMap	IsoWorld
+setMapItem	UIWorldMapV1
+setMass	BaseVehicle
+setMatrixBit	IsoGridSquare
+setMaxAmmo	InventoryItem
+setMaxCapacity	InventoryItem
+setMaxSpeed	BaseVehicle
+setMaxTwist	IsoGameCharacter
+setMaxWeight	IsoGameCharacter
+setMaxWeightBase	IsoGameCharacter
+setMaxWeightDelta	IsoPlayer
+setMaxX	IsoCell
+setMaxY	IsoCell
+setMaxZ	IsoCell
+setMaxZombieCount	GameTime
+setMaxZombieCountStart	GameTime
+setMaxZoom	UIWorldMapV3
+setMechanicSkillInstaller	VehiclePart
+setMechanicUIOpen	BaseVehicle
+setMechanicalID	BaseVehicle
+setMechanicsCheat	IsoGameCharacter
+setMediaType	InventoryItem
+setMeleeDelay	IsoGameCharacter
+setMeleeHitSurface	IsoPlayer
+setMeltingTime	InventoryItem
+setMetabolicTarget	IsoGameCharacter
+setMetalValue	InventoryItem
+setMilkQty	Food
+setMilkType	Food
+setMinMaxZombiesPerChunk	GlobalObject
+setMinX	IsoCell
+setMinY	IsoCell
+setMinZ	IsoCell
+setMinZombieCount	GameTime
+setMinZombieCountStart	GameTime
+setMinutesPerDay	GameTime
+setMinutesToBurn	InventoryItem
+setMinutesToCook	InventoryItem
+setModData	IsoObject
+setModelIndex	InventoryItem
+setModelMetaData	GlobalObject
+setModelVisible	BaseVehicle,VehiclePart
+setModule	InventoryItem
+setMomentumScalar	IsoGameCharacter
+setMonth	GameTime
+setMoodleCantSprint	IsoPlayer
+setMoon	GameTime
+setMouseOverStreet	EditStreetsV1,WorldMapStreetsV1
+setMouseXY	GlobalObject
+setMovablesCheat	IsoGameCharacter
+setMoveDelta	IsoGameCharacter
+setMoveForwardVec	IsoGameCharacter
+setMoveSpeed	IsoPlayer
+setMovedThumpable	IsoObject
+setMovementLastFrame	IsoMovingObject
+setMoving	IsoGameCharacter
+setMovingSquare	IsoMovingObject
+setMovingSquareNow	IsoMovingObject
+setMultiplier	GameTime
+setMusicIntensityEventModData	IsoGameCharacter
+setN	IsoGridSquare
+setName	InventoryItem,IsoObject,RoomDef
+setNearWallCrouching	IsoGameCharacter
+setNeedPartsUpdate	BaseVehicle
+setNetPlayerAuthorization	BaseVehicle
+setNextWander	IsoGameCharacter
+setNextX	IsoMovingObject
+setNextY	IsoMovingObject
+setNightMax	GameTime
+setNightMin	GameTime
+setNightsSurvived	GameTime
+setNoClip	IsoPlayer
+setNoDamage	IsoMovingObject
+setNoPicking	IsoObject
+setNoRecipes	InventoryItem
+setNoTeeth	IsoZombie
+setNpc	IsoPlayer
+setNumSurvivorsInVicinity	IsoGameCharacter
+setOffAge	InventoryItem
+setOffAgeMax	InventoryItem
+setOffSetXUI	IsoPlayer
+setOffSetYUI	IsoPlayer
+setOffString	InventoryItem
+setOffsetX	IsoObject
+setOffsetY	IsoObject
+setOnBed	IsoGameCharacter
+setOnCooked	Food
+setOnDeathDone	IsoGameCharacter
+setOnEat	Food
+setOnFire	IsoGameCharacter
+setOnFloor	IsoMovingObject
+setOnHook	IsoDeadBody
+setOnKillDone	IsoGameCharacter
+setOnOverlay	IsoObject
+setOnlineID	IsoPlayer,SafeHouse
+setOnlyAcceptCategory	ItemContainer
+setOnlyJawStab	IsoZombie
+setOpenSound	ItemContainer
+setOpenTimer	SafeHouse
+setOrigin	InventoryItem
+setOriginX	InventoryItem
+setOriginY	InventoryItem
+setOriginZ	InventoryItem
+setOutlineHighlight	IsoObject
+setOutlineHighlightCol	IsoObject
+setOutlineHlAttached	IsoObject
+setOutlineHlBlink	IsoObject
+setOutlineOnMouseover	IsoObject
+setOutlineThickness	IsoObject
+setOverlayDone	IsoGridSquare
+setOverlaySprite	IsoObject
+setOverlaySpriteColor	IsoObject
+setOwner	IsoGameCharacter,IsoZombie,SafeHouse
+setOwnerPlayer	IsoGameCharacter,IsoZombie
+setPackaged	Food
+setPainDelta	IsoGameCharacter
+setPainEffect	IsoGameCharacter
+setPainReduction	Food
+setParent	ItemContainer
+setPassenger	BaseVehicle
+setPath2	IsoGameCharacter
+setPathFindIndex	IsoMovingObject
+setPathIndex	IsoGameCharacter
+setPathSpeed	IsoGameCharacter
+setPathfindRunning	IsoPlayer
+setPathing	IsoGameCharacter
+setPatience	IsoGameCharacter
+setPatienceMax	IsoGameCharacter
+setPatienceMin	IsoGameCharacter
+setPerformingAnAction	IsoPlayer
+setPerformingAttackAnimation	IsoGameCharacter
+setPerformingShoveAnimation	IsoGameCharacter
+setPerformingStompAnimation	IsoGameCharacter
+setPerkLevelDebug	IsoGameCharacter
+setPersistentOutfitID	IsoGameCharacter
+setPhysicsActive	BaseVehicle
+setPing	IsoPlayer
+setPipedFuelAmount	IsoObject
+setPlayerAttackPosition	IsoZombie
+setPlayerButtonsActive	GlobalObject
+setPlayerConnected	SafeHouse
+setPlayerCutawayFlag	IsoGridSquare
+setPlayerJoypad	GlobalObject
+setPlayerMouse	GlobalObject
+setPlayerStats	IsoPlayer
+setPlayers	SafeHouse
+setPlayingDeathSound	IsoGameCharacter
+setPoisonDetectionLevel	Food
+setPoisonLevelForRecipe	Food
+setPoisonPower	Food
+setPosition	IsoMovingObject
+setPreset	IsoWorld
+setPreviousOwner	InventoryItem
+setPreviouslyEntered	BaseVehicle
+setPreviouslyMoved	BaseVehicle
+setPrimaryHandItem	IsoDeadBody,IsoGameCharacter
+setPrimaryHandMask	IsoGameCharacter
+setProgressBarValue	GlobalObject
+setProteins	Food
+setPuddles	GlobalObject
+setPutSound	ItemContainer
+setQuality	InventoryItem
+setRagdollFall	IsoGameCharacter
+setRainAlpha	IsoCell
+setRainDrop	IsoGridSquare
+setRainIntensity	IsoCell
+setRainSpeed	IsoCell
+setRainSplash	IsoGridSquare
+setRandomCondition	VehiclePart
+setRangedWeaponEmpty	IsoGameCharacter
+setReading	IsoGameCharacter
+setReanim	IsoGameCharacter
+setReanimAnimDelay	IsoGameCharacter
+setReanimAnimFrame	IsoGameCharacter
+setReanimate	IsoZombie
+setReanimateTime	IsoDeadBody
+setReanimateTimer	IsoGameCharacter
+setReanimatedForGrappleOnly	IsoZombie
+setReanimatedPlayer	IsoZombie
+setRecalcLightTime	IsoGridSquare
+setRecoilDelay	IsoGameCharacter
+setRecoilVarX	IsoGameCharacter
+setRecoilVarY	IsoGameCharacter
+setRecordedMediaData	InventoryItem
+setRecordedMediaIndex	InventoryItem
+setRecordedMediaIndexInteger	InventoryItem
+setReduceInfectionPower	InventoryItem,IsoGameCharacter
+setRegistry_id	InventoryItem
+setRegulator	BaseVehicle
+setRegulatorSpeed	BaseVehicle
+setRemoteControlID	InventoryItem
+setRemoteController	InventoryItem
+setRemoteID	IsoGameCharacter
+setRemoteRange	InventoryItem
+setRemoveNegativeEffectOnCooked	Food
+setRenderEffect	IsoObject
+setRenderYOffset	IsoObject
+setReplaceOnCooked	Food
+setReplaceOnRotten	Food
+setReplaceOnUse	InventoryItem
+setReplaceOnUseOn	InventoryItem
+setRequireInHandOrInventory	InventoryItem
+setRerouteCollide	IsoObject
+setRerouteMask	IsoObject
+setRespawnInSafehouse	SafeHouse
+setRightClickContainer	InventoryItem
+setRole	IsoPlayer
+setRoofFixed	RoomDef
+setRoom	IsoGridSquare
+setRoomID	IsoGridSquare
+setRotten	Food
+setRottenTime	Food
+setRules	IsoWorld
+setRunning	IsoGameCharacter
+setRust	BaseVehicle
+setS	IsoGridSquare
+setSafeToAdd	IsoCell
+setSafety	IsoGameCharacter
+setSatChair	IsoObject
+setSavefilePlayer1	GlobalObject
+setSayLine	IsoGameCharacter
+setSceneCulled	IsoGameCharacter,IsoObject
+setScript	BaseVehicle
+setScriptItem	InventoryItem
+setScriptName	BaseVehicle
+setScriptPart	VehiclePart
+setSecondaryHandItem	IsoDeadBody,IsoGameCharacter
+setSecondaryHandMask	IsoGameCharacter
+setSeeDesignationZone	IsoPlayer
+setSeeNonPvpZone	IsoPlayer
+setSelectedZoneForHighlight	IsoPlayer
+setServerTimeShift	GameTime
+setSharpness	InventoryItem
+setSharpnessFrom	InventoryItem
+setShootable	IsoMovingObject
+setShoveStompAnim	IsoGameCharacter
+setShowAdminTag	IsoGameCharacter
+setShowConnectionInfo	GlobalObject
+setShowPausedMessage	GlobalObject
+setShowServerInfo	GlobalObject
+setShowTag	IsoPlayer
+setSirenStartTime	BaseVehicle
+setSitAgainstWall	IsoZombie
+setSitOnFurnitureDirection	IsoGameCharacter
+setSitOnFurnitureObject	IsoGameCharacter
+setSitOnGround	IsoGameCharacter
+setSittingOnFurniture	IsoGameCharacter
+setSkeleton	IsoZombie
+setSkinIndex	BaseVehicle
+setSleepingPillsTaken	IsoPlayer
+setSleepingTabletDelta	IsoGameCharacter
+setSleepingTabletEffect	IsoGameCharacter
+setSlowFactor	IsoGameCharacter
+setSlowTimer	IsoGameCharacter
+setSmashed	BaseVehicle
+setSneakLimpSpeedScale	IsoGameCharacter
+setSneaking	IsoGameCharacter
+setSnowTarget	IsoCell
+setSolid	IsoMovingObject
+setSolidFloor	IsoGridSquare
+setSolidFloorCached	IsoGridSquare
+setSourceGrid	ItemContainer
+setSpawnRegion	GlobalObject,IsoWorld
+setSpeakColour	IsoGameCharacter
+setSpeakColourInfo	IsoGameCharacter
+setSpeakTime	IsoGameCharacter
+setSpeaking	IsoGameCharacter
+setSpecialTooltip	IsoObject
+setSpecificItem	VehiclePart
+setSpeedKmHour	BaseVehicle
+setSpeedMod	IsoGameCharacter
+setSpeedTypeFromWalkType	IsoZombie
+setSpice	Food
+setSpices	Food
+setSprinting	IsoGameCharacter
+setSprite	IsoObject
+setSpriteFromName	IsoObject
+setSpriteModelName	IsoObject
+setSquare	IsoObject
+setSquareChanged	IsoGridSquare
+setStaggerBack	IsoZombie
+setStaggerTimeMod	IsoGameCharacter
+setStartDay	GameTime
+setStartMonth	GameTime
+setStartTimeOfDay	GameTime
+setStartYear	GameTime
+setStashChance	InventoryItem
+setStashMap	InventoryItem
+setStateEventDelayTimer	IsoMovingObject
+setStateMachineLocked	IsoGameCharacter
+setStaticModel	InventoryItem
+setStaticModelsByIndex	InventoryItem
+setSteamID	IsoPlayer
+setStoplightsOn	BaseVehicle
+setStreetData	EditStreetsV1
+setStressChange	InventoryItem
+setSurvivorKills	IsoGameCharacter
+setSuspensionCompression	InventoryItem,VehiclePart
+setSuspensionDamping	InventoryItem,VehiclePart
+setTable	IsoObject
+setTagColor	IsoPlayer
+setTagPrefix	IsoPlayer
+setTainted	Food
+setTakeSound	ItemContainer
+setTaken	InventoryItem
+setTarget	IsoZombie
+setTargetAlpha	IsoObject
+setTargetAndCurrentDirection	IsoGameCharacter
+setTargetDarkMulti	IsoGridSquare
+setTargetGrapplePos	IsoGameCharacter
+setTargetSeenTime	IsoZombie
+setTargetVerticalAimAngle	IsoGameCharacter
+setTargetZombies	GameTime
+setTexture	InventoryItem
+setTextureBurnt	InventoryItem
+setTextureColorMask	InventoryItem
+setTextureCooked	InventoryItem
+setTextureCreator	IsoGameCharacter
+setTextureFluidMask	InventoryItem
+setTexturerotten	InventoryItem
+setThirstChange	Food
+setThumpCondition	IsoZombie
+setThumpFlag	IsoZombie
+setThumpTarget	IsoMovingObject
+setThumpTimer	IsoZombie
+setThunderDay	GameTime
+setTicksSinceSeenZombie	IsoPlayer
+setTile	IsoObject
+setTimeOfDay	GameTime
+setTimeOfSleep	IsoGameCharacter
+setTimeSinceLastNetData	IsoPlayer
+setTimeSinceLastSmoke	IsoGameCharacter
+setTimeSinceLastStab	IsoPlayer
+setTimeSinceLastSurvivorInHorde	IsoWorld
+setTimeSinceZombieAttack	IsoMovingObject
+setTimeThumping	IsoGameCharacter
+setTimeToHatch	Food
+setTimedActionInstantCheat	IsoGameCharacter
+setTimedActionToRetrigger	IsoPlayer
+setTimesHeadRepaired	InventoryItem
+setTimesRepaired	InventoryItem
+setTireInflation	BaseVehicle
+setTireRemoved	BaseVehicle
+setTitle	SafeHouse
+setTooltip	InventoryItem
+setTorchCone	InventoryItem
+setToxic	IsoBuilding
+setTrapPositionX	IsoGridSquare
+setTrapPositionY	IsoGridSquare
+setTrapPositionZ	IsoGridSquare
+setTrunkLocked	BaseVehicle
+setTurnAlertedValues	IsoZombie
+setTurnDelta	IsoGameCharacter
+setType	InventoryItem,IsoObject,ItemContainer
+setUnCookedString	InventoryItem
+setUnbalancedLevel	IsoZombie
+setUnhappyChange	InventoryItem
+setUnlimitedAmmo	IsoGameCharacter
+setUnlimitedCarry	IsoGameCharacter
+setUnlimitedEndurance	IsoGameCharacter
+setUnvisitedGridRGBA	UIWorldMapV1
+setUnvisitedRGBA	UIWorldMapV1
+setUnwanted	InventoryItem,IsoPlayer
+setUseDelta	InventoryItem
+setUseForPoison	Food
+setUseHandWeapon	IsoGameCharacter
+setUseOnConsume	Food
+setUsePhysicHitReaction	IsoGameCharacter
+setUseless	IsoZombie
+setUserDefined	BuildingDef
+setUserEditing	WorldMapSymbols
+setUsername	IsoPlayer
+setUses	InventoryItem
+setUsesExternalWaterSource	IsoObject
+setUsesFrom	InventoryItem
+setVariable	IsoGameCharacter
+setVariableEnum	IsoGameCharacter
+setVehicle	IsoGameCharacter
+setVehicle4TestCollision	IsoPlayer,IsoZombie
+setVehicleAlarm	BaseVehicle
+setVehicleCollision	IsoGameCharacter
+setVehicleHitLocation	IsoGameCharacter,IsoPlayer,IsoZombie
+setVehicleSounds	BaseVehicle
+setVehicleTowedBy	BaseVehicle
+setVehicleTowing	BaseVehicle
+setVehicleType	BaseVehicle
+setVertLight	IsoGridSquare
+setViewDistMax	GameTime
+setViewDistMin	GameTime
+setVisibleToNPCs	IsoGameCharacter
+setVisitedInCells	WorldMapVisited
+setVisitedInSquares	WorldMapVisited
+setVoicePitch	IsoPlayer
+setVoiceType	IsoPlayer
+setW	IsoGridSquare,SafeHouse
+setWaiting	IsoPlayer
+setWalkType	IsoZombie
+setWasFakeDead	IsoZombie
+setWaterSources	IsoRoom
+setWearingNightVisionGoggles	IsoPlayer
+setWeather	IsoWorld
+setWeight	InventoryItem,IsoMovingObject
+setWeightReduction	ItemContainer
+setWet	InventoryItem
+setWetCooldown	InventoryItem
+setWgChunk	IsoWorld
+setWheelFriction	InventoryItem,VehiclePart
+setWidth	IsoCell,IsoMovingObject
+setWindowLightsOn	BaseVehicle
+setWorker	InventoryItem
+setWorld	IsoWorld
+setWorldAlpha	InventoryItem
+setWorldItem	InventoryItem
+setWorldScale	InventoryItem
+setWorldStaticItem	InventoryItem
+setWorldStaticModel	InventoryItem
+setWorldStaticModelsByIndex	InventoryItem
+setWorldTexture	InventoryItem
+setWorldTransform	BaseVehicle
+setWorldX	IsoCell
+setWorldXRotation	InventoryItem
+setWorldY	IsoCell
+setWorldYRotation	InventoryItem
+setWorldZRotation	InventoryItem
+setWornItem	IsoGameCharacter
+setWornItems	IsoDeadBody,IsoGameCharacter
+setX	IsoGridSquare,IsoMovingObject,SafeHouse
+setXp	IsoGameCharacter
+setY	IsoGridSquare,IsoMovingObject,SafeHouse
+setYear	GameTime
+setZ	IsoGridSquare,IsoMovingObject
+setZombieIntensity	IsoMetaChunk
+setZombieKills	IsoGameCharacter
+setZombieVoronois	IsoWorld
+setZombiesDontAttack	IsoGameCharacter
+setZone	BaseVehicle
+setZoneGenerator	IsoWorld
+setZoom	UIWorldMapV1
+setZoomLevels	GlobalObject
+setbAltCollide	IsoMovingObject
+setbChangeCharacterDebounce	IsoPlayer
+setbClimbing	IsoGameCharacter
+setbCouldBeSeenThisFrame	IsoPlayer
+setbDangerousUncooked	Food
+setbDoDefer	IsoGameCharacter
+setbDoSlowPathfinding	IsoGridSquare
+setbFalling	IsoGameCharacter
+setbOnBed	IsoGameCharacter
+setbSeenThisFrame	IsoPlayer
+setbUseParts	IsoGameCharacter
+setupRole	GlobalObject
+spawnHorde	GlobalObject
+spawnItemToObjectSurface	IsoObject
+spawnLootCarKey	ItemPickerJava
+spawnRandom2TileWorkstation	IsoRoom
+spawnRandomGenerator	IsoGridSquare
+spawnRandomNewGenerator	IsoGridSquare
+spawnRandomRuralWorkstation	IsoGridSquare
+spawnRandomWorkstation	IsoGridSquare,IsoRoom
+spawnZombies	IsoRoom
+spawnpointsExistsForMod	GlobalObject
+sync	IsoObject
+syncBodyPart	GlobalObject
+syncClothing	IsoGameCharacter,IsoPlayer
+syncClothingFields	GlobalObject
+syncFluidContainerReceive	IsoObject
+syncFluidContainerSend	IsoObject
+syncHandWeaponFields	GlobalObject
+syncIsoObject	IsoObject
+syncIsoObjectReceive	IsoObject
+syncIsoObjectSend	IsoObject
+syncItemActivated	GlobalObject
+syncItemFields	Food,GlobalObject,InventoryItem
+syncItemModData	GlobalObject
+syncKeyInIgnition	BaseVehicle
+syncPlayerStats	GlobalObject
+syncServerTime	GameTime
+syncVisuals	GlobalObject,IsoPlayer
+synchWithVisual	InventoryItem
+takeItemsFrom	ItemContainer
+takeOwnershipOfEmitter	IsoWorld
+takeScreenshot	GlobalObject
+teleportPlayers	GlobalObject
+teleportTo	IsoGameCharacter
+teleportToHimUserAction	GlobalObject
+teleportUserAction	GlobalObject
+toggleBreakOnChange	GlobalObject
+toggleBreakOnRead	GlobalObject
+toggleBreakpoint	GlobalObject
+toggleCrawling	IsoZombie
+toggleLockedDoor	BaseVehicle
+toggleModActive	GlobalObject
+toggleStatisticsTransmission	GlobalObject
+toggleVehicleRenderToTexture	GlobalObject
+transmit	ModData
+transmitAddObjectToSquare	IsoGridSquare
+transmitAlarmed	BaseVehicle
+transmitBigWaterSplash	GlobalObject
+transmitBlood	BaseVehicle
+transmitCharacterPosition	BaseVehicle
+transmitColorHSV	BaseVehicle
+transmitCompleteItemToClients	IsoObject
+transmitCustomColorToClients	IsoObject
+transmitEngine	BaseVehicle
+transmitHaloNote	IsoGameCharacter
+transmitModData	IsoObject
+transmitModdata	IsoGridSquare
+transmitPartCondition	BaseVehicle
+transmitPartDoor	BaseVehicle
+transmitPartItem	BaseVehicle
+transmitPartLight	BaseVehicle
+transmitPartModData	BaseVehicle
+transmitPartUsedDelta	BaseVehicle
+transmitPartWindow	BaseVehicle
+transmitPlayerVoiceSound	IsoPlayer
+transmitRemoveItemFromSquare	IsoGridSquare
+transmitRemoveItemFromSquareOnClients	IsoGridSquare
+transmitRust	BaseVehicle
+transmitSkinIndex	BaseVehicle
+transmitStopFire	IsoGridSquare
+transmitUpdatedSprite	IsoObject
+transmitUpdatedSpriteToClients	IsoObject
+transmitUpdatedSpriteToServer	IsoObject
+transmitWeather	IsoWorld
+useDescriptor	IsoZombie
+useFluid	IsoObject
+useItemOn	IsoObject
+usePhysicHitReaction	IsoGameCharacter
+useRagdollVehicleCollision	IsoGameCharacter
+useStaticErosionRand	GlobalObject
+useTextureFiltering	GlobalObject
+useWater	IsoRoom

@@ -3,6 +3,7 @@
 -- OnInitWorld during loading; GameLoadingState.exit fires OnCreatePlayer; IngameState.enter fires OnGameStart).
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
 S.game()
+S.load("core/ui/doubles.lua")  -- the game's ISUI classes: Hud (configured by Boot) is made of them
 local eq, check = S.eq, S.check
 local EVENTS = { "OnGameBoot", "OnInitWorld", "OnGameStart", "OnCreatePlayer", "OnSave", "OnDisconnect", "OnMainMenuEnter",
     "OnInitGlobalModData", "EveryOneMinute", "OnTickEvenPaused", "OnPostUIDraw", "OnPlayerUpdate" }
@@ -19,6 +20,9 @@ local function runtime(offered, world)
     Log.flushDue = function(...) calls.due = calls.due + 1 return due(...) end
     Log.session = function(text, ...) calls.session[#calls.session + 1] = text return session(text, ...) end
     for _, name in ipairs({ "Hooks", "Clock", "Work", "Features" }) do S.fresh("SecondNature/Core/Runtime/" .. name) end
+    S.fresh "SecondNature/Core/UI/Theme"
+    -- (Hud and Menu are loaded when Boot first needs them.)
+    package.loaded["SecondNature/Core/UI/Hud"], package.loaded["SecondNature/Core/UI/Menu"] = nil, nil
     for _, name in ipairs({ "Store", "Owner", "State", "Settings" }) do S.fresh("SecondNature/Core/Data/" .. name) end
     S.fresh "SecondNature/Core/Runtime/Boot"
     for _, path in ipairs({ "Autopilot", "Logistics", "Defense", "Map" }) do
@@ -33,11 +37,12 @@ local function runtime(offered, world)
     return game, Log, calls
 end
 
-local booted, installed = 0, 0
+local booted, installed, started = 0, 0, 0
 local function feature(id)
     return function()
         return { id = id, title = id, boot = function(core) booted = booted + 1 check(core.Hooks and core.Work, "boot gets the core") end,
-            install = function(core) installed = installed + 1 check(core.Features, "install gets the core") end }
+            install = function(core) installed = installed + 1 check(core.Features, "install gets the core") end,
+            gameStart = function(core) started = started + 1 check(core.Hooks, "gameStart gets the core") end }
     end
 end
 
@@ -70,7 +75,7 @@ Work.add("test.background", function() steps = steps + 1 return true end, functi
 eq(steps, 0, "a background job waits for the frame")
 game.fire("OnTickEvenPaused")
 check(steps >= 1 and finished, "the frame's tick runs it")
-eq(game.count("OnTickEvenPaused"), 2, "one tick handler for the clock and one for the work scheduler, once each")
+eq(game.count("OnTickEvenPaused"), 2, "one tick handler for the clock (which also checks the look) and one for the work scheduler, once each")
 eq(game.count("OnPostUIDraw"), 1, "and one end of frame")
 local frame = Work.frame
 game.fire("OnPostUIDraw")
@@ -186,5 +191,106 @@ booted, installed = 0, 0
 require "SecondNature"
 eq(booted, 1, "late load: boot")
 eq(installed, 1, "late load: install")
+
+-- ... and runs each module's gameStart itself, once: the real OnGameStart of that world (a loader that listed the mod
+-- early enough) does not run it again, and the next world's does.
+game, Log, calls = runtime({ Autopilot = feature("autopilot"), Logistics = feature("logistics") }, true)
+started = 0
+require "SecondNature"
+eq(started, 2, "late load: each installed module's gameStart ran once")
+game.fire("OnGameStart")
+eq(started, 2, "the same world's OnGameStart does not run them again")
+game.fire("OnInitWorld")
+game.fire("OnGameStart")
+eq(started, 4, "the next world runs them once more")
+game.fire("OnGameStart")
+eq(started, 4, "and once only")
+-- A module that is off has no gameStart run.
+game, Log, calls = runtime({ Autopilot = feature("autopilot"), Logistics = feature("logistics") }, true)
+started = 0
+require("SecondNature/Core/Runtime/Boot").switch = function(id) return id == "logistics" end
+require "SecondNature"
+eq(started, 1, "late load: only the module that is on has its gameStart run")
 getSpecificPlayer = nil
+-- The look is the whole mod's: core.size and core.contrast (on the page above the modules' sections) reach Theme at the world's
+-- start and when they change, checked each second, whatever modules are on.
+do
+    game = runtime({ Autopilot = feature("autopilot") })
+    local clock = S.clock(5000)
+    require("SecondNature/Core/Runtime/Boot").switch = function() return false end
+    require "SecondNature"
+    local Theme = require "SecondNature/Core/UI/Theme"
+    local Settings = require "SecondNature/Core/Data/Settings"
+    game.fire("OnGameBoot")
+    eq(Settings.get("core.size"), "normal", "the page has the core's size, normal by default")
+    eq(Settings.get("core.contrast"), "normal", "and contrast")
+    Settings.set("core.size", "large")
+    game.fire("OnInitWorld")
+    eq(Theme.size(), "large", "the world's start applies the look (with every module off)")
+    eq(Theme.contrast(), "normal", "contrast too")
+    -- (a frame counts for at most 250 ms in the clock: frames of 100)
+    local function frames(ms)
+        for _ = 1, ms / 100 do
+            clock.ms = clock.ms + 100
+            game.fire("OnTickEvenPaused")
+        end
+    end
+    game.fire("OnTickEvenPaused")
+    Settings.set("core.contrast", "high")
+    frames(500)
+    eq(Theme.contrast(), "normal", "a change is not looked for before a second has passed")
+    frames(600)
+    eq(Theme.contrast(), "high", "and applied by the next check")
+    eq(Theme.size(), "large", "the size stays")
+    local version = Theme.version
+    frames(1100)
+    eq(Theme.version, version, "a check that finds no change does not apply again")
+end
+
+-- The HUD's frame settings are kept by the core: one Data/Store file per local player, `hud/<number>`, unless a caller
+-- configured Hud first.
+do
+    local function settle(game, clock)
+        for _ = 1, 40 do
+            clock.ms = clock.ms + 50
+            game.fire("OnTickEvenPaused")
+        end
+    end
+    game = runtime({ Autopilot = feature("autopilot") })
+    local clock = S.clock(5000)
+    require "SecondNature"
+    game.fire("OnGameBoot")
+    game.fire("OnInitWorld")
+    local Hud = require "SecondNature/Core/UI/Hud"
+    check(Hud.configured, "Boot configures the HUD's persistence at the world's start")
+    Hud.set(0, "lock", true)
+    Hud.set(1, "opacity", 0.5)
+    settle(game, clock)
+    -- A later session: a fresh Hud reads what was saved, each player's own file.
+    package.loaded["SecondNature/Core/UI/Hud"] = nil
+    local again = require "SecondNature/Core/UI/Hud"
+    check(not again.configured, "(a fresh Hud)")
+    require("SecondNature/Core/Runtime/Boot").hud()
+    eq(again.get(0, "lock"), true, "player 0's frame settings come back")
+    eq(again.get(1, "lock"), false, "another player's lock is its own")
+    eq(again.get(1, "opacity"), 0.5, "and its own opacity")
+    eq(again.get(0, "opacity"), 0.72, "player 0 kept the default opacity")
+    -- A caller that configured the HUD itself keeps its own; Boot leaves it.
+    game = runtime({ Autopilot = feature("autopilot") })
+    clock = S.clock(5000)
+    require "SecondNature"
+    local own = {}
+    local mine = require "SecondNature/Core/UI/Hud"
+    mine.configure({ load = function(num) own[#own + 1] = num return { lock = true } end })
+    game.fire("OnGameBoot")
+    game.fire("OnInitWorld")
+    eq(mine.get(0, "lock"), true, "the caller's load is the one used")
+    eq(own[1], 0, "and was asked for the player")
+    mine.set(0, "lock", false)
+    settle(game, clock)
+    package.loaded["SecondNature/Core/UI/Hud"] = nil
+    again = require "SecondNature/Core/UI/Hud"
+    require("SecondNature/Core/Runtime/Boot").hud()
+    eq(again.get(0, "lock"), false, "nothing of it was written to the core's file")
+end
 S.pass("runtime/boot")

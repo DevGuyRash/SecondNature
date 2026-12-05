@@ -25,15 +25,33 @@ def fingerprint() -> str:
     return digest.hexdigest()
 
 
-def check(evidence: Path, name: str, command: list[str], *, cwd: Path = ROOT, env=None) -> dict:
+def check(evidence: Path, name: str, command: list[str], *, cwd: Path = ROOT, env=None, timeout: int = 180) -> dict:
     started = time.monotonic()
     log = evidence / f"{name}.log"
+    # A spec's own selector (run one test of a spec by hand) must never reach a run that is judged by its exit status.
+    env = {key: value for key, value in (os.environ if env is None else env).items() if key != "SN_MAP_TEST_ONLY"}
     with log.open("w", encoding="utf-8") as output:
-        result = subprocess.run(command, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=180)
+        result = subprocess.run(command, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=timeout)
     passed = result.returncode == 0
-    print(f"{name}: {'PASS' if passed else 'FAIL'}", flush=True)
-    return {"name": name, "passed": passed, "exitCode": result.returncode,
-            "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
+    # A spec that skipped what it exists to check (the game's own files were not given) did not check it: said as skipped.
+    skipped = passed and name_skips(log)
+    print(f"{name}: {'PASS' if passed else 'FAIL'}{' (skipped: ' + skipped + ')' if skipped else ''}", flush=True)
+    result_row = {"name": name, "passed": passed, "exitCode": result.returncode,
+                  "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
+    if skipped:
+        result_row["skipped"] = skipped
+    return result_row
+
+
+def name_skips(log: Path) -> str:
+    """The first line of a log that says a case was not run for want of the game's files, or ''."""
+    try:
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("SKIP ") and ("media folder" in line or "was not run" in line):
+                return line[:120]
+    except OSError:
+        pass
+    return ""
 
 
 # Core suites under tests/core/, named by package and service; they run in both lanes.
@@ -68,6 +86,40 @@ LOGISTICS_SUITES = tuple(("logistics-" + name.replace("_", "-"), "logistics/" + 
 # These read the game's own Mod Options code (or its Lua), so with --game they are given the game's media folder in both lanes.
 LOGISTICS_GAME_MEDIA = ("logistics/review.lua", "logistics/storage_page.lua", "logistics/windows.lua")
 LOGISTICS_PLAIN_SUITES = (("logistics-module-contract", "logistics/module_contract.lua"),)
+# Map: the module's specs under tests/map/ (one Lua process each, run from the repository root), named by file without ".lua".
+# Each spec is a check in the plain lane (`lua5.1 tests/map/<name>.lua`) and, with --game, in the native lane (the Kahlua runner
+# KahluaCheck with script `map/<name>.lua`), by map_suites below. The three tables sit with the list so that one place says how
+# a spec runs.
+MAP_SUITES = (
+    "access_sightings", "catalog_context", "evidence", "explain_keys",
+    "export_whitelist", "final_reviews", "harness", "hypothesis_generations",
+    "index_partitions", "install_off", "review_fixes", "save_followup", "lab_b1_bugs", "lab_b1_fixes", "lab_b2_fixes",
+    "lab_b3_fixes", "lab_b3_rows", "lab_b4_fixes", "lab_b5_fixes",
+    "lab_b6_fixes", "lab_b7_departure", "lab_b7_fixes", "lab_b7_more",
+    "lab_b7_streets", "lab_b8_fixes", "lab_b9a_fixes", "lab_b9a_ui",
+    "lab_oracle", "loot", "map_provenance", "memory",
+    "memory_journal", "module_env", "others", "package_independent",
+    "packs_ledger", "perf_frames", "perf_memory_watch", "perf_search_loot",
+    "perf_trip", "plan_reviews", "privacy", "revisit_restock",
+    "roads_guidance", "route_display_steps", "route_fuel_dusk", "route_oracle",
+    "route_planning", "route_turns", "route_turns_menu", "save_generations",
+    "save_kahlua_pairs", "scale", "search_gaps", "search_query",
+    "search_scopes", "settings_profiles", "stable_sort", "store_files",
+    "tidy_defects", "trip_navigate", "ui_menus", "ui_navigate_rows",
+    "ui_no_pause", "ui_search_field", "ui_sort_order", "util_json",
+    "watch_doors_progress", "wording",
+)
+# Seconds a spec may run where the default (180, see check) is too short: {"spec_name": seconds}.
+MAP_TIMEOUTS = {
+    # About 12 minutes in the plain lane (three cases replay a 10,000-point route frame by frame under an instruction clock of
+    # 4,000 instructions a millisecond, counted with debug.sethook); the native lane runs the cases without that count in about 70 s.
+    "route_display_steps": 1800,
+}
+# Specs that need io, os or the debugger (the game's Kahlua has none of them): plain lane only.
+MAP_PLAIN_ONLY = frozenset(("memory", "scale", "ui_no_pause", "wording"))
+# Specs that read the game's own Lua: they are given the game's media folder (an argument in the plain lane, the reference
+# folder in the native one).
+MAP_GAME_SPECS = frozenset(("lab_b3_fixes", "memory", "roads_guidance"))
 
 # The item card reads the game and nothing else: its files name no other mod, ask which mods are active, or read a mod's
 # globals or text keys. tooltip_card_independence checks what the card shows; these check the source that could change it.
@@ -232,6 +284,54 @@ def card_text_keys(evidence: Path, game: Path) -> dict:
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
 
 
+# Map's suites, one check per spec in a lane. Plain lane: map_suites(evidence, lua). Native lane (--game): map_suites(evidence, lua,
+# native=(java, classpath, game, env)), where the Kahlua runner is run with the game folder as its working directory.
+def map_suites(evidence: Path, lua: str, specs=None, *, game: Path | None = None, native=None) -> list[dict]:
+    checks = []
+    for name in MAP_SUITES if specs is None else specs:
+        timeout = MAP_TIMEOUTS.get(name, 180)
+        label = name.replace("_", "-")
+        if native is None:
+            command = [lua, f"tests/map/{name}.lua"]
+            if game and name in MAP_GAME_SPECS:
+                command.append(str(game / "media"))
+            checks.append(check(evidence, "map-" + label, command, timeout=timeout))
+        elif name not in MAP_PLAIN_ONLY:
+            java, classpath, game_folder, env = native
+            reference = str(game_folder / "media") if name in MAP_GAME_SPECS else "-"
+            checks.append(check(evidence, "native-map-" + label, [str(java), "-Xmx512m", "-Djava.awt.headless=true", "-cp", classpath,
+                "KahluaCheck", str(ROOT), reference, f"map/{name}.lua"], cwd=game_folder, env=env, timeout=timeout))
+    return checks
+
+
+# The source checks (tools/source_checks.py for the whole mod, tools/map_checks.py and tools/worldcalls.py for the Map folder):
+# each reads the Lua and its data files and writes only its log in the evidence folder. With --game they also compare the
+# lists they keep with the installed game (its Lua, javap of its jar).
+def run_source_checks(evidence: Path, game: Path | None) -> list[dict]:
+    import map_checks
+    import source_checks as whole
+    import worldcalls
+
+    def world_calls() -> list[str]:
+        problems = []
+        if game and set(worldcalls.generate(game)) != set(worldcalls.load()):
+            problems.append("tools/world-mutators.txt is not what this game build gives: run python3 tools/worldcalls.py --game DIR --write-mutators")
+        worldcalls.check(problems.append)
+        return problems
+
+    results = [whole.run(evidence, name, found()) for name, found in (
+        ("source-syntax", whole.syntax_problems), ("source-globals-created", whole.created_problems),
+        ("source-globals-read", whole.read_problems), ("source-requires", whole.require_problems), ("source-text-keys", whole.text_problems),
+        ("map-boundaries", lambda: map_checks.boundary_problems(real=True)), ("map-live-objects", lambda: map_checks.live_problems(real=True)),
+        ("map-console-and-privacy", lambda: map_checks.console_problems(map_checks.map_files(), real=True)),
+        ("map-test-markers", lambda: map_checks.marker_problems(map_checks.map_files())), ("map-world-calls", world_calls))]
+    if game:
+        results += [whole.run(evidence, name, found()) for name, found in (
+            ("source-game-globals", lambda: whole.game_problems(game)), ("map-game-assets", lambda: map_checks.game_problems(game)),
+            ("map-restock-mechanics", lambda: map_checks.mechanics_problems(game)))]
+    return results
+
+
 def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str | None = None,
            autoall: Path | None = None) -> bool:
     evidence = evidence.expanduser().resolve()
@@ -255,6 +355,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
     checks = [check(evidence, "portable-contracts", command)]
     checks.append(card_names_no_mod(evidence))
     checks.append(former_names(evidence))
+    checks += run_source_checks(evidence, game.expanduser().resolve() if game else None)
     if lifestyle:
         checks.append(check(evidence, "lifestyle-wellness-source", [sys.executable, "tools/extract_wellness_facts.py",
             str(lifestyle.expanduser().resolve()), "--check",
@@ -295,6 +396,11 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
             native_effects.append(str(game.expanduser().resolve() / "media"))
         checks.append(check(evidence, "lifestyle-mindfulness-effects", native_effects))
     checks.append(check(evidence, "card-check-contracts", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_card_checks.py"]))
+    checks += map_suites(evidence, lua, game=game.expanduser().resolve() if game else None)
+    checks.append(check(evidence, "source-check-contracts", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_source_checks.py"]))
+    checks.append(check(evidence, "map-check-contracts", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_map_checks.py"]))
+    checks.append(check(evidence, "map-regex-fuzz", [sys.executable, "tools/fuzz_regex.py", "--quiet"]))
+    checks.append(check(evidence, "map-bench-selftest", [sys.executable, "tools/bench.py", "--selftest"]))
     checks.append(check(evidence, "release-contracts", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_release.py"]))
     checks.append(check(evidence, "build-recovery", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_build_recovery.py"]))
     native_scope = "not requested"
@@ -396,6 +502,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                     "-cp", os.pathsep.join((str(classes), str(jar))), "NativeTooltipCheck", str(ROOT)], cwd=game, env=env))
                 checks.append(check(evidence, "native-core-data-store-files", [str(java), "-Xmx512m", "-Djava.awt.headless=true",
                     "-cp", os.pathsep.join((str(classes), str(jar))), "NativeStoreCheck", str(ROOT)], cwd=game, env=env))
+                checks += map_suites(evidence, lua, native=(java, os.pathsep.join((str(classes), str(jar))), game, env))
         native_scope = "Installed Kahlua interpreter. Game, player, queue, mood and XP receiver boundaries are explicit doubles."
     stable = source_before == fingerprint()
     report = {"passed": stable and all(item["passed"] for item in checks), "sourceStable": stable,

@@ -845,4 +845,7 @@ test("the per-frame handlers of Hud and Marker keep running after failures", fun
     check(Hud.frame(0, "mod.vitals") ~= nil, "the next tick after twelve failures still works: the handler never rested")
 end)
 
+-- A caller that gave persistence is told so, for a module that gives it only when nobody has (Hud.configured).
+S.eq(Hud.configured, true, "configure marks the frame as configured")
+
 S.pass(passed .. " hud cases")

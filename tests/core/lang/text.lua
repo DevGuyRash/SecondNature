@@ -27,4 +27,7 @@ S.eq(Text.escapeRich(12), "12", "escapeRich number")
 S.eq(Text.escapeRich(false), "", "escapeRich false is empty")
 S.eq(select("#", Text.escapeRich("x")), 1, "escapeRich returns one value")
 
+S.eq(Text.capital("west point"), "West point", "capital")
+S.eq(Text.capital(""), "", "capital of nothing")
+
 print("PASS core/lang/text")

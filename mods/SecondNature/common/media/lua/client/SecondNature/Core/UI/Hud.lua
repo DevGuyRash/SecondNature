@@ -6,7 +6,8 @@
 --   Hud.piece(module, id, def)      registers a piece (key "module.id"); frames appear for local players it is wanted for
 --   Hud.unpiece(module, id)         takes it away (its frames are removed)
 --   Hud.configure(opts)             the caller's persistence and look: load(num) -> table | nil, save(num, table) (the core writes
---                                   no file; the table holds numbers, strings and booleans), look(num) -> a look (below)
+--                                   no file; the table holds numbers, strings and booleans), look(num) -> a look (below); `Hud.configured`
+--                                   is true once a caller has given them
 --   Hud.sync(character) / Hud.syncAll() / Hud.remove(num)   frames match the pieces, the settings and who is playing
 --   Hud.toggle(character)           hides or shows every piece of this survivor (the HUD key's job; the key is the caller's)
 --   Hud.get(num, key) / Hud.set(num, key, value)   one survivor's frame settings, saved through the caller (defaults below)
@@ -89,6 +90,7 @@ local function mouseDown() return Safe.read(function() return isMouseButtonDown(
 function Hud.configure(opts)
     opts = opts or {}
     persist.load, persist.save, persist.look = opts.load, opts.save, opts.look
+    Hud.configured = true
     stores = {}
     Hud.revision = Hud.revision + 1
 end

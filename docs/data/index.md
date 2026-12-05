@@ -43,6 +43,30 @@ Files under `Zomboid/Lua/SecondNature/logistics/` (each `Store` file is two copi
 
 Logistics keeps nothing in a character's mod data and sends nothing to a server. Its files are created at version 1; a later release that changes a shape adds a `steps` entry to the file's spec (`App.lua`, `Recovery.lua`, `MainWindow.lua`).
 
+### Map
+
+Settings: page `SecondNature`, ids `map.<id>` (the list is on the [module page](../modules/map/index.md#settings)), the keybind `map.key`. A combo's value is the name of its choice (`map.log`: `off`, `normal`, `detailed`). A value kept for one world, and the session's values, are not stored in Mod Options.
+
+Map's data belongs to the world, never to a survivor: no file holds a character name. Files are written through `Core/Data/Store` as JSON lines (one row per line, written a few lines a step), each as two copies (`<name>.a.txt` and `<name>.b.txt`), under `Zomboid/Lua/SecondNature/<world key>/map/` (the world key comes from `Core/Data/Owner`, so a server's reset gives a new folder):
+
+| File | Holds |
+|---|---|
+| `places`, `ids`, `routes`, `collections`, `searches`, `folders`, `trips` | Saved places (and the counter their ids come from), saved routes, collections, saved searches, folders, saved trips |
+| `drafts`, `prefs` | Recent route plans; the route settings the player last used (pace, fuel, objective, turn rules, plan) |
+| `cells`, `buildings`, `vehicles`, `seen-<x>_<y>` | Remembered containers by 300-tile cell (`<x>_<y>` is the cell), buildings, and where vehicles were left |
+| `journal`, `revisit`, `mechanics`, `others` | Changes between visits, restock statistics from revisits, what was learned of the game's restock rules, where other players were seen |
+| `travel`, `roadtravel`, `roadfuel` | Learned pace and fuel use, by context and road class |
+| `sightings`, `access`, `watched` | Zombies seen as aged evidence for quiet routes, ways in with their last seen state, the watch list |
+| `rounds`, `age`, `manifest` | Which save round wrote each file whole, the world's age at the last save, the game's version and the mods the index was built from |
+| `sources`, `pack-<id>` | Which snapshot packs are allowed and in which order, and the kept copy of each pack |
+| `settings` | The values kept for this world only (the world layer of the settings) |
+
+Shared by every world: `Zomboid/Lua/SecondNature/shared/map/profiles` (settings profiles; at most 50). The trip strip's place on the screen is the core HUD's file `Zomboid/Lua/SecondNature/hud/<player number>`.
+
+Files the player moves around are plain text in `Zomboid/Lua/SecondNature/map/`: `export-<time>.txt` (saved places, routes and collections; a new file each time, never over one), `profiles-<time>[-n].txt`, and `import.txt` and `import-profiles.txt` to read one back (it must end with `#end`; at most 20,000 characters a line and 10,000 rows, profiles 150). The log is the core's, in `Zomboid/Lua/SecondNature/log/map/`. Snapshot packs of other mods are read only from `media/secondnature/pack.txt`.
+
+Map keeps no data on the server, sends no client commands and sets no mod data.
+
 ## Versioned data
 
 What the mod keeps carries the version of its shape, so a later release can change a shape without losing what a player has. There is nothing to import from before: a new player's data is created at the current version.

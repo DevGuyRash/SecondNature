@@ -13,6 +13,16 @@ end
 
 function Geom.dist(x1, y1, x2, y2) return math.sqrt(Geom.dist2(x1, y1, x2, y2)) end
 
+-- The closest point of the segment a-b to p: returns the distance, x, y and the 0..1 position along the segment.
+function Geom.project(px, py, ax, ay, bx, by)
+    local dx, dy = bx - ax, by - ay
+    local len2 = dx * dx + dy * dy
+    local t = 0
+    if len2 > 0 then t = math.max(0, math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) end
+    local x, y = ax + t * dx, ay + t * dy
+    return Geom.dist(px, py, x, y), x, y, t
+end
+
 -- Which of n equal sectors (1..n; n is always given, Defense uses 16 and 12) the offset (dx, dy) points into; sector k
 -- is centred on angle (k - 1) * 2pi / n. A zero offset is sector 1. Nil when n is not a positive number.
 function Geom.sector(dx, dy, n)

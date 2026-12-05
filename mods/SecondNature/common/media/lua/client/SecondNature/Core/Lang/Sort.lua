@@ -8,6 +8,9 @@ Sort.STEP = 100
 
 local function lower(a, b) return a < b end
 
+-- The plain comparison, for a caller that sorts by < and says so (a parameter left out can read as a stale value in Kahlua).
+Sort.lower = lower
+
 -- A step function that sorts `list` in place a few moves at a time. step(units, over) does up to `units` moves
 -- (Sort.STEP by default), stopping early when the optional over() says the frame's time is up, and returns
 -- `finished, done`: whether the list is sorted, and how many moves this step made. Merges ping-pong between the list

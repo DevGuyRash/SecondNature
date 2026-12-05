@@ -13,6 +13,7 @@
 --     children = fn(ctx) -> entries,     -- a submenu, hidden when none of its entries applies
 --     job = fn(ctx) -> step, out,        -- a submenu worked out when first pointed at: `step` runs through
 --                                        --   Work (the player is waiting), then children(ctx, out) gives its entries
+--     tint = {r, g, b} | fn(ctx),        -- the icon drawn in this colour (one picture in several tints is several icons)
 --     tooltip = text | fn(ctx), checked = bool | fn(ctx), info = true (a label only, nothing to choose),
 --     disabled = reason | fn(ctx) -> reason  -- shown greyed with the reason as its tooltip, for a menu whose purpose is to
 --                                            --   choose among known options (hidden stays the default: use `when`)
@@ -67,10 +68,16 @@ local function nameOf(texture)
     return ok and name or texture
 end
 
-local function taken(menu, option, texture)
+-- An icon is its picture and its tint: the same picture in another colour is another icon.
+local function sameTint(a, b)
+    if a == nil or b == nil then return a == b end
+    return a.r == b.r and a.g == b.g and a.b == b.b
+end
+
+local function taken(menu, option, texture, tint)
     local wanted = nameOf(texture)
     for _, other in ipairs(menu and menu.options or {}) do
-        if other ~= option and other.iconTexture and nameOf(other.iconTexture) == wanted then return true end
+        if other ~= option and other.iconTexture and nameOf(other.iconTexture) == wanted and sameTint(other.color, tint) then return true end
     end
     return false
 end
@@ -85,14 +92,20 @@ local function resolve(want)
 end
 
 -- The option's icon: `want` (a key of `Menu.icons`, shipped art, a stock texture's name, or a texture) unless another
--- option of this menu has it, else the next free ladder step. Returns the option.
-function Menu.give(menu, option, want)
+-- option of this menu has it, else the next free ladder step. `tint` ({r, g, b}) draws the picture in that colour (the
+-- game's `option.color`); a ladder step is drawn as it is. Returns the option.
+function Menu.give(menu, option, want, tint)
     if not option then return option end
     local texture = resolve(want)
-    if texture and not taken(menu, option, texture) then option.iconTexture = texture; return option end
+    if texture and not taken(menu, option, texture, tint) then
+        option.iconTexture = texture
+        if tint then option.color = tint end
+        return option
+    end
+    if tint then option.color = nil end
     for _, name in ipairs(Menu.ladder) do
         local step = Theme.game(name)
-        if step and not taken(menu, option, step) then option.iconTexture = step; return option end
+        if step and not taken(menu, option, step, option.color) then option.iconTexture = step; return option end
     end
     return option
 end
@@ -257,7 +270,7 @@ local function addItem(menu, item, ctx, report)
     local plain = entry.run and not item.children and not item.lazy and not entry.info and not item.disabled
     local option = menu:addOption(item.label, entry, plain and Menu.run or nil, ctx)
     if not option then return nil end
-    Menu.give(menu, option, item.want or value(entry.icon, ctx))
+    Menu.give(menu, option, item.want or value(entry.icon, ctx), value(entry.tint, ctx))
     if item.disabled then
         option.notAvailable = true
         Menu.tip(option, item.label, type(item.disabled) == "string" and item.disabled or value(entry.tooltip, ctx))

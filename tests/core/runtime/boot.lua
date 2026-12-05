@@ -3,7 +3,7 @@
 -- OnInitWorld during loading; GameLoadingState.exit fires OnCreatePlayer; IngameState.enter fires OnGameStart).
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
 S.game()
-S.load("core/ui/doubles.lua")  -- the game's ISUI classes: Hud (configured by Boot) is made of them
+local UI = S.load("core/ui/doubles.lua")  -- the game's ISUI classes: Hud (configured by Boot) is made of them; Banner too
 local eq, check = S.eq, S.check
 local EVENTS = { "OnGameBoot", "OnInitWorld", "OnGameStart", "OnCreatePlayer", "OnSave", "OnDisconnect", "OnMainMenuEnter",
     "OnInitGlobalModData", "EveryOneMinute", "OnTickEvenPaused", "OnPostUIDraw", "OnPlayerUpdate", "OnPlayerDeath" }
@@ -135,6 +135,51 @@ do
     local third = Body.of(two)
     game.fire("OnDisconnect")
     check(Body.of(two) ~= third, "so does a disconnect")
+end
+-- Before a record goes, its safety ladder is let go: the countdown's banner (the real UI/Banner) leaves the UI manager, and
+-- a rung holding the survivor is told (release "forget"), on a death, on going back to the main menu and on a disconnect.
+do
+    local Body = require "SecondNature/Core/Body/Body"
+    local Ladder = S.fresh "SecondNature/Core/Safety/Ladder"
+    local Banner = S.fresh "SecondNature/Core/UI/Banner"
+    local told = {}
+    Ladder.rung({ id = "test.logoff", owner = "test", order = 400, ask = true, words = "log off",
+        applies = function(r) return r.level ~= "clear" end, act = function() return true end,
+        release = function(_, why) told[#told + 1] = why end })
+    -- A survivor a zombie is after (getNumChasingZombies 1: engaged).
+    local function chased(num)
+        local stats = { getNumChasingZombies = function() return 1 end, getNumVeryCloseZombies = function() return 0 end,
+            getNumVisibleZombies = function() return 0 end }
+        return { getPlayerNum = function() return num end, isLocalPlayer = function() return true end,
+            isOnFire = function() return false end, getStats = function() return stats end }
+    end
+    local function onShow(panel)
+        for _, element in ipairs(UI.ui) do if element == panel then return true end end
+        return false
+    end
+    for _, case in ipairs({ { "OnPlayerDeath", "a death" }, { "OnMainMenuEnter", "the main menu" }, { "OnDisconnect", "a disconnect" } }) do
+        local character = chased(0)
+        local body = Body.of(character)
+        local helper = Body.of(chased(1))
+        Ladder.tick(helper, getTimestampMs(), { presence = "away", pinned = true })
+        eq(Ladder.current(helper), "test.logoff", "the other survivor's rung holds it")
+        Ladder.tick(body, getTimestampMs(), { presence = "unsure" })
+        eq(Banner.kind(), "countdown", "a countdown on the banner before " .. case[2])
+        local panel = UI.ui[#UI.ui]
+        check(onShow(panel), "in the UI manager")
+        told = {}
+        game.fire(case[1], character)
+        eq(Banner.kind(), nil, case[2] .. " takes the countdown down")
+        check(not onShow(panel), "and out of the UI manager after " .. case[2])
+        if case[1] == "OnPlayerDeath" then
+            eq(#told, 0, "a death lets go of that survivor's ladder only")
+            eq(Ladder.current(helper), "test.logoff", "the other survivor's rung still holds it")
+            game.fire("OnMainMenuEnter")
+        end
+        eq(table.concat(told, " "), "forget", "the rung holding the other survivor is told, once")
+        eq(Ladder.current(helper), nil, "and lets go")
+    end
+    Ladder.unrung("test.logoff")
 end
 game.fire("EveryOneMinute")
 eq(calls.due, 1, "what is due is written every minute")

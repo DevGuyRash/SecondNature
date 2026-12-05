@@ -194,17 +194,29 @@ function Boot.flush()
     Owner.stamp()
 end
 
--- A character that died is no longer a body to keep (Kahlua's weak tables are strong: a record is dropped on purpose).
-function Boot.died(character) Body.forget(character) end
+-- A body's safety ladder, let go before its record (a failure here must not keep the record).
+local function letGo(body) pcall(require("SecondNature/Core/Safety/Ladder").forget, body) end
 
--- The world is going away (back to the main menu, or the server's connection ended): every body record goes with it.
+-- A character that died is no longer a body to keep (Kahlua's weak tables are strong: a record is dropped on purpose).
+-- Its safety ladder is let go first (Safety/Ladder.forget: the rung holding it is told, a countdown's banner leaves the
+-- screen), or the banner would stay up attached to a record nobody can reach.
+function Boot.died(character)
+    local body = Body.known(character)
+    if body then letGo(body) end
+    Body.forget(character)
+end
+
+-- The world is going away (back to the main menu, or the server's connection ended): every body record goes with it,
+-- each body's safety ladder let go first.
 function Boot.disconnect()
     Boot.flush()
+    for body in Body.all() do letGo(body) end
     Body.clear()
 end
 
 function Boot.menu()
     Log.flush()
+    for body in Body.all() do letGo(body) end
     Body.clear()
 end
 

@@ -164,7 +164,8 @@ function W.install(T, defs, items)
         manager.getItem = function(_, full)
             local script = items and items[full]
             if not script then return nil end
-            return {getReplaceOnDeplete = function() return script.replaceOnDeplete end, getUseDelta = function() return script.useDelta end}
+            return {getReplaceOnDeplete = function() return script.replaceOnDeplete end, getUseDelta = function() return script.useDelta end,
+                getDisplayName = function() return script.displayName end}
         end
         return manager
     end

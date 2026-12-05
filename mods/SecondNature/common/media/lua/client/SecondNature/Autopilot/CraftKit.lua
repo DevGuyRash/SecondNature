@@ -889,7 +889,9 @@ local function candidates(ctx, perk)
                         local own = 0
                         for _, slot in ipairs(rec.slots) do if slot.uses then own = own + slot.count end end
                         local leave = midway and 0 or CraftKit.reserve + loop.uses - own
-                        local craft = craftNow(ctx, s, rec, leave, loop, perk, not proven, false)
+                        -- No last-five surplus rule on a loop's inputs, proven or not (#253): a loop gives them back, a failed first cycle
+                        -- costs one cycle's worth, and Chores.probe still refuses favourites, worn and held items. Fuel keeps its own rule.
+                        local craft = craftNow(ctx, s, rec, leave, loop, perk, false, false)
                         if craft then
                             list[#list + 1] = {craft = craft, rec = rec, xp = loop.xp[perk], units = loop.uses, ms = loop.ms, loop = loop}
                             break
@@ -962,6 +964,47 @@ function CraftKit.pick(ctx, perk, options)
     return setup
 end
 
+-- An item kind as the player knows it: its script's DisplayName.
+local function kindName(kind)
+    local name = read(function() return getScriptManager():getItem(kind):getDisplayName() end, nil)
+        or (type(getItemDisplayName) == "function" and read(function() return getItemDisplayName(kind) end, nil))
+    return name or tostring(kind):gsub("^.*%.", "")
+end
+
+-- What the closest open loop for the perk lacks to start, in words ("2 Old Tire of one kind, Lug Wrench"), or nil when it lacks nothing
+-- that is carried or nearby (its trouble is a station, fuel or the light). The closest is the one lacking the fewest kinds, counted
+-- for the recipe of its cycle that is nearest to stocked.
+function CraftKit.loopNeeds(ctx, s, perk)
+    local best, bestNear
+    for _, loop in ipairs(CraftKit.loopsFor(perk)) do
+        local open = not CraftKit.blocked(ctx.player, loop.key)
+        for _, rec in ipairs(loop.recs) do
+            if (rec.levels[perk] or 0) > ctx.level then open = false end
+        end
+        if open then
+            for _, rec in ipairs(loop.recs) do
+                local free, lacks, near = freeFor(s, rec), {}, 0
+                for _, slot in ipairs(rec.slots) do
+                    if #slot.types < 200 then
+                        local most = 0
+                        for _, kind in ipairs(slot.types) do most = math.max(most, free[kind] and #free[kind] or 0) end
+                        local takes = (slot.keep or slot.uses) and 1 or slot.count
+                        if most < takes then
+                            near = near + most
+                            local text = (takes > 1 and (takes .. " ") or "") .. kindName(slot.types[1])
+                            if #slot.types > 1 then text = text .. (takes > 1 and " of one kind" or " or something like it") end
+                            lacks[#lacks + 1] = text
+                        end
+                    end
+                end
+                -- Fewest kinds lacking; of those, the recipe the survivor already carries some of.
+                if #lacks > 0 and (not best or #lacks < #best or (#lacks == #best and near > bestNear)) then best, bestNear = lacks, near end
+            end
+        end
+    end
+    return best and table.concat(best, ", ") or nil
+end
+
 -- Why nothing can be made now, in one sentence.
 function CraftKit.why(ctx, perk, options)
     local kit = CraftKit.catalog()
@@ -980,7 +1023,11 @@ function CraftKit.why(ctx, perk, options)
     end
     local name = titleOf(perk)
     if not any then return "No loaded recipe gives " .. name .. " XP" end
-    if options and options.loopsOnly then return "No loop of recipes gives " .. name .. " XP with what is carried and the stations in reach" end
+    if options and options.loopsOnly then
+        local text = "No loop of recipes gives " .. name .. " XP with what is carried and the stations in reach"
+        local need = CraftKit.loopNeeds(ctx, s, perk)
+        return need and (text .. ": needs " .. need) or text
+    end
     if not level then return "No recipe for " .. name .. " is open at this level" end
     if s.fireWait then return tostring(s.fireWait.title) .. " lights a fire, which is done only while you are at the controls" end
     if not reach then

@@ -347,7 +347,7 @@ print("PASS switching the module off takes its handlers out")
 -- Autopilot and Defense booted together (the default): one body, one owner ---------------------------------------------------
 -- Expected: Defense (priority 300) outranks Autopilot's care (200) and displaces it; Autopilot's batches and its walks are
 -- refused while Defense holds the survivor, and come back when Defense lets go (Core/Body/Control, the contract).
-Boot.switch = function() return true end
+Boot.switch = function(id) return id ~= "map" end   -- (Map has its own contract suite)
 fire("OnInitWorld")
 eq(Features.on("autopilot"), true, "Autopilot on beside Defense")
 eq(Features.on("defense"), true, "Defense on beside Autopilot")

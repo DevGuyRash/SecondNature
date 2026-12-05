@@ -56,7 +56,7 @@ local EN = {
     profilesExportPlain = "Names and settings", profilesExportDates = "With the dates",
 }
 for id, text in pairs(EN) do D.texts["UI_SecondNature_map_" .. id] = text end
-local LABEL = { arrive = "Arrival distance (tiles)", voice = "Chime before turns", pins = "Most search pins", labels = "Names on the map", size = "Text size" }
+local LABEL = { arrive = "Arrival distance (tiles)", voice = "Chime before turns", pins = "Most search pins", labels = "Names on the map", log = "Log" }
 -- Every on/off setting, with the label the player reads (counted by hand: 16).
 local TICKS = { search = "Map search and menus", world = "World right-click", inventory = "Item right-click: Find more", unexplored = "Full map",
     layerSaved = "Show saved places and vehicles", layerBuildings = "Show searched buildings", layerSightings = "Show where I saw zombies",
@@ -153,7 +153,7 @@ end
 
 -- The settings a profile carries: all but the key, which is bound on the page only (counted by hand in the schema: 28 settings,
 -- one of them the key).
-local CARRIED = 27
+local CARRIED = 25
 
 -- Layers ------------------------------------------------------------------------------------------------------------------------
 
@@ -212,11 +212,11 @@ end)
 
 test("a combo is set by the name of its choice, or by its position as a menu gives it; the page stores the position", function()
     fresh()
-    eq(Options.get("size"), "normal")
-    eq(Options.set("size", "large"), true) eq(Options.get("size"), "large") eq(onPage("size"), 2, "the page holds the position")
-    eq(Options.set("size", 1), true) eq(Options.get("size"), "normal", "a position is the choice there")
-    eq(Options.set("size", "huge"), false, "a name that is not a choice")
-    eq(Options.set("size", 3), false, "nor a position past the list")
+    eq(Options.get("log"), "detailed")
+    eq(Options.set("log", "normal"), true) eq(Options.get("log"), "normal") eq(onPage("log"), 2, "the page holds the position")
+    eq(Options.set("log", 1), true) eq(Options.get("log"), "off", "a position is the choice there")
+    eq(Options.set("log", "huge"), false, "a name that is not a choice")
+    eq(Options.set("log", 4), false, "nor a position past the list")
 end)
 
 test("a setting's menu offers this session only, checked while the session holds it, and saving all as a profile", function()
@@ -379,13 +379,13 @@ end
 test("what is asked before applying names each change in the player's words", function()
     fresh()
     Options.set("labels", false) Options.set("labels", false, "world")
-    local profile = { name = "Quiet", values = { voice = false, arrive = 30, labels = true, size = 3 } }
+    local profile = { name = "Quiet", values = { voice = false, arrive = 30, labels = true, log = 9 } }
     local text = Actions.profileText(profile, "page", Options.profilePlan(profile, "page"))
     local lines = linesOf(text)
     eq(lines[1], "Apply the settings profile Quiet on the Mod Options page, for every world?")
     eq(lines[3], "2 would change: " .. LABEL.voice .. ": On to Off; " .. LABEL.arrive .. ": 15 to 30.")
     eq(lines[5], "Written for every world, but this world keeps its own value of these, so here they stay as they are: " .. LABEL.labels .. ": Off to On.")
-    eq(lines[7], "Not used, and kept in the profile as they are: " .. LABEL.size .. " (a value this setting cannot hold)")
+    eq(lines[7], "Not used, and kept in the profile as they are: " .. LABEL.log .. " (a value this setting cannot hold)")
     assert(lines[9]:find("^Not in the profile, so left as they are: "), "and what it says nothing of")
 end)
 

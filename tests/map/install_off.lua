@@ -72,6 +72,8 @@ for _, name in ipairs(WORLD_MAP_FUNCTIONS) do ISWorldMap[name] = gameFunction(na
 for _, name in ipairs(MINIMAP_FUNCTIONS) do ISMiniMapInner[name] = gameFunction("mini." .. name) end
 function ISWorldMap.IsAllowed() return true end
 function ISWorldMap.ToggleWorldMap() end
+-- What the game's own close does to the one map: it is hidden.
+ISWorldMap.close = function(self) ran.close = (ran.close or 0) + 1 self:setVisible(false) return "game:close" end
 local originals = {}
 for _, name in ipairs(WORLD_MAP_FUNCTIONS) do originals["ISWorldMap." .. name] = ISWorldMap[name] end
 for _, name in ipairs(MINIMAP_FUNCTIONS) do originals["ISMiniMapInner." .. name] = ISMiniMapInner[name] end
@@ -86,6 +88,7 @@ local worldApi, miniApi = api(16, false), api(18, true)
 local map = ISPanel:new(0, 0, 1200, 900)
 map:initialise() map:instantiate()
 map.playerNum, map.mapAPI = 0, worldApi
+function map:close() return ISWorldMap.close(self) end
 function map:isMouseOverChild() return true end
 for _, name in ipairs({ "DrawTextureScaledColor", "DrawTextureScaledAspect", "DrawText", "DrawTextCentre", "DrawLine" }) do map.javaObject[name] = function() end end
 local mini = { playerNum = 0, mapAPI = miniApi, width = 200, height = 200 }
@@ -121,6 +124,7 @@ local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Settings = require "SecondNature/Core/Data/Settings"
 local CoreHud = require "SecondNature/Core/UI/Hud"
 local Body = require "SecondNature/Core/Body/Body"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 -- The game's own classes the module's files could wrap (a name is listed once): what each held before and after.
 local CLASSES = { "ISWorldMap", "ISMiniMapInner", "ISWorldObjectContextMenu", "ISInventoryPaneContextMenu", "ISContextMenu", "ISPanel", "ISUIElement", "ISButton",
@@ -190,6 +194,7 @@ Watch.installTransfers, Watch.installMoves = count("Watch.installTransfers"), co
 Watch.installEmptying, Watch.installAsking = count("Watch.installEmptying"), count("Watch.installAsking")
 Watch.removed = count("Watch.removed")
 Route.calculate = count("Route.calculate")
+local realOpenMap = Install.openMap
 Install.openMap = count("Install.openMap")
 local realFollower = Game.follower
 Game.follower = function() counted.follower = (counted.follower or 0) + 1 return realFollower() end
@@ -216,7 +221,13 @@ end
 
 -- (b) Switched on --------------------------------------------------------------------------------------------------------------------
 test("a world with the module on: its wrappers, its events and its search key are in, under the module's name", function()
+    -- The look is the core's (core.size, core.contrast): the module's install leaves it as it is.
+    Theme.apply("large", "high")
+    local version = Theme.version
     boot()
+    eq(Theme.version, version, "installing did not apply a look")
+    eq(Theme.size() == "large" and Theme.contrast() == "high", true, "the player's look stands")
+    Theme.apply("normal", "normal")
     eq(Features.on("map"), true, "the module is on")
     -- Every function of the game's maps the module wraps (the world map's eleven and the minimap's two), and no other.
     local changed = {}
@@ -265,6 +276,27 @@ test("with the module on: the map gets its panels, shows what the setting says, 
     T.near(worldApi.zoom, 17.5, 1e-9, "the world map's zoom") T.near(miniApi.zoom, 17.5, 1e-9, "the minimap's zoom")
     eq(Trip.playerNum, 0, "the trip is the first player's")
     eq(#map.mapSearch.list.rows, 0, "no results yet")
+end)
+
+test("a map request of the second player is not answered from the first player's open map: the map goes to the requester", function()
+    local shown = showMap()
+    eq(shown.playerNum, 0, "the first player has the map open")
+    local old = getSpecificPlayer
+    getSpecificPlayer = function(num) if num == 1 then return player end return old(num) end
+    local toggled, applied = {}, {}
+    local game = ISWorldMap.ToggleWorldMap
+    ISWorldMap.ToggleWorldMap = function(num) toggled[#toggled + 1] = num ISWorldMap.ShowWorldMap(num) end
+    local first = realOpenMap(300, 10, function() applied[#applied + 1] = map.playerNum end, nil, 1)
+    ISWorldMap.ToggleWorldMap = game
+    getSpecificPlayer = old
+    eq(first, "opening", "not answered \"already open\"")
+    eq(table.concat(toggled, ","), "1", "the map was shown again for the second player")
+    eq(map.playerNum, 1, "and is theirs")
+    eq(table.concat(applied, ","), "1", "the request was applied once, when the map was theirs")
+    -- The same player asking again is answered from their own open map.
+    eq(realOpenMap(300, 10, nil, nil, 1), "already open")
+    ISWorldMap.close(map)
+    showMap()
 end)
 
 -- (e) What the module consumes, and what it leaves to the game ----------------------------------------------------------------------
@@ -358,7 +390,12 @@ test("a second world with the module off: its handlers are out, the wrappers pas
     -- What the module put on the map: the field, the panel of its results, the strip of picked results, the dock.
     local panels = { field = map.mapSearch, results = map.mapSearch.panel, strip = map.mapSearch.bar, dock = map.mapDock }
     eq(#map.childrenInOrder >= 4, true, "the map carries them: " .. #map.childrenInOrder)
+    Theme.apply("large", "high")
+    local version = Theme.version
     boot()
+    eq(Theme.version, version, "switching the module off did not change the look")
+    eq(Theme.size() == "large" and Theme.contrast() == "high", true, "the player's look stands")
+    Theme.apply("normal", "normal")
     eq(Features.on("map"), false, "the module is off")
     eq(offRuns, 1, "Feature.off ran once")
     boot()
@@ -479,6 +516,24 @@ test("switched on again in the same session: the handlers are back once, the str
     eq(map.mapSearch, nil, "the panels are gone again") eq(map.mapDock, nil)
     eq(#map.childrenInOrder, 0, "and off the map")
     eq(Route.onCleared, nil)
+end)
+
+test("switching the module off after a trip was paused gives the world map the zoom it had before the trip", function()
+    switch.map = true
+    boot()
+    Feature.gameStart()
+    worldApi.zoom, miniApi.zoom = 16, 18
+    Route.clear() Route.resetUndo()
+    Route.goTo({ name = "One", x = 300, y = 10 })
+    showMap()
+    frame()
+    T.near(worldApi.zoom, 17.5, 1e-9, "the trip took the world map's zoom")
+    Route.pause()
+    frame()
+    switch.map = false
+    boot()
+    T.near(worldApi.zoom, 16, 1e-9, "the world map's own zoom is back")
+    T.near(miniApi.zoom, 18, 1e-9, "and the minimap's")
 end)
 
 test("nothing the module does faulted, except the one wrapper this spec made fail on purpose", function()

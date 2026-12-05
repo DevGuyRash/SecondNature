@@ -6,7 +6,10 @@
 --   OnInitWorld    the world starts (before OnCreatePlayer and OnGameStart: IsoWorld.init fires it, the player is made
 --                  at the end of loading): Features.boot reads the switches and installs each module that is on
 --   OnInitGlobalModData  the world's mod data is loaded (after OnInitWorld): Data/Owner learns whether this is a new game
---   OnGameStart    a new log session and each module's `gameStart` (its re-wraps, in the place this handler has); OnSave / OnDisconnect / OnMainMenuEnter flush it; EveryOneMinute writes what is due
+--                  the look (`core.size`, `core.contrast`) is applied to Theme, and checked again each second; the HUD's
+--                  persistence is given to UI/Hud (a Data/Store file per local player, `hud/<number>`) unless a caller did
+--   OnGameStart    a new log session and each module's `gameStart` (its re-wraps, in the place this handler has), once per
+--                  module and world: a mod loaded into a running world runs them itself, right after installing; OnSave / OnDisconnect / OnMainMenuEnter flush it; EveryOneMinute writes what is due
 --   the clock's tick and the work scheduler's frame (OnTickEvenPaused, OnPostUIDraw) are subscribed by Features.boot
 -- Modules are declared by path; one whose Feature.lua is not in this build is skipped.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
@@ -17,6 +20,8 @@ local Log = require "SecondNature/Core/Runtime/Log"
 local Settings = require "SecondNature/Core/Data/Settings"
 local Owner = require "SecondNature/Core/Data/Owner"
 local State = require "SecondNature/Core/Data/State"
+local Store = require "SecondNature/Core/Data/Store"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local Boot = {}
 
@@ -28,6 +33,7 @@ local PATHS = { "SecondNature/Autopilot/Feature", "SecondNature/Logistics/Featur
 function Boot.switch(id) return Settings.get("modules." .. tostring(id)) ~= false end
 
 local declared = {}
+Boot.lookTimer = Clock.every(1000)
 local core = { Hooks = Hooks, Features = Features, Clock = Clock, Work = Work, Log = Log }
 
 -- What `require` says of a file that is not there (plain Lua, the game, the test interpreter word it differently).
@@ -107,11 +113,43 @@ function Boot.gameBoot()
     end
 end
 
+-- The look is the whole mod's (core.size, core.contrast), whatever modules are on. `force` applies it even when Theme has it.
+function Boot.look(force)
+    local size, contrast = Settings.get("core.size"), Settings.get("core.contrast")
+    if force or size ~= Theme.size() or contrast ~= Theme.contrast() then Theme.apply(size, contrast) end
+end
+
+-- Every frame, after the clock's tick: the look is read again once a second.
+function Boot.frame()
+    if Boot.lookTimer:due() then Boot.look() end
+end
+
+-- The HUD frames' settings: one Data/Store file per local player.
+local function hudPath(num) return "hud/" .. tostring(num) end
+
+function Boot.hud()
+    local Hud = require "SecondNature/Core/UI/Hud"
+    if Hud.configured then return end
+    Hud.configure({
+        load = function(num) return (Store.load(hudPath(num), "tagged")) end,
+        save = function(num, values)
+            local copy = {}
+            for key, value in pairs(values) do copy[key] = value end
+            Store.queueSave(hudPath(num), copy, "tagged")
+        end,
+    })
+end
+
+local started = {}   -- module id -> true: its `gameStart` has run in this world
+
 function Boot.initWorld()
     Owner.begin()
+    started = {}
     Boot.declare()
     Settings.register(Boot.declarations())
-    Features.boot({ switch = Boot.switch, core = core })
+    Features.boot({ switch = Boot.switch, core = core, each = Boot.frame })
+    Boot.look(true)
+    Log.guard("boot:hud", Boot.hud)
 end
 
 local function version(id)
@@ -128,14 +166,19 @@ end
 -- OnGameStart: a new log session, then each installed module's `gameStart` (what it puts in again at the world's
 -- start). This handler is subscribed when the mod loads, so a module's refresh keeps the place it always had among the
 -- other mods' OnGameStart handlers.
-function Boot.gameStart()
-    Boot.session()
+function Boot.startModules()
     for _, path in ipairs(PATHS) do
         local decl = declared[path]
-        if decl and type(decl.gameStart) == "function" and Features.on(decl.id) then
+        if decl and type(decl.gameStart) == "function" and Features.on(decl.id) and not started[decl.id] then
+            started[decl.id] = true
             Log.guard("boot:" .. decl.id .. ":start", decl.gameStart, core)
         end
     end
+end
+
+function Boot.gameStart()
+    Boot.session()
+    Boot.startModules()
 end
 
 -- OnInitGlobalModData comes after OnInitWorld, when the world's mod data is loaded, and says whether this is a new game
@@ -170,6 +213,9 @@ function Boot.install()
     if ok and player then
         Boot.gameBoot()
         Boot.initWorld()
+        -- Nor will OnGameStart come: what it does for each module is done here, once.
+        Boot.session()
+        Boot.startModules()
     end
 end
 

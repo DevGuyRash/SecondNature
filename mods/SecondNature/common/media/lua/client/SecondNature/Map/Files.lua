@@ -11,8 +11,9 @@
 -- The plain files a player moves around (exports and imports, `Zomboid/Lua/SecondNature/map/<name>`), not the module's own
 -- data: one copy, written once, ending with `#end`, through the game's file API directly:
 --   Files.writeFile(name, rows)        a NEW file only, never over one there, read back and compared: whether it was written
---   Files.readFile(name, most)         rows, or nil and why ("missing", "too long", "cut short"), and the count of lines that
---                                      were not rows; a file is whole only when it ends with `#end`
+--   Files.readFileJob(name, most)      step, out: `out.rows`, or `out.why` ("missing", "too long", "cut short"), and `out.bad`,
+--                                      the count of lines that were not rows, in steps; a file is whole only when it ends with `#end`
+--   Files.readFile(name, most)         the same run to its end now: rows, or nil and why, and the count of bad lines
 --   Files.plainExists(name)            whether such a file is there
 -- A name is letters, digits, `-`, `_` and `.` (never `..`: the core Store refuses the path); the world key is unknown until Owner has settled it (`Files.ready()`).
 -- A file a newer version wrote is never written over: its save fails with `out.error` and `out.readOnly`.
@@ -120,18 +121,69 @@ function Files.plainExists(name)
     return false
 end
 
-function Files.readFile(name, most)
+-- Reads a plain file in steps (`Files.ROWS_STEP` lines a step, fewer once a step has had its time): the lines first, then
+-- each turned into its row. `out` then has `rows`, or `why` ("missing", "too long", "cut short") and, with the rows, `bad`: how
+-- many lines were not rows. Nothing is made of a file that is too long, or without its end, past reading it.
+function Files.readFileJob(name, most)
     most = most or Files.MOST_ROWS
-    local lines, whole = readLines(plainPath(name), most)
-    if not lines then return nil, "missing" end
-    if #lines > most then return nil, "too long" end
-    if not whole then return nil, "cut short" end
-    local rows, bad = {}, 0
-    for _, line in ipairs(lines) do
-        local value = #line <= Files.LONGEST_LINE and Json.decode(line) or nil
-        if type(value) == "table" then rows[#rows + 1] = value else bad = bad + 1 end
+    local out = {}
+    local path = plainPath(name)
+    local reader, lines, rows, bad, i, opened = nil, nil, nil, 0, 1, false
+    local function done(rowsOut, why)
+        out.rows, out.why, out.bad = rowsOut, why, why == nil and bad or nil
+        return true
     end
-    return rows, nil, bad
+    return function()
+        if not opened then
+            local ok, r = pcall(getFileReader, path, false)
+            if not ok or not r then return done(nil, "missing") end
+            reader, lines, opened = r, {}, true
+            return false
+        end
+        local over = Work.slice(8)
+        if rows == nil then
+            local n = 0
+            while n < Files.ROWS_STEP and #lines <= most + 1 do
+                local okLine, line = pcall(function() return reader:readLine() end)
+                if not okLine or line == nil then
+                    pcall(function() reader:close() end)
+                    reader = false
+                    break
+                end
+                lines[#lines + 1] = line
+                n = n + 1
+                if over() then break end
+            end
+            if reader == false or #lines > most + 1 then
+                if reader then pcall(function() reader:close() end) end
+                if lines[#lines] ~= END then
+                    if #lines > most then return done(nil, "too long") end
+                    return done(nil, "cut short")
+                end
+                lines[#lines] = nil
+                if #lines > most then return done(nil, "too long") end
+                rows = {}
+            end
+            return false
+        end
+        local n = 0
+        while i <= #lines and n < Files.ROWS_STEP do
+            local line = lines[i]
+            local value = #line <= Files.LONGEST_LINE and Json.decode(line) or nil
+            if type(value) == "table" then rows[#rows + 1] = value else bad = bad + 1 end
+            i, n = i + 1, n + 1
+            if over() then break end
+        end
+        if i > #lines then return done(rows, nil) end
+        return false
+    end, out
+end
+
+-- The same, run to its end now: rows, or nil and why, and the count of lines that were not rows.
+function Files.readFile(name, most)
+    local step, out = Files.readFileJob(name, most)
+    Work.finish(step)
+    return out.rows, out.why, out.bad
 end
 
 function Files.writeFile(name, rows)

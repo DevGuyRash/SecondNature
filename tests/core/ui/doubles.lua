@@ -688,8 +688,53 @@ function ISContextMenu:setFontFromOption()
 end
 function ISContextMenu:calcHeight() end
 function ISContextMenu:calcWidth() return 1 end
-function ISContextMenu:isOptionSingleMenu() return false end
-function ISContextMenu:getDefaultOptionCount() return 0 end
+-- The game's "single context menu" option (D.singleMenu(true)): a submenu opens in place of its parent, and gets on top of its own
+-- options one option per ancestor (the parent option's name, `isDefaultOption`, no icon), added when the game first needs
+-- them (drawing, the controller, getDefaultOptionCount), as ISContextMenu:addDefaultOptions does.
+function D.singleMenu(on) D.single = on == true end
+function ISContextMenu:isOptionSingleMenu() return D.single == true end
+function ISContextMenu:getIndexForSubMenu(subMenu)
+    for i, option in ipairs(self.options) do
+        if option.subOption and self:getSubMenu(option.subOption) == subMenu then return i end
+    end
+    return -1
+end
+function ISContextMenu:addOptionOnTop(name, target, onSelect, ...)
+    local moved = {}
+    for _, v in ipairs(self.options) do
+        v.id = v.id + 1
+        moved[v.id] = v
+    end
+    self.options = moved
+    local option = self:allocOption(name, target, onSelect, ...)
+    option.id = 1
+    self.options[1] = option
+    self.numOptions = self.numOptions + 1
+    return option
+end
+function ISContextMenu:displayAncestor() end
+function ISContextMenu:addDefaultOptions()
+    if self.addedDefaultOptions then return end
+    self.addedDefaultOptions = true
+    if not self:isOptionSingleMenu() then return end
+    local ancestor, child = self.parent, self
+    while ancestor do
+        local index = ancestor:getIndexForSubMenu(child)
+        if index ~= -1 then
+            local option = self:addOptionOnTop(ancestor.options[index].name, self, ISContextMenu.displayAncestor, ancestor)
+            option.isDefaultOption = true
+        end
+        child, ancestor = ancestor, ancestor.parent
+    end
+end
+function ISContextMenu:getDefaultOptionCount()
+    self:addDefaultOptions()
+    local count = 0
+    for _, option in ipairs(self.options) do
+        if option.isDefaultOption then count = count + 1 else break end
+    end
+    return count
+end
 function ISContextMenu:closeAll()
     self:hideAndChildren()
     local isJoypad = JoypadState.players[self.player + 1]
@@ -728,6 +773,7 @@ function ISContextMenu:clear()
     for _, option in ipairs(self.options) do table.insert(self.optionPool, option) end
     wipe(self.options)
     self.numOptions, self.mouseOver, self.subMenu = 1, -1, nil
+    self.addedDefaultOptions = false
 end
 function ISContextMenu:isEmpty() return self.numOptions == 1 end
 function ISContextMenu.get(player, x, y)
@@ -863,6 +909,7 @@ function D.reset_all()
     D.font(7, 16)
     D.missing, D.files = {}, {}
     D.resetMenus()
+    D.single = false
     JoypadState.players = {}
     D.viewports, D.mouseActive = {}, false
 end

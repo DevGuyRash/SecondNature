@@ -367,7 +367,7 @@ disk, crashAt = {}, nil
 reload(99)
 for j = 0, N - 1 do look(j, { A = 1 }, 100) end
 hour = 100
-Game.save("test")
+T.fullSave(Game, "test")
 local S0 = copy(disk)
 
 -- The round that follows: every container changed at 100.5, the rows taken at 100.7. Returns what was found after a crash at event `n`.
@@ -540,7 +540,7 @@ test("a first ledger that cannot be written holds the memory back: no cell is re
     for j = 0, N - 1 do look(j, { A = 1, B = 2 }, 100.5) end
     hour = 100.7
     failing = { ["/rounds."] = true }
-    Game.save("test")
+    T.fullSave(Game, "test")
     failing = {}
     for name, text in pairs(S0) do
         if string.find(name, "/seen-", 1, true) then eq(disk[name], text, name .. " is as it was after the full save") end

@@ -118,7 +118,7 @@ local function reload(at)
 end
 local function settle() for _ = 1, 5000 do if not Work.busy() then return end Work.tick(5, 5) end error("work did not finish") end
 local function periodic() Game.saveSoon() settle() end
-local function full() Game.save("test") end
+local function full() T.fullSave(Game, "test") end
 
 local C1, C2 = "1,1,0:crate:0", "900,900,0:crate:0"
 local KIND = "168/5/0"
@@ -1225,7 +1225,7 @@ test("a save whose revisit write failed leaves the sidecar as it was: the revisi
         eq(Revisit.observe(KIND .. "|mp|kitchen|1", "fallback", 100.5, true), "counted")
         Revisit.weigh(76, 100, true)
         failing = { ["/revisit."] = true }
-        if how == "round" then periodic() else Game.save("test") end
+        if how == "round" then periodic() else T.fullSave(Game, "test") end
         failing = {}
         reload(101)
         -- Neither file holds the revisit: no support to pair or set aside. (The container memory is written whatever happened to

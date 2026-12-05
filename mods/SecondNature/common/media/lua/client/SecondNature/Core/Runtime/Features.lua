@@ -4,7 +4,7 @@
 -- order, whether it runs, and calls `install(core)` for those that do.
 --   Features.declare(decl)       -> decl, or nil and why
 --   Features.boot(opts)          opts.switch(id) -> bool (nil or no function: on; the Settings service supplies it);
---                                opts.core is handed to `install`
+--                                opts.core is handed to `install`; opts.each() is called every frame after the clock's tick
 --   Features.on(id)              whether the module is installed and on
 --   Features.status()            list of { id, title, on, why }, in install order
 -- Boot also subscribes `Work.tick` (front jobs 10 ms a frame, background 4 ms) and `Clock.tick` to OnTickEvenPaused, the one per-frame tick the clock advances from.
@@ -83,7 +83,11 @@ function Features.boot(opts)
     opts = opts or {}
     logger()
     -- The one per-frame tick the runtime owns: the clock advances from it. A repeat boot replaces it.
-    Hooks.on("core", "OnTickEvenPaused", Clock.tick, "clock")
+    -- (`opts.each`, when there is one, is the runtime's own per-frame check, run after the clock's tick under its own guard.)
+    Hooks.on("core", "OnTickEvenPaused", function()
+        Clock.tick()
+        if type(opts.each) == "function" then Log.guard("feature:each", opts.each) end
+    end, "clock")
     -- The work scheduler runs from the same tick, and its frame ends with the drawing (a repeat boot replaces both).
     Hooks.on("core", "OnTickEvenPaused", function() Work.tick(Features.FRONT_MS, Features.BACK_MS) end, "work")
     Hooks.on("core", "OnPostUIDraw", Work.endFrame, "work.end")

@@ -45,7 +45,7 @@ Logistics keeps nothing in a character's mod data and sends nothing to a server.
 
 ### Map
 
-Settings: page `SecondNature`, ids `map.<id>` (the list is on the [module page](../modules/map/index.md#settings)), the keybind `map.key`. A combo's value is the name of its choice (`map.log`: `off`, `normal`, `detailed`; `map.size`: `normal`, `large`; `map.contrast`: `normal`, `high`). A value kept for one world, and the session's values, are not stored in Mod Options.
+Settings: page `SecondNature`, ids `map.<id>` (the list is on the [module page](../modules/map/index.md#settings)), the keybind `map.key`. A combo's value is the name of its choice (`map.log`: `off`, `normal`, `detailed`). A value kept for one world, and the session's values, are not stored in Mod Options.
 
 Map's data belongs to the world, never to a survivor: no file holds a character name. Files are written through `Core/Data/Store` as JSON lines (one row per line, written a few lines a step), each as two copies (`<name>.a.txt` and `<name>.b.txt`), under `Zomboid/Lua/SecondNature/<world key>/map/` (the world key comes from `Core/Data/Owner`, so a server's reset gives a new folder):
 

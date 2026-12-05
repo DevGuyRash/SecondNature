@@ -1214,7 +1214,7 @@ test("saving: the journal and the revisits reach the disk every couple of minute
         -- The full save in the same order.
         order = {}
         Others.dirty, Journal.dirty, Revisit.dirty = true, true, true
-        Game.save("test")
+        T.fullSave(Game, "test")
         eq(order[1], "others") eq(order[2], "journal") eq(order[3], "revisit") eq(order[4], "rounds") eq(order[5], "memory")
     end)
     Files.saveJob, Files.save, Memory.saveJob, Memory.save, Game.loaded = saved.saveJob, saved.save, saved.memJob, saved.memSave, saved.loaded
@@ -1241,7 +1241,7 @@ test("what the module keeps is the world's: no file is named after a character a
         Journal.remind("Shed", 10, 20, 48)
         Places.add("Home", 5, 5)
         Memory.setFlag(record, "note", "good stuff")
-        Game.save("test")
+        T.fullSave(Game, "test")
         local count = 0
         for path, text in pairs(game.files) do
             count = count + 1

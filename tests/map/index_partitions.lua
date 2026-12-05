@@ -449,7 +449,7 @@ local function roundHarness()
     h.run = function() for _ = 1, 40 do Work.tick(5, 5) end end
     -- A round of the periodic save, or of the full one.
     h.periodic = function() Memory.dirty = true h.order = {} Game.saveSoon() h.run() end
-    h.full = function() Memory.dirty = true h.order = {} Game.save("test") end
+    h.full = function() Memory.dirty = true h.order = {} T.fullSave(Game, "test") end
     -- Only the files of the round (the plans and preferences are written after it).
     local of = { others = true, journal = true, revisit = true, rounds = true, memory = true }
     h.names = function()

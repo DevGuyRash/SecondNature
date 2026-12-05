@@ -287,4 +287,16 @@ function T.captureLog(logger)
     return lines, function() for _, level in ipairs(levels) do logger[level] = saved[level] end end
 end
 
+-- The save of the game (Game.save) run to its end, as a spec that looks at the disk afterwards needs it: Game.save starts it as a job
+-- within the frame's budget, and this finishes the job at once (the run's own step, as Work.finish does for any step).
+function T.fullSave(Game, why)
+    local Work = require "SecondNature/Core/Runtime/Work"
+    local run = Game.save(why)
+    if run and not run.finished then
+        Work.cancel("map.fullSave")
+        Work.finish(run.step)
+    end
+    return run
+end
+
 return T

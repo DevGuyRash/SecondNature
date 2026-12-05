@@ -141,7 +141,7 @@ local function emptyWorld()
     reload(99)
     look({ A = 1 }, 100)
     hour = 100
-    Game.save("test")
+    T.fullSave(Game, "test")
     return copy(disk)
 end
 local S0 = emptyWorld()
@@ -344,7 +344,7 @@ test("a full save after a periodic round writes only what changed since, and wha
     -- A round given up halfway (the game saving): what was not yet written stays dirty and is written by the full save.
     Game.saveSoon()
     for _ = 1, 6 do Work.tick(5, 5) end
-    Game.save("test")
+    T.fullSave(Game, "test")
     settle()
     reload(101)
     checkAll(facts(), "after the full save")

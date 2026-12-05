@@ -1,6 +1,8 @@
 -- The one Mod Options page, id `SecondNature`, titled "Second Nature". At the top a tick box per module (`modules.<module>`,
--- on by default; a change applies to the next world loaded), then a titled section per module with the options its
--- Feature.lua declares. Option ids are `<module>.<name>`; every key binding is a keybind option on this page.
+-- on by default; a change applies to the next world loaded), then the section "Look" with the core's own options
+-- (`core.size` normal | large, `core.contrast` normal | high: the one look of every module, applied by Runtime/Boot), then a
+-- titled section per module with the options its Feature.lua declares. Option ids are `<module>.<name>`; every key binding is
+-- a keybind option on this page.
 --
 --   Settings.register(decls)        build the page from the declared modules (`{ id, title, about, settings = { ... } }`);
 --                                   called at OnGameBoot, before the game loads the Mod Options values. Calling it again
@@ -44,6 +46,17 @@ local Num = require "SecondNature/Core/Lang/Num"
 local Store = require "SecondNature/Core/Data/Store"
 
 local Settings = { PAGE = "SecondNature", TITLE = "Second Nature" }
+
+-- The core's own options, registered with the first modules (not declared by any module, so no module's switch changes them).
+local CORE = {
+    { id = "size", kind = "combo", default = "normal", label = "Text size", choices = {
+        { name = "normal", label = "Normal" }, { name = "large", label = "Large" } },
+        tooltip = "The size of Second Nature text and panels. It is the one size for every part of the mod." },
+    { id = "contrast", kind = "combo", default = "normal", label = "Contrast", choices = {
+        { name = "normal", label = "Normal" }, { name = "high", label = "High" } },
+        tooltip = "High contrast makes panels darker and text and lines brighter. It is the one look for every part of the mod." },
+}
+local coreDone = false
 
 local entries = {}      -- id -> entry
 local registered = {}   -- module id -> true
@@ -435,7 +448,7 @@ function Settings.register(decls)
             fresh[#fresh + 1] = decl
         end
     end
-    if #fresh == 0 then return end
+    if #fresh == 0 and coreDone then return end
     local lines = iniLines()
     local function hidden(decl) return fileValue(lines, "modules." .. decl.id) == "false" end
     local function put(id, spec)
@@ -448,6 +461,14 @@ function Settings.register(decls)
         return entry
     end
     local switches, sections, shown = {}, {}, {}
+    local look = {}
+    if not coreDone then
+        coreDone = true
+        for _, spec in ipairs(CORE) do
+            local entry = put("core." .. spec.id, spec)
+            if entry then look[#look + 1] = entry end
+        end
+    end
     for _, decl in ipairs(fresh) do
         local title = decl.title or decl.id
         switches[#switches + 1] = put("modules." .. decl.id, { kind = "tick", default = true, label = title,
@@ -467,6 +488,10 @@ function Settings.register(decls)
         owner:addDescription("Each part of Second Nature can be switched off completely. A change here applies to the next world you load.")
     end
     for _, entry in ipairs(switches) do build(owner, entry) end
+    if #look > 0 then
+        if owner.addTitle then owner:addTitle("Look") end
+        for _, entry in ipairs(look) do build(owner, entry) end
+    end
     for index, decl in ipairs(fresh) do
         if shown[index] then
             if owner.addTitle then owner:addTitle(decl.title or decl.id) end

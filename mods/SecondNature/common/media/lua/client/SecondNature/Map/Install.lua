@@ -18,7 +18,7 @@ local Install = {}
 -- What the game's screens and the module's parts give, required when the module installs (the UI files need the game).
 local Game, Route, Trip, Watch, Vehicles, Memory, Items, World, Picked
 local Select, MapLayer, SearchBox, Dock, TripHud, Actions
-local Menu, Rows, Theme, Words
+local Menu, Rows, Words
 local bound = false
 local switchedOff = false
 local function bind()
@@ -40,7 +40,6 @@ local function bind()
     Actions = require "SecondNature/Map/UI/Actions"
     Menu = require "SecondNature/Core/UI/Menu"
     Rows = require "SecondNature/Core/UI/Kit/Rows"
-    Theme = require "SecondNature/Core/UI/Theme"
     Words = require "SecondNature/Map/Words"
     bound = true
 end
@@ -108,7 +107,15 @@ function Install.openMap(x, y, fn, search, playerNum)
     log:event("map.open", { x = x, y = y, search = search or nil, player = playerNum })
     pending = { x = x, y = y, fn = fn, search = search, clock = Clock.now(), playerNum = playerNum }
     local map = ISWorldMap_instance
-    if map and map:isVisible() then applyPending() return "already open" end
+    if map and map:isVisible() then
+        -- The one world map belongs to the player who has it open: another player's request takes it over (it closes and shows again for
+        -- the requester, whose request is applied as it appears); it is not answered "open" and applied to someone else's screen.
+        if map.playerNum == nil or map.playerNum == playerNum then applyPending() return "already open" end
+        log:event("map.handover", { from = map.playerNum, to = playerNum })
+        map:close()
+        ISWorldMap.ToggleWorldMap(playerNum)
+        return "opening"
+    end
     if not ISWorldMap.IsAllowed() then
         settle(false, "AllowWorldMap is off")
         return false, "map not allowed"
@@ -463,6 +470,12 @@ local function miniOf(num)
     return mini and mini.inner and mini.inner.mapAPI and mini.inner or nil
 end
 
+local function giveBackMap()
+    local map = ISWorldMap_instance
+    if ownMap and map and map.mapAPI then map.mapAPI:setZoom(ownMap) end
+    ownMap = nil
+end
+
 local function giveBackMini()
     if ownMini then
         local inner = miniOf(ownMiniNum)
@@ -476,7 +489,8 @@ function Install.follow(map)
     if not active then
         Trip.follow, Trip.playerNum = nil, nil
         giveBackMini()
-        band, mapBand, ownMap = nil, nil, nil
+        giveBackMap()
+        band, mapBand = nil, nil
         return
     end
     if Trip.follow == nil then Trip.follow = true end
@@ -570,7 +584,6 @@ end
 -- Options.poll looks a few times a second).
 local function onOption(id)
     if id == "unexplored" then Install.reveal() end
-    if id == "size" or id == "contrast" then Theme.apply(Options.get("size"), Options.get("contrast")) end
     if id == "containers" then Memory.LIMIT = Options.get("containers") end
 end
 
@@ -585,7 +598,6 @@ end
 function Install.run(core)
     bind()
     log:setLevel(function() return Options.get("log") end)
-    Theme.apply(Options.get("size"), Options.get("contrast"))
     Memory.LIMIT = Options.get("containers")
     Options.watch(onOption)
 
@@ -694,7 +706,6 @@ function Install.gameStart()
     if switchedOff then
         switchedOff = false
         Options.watch(onOption)
-        Theme.apply(Options.get("size"), Options.get("contrast"))
         Memory.LIMIT = Options.get("containers")
         TripHud.install()
         MapLayer.install()
@@ -724,8 +735,8 @@ function Install.off()
     end
     touched, revealed, revealedMap, revealedMinis = {}, nil, nil, {}
     giveBackMini()
-    if ownMap and ISWorldMap_instance and ISWorldMap_instance.mapAPI then ISWorldMap_instance.mapAPI:setZoom(ownMap) end
-    band, mapBand, ownMap = nil, nil, nil
+    giveBackMap()
+    band, mapBand = nil, nil
     Trip.follow, Trip.playerNum = nil, nil
     local map = ISWorldMap_instance
     if map then

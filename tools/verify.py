@@ -28,12 +28,30 @@ def fingerprint() -> str:
 def check(evidence: Path, name: str, command: list[str], *, cwd: Path = ROOT, env=None, timeout: int = 180) -> dict:
     started = time.monotonic()
     log = evidence / f"{name}.log"
+    # A spec's own selector (run one test of a spec by hand) must never reach a run that is judged by its exit status.
+    env = {key: value for key, value in (os.environ if env is None else env).items() if key != "SN_MAP_TEST_ONLY"}
     with log.open("w", encoding="utf-8") as output:
         result = subprocess.run(command, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=timeout)
     passed = result.returncode == 0
-    print(f"{name}: {'PASS' if passed else 'FAIL'}", flush=True)
-    return {"name": name, "passed": passed, "exitCode": result.returncode,
-            "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
+    # A spec that skipped what it exists to check (the game's own files were not given) did not check it: said as skipped.
+    skipped = passed and name_skips(log)
+    print(f"{name}: {'PASS' if passed else 'FAIL'}{' (skipped: ' + skipped + ')' if skipped else ''}", flush=True)
+    result_row = {"name": name, "passed": passed, "exitCode": result.returncode,
+                  "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
+    if skipped:
+        result_row["skipped"] = skipped
+    return result_row
+
+
+def name_skips(log: Path) -> str:
+    """The first line of a log that says a case was not run for want of the game's files, or ''."""
+    try:
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("SKIP ") and ("media folder" in line or "was not run" in line):
+                return line[:120]
+    except OSError:
+        pass
+    return ""
 
 
 # Core suites under tests/core/, named by package and service; they run in both lanes.
@@ -75,7 +93,7 @@ LOGISTICS_PLAIN_SUITES = (("logistics-module-contract", "logistics/module_contra
 MAP_SUITES = (
     "access_sightings", "catalog_context", "evidence", "explain_keys",
     "export_whitelist", "final_reviews", "harness", "hypothesis_generations",
-    "index_partitions", "install_off", "review_fixes", "lab_b1_bugs", "lab_b1_fixes", "lab_b2_fixes",
+    "index_partitions", "install_off", "review_fixes", "save_followup", "lab_b1_bugs", "lab_b1_fixes", "lab_b2_fixes",
     "lab_b3_fixes", "lab_b3_rows", "lab_b4_fixes", "lab_b5_fixes",
     "lab_b6_fixes", "lab_b7_departure", "lab_b7_fixes", "lab_b7_more",
     "lab_b7_streets", "lab_b8_fixes", "lab_b9a_fixes", "lab_b9a_ui",

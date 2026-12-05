@@ -474,4 +474,100 @@ if newproxy then
     check(textureName(m.options[3]) ~= "Jar_A" and textureName(m.options[3]) ~= nil, "a repeated one takes a free ladder step, not the picture again")
     iconsOk(m, "userdata textures")
 end
+-- The game's single-menu mode: a submenu has, on top of its own options, one to go back to each ancestor. The game adds them when it
+-- first needs them, after the options here were given their icons, and gives them none: every option, ancestors included, must still
+-- have an icon, and no two of one menu share one ----------------------------------------------------------------------------------
+do
+    -- What the game does when it draws or a controller moves in: every submenu asks for its default options.
+    local function touch(m)
+        for _, option in ipairs(m.options) do
+            if option.subOption then
+                local sub = m:getSubMenu(option.subOption)
+                sub:getDefaultOptionCount()
+                touch(sub)
+            end
+        end
+    end
+    local function defaults(m)
+        local n = 0
+        for _, option in ipairs(m.options) do if option.isDefaultOption then n = n + 1 end end
+        return n
+    end
+    local function many(count, prefix)
+        local list = {}
+        for i = 1, count do list[i] = { id = prefix .. i, label = prefix .. " " .. i, run = function() end } end
+        return list
+    end
+    D.singleMenu(true)
+    -- Nested submenus, a child that asks for the icon the ancestors take, and enough entries to overflow.
+    menu = open(0)
+    Menu.fill(menu, {
+        { id = "a", label = "A", icon = "walk", children = function() return {
+            { id = "a1", label = "A1", icon = "back", run = function() end },
+            { id = "a2", label = "A2", icon = "info", children = function() return many(3, "deep") end },
+            { id = "a3", label = "A3", icon = "back", run = function() end } } end },
+        { id = "b", label = "B", icon = "walk", run = function() end },
+        { id = "c", label = "C", children = function() return many(60, "n") end },
+    }, { playerIndex = 0 })
+    touch(menu)
+    iconsOk(menu, "single menu")
+    local a = menu:getSubMenu(menu.options[1].subOption)
+    eq(defaults(a), 1, "a submenu has its one ancestor option")
+    local deep = a:getSubMenu(a.options[3].subOption)
+    eq(defaults(deep), 2, "the one below has two")
+    local labels = {}
+    walk(menu, function(_, option) if not option.isDefaultOption then labels[option.name] = true end end)
+    for i = 1, 60 do check(labels["n " .. i], "entry " .. i .. " of 60 in a submenu is reachable in single-menu mode") end
+    check(labels["More..."], "and the overflow went into More")
+    walk(menu, function(m, option) check(m.numOptions - 1 <= #Menu.ladder + 4, "a menu holds about as many options as it has icons") end)
+    -- A lazily filled submenu: its ancestors are there while it works, and after it is filled.
+    D.reset_all()
+    D.singleMenu(true)
+    menu = open(0)
+    Menu.fill(menu, { { id = "z", label = "Lazy", icon = "walk", job = function() return function() return true end, { 1 } end,
+        children = function() return many(30, "l") end } }, { playerIndex = 0 })
+    local lazyOption = menu.options[1]
+    local lazySub = menu:getSubMenu(lazyOption.subOption)
+    touch(menu)
+    iconsOk(menu, "lazy submenu before it is filled")
+    menu:highlight(lazyOption, true)
+    for _ = 1, 4 do frame() end
+    touch(menu)
+    iconsOk(menu, "lazy submenu filled")
+    eq(defaults(lazySub), 1, "the filled submenu has its ancestor option")
+    local seen = {}
+    walk(menu, function(_, option) seen[option.name] = true end)
+    for i = 1, 30 do check(seen["l " .. i], "lazy entry " .. i .. " is reachable") end
+    -- A shared root (Menu.root) the same.
+    D.reset_all()
+    D.singleMenu(true)
+    menu = open(0)
+    Menu.root(menu, { id = "r", label = "Root", icon = "settings" }, many(40, "r"), { playerIndex = 0 })
+    touch(menu)
+    iconsOk(menu, "root")
+    D.singleMenu(false)
+end
+
+-- `when` is asked before the label: a label that reads what only an applying entry can rely on never runs for one that does not ---------
+do
+    D.reset_all()
+    local asked = {}
+    menu = open(0)
+    local list = {
+        { id = "w", label = function(ctx) asked[#asked + 1] = "w" return ctx.target.name end, icon = "info",
+            when = function(ctx) return ctx.target ~= nil end, run = function() end },
+        { id = "p", label = function(ctx) asked[#asked + 1] = "p" return ctx.target.name end, icon = "walk",
+            when = function(ctx) return ctx.target ~= nil end, children = function(ctx) return { { id = "q", label = "Q", icon = "stop", run = function() end } } end },
+        { id = "ok", label = "Fine", icon = "settings", run = function() end },
+    }
+    eq(Menu.fill(menu, list, { playerIndex = 0 }), 1, "only the entry that applies is added")
+    eq(#asked, 0, "the labels of entries that do not apply are not asked for")
+    eq(#Log.module("core"):recent(100, "menu.value"), 0, "so no fault is logged for them")
+    D.reset_all()
+    menu = open(0)
+    eq(Menu.fill(menu, list, { playerIndex = 0, target = { name = "Barrel" } }), 3, "with a target all three apply")
+    eq(table.concat(asked, ","), "w,p", "and each label is asked for once")
+    eq(D.optionNames(menu)[1], "Barrel", "the label is read from the target")
+end
+
 S.pass("menu: own context per fill, greyed entries, overflow, controller, hidden menu, per-module sites")

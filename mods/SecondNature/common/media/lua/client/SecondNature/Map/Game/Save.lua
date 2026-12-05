@@ -1,6 +1,8 @@
--- Saving what is kept for this world: the periodic save round, in steps, and the full save when the game saves or closes,
+-- Saving what is kept for this world: the periodic save round, in steps, and the save when the game saves or closes,
 -- and starting over. A part of the game adapter (Map/Game.lua): `install(Game)` puts its functions on it. Every file is
 -- written through Map/Files (the core Store: two checked copies, read back), and every write runs in steps through Work.
+-- The save of the game (Game.save) is the same round, run as one job at the front of the queue (Work.now, inside the frame's
+-- budget); only a death and a disconnect finish it before they return (see Game.save).
 --
 -- A round writes the files made from what the container memory found (the sightings of other players, the journal's
 -- entries and the revisit counts: Rounds.FILES), then the ledger that says which round each is whole in (Rounds), then
@@ -42,6 +44,7 @@ local Vehicles = require "SecondNature/Map/Vehicles"
 local Watched = require "SecondNature/Map/Watched"
 local Watch = require "SecondNature/Map/Watch"
 local Rounds = require "SecondNature/Map/Rounds"
+local Places = require "SecondNature/Map/Places"
 
 return function(Game)
 
@@ -52,6 +55,15 @@ local saving = nil
 local draftsSaving = nil
 local derivedSaving = nil
 local saveMemory
+-- The save of the game being run (Game.save), until it has ended.
+local full = nil
+local FULL = "map.fullSave"
+
+-- Starts one job of a round: on the Work queue, or, in a save of the game, in the list that save runs in order.
+local function launch(run, name, step, done, failed)
+    if run then run.pending[#run.pending + 1] = { name = name, step = step, done = done, failed = failed }
+    else Work.routine(name, step, done, failed) end
+end
 
 local function stopDrafts()
     if not draftsSaving then return end
@@ -171,8 +183,8 @@ local function stampedList(stamped)
 end
 
 -- One round's files and ledger, in steps, then the memory.
-local function saveDerived()
-    if Work.busy("map.derivedSave") then return end
+local function saveDerived(run)
+    if not run and Work.busy("map.derivedSave") then return end
     -- What the round covers, taken at once, at this call: the number, the hour its rows are taken at (a change after it
     -- is in the next round's), the rows (a rowsJob takes what was counted in its first step, run here, and the rest of
     -- what it holds up to then in steps after), and the cut of the memory that waits (Memory.cutBegin): from here a row
@@ -223,7 +235,7 @@ local function saveDerived()
         if kept then for j = ki, #kept do kept[j].module.dirty = true end end
     end
     derivedSaving = { stop = release }
-    Work.routine("map.derivedSave", function()
+    launch(run, "map.derivedSave", function()
         if Memory.epoch ~= epoch then
             aborted = true
             return true
@@ -269,6 +281,8 @@ local function saveDerived()
                 -- The watch list has one writer, Game.saveWatched, called here too so that a write that failed is tried again (it is called
                 -- only when the list changes): synchronous, at most 50 rows, and always the list as it is now.
                 if Watched.dirty then Game.saveWatched() end
+                -- And the places a refused write left pending (Places.dirty): a few files, only when one did not reach the disk.
+                Game.savePlaces()
                 kept = earlyKept
                 for _, file in ipairs(keptFiles(false)) do kept[#kept + 1] = file end
                 return false
@@ -333,7 +347,7 @@ local function saveDerived()
             return
         end
         held.rounds = 0
-        saveMemory(frozen, memory and round or nil)
+        saveMemory(frozen, memory and round or nil, run)
     end, function()
         derivedSaving = nil
         release()
@@ -342,8 +356,8 @@ end
 
 -- `round` is the round whose ledger said the memory was about to be written (nil: none did); once the memory is on disk
 -- to its last cell a second ledger says so (Rounds.finished), in the same job, a row a step.
-saveMemory = function(frozen, round)
-    if Work.busy("map.save") then return end
+saveMemory = function(frozen, round, run)
+    if not run and Work.busy("map.save") then return end
     local memoryStep, result = Memory.saveJob(frozen)
     saving = result
     local doneStep, doneOut, doneRow = nil, nil, nil
@@ -371,18 +385,19 @@ saveMemory = function(frozen, round)
         abandoned()
         if doneOut then doneOut.stop() end
     end
-    Work.routine("map.save", step, function()
+    launch(run, "map.save", step, function()
         saving = nil
+        if run then run.cells = result.written end
         savePrefs()
         -- The world's age, so a crash after this loses at most a couple of minutes of what the
         -- journal takes to have been seen (not the whole session since it began).
         local astep = ageJob()
-        Work.routine("map.age", astep)
+        launch(run, "map.age", astep)
         -- Recent plans, in steps, when they changed: a crash loses at most a couple of minutes.
         if Route.Drafts.dirty and not Work.busy("map.draftsSave") then
             local dstep, dout = Files.saveJob("drafts", Route.Drafts.rows())
             Route.Drafts.dirty, draftsSaving = false, dout
-            Work.routine("map.draftsSave", dstep, function()
+            launch(run, "map.draftsSave", dstep, function()
                 draftsSaving = nil
                 if not dout.ok then Route.Drafts.dirty = true end
             end, function()
@@ -400,74 +415,81 @@ saveMemory = function(frozen, round)
 end
 
 local function saveSoon()
-    if not Files.ready() or not Game.loaded or Work.busy("map.save") or Work.busy("map.derivedSave") then return end
-    saveDerived()
+    if not Files.ready() or not Game.loaded or Work.busy("map.save") or Work.busy("map.derivedSave") or full then return end
+    saveDerived(nil)
 end
 
 -- The periodic save, as the tick calls it every couple of minutes.
 Game.saveSoon = function() return saveSoon() end
 
--- When the game saves or closes: everything, now, by the rule above.
+-- What the places file holds back (a write that was refused) is written again by the round that finds it pending, as the
+-- watch list is: one writer, whole files, a few rows a place. Nothing is tried while the world is not loaded.
+function Game.savePlaces()
+    if not Places.dirty then return true end
+    if not (Game.loaded and Files.ready()) then return false end
+    local ok = Places.save()
+    if not ok then log:warn("save", { what = "places not written; they are written again with the next round" }) end
+    return ok
+end
+
+-- The saves that cannot wait for frames: a death and a disconnect (the game may close at once). They run the same round to its
+-- end before returning. What that writes is bounded by what changed since the last round (a round every couple of minutes,
+-- Game.tick): the cells in Memory.dirtyCells with the cells' names, buildings and vehicles when those changed, the kept files
+-- marked dirty, the ledger, the preferences and the age. Never more than the cells touched since, so a session that has made
+-- no round yet writes every cell it touched.
+Game.SYNC_SAVES = { death = true, disconnected = true }
+
+-- When the game saves or closes: what is waiting, by the rule above, as one job. Returns the run: `run.finished` once it has
+-- ended, `run.step` (a step function: Work.finish(run.step) runs it to its end), `run.cells`. The save of the game
+-- (`why` "game saved") runs as Work.now(FULL): the front of the queue, within Work.tick's frame budget, so it ends some frames
+-- after the call. A death and a disconnect (Game.SYNC_SAVES) are finished before this returns. A second call while one is
+-- running returns it (a death while a save of the game is running finishes it now). Returns nil when the world is not ready.
 function Game.save(why)
-    if not Files.ready() or not Game.loaded then return end
-    local began = Clock.wallMs()
+    if not Files.ready() or not Game.loaded then return nil end
+    local sync = Game.SYNC_SAVES[why] == true
+    if full and not full.finished then
+        if sync then
+            Work.cancel(FULL)
+            Work.finish(full.step)
+        end
+        return full
+    end
     stopSaving()
     stopDrafts()
     stopDerived()
-    local round, takenAt = Rounds.next(), hour()
-    local stamped, wrote = {}, false
-    for _, name in ipairs(Rounds.FILES) do
-        local module = keptModule(name)
-        if module.dirty then
-            wrote = true
-            if Files.save(name, module.rows()) then
-                module.dirty = false
-                stamped[name] = { r = round, at = takenAt }
-            end
-        else
-            stamped[name] = { r = round, at = takenAt }
+    local run = { pending = {}, why = why, finished = false, began = Clock.wallMs(), cells = 0 }
+    -- One step of the next job of the save, whole jobs in order; the end of one may add jobs (the memory after the files).
+    run.step = function()
+        local job = run.pending[1]
+        if not job then
+            run.finished = true
+            if full == run then full = nil end
+            log:detail("save", { why = why, cells = run.cells, ms = Clock.wallMs() - run.began })
+            return true
         end
+        local ran, finished = false, false
+        Log.guard("map.save", function()
+            finished = job.step()
+            ran = true
+        end)
+        if not ran then
+            table.remove(run.pending, 1)
+            if job.failed then Log.guard("map.save", job.failed) end
+        elseif finished then
+            table.remove(run.pending, 1)
+            if job.done then Log.guard("map.save", job.done) end
+        end
+        return false
     end
-    local frozen = Memory.cutBegin()
-    local memory = frozenDirty(frozen)
-    if not memory and Rounds.partial() then Rounds.settle() end
-    local recorded = true
-    if wrote or memory or Rounds.dirty then
-        local row = Rounds.row(round, stamped, memory, takenAt)
-        if Files.save("rounds", { row }) then
-            Rounds.set(row)
-            log:detail("save", { what = "round recorded", round = round, at = takenAt, whole = stampedList(stamped), memory = memory, why = why })
-        else
-            recorded = false
-        end
-    end
-    local cells = 0
-    if mayWriteMemory(recorded) then
-        local complete = nil
-        held.rounds = 0
-        cells, complete = Memory.save(frozen)
-        -- The memory is on disk to its last cell: said by a second ledger (a crash before it reads as a memory cut short).
-        if memory and complete and recorded then
-            local row = Rounds.finished()
-            if Files.save("rounds", { row }) then
-                Rounds.set(row)
-            else
-                Rounds.settle()
-                log:warn("save", { what = "the ledger could not say the memory whole; it will with the next round", round = round })
-            end
-        end
+    full = run
+    -- (The places a refused write left pending are written by the round itself, in its `kept` phase.)
+    saveDerived(run)
+    if sync then
+        Work.finish(run.step)
     else
-        holdMemory(frozen, round, why)
-        frozen.stop()
+        Work.now(FULL, run.step)
     end
-    savePrefs()
-    for _, k in ipairs(Game.KEPT) do
-        -- The mechanics wait for a revisit file that could not be written, as in a round.
-        local waitsForRevisit = k.name == "mechanics" and keptModule("revisit").dirty
-        if not OWN[k.name] and not waitsForRevisit and k.module.dirty and not Game.unwritable[k.name] and not Files.refused(k.name) and Files.save(k.name, k.module.rows()) then k.module.dirty = false end
-    end
-    Files.save("age", { { age = hour() } })
-    log:detail("save", { why = why, cells = cells, ms = Clock.wallMs() - began })
+    return run
 end
 
 -- Forgets this world's Map data and writes it empty: the places, routes and collections, the container memory, the
@@ -478,6 +500,10 @@ end
 local EMPTIED = { "ids", "places", "routes", "collections", "trips", "searches", "folders", "buildings", "vehicles", "cells", "prefs", "age" }
 function Game.startOver()
     if not Game.loaded or not Files.ready() then return false end
+    if full then
+        Work.cancel(FULL)
+        full = nil
+    end
     stopSaving()
     stopDrafts()
     stopDerived()

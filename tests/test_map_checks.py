@@ -285,5 +285,23 @@ class VerifyWiring(unittest.TestCase):
             self.assertTrue(verify.check(Path(folder), "quick", [sys.executable, "-c", "pass"], timeout=60)["passed"])
 
 
+class VerifyChildrenTests(unittest.TestCase):
+    def test_the_spec_selector_never_reaches_a_check_and_a_skip_for_want_of_the_game_is_said(self):
+        with tempfile.TemporaryDirectory() as folder:
+            evidence = Path(folder)
+            env = {"SN_MAP_TEST_ONLY": "x", "PATH": "/usr/bin:/bin"}
+            row = verify.check(evidence, "probe", ["sh", "-c", 'echo "selector=${SN_MAP_TEST_ONLY-unset}"; echo "SKIP a case: no game media folder given (it was not run)"'], env=env)
+            log = (evidence / "probe.log").read_text()
+            self.assertIn("selector=unset", log)
+            self.assertTrue(row["passed"])
+            self.assertIn("media folder", row["skipped"])
+            plain = verify.check(evidence, "plain", ["sh", "-c", "echo fine"], env=env)
+            self.assertNotIn("skipped", plain)
+
+    def test_the_forecast_check_refuses_a_limit_comparison_that_is_off_by_one(self):
+        self.assertEqual(mc.forecast_problems(src.MAP_DIR / "Restock.lua", True), [])
+        self.assertTrue(mc.forecast_problems(src.MAP_DIR / "Restock.lua", False))
+
+
 if __name__ == "__main__":
     unittest.main()

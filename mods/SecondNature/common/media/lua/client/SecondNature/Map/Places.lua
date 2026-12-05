@@ -6,8 +6,11 @@ local Num = require "SecondNature/Core/Lang/Num"
 local Random = require "SecondNature/Map/Random"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Work = require "SecondNature/Core/Runtime/Work"
 local Text = require "SecondNature/Core/Lang/Text"
 local Places = { list = {}, routes = {}, collections = {}, searches = {}, nextId = 1, dirty = false, hiddenFolders = {} }
+-- How many rows of an import a step takes up (fewer once the step has had its time).
+Places.IMPORT_STEP = 100
 
 -- Nothing is written while the files are still being read: a half-loaded list written
 -- back would lose what had not been read yet.
@@ -261,7 +264,7 @@ end
 function Places.loadJob()
     local list, f, step, out = files(), 1, nil, nil
     Places.list, Places.routes, Places.collections, Places.searches, Places.progress, Places.hiddenFolders, Places.nextId = {}, {}, {}, {}, {}, {}, 1
-    Places.membersChanged = nil
+    Places.membersChanged, Places.dirty = nil, false
     Places.loading = true
     -- The places by id, then where the walk over the members is, how many it changed and kept, and the lines of the collection
     -- being read: one for each place whose members it brought up and each member it kept as it is, with how many.
@@ -626,115 +629,188 @@ local function samePlace(a, b) return a.name == b.name and math.abs(a.x - b.x) <
 -- What importing rows would do, without doing it: { places, routes, collections, folders }
 -- to add, how many are already here, and how many make no sense. Rows are looked at with
 -- what is here and with each other, so nothing comes in twice.
-function Places.importPlan(rows, unreadable)
+function Places.importPlanJob(rows, unreadable)
     local plan = { places = {}, routes = {}, collections = {}, folders = {}, already = 0, bad = unreadable or 0 }
-    if type(rows[1]) ~= "table" or rows[1].t ~= "secondnature.map" then plan.notOurs = true return plan end
-    if rows[1].format ~= 1 then plan.newer = true return plan end
-    local byName = {}
-    for _, q in ipairs(Places.list) do byName[q.name] = byName[q.name] or {} table.insert(byName[q.name], q) end
-    local routes, collections = {}, {}
-    for _, r in ipairs(Places.routes) do routes[r.name] = true end
-    for _, c in ipairs(Places.collections) do collections[c.name] = true end
-    for i = 2, #rows do
-        local row = rows[i]
-        local t = row.t
-        row.t = nil
-        if t == "place" then
-            local old = row.id
-            local p = aPlace(row)
-            if not p then plan.bad = plan.bad + 1
-            else
-                local here = nil
-                for _, q in ipairs(byName[p.name] or {}) do if samePlace(p, q) then here = q break end end
-                if here then
-                    plan.already = plan.already + 1
-                    p = here
+    local out = { plan = plan }
+    if type(rows[1]) ~= "table" or rows[1].t ~= "secondnature.map" then plan.notOurs = true return function() return true end, out end
+    if rows[1].format ~= 1 then plan.newer = true return function() return true end, out end
+    local byName, routes, collections = nil, {}, {}
+    local i = 2
+    return function()
+        if not byName then
+            byName = {}
+            for _, q in ipairs(Places.list) do byName[q.name] = byName[q.name] or {} table.insert(byName[q.name], q) end
+            for _, r in ipairs(Places.routes) do routes[r.name] = true end
+            for _, c in ipairs(Places.collections) do collections[c.name] = true end
+            return false
+        end
+        -- A hundred rows a step, fewer once the step has had its time.
+        local over = Work.slice(8)
+        local last = math.min(#rows, i + Places.IMPORT_STEP - 1)
+        while i <= last do
+            local row = rows[i]
+            i = i + 1
+            local t = row.t
+            row.t = nil
+            if t == "place" then
+                local old = row.id
+                local p = aPlace(row)
+                if not p then plan.bad = plan.bad + 1
                 else
-                    plan.places[#plan.places + 1] = p
-                    byName[p.name] = byName[p.name] or {}
-                    table.insert(byName[p.name], p)
+                    local here = nil
+                    for _, q in ipairs(byName[p.name] or {}) do if samePlace(p, q) then here = q break end end
+                    if here then
+                        plan.already = plan.already + 1
+                        p = here
+                    else
+                        plan.places[#plan.places + 1] = p
+                        byName[p.name] = byName[p.name] or {}
+                        table.insert(byName[p.name], p)
+                    end
+                    p.from = old
                 end
-                p.from = old
-            end
-        elseif t == "route" then
-            local r = type(row.name) == "string" and row.name ~= "" and type(row.stops) == "table" and #row.stops <= 101 and Places.aRoute(row)
-            if not r then plan.bad = plan.bad + 1
-            elseif routes[r.name] then plan.already = plan.already + 1
-            else
-                routes[r.name] = true
-                r.name = string.sub(r.name, 1, LONGEST)
-                for _, stop in ipairs(r.stops) do stop.name = string.sub(stop.name, 1, LONGEST) end
-                plan.routes[#plan.routes + 1] = Places.cleanRoute(r)
-            end
-        elseif t == "collection" then
-            local ok = type(row.name) == "string" and row.name ~= "" and type(row.members) == "table" and #row.members <= 2000
-            for _, m in ipairs(ok and row.members or {}) do
-                if type(m) ~= "table" or type(m.key) ~= "string" or type(m.kind) ~= "string" or (m.title ~= nil and type(m.title) ~= "string") then ok = false
+            elseif t == "route" then
+                local r = type(row.name) == "string" and row.name ~= "" and type(row.stops) == "table" and #row.stops <= 101 and Places.aRoute(row)
+                if not r then plan.bad = plan.bad + 1
+                elseif routes[r.name] then plan.already = plan.already + 1
+                else
+                    routes[r.name] = true
+                    r.name = string.sub(r.name, 1, LONGEST)
+                    for _, stop in ipairs(r.stops) do stop.name = string.sub(stop.name, 1, LONGEST) end
+                    plan.routes[#plan.routes + 1] = Places.cleanRoute(r)
                 end
-            end
-            if not ok then plan.bad = plan.bad + 1
-            elseif collections[row.name] then plan.already = plan.already + 1
-            else
-                collections[row.name] = true
-                row.name = string.sub(row.name, 1, LONGEST)
-                row.query = type(row.query) == "string" and string.sub(row.query, 1, LONGEST) or nil
-                plan.collections[#plan.collections + 1] = Places.cleanCollection(row)
-            end
-        elseif t == "folder" and type(row.folder) == "string" then
-            plan.folders[#plan.folders + 1] = string.sub(row.folder, 1, LONGEST)
-        else plan.bad = plan.bad + 1 end
-    end
-    plan.byOld = {}
-    for _, list in pairs(byName) do for _, p in ipairs(list) do if p.from then plan.byOld[p.from] = p end end end
-    return plan
+            elseif t == "collection" then
+                local ok = type(row.name) == "string" and row.name ~= "" and type(row.members) == "table" and #row.members <= 2000
+                for _, m in ipairs(ok and row.members or {}) do
+                    if type(m) ~= "table" or type(m.key) ~= "string" or type(m.kind) ~= "string" or (m.title ~= nil and type(m.title) ~= "string") then ok = false
+                    end
+                end
+                if not ok then plan.bad = plan.bad + 1
+                elseif collections[row.name] then plan.already = plan.already + 1
+                else
+                    collections[row.name] = true
+                    row.name = string.sub(row.name, 1, LONGEST)
+                    row.query = type(row.query) == "string" and string.sub(row.query, 1, LONGEST) or nil
+                    plan.collections[#plan.collections + 1] = Places.cleanCollection(row)
+                end
+            elseif t == "folder" and type(row.folder) == "string" then
+                plan.folders[#plan.folders + 1] = string.sub(row.folder, 1, LONGEST)
+            else plan.bad = plan.bad + 1 end
+            if over() then break end
+        end
+        if i <= #rows then return false end
+        plan.byOld = {}
+        for _, list in pairs(byName) do for _, p in ipairs(list) do if p.from then plan.byOld[p.from] = p end end end
+        return true
+    end, out
 end
 
--- Adds a plan: everything or nothing. Saved places get new ids here, and collections that
--- pointed at them by their old ids are pointed at the new ones.
-function Places.importApply(plan)
+function Places.importPlan(rows, unreadable)
+    local step, out = Places.importPlanJob(rows, unreadable)
+    Work.finish(step)
+    return out.plan
+end
+
+-- Adds a plan: everything or nothing, in steps; the plan is put in place once, when the four files are written. Saved places
+-- get new ids here, and collections that pointed at them by their old ids are pointed at the new ones. `out.ok` says whether
+-- it was done. (The files are written a whole file at a time, each through the store's own steps.)
+function Places.importApplyJob(plan)
+    local out = { ok = false }
     local list, routes, collections, nextId = {}, {}, {}, Places.nextId
-    for i, p in ipairs(Places.list) do list[i] = p end
-    for i, r in ipairs(Places.routes) do routes[i] = r end
-    for i, c in ipairs(Places.collections) do collections[i] = c end
-    for _, p in ipairs(plan.places) do
-        p.id = nextId
-        nextId = nextId + 1
-        list[#list + 1] = p
-    end
-    for _, c in ipairs(plan.collections) do
-        for _, m in ipairs(c.members) do
-            local p = m.kind == "saved" and plan.byOld[m.id]
-            if p then m.id, m.key, m.title, m.x, m.y = p.id, "saved:" .. tostring(p.id), p.name, p.x, p.y
-            -- A saved place the file did not bring is another world's: its id names no place here, and is not kept as if it did;
-            -- nor its key, which a pick of the place here with that id has (Picked.entry: kind and id). Its id, name and position
-            -- stay in the key (a member has no floor), so two of that world's places are two keys.
-            elseif m.kind == "saved" then
-                m.key = elsewhereKey(m)
-                m.id = nil
-            end
+    local phase, i = "list", 1
+    local files, f, writing, wout = nil, 1, nil, nil
+    -- The rows of a list taken up a step at a time.
+    local function each(source, fn, over)
+        local last = math.min(#source, i + Places.IMPORT_STEP - 1)
+        while i <= last do
+            fn(source[i], i)
+            i = i + 1
+            if over() then break end
         end
-        collections[#collections + 1] = c
+        return i > #source
     end
-    -- A route from a file is its own saving: it takes none of the other person's ids for a saving or a trip.
-    for _, r in ipairs(plan.routes) do
-        r.rid, r.trip, r.from = Random.uid(), nil, nil
-        routes[#routes + 1] = r
+    local function go(name) phase, i = name, 1 end
+    local function member(m)
+        local p = m.kind == "saved" and plan.byOld[m.id]
+        if p then m.id, m.key, m.title, m.x, m.y = p.id, "saved:" .. tostring(p.id), p.name, p.x, p.y
+        -- A saved place the file did not bring is another world's: its id names no place here, and is not kept as if it did;
+        -- nor its key, which a pick of the place here with that id has (Picked.entry: kind and id). Its id, name and position
+        -- stay in the key (a member has no floor), so two of that world's places are two keys.
+        elseif m.kind == "saved" then
+            m.key = elsewhereKey(m)
+            m.id = nil
+        end
     end
-    for _, p in ipairs(list) do p.from = nil end
-    Sort.sortBy(routes, function(r) return string.lower(r.name) end)
-    Sort.sortBy(collections, function(r) return string.lower(r.name) end)
-    local ok = write("ids", { { next = nextId } }) and write("places", list) and write("routes", routes) and write("collections", collections)
-    if not ok then
+    local function failed()
         -- Some files may be written: put back what was there.
         Places.save()
         write("collections", Places.collections)
         log:error("places.import", { what = "import not saved" })
-        return false
+        return true
     end
-    Places.list, Places.routes, Places.collections, Places.nextId = list, routes, collections, nextId
-    for _, folder in ipairs(plan.folders) do Places.setFolderShown(folder, false) end
-    log:event("places.imported", { places = #plan.places, routes = #plan.routes, collections = #plan.collections, already = plan.already, bad = plan.bad })
-    return true
+    return function()
+        local over = Work.slice(8)
+        if phase == "list" then
+            if each(Places.list, function(p, n) list[n] = p end, over) then go("routes") end
+        elseif phase == "routes" then
+            for n, r in ipairs(Places.routes) do routes[n] = r end
+            for n, c in ipairs(Places.collections) do collections[n] = c end
+            go("places")
+        elseif phase == "places" then
+            if each(plan.places, function(p)
+                p.id = nextId
+                nextId = nextId + 1
+                list[#list + 1] = p
+            end, over) then go("collections") end
+        elseif phase == "collections" then
+            -- A collection a step (its members are what a step takes up).
+            local c = plan.collections[i]
+            if not c then go("saved") return false end
+            for _, m in ipairs(c.members) do member(m) end
+            collections[#collections + 1] = c
+            i = i + 1
+        elseif phase == "saved" then
+            -- A route from a file is its own saving: it takes none of the other person's ids for a saving or a trip.
+            if each(plan.routes, function(r)
+                r.rid, r.trip, r.from = Random.uid(), nil, nil
+                routes[#routes + 1] = r
+            end, over) then go("clear") end
+        elseif phase == "clear" then
+            if each(list, function(p) p.from = nil end, over) then
+                Sort.sortBy(routes, function(r) return string.lower(r.name) end)
+                Sort.sortBy(collections, function(r) return string.lower(r.name) end)
+                files = { { "ids", { { next = nextId } } }, { "places", list }, { "routes", routes }, { "collections", collections } }
+                go("write")
+            end
+        elseif phase == "write" then
+            local file = files[f]
+            if not file then
+                Places.list, Places.routes, Places.collections, Places.nextId = list, routes, collections, nextId
+                for _, folder in ipairs(plan.folders) do Places.setFolderShown(folder, false) end
+                log:event("places.imported", { places = #plan.places, routes = #plan.routes, collections = #plan.collections, already = plan.already, bad = plan.bad })
+                out.ok = true
+                return true
+            end
+            if not writing then
+                if Places.loading then
+                    log:warn("places", { what = "not saved", file = file[1], why = "still loading" })
+                    return failed()
+                end
+                writing, wout = Files.saveJob(file[1], file[2])
+                return false
+            end
+            if not writing() then return false end
+            if not wout.ok then return failed() end
+            writing, f = nil, f + 1
+        end
+        return false
+    end, out
+end
+
+function Places.importApply(plan)
+    local step, out = Places.importApplyJob(plan)
+    Work.finish(step)
+    return out.ok
 end
 
 -- Kept by name, newest replacing an older one of the same name. Nothing changes unless it
@@ -794,9 +870,9 @@ function Places.saveSearch(name, query, made)
 end
 function Places.removeSearch(name) return drop(Places.searches, "searches", name, "search") end
 
--- Returns whether everything was written, and the names of the files that were not.
+-- Returns whether everything was written, and the names of the files that were not. A write that did not happen leaves
+-- `Places.dirty` set: what waits is written again by the next save round (Game.savePlaces), and told to the player by whoever asked.
 function Places.save()
-    Places.dirty = false
     -- A folder that no longer has places is not kept hidden for a new one of that name.
     local used = {}
     for _, p in ipairs(Places.list) do if p.folder then used[p.folder] = true end end
@@ -814,6 +890,7 @@ function Places.save()
         if placesOk and write("collections", Places.collections) then collectionsWritten() else failed[#failed + 1] = "collections" end
     end
     if not write("routes", Places.routes) then failed[#failed + 1] = "routes" end
+    Places.dirty = #failed > 0
     return #failed == 0, failed
 end
 
@@ -821,18 +898,19 @@ function Places.add(name, x, y, z, icon)
     local place = { id = Places.nextId, name = name, x = math.floor(x), y = math.floor(y), z = z, icon = icon or "map_star", color = "yellow" }
     Places.nextId = Places.nextId + 1
     Places.list[#Places.list + 1] = place
-    Places.save()
-    log:event("place.saved", { place = place })
-    return place
+    local saved, failed = Places.save()
+    log:event("place.saved", { place = place, saved = saved })
+    -- The place is kept in memory either way; `saved` says whether it is on disk (it is written again by the next save round if not).
+    return place, saved, failed
 end
 
 function Places.remove(place)
     local i = Tables.indexOf(Places.list, place)
     if not i then return false end
     table.remove(Places.list, i)
-    Places.save()
-    log:event("place.removed", { place = place })
-    return true
+    local saved, failed = Places.save()
+    log:event("place.removed", { place = place, saved = saved })
+    return true, saved, failed
 end
 
 -- Text is cut to what is read back, so what is saved is what comes back. `later` leaves
@@ -865,6 +943,8 @@ function Places.change(place, field, value, later)
     if field == "x" or field == "y" then Places.moved = (Places.moved or 0) + 1 end
     -- Whether it was saved, and the files that were not (Places.save).
     if not later then return Places.save() end
+    -- Left to the caller's one write: pending until it is made.
+    Places.dirty = true
     return true, {}
 end
 
@@ -900,17 +980,18 @@ function Places.saveRoute(name, plan)
             plan.rid = r.rid or newRid()
             Places.routes[i] = plan
             plan.name = name
-            Places.save()
-            log:event("route.replaced", { name = name, stops = #plan.stops })
-            return
+            local saved, failed = Places.save()
+            log:event("route.replaced", { name = name, stops = #plan.stops, saved = saved })
+            return saved, failed
         end
     end
     plan.name = name
     plan.rid = newRid()
     Places.routes[#Places.routes + 1] = plan
     Sort.sortBy(Places.routes, function(r) return string.lower(r.name) end)
-    Places.save()
-    log:event("route.saved", { name = name, stops = #plan.stops })
+    local saved, failed = Places.save()
+    log:event("route.saved", { name = name, stops = #plan.stops, saved = saved })
+    return saved, failed
 end
 
 -- Another name for a saved route; refused when that name is taken.
@@ -998,11 +1079,12 @@ function Places.removeRoute(name)
                 Places.progress[name] = nil
                 write("trips", Places.progressRows())
             end
-            Places.save()
-            log:event("route.deleted", { name = name })
-            return
+            local saved, failed = Places.save()
+            log:event("route.deleted", { name = name, saved = saved })
+            return true, saved, failed
         end
     end
+    return false
 end
 
 return Places

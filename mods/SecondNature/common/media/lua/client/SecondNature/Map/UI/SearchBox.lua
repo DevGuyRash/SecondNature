@@ -766,7 +766,7 @@ function SearchBox:frame()
     place(self.entry, nil, nil, w - 32, m.entry)
     place(self.entry, 28, 4, nil, nil)
     -- What was laid out by the font it had (the rows' heights and lines broken to fit, where each chip goes) is laid out again
-    -- when the text size changes (Theme.apply, from the option's watcher): until then the rows and chips of an answer on show
+    -- when the text size changes (the core setting; Theme.version moves): until then the rows and chips of an answer on show
     -- kept the sizes of the old font, until the text or the width changed.
     if self.themeSeen ~= Theme.version then
         self.themeSeen = Theme.version

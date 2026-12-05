@@ -312,6 +312,27 @@ def method_body(listing, name):
     return match.group(1) if match else ""
 
 
+def forecast_problems(restock, strictly_fewer: bool, lua="lua5.1"):
+    """Restock.status at one below, at and one above the limit, with what the game's comparison says: a container is refilled only
+    when it holds strictly fewer items than the limit (respawnInContainer: `if_icmplt`, read above), so below the limit the forecast
+    is open, and at and above it is blocked. A forecast that disagrees would otherwise pass the check of the jar alone."""
+    if not strictly_fewer:
+        return ["the game's limit comparison is no longer 'strictly fewer', so the forecast has nothing to be compared with"]
+    code = (
+        'package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path\n'
+        'local R = require "SecondNature/Map/Restock"\n'
+        'local rules = { interval = 24, maxItems = 5, seenHours = 0, construction = false, safehouse = false }\n'
+        'local town = { zone = "TownZone" }\n'
+        'for _, items in ipairs({ 4, 5, 6 }) do\n'
+        '  io.write(items, " ", R.status(rules, { at = 0, items = items, looted = true }, town, 100).state, "\\n")\n'
+        'end\n')
+    run = subprocess.run([lua, "-e", code], capture_output=True, text=True, cwd=src.ROOT)
+    got = dict(line.split() for line in run.stdout.split("\n") if line.strip())
+    want = {"4": "possible", "5": "blocked", "6": "blocked"}
+    return [f"Restock.status with {n} items and a limit of 5 says {got.get(n)}, the game's comparison (strictly fewer) says {w}"
+            for n, w in want.items() if got.get(n) != w]
+
+
 def mechanics_problems(game, restock=src.MAP_DIR / "Restock.lua"):
     """Restock.MECHANICS against the game's own zombie.LootRespawn: what can be seen in its bytecode must agree with the table,
     so a game update that changes the class is noticed when the jar is checked, not when a player is told the wrong thing."""
@@ -335,6 +356,7 @@ def mechanics_problems(game, restock=src.MAP_DIR / "Restock.lua"):
         ("the refill is the ordinary loot roll, and looted is cleared only when it added something (respawnInContainer)", re.search(r"fillContainer.*?if_icmpne\s+\d+\s+\d+: return.*?setHasBeenLooted:\(Z\)V", container, re.S) is not None),
     ]
     out = [f"Restock.MECHANICS says this, the game's LootRespawn no longer shows it: {what}" for what, ok in facts if not ok]
+    out += forecast_problems(restock, facts[9][1])
     # The table lists each fact once, in this order.
     ids = re.findall(r'\{ id = "(\w+)", rule = ', restock.read_text(encoding="utf-8"))
     if len(ids) != len(facts):

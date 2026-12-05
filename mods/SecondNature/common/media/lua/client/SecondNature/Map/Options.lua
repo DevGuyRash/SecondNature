@@ -105,10 +105,6 @@ combo("log", "memory", "Log", "Written to Zomboid/Lua/SecondNature/log/map/ for 
     { everywhere = true })
 tick("labels", "look", "Names on the map", "Names next to saved places and stops.", true)
 slider("pins", "look", "Most search pins", "How many places a search pins on the map at once.", 60, 10, 120, 10)
-combo("size", "look", "Text size", "The size of Second Nature text and panels. It is the one size for every part of the mod.", "normal", {
-    { name = "normal", label = "Normal" }, { name = "large", label = "Large" } }, { everywhere = true })
-combo("contrast", "look", "Contrast", "High contrast makes panels darker and text and lines brighter. It is the one look for every part of the mod.", "normal", {
-    { name = "normal", label = "Normal" }, { name = "high", label = "High" } }, { everywhere = true })
 tick("typos", "find", "Allow close spellings", "When nothing matches as typed, look for names one or two letters away.", true)
 slider("results", "find", "Results shown", "How many results the search lists at once.", 60, 20, 200, 20)
 slider("delay", "find", "Wait before searching (ms)", "How long after you stop typing the search starts.", 120, 50, 500, 10, { everywhere = true })

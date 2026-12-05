@@ -160,19 +160,9 @@ end
 
 local def = { size = size, home = home, draw = draw, click = click, menu = menu, hide = hide, wanted = wanted }
 
--- Puts the strip among the core HUD's pieces and the core HUD's events in (both again are harmless). Where the strip and every other
--- piece are remembered is the core HUD's `configure`, called once by whoever starts the HUD for all modules.
+-- Puts the strip among the core HUD's pieces (the HUD's events, and where every piece is remembered, are the core's: Core/Runtime/Boot).
 function Hud.install()
     require("SecondNature/Map/UI/MapLayer").installIcons()
-    -- Where the frames were left is kept by the caller (the core writes no file). Until the runtime does it for every module,
-    -- the first module to install a piece gives it: one file per local player, the same for all pieces.
-    if not CoreHud.configured then
-        local Store = require "SecondNature/Core/Data/Store"
-        CoreHud.configure({
-            load = function(num) return (Store.load("hud/" .. tostring(num))) end,
-            save = function(num, values) Store.queueSave("hud/" .. tostring(num), values) end,
-        })
-    end
     CoreHud.piece("map", KEY, def)
     CoreHud.install()
 end

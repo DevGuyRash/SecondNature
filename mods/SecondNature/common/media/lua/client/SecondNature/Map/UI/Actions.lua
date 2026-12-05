@@ -258,6 +258,13 @@ local addStops = { id = "addStop", icon = "map_arrownortheast", label = function
 
 -- Saved places -------------------------------------------------------------
 
+-- A change to a saved place: the player is told when it could not be written (it stays in memory and the next save round writes it again).
+local function change(place, field, value, later)
+    local ok, failed = Places.change(place, field, value, later)
+    if not ok then Game.tell("saveFailed") end
+    return ok, failed
+end
+
 local savePlace = { id = "save", icon = "map_star", label = function() return t("savePlace") end,
     when = function(ctx)
         if not ctx.target then return false, "no target" end
@@ -268,7 +275,10 @@ local savePlace = { id = "save", icon = "map_star", label = function() return t(
     run = function(ctx)
         local target = ctx.target
         Ask.text("place.save", t("savePlaceAsk"), target.kind ~= "point" and target.name or "", function(name)
-            Select.target(Targets.saved(Places.add(name, target.x, target.y, target.z, target.kind == "building" and target.icon or "map_star")))
+            local place, saved = Places.add(name, target.x, target.y, target.z, target.kind == "building" and target.icon or "map_star")
+            -- Kept in memory and written again by the next save round; the player is told it is not on disk yet.
+            if not saved then Game.tell("saveFailed") end
+            Select.target(Targets.saved(place))
         end)
         return "asked for a name"
     end }
@@ -277,10 +287,10 @@ local function placeChildren(ctx)
     local place = ctx.target.ref
     local icons, colors = {}, {}
     for _, icon in ipairs(Places.icons) do
-        icons[#icons + 1] = { id = icon, icon = icon, label = t("icon_" .. icon), checked = function() return place.icon == icon end, run = function() Places.change(place, "icon", icon) Select.refresh() end }
+        icons[#icons + 1] = { id = icon, icon = icon, label = t("icon_" .. icon), checked = function() return place.icon == icon end, run = function() change(place, "icon", icon) Select.refresh() end }
     end
     for _, color in ipairs(Places.colors) do
-        colors[#colors + 1] = { id = color.id, label = t("color_" .. color.id), checked = function() return place.color == color.id end, run = function() Places.change(place, "color", color.id) end }
+        colors[#colors + 1] = { id = color.id, label = t("color_" .. color.id), checked = function() return place.color == color.id end, run = function() change(place, "color", color.id) end }
     end
     return {
         { id = "rename", label = t("rename"), icon = "Item_Pencil", run = function()
@@ -293,39 +303,46 @@ local function placeChildren(ctx)
             end)
         end },
         { id = "note", label = t("placeNote"), icon = "map_book", run = function()
-            Ask.text("place.note", t("placeNote"), place.note or "", function(text) Places.change(place, "note", text) Select.target(Targets.saved(place)) end, true, 1000)
+            Ask.text("place.note", t("placeNote"), place.note or "", function(text) change(place, "note", text) Select.target(Targets.saved(place)) end, true, 1000)
         end },
         { id = "tags", label = t("placeTags"), icon = "map_diamond", run = function()
             Ask.text("place.tags", t("placeTagsAsk"), table.concat(place.tags or {}, ", "), function(text)
                 local tags = Places.tagsFrom(text)
-                Places.change(place, "tags", #tags > 0 and tags or nil)
+                change(place, "tags", #tags > 0 and tags or nil)
                 Select.refresh()
             end, true)
         end },
         { id = "folder", label = t("placeFolder"), icon = "map_tent", children = function()
+            -- The two fixed choices first: a long list of folders goes on into the menu's "More", never pushing them there.
             local rows = {}
-            for _, folder in ipairs(Places.folders()) do
-                rows[#rows + 1] = { id = "folder." .. folder, label = folder, checked = function() return place.folder == folder end, run = function() Places.change(place, "folder", folder) Select.refresh() end }
-            end
             rows[#rows + 1] = { id = "newFolder", label = t("placeNewFolder"), icon = "Item_Pencil", run = function()
-                Ask.text("place.folder", t("placeNewFolder"), "", function(name) Places.change(place, "folder", name) Select.refresh() end)
+                Ask.text("place.folder", t("placeNewFolder"), "", function(name) change(place, "folder", name) Select.refresh() end)
             end }
-            rows[#rows + 1] = { id = "noFolder", label = t("placeNoFolder"), icon = "close", when = function() return place.folder ~= nil, "in no folder" end, run = function() Places.change(place, "folder", nil) Select.refresh() end }
+            rows[#rows + 1] = { id = "noFolder", label = t("placeNoFolder"), icon = "close", when = function() return place.folder ~= nil, "in no folder" end, run = function() change(place, "folder", nil) Select.refresh() end }
+            for _, folder in ipairs(Places.folders()) do
+                rows[#rows + 1] = { id = "folder." .. folder, label = folder, checked = function() return place.folder == folder end, run = function() change(place, "folder", folder) Select.refresh() end }
+            end
             return rows
         end },
         { id = "floor", label = t("placeFloor"), icon = "map_ladder", children = function()
             local rows = {}
             for z = -2, 6 do
                 local label = Words.floor(z, true)
-                rows[#rows + 1] = { id = "z" .. z, label = label, checked = function() return (place.z or 0) == z end, run = function() Places.change(place, "z", z) Select.target(Targets.saved(place)) end }
+                rows[#rows + 1] = { id = "z" .. z, label = label, checked = function() return (place.z or 0) == z end, run = function() change(place, "z", z) Select.target(Targets.saved(place)) end }
             end
             return rows
         end },
-        { id = "hide", label = t("placeHide"), icon = "map_eye", checked = function() return place.hidden == true end, run = function() Places.change(place, "hidden", not place.hidden or nil) end },
+        { id = "hide", label = t("placeHide"), icon = "map_eye", checked = function() return place.hidden == true end, run = function() change(place, "hidden", not place.hidden or nil) end },
         { id = "icon", label = t("icon"), icon = "map_star", children = function() return icons end },
         { id = "color", label = t("color"), icon = "map_flower", children = function() return colors end },
         { id = "remove", label = t("removePlace"), icon = "close", run = function()
-            Ask.confirm("place.remove", t("removeAsk", place.name), function() if Places.remove(place) then Select.clear() end end)
+            Ask.confirm("place.remove", t("removeAsk", place.name), function()
+                local removed, saved = Places.remove(place)
+                if removed then
+                    if not saved then Game.tell("saveFailed") end
+                    Select.clear()
+                end
+            end)
             return "asked"
         end },
     }
@@ -968,7 +985,10 @@ function Actions.savedRouteMenu(saved)
                     return "asked"
                 end },
                 { id = "delete", label = t("routeDelete"), icon = "close", run = function()
-                    Ask.confirm("route.delete", t("removeAsk", saved.name), function() Places.removeRoute(saved.name) end)
+                    Ask.confirm("route.delete", t("removeAsk", saved.name), function()
+                        local removed, wrote = Places.removeRoute(saved.name)
+                        if removed and not wrote then Game.tell("saveFailed") end
+                    end)
                     return "asked"
                 end },
     }
@@ -1135,7 +1155,7 @@ Actions.routeChildren = function()
                 local plan, copy = Route.plan, Route.export()
                 if not plan then return end
                 local function save()
-                    Places.saveRoute(name, copy)
+                    if not Places.saveRoute(name, copy) then Game.tell("saveFailed") end
                     -- The trip being planned is now a trip on that saved route.
                     local saved = Places.findRoute(name)
                     if Route.plan == plan then plan.name, plan.from = name, saved and saved.rid end
@@ -1617,8 +1637,8 @@ local coordsSave = { id = "coordsSave", icon = "map_diamond", label = function()
             local x, y, z = Format.parseCoords(text)
             if not x then Game.tell("coordsBad") return end
             Ask.text("map.coordsName", t("placeNameAsk"), tostring(x) .. ", " .. tostring(y), function(name)
-                local place = Places.add(name, x + 0.5, y + 0.5, z, "map_star")
-                if not place then Game.tell("saveFailed") return end
+                local place, saved = Places.add(name, x + 0.5, y + 0.5, z, "map_star")
+                if not saved then Game.tell("saveFailed") end
                 Select.target(Targets.saved(place))
                 Actions.centerOn(place.x, place.y)
             end)
@@ -1951,7 +1971,7 @@ Actions.picked = trace {
                 if place then
                     local tags = Places.tagsFrom(table.concat(place.tags or {}, ",") .. "," .. table.concat(add, ","))
                     if #tags < #(place.tags or {}) + #add then full = full + 1 end
-                    Places.change(place, "tags", tags, true)
+                    change(place, "tags", tags, true)
                 end
             end
             -- One write for all of them.
@@ -2083,8 +2103,8 @@ function Actions.sourceMenu(id)
         end,
         run = function()
             Ask.confirm("source.forget", t("source_forgetAsk", (m and m.name) or id), function()
-                if not Game.forgetSource(id) then Game.tell("saveFailed") return false end
-                Select.refresh()
+                -- A job: it says `saveFailed` itself if it ends without the source forgotten.
+                if not Game.forgetSource(id, function() Select.refresh() end) then Game.tell("saveFailed") return false end
                 return true
             end)
             return "asked"

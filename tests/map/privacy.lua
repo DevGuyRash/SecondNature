@@ -136,7 +136,7 @@ local function session(multiplayer)
     Game.checkManifest()
     local Work = require "SecondNature/Core/Runtime/Work"
     for _ = 1, 50 do if not Work.busy() then break end Work.tick(5, 5) end
-    Game.save("privacy")
+    T.fullSave(Game, "privacy")
 end
 
 for _, multiplayer in ipairs({ false, true }) do

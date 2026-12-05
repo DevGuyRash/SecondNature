@@ -1052,13 +1052,17 @@ function Memory.cutBegin()
     local frozen = { names = {}, gen = {} }
     local state = { pending = {}, kept = {} }
     local names = frozen.names
-    for key in pairs(Memory.dirtyCells) do names[#names + 1] = cellPart(key) end
-    Sort.sort(names, Sort.lower, nil)
+    -- The catalog of cells goes first, so that it never lags behind the cell files: a save stopped after a new cell's file
+    -- was written finds the cell listed at the next load (a load reads only the cells the catalog names).
     if Memory.dirty then
         names[#names + 1] = "cells"
         names[#names + 1] = "buildings"
         names[#names + 1] = "vehicles"
     end
+    local seen = {}
+    for key in pairs(Memory.dirtyCells) do seen[#seen + 1] = cellPart(key) end
+    Sort.sort(seen, Sort.lower, nil)
+    for _, name in ipairs(seen) do names[#names + 1] = name end
     for _, name in ipairs(names) do
         state.pending[name] = true
         frozen.gen[name] = Memory.gen[name] or 0
@@ -1100,6 +1104,9 @@ function Memory.saveJob(frozen)
     -- The parts that make up the rest (cells' names, buildings, vehicles) are clean when all of them were written, and
     -- none has changed since the cut.
     local rest, restOk = {}, {}
+    -- The catalog could not be written: no cell file is written this round (a cell only a file knew of would be hidden at the
+    -- next load); the cells stay marked for the next round.
+    local catalogLost = false
     for _, name in ipairs(names) do if string.sub(name, 1, 5) ~= "seen-" then rest[#rest + 1] = name end end
     local function over()
         if step then out.stop() step = nil end
@@ -1115,6 +1122,7 @@ function Memory.saveJob(frozen)
             if step() then
                 step = nil
                 result.text = result.text - 1
+                if current == "cells" and not out.ok then catalogLost = true end
                 if out.ok then
                     if string.sub(current, 1, 5) == "seen-" then
                         result.written = result.written + 1
@@ -1158,14 +1166,23 @@ function Memory.saveJob(frozen)
                 result.whole = result.failed == 0
                 return true
             end
-            if not lines then
+            local skipped = false
+            if not lines and catalogLost and string.sub(current, 1, 5) == "seen-" then
+                -- Left marked: nothing of it is cut or written.
+                state.pending[current], state.kept[current] = nil, nil
+                result.failed = result.failed + 1
+                n, skipped = n + 1, true
+                budget = budget - 1
+            elseif not lines then
                 lines, done, phase = {}, {}, "live"
                 result.text = result.text + 1
                 if result.text > result.textPeak then result.textPeak = result.text end
                 gen = Memory.gen[current] or 0
                 iter, walk, ctl = pairs(liveTable(current))
             end
-            if phase == "live" then
+            if skipped then
+                -- (nothing: the next part)
+            elseif phase == "live" then
                 -- A table is not to be walked a piece at a time while it is added to: the walk begins again, and what it
                 -- has done is not done twice.
                 if (Memory.gen[current] or 0) ~= gen then

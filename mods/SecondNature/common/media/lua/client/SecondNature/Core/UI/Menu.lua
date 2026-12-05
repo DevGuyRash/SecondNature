@@ -23,7 +23,7 @@
 -- module never silences another's. Each fill gets its own copy of `ctx`, with the player resolved from the event.
 -- `icon` is a key of `Menu.icons` (a meaning), shipped art (`Theme.icon`), or a stock texture by its own name.
 --
--- Built from KnoxAtlas's Actions and Menus (the entry model, lazy job submenus run through Work), the former Logistics' Menus (the
+-- Built from the former map mod's Actions and Menus (the entry model, lazy job submenus run through Work), the former Logistics' Menus (the
 -- row, check, sub, group and root conveniences; tooltip escaping) and Autopilot's MenuIcons (an icon per option, a
 -- ladder when one is taken).
 local Theme = require "SecondNature/Core/UI/Theme"
@@ -172,9 +172,11 @@ prepare = function(entries, ctx, report, prefix)
     local items = {}
     if type(entries) ~= "table" then return items end
     for _, entry in ipairs(entries) do
-        local label = value(entry.label, ctx)
-        local path = prefix .. tostring(entry.id or label)
-        if applies(entry, ctx, report, path) then
+        -- `when` is asked before the label: a label may read what only an entry that applies can rely on (ctx.target).
+        local name = entry.id or (type(entry.label) == "string" and entry.label) or "entry"
+        if applies(entry, ctx, report, prefix .. tostring(name)) then
+            local label = value(entry.label, ctx)
+            local path = prefix .. tostring(entry.id or label)
             local item = { entry = entry, label = tostring(label == nil and "" or label), path = path }
             local keep = true
             local reason = value(entry.disabled, ctx)
@@ -199,6 +201,18 @@ end
 local render
 local serial = 0
 
+-- In the game's single-menu mode a submenu has, on top of its own options, one option per ancestor to go back to it. The game
+-- adds them when it first needs them (drawing, the controller), after the options here have their icons, and gives them none.
+-- They are added now, before this menu's own options, so that they count as options of the menu: each has an icon and no
+-- two of the menu share one.
+local function ancestors(menu)
+    if Safe.call(menu, "isOptionSingleMenu") ~= true then return end
+    Safe.call(menu, "addDefaultOptions")
+    for _, option in ipairs(menu.options) do
+        if option.isDefaultOption and not option.iconTexture then Menu.give(menu, option, "back") end
+    end
+end
+
 -- A submenu worked out when it is first pointed at. Until then it says it is working; when the job finishes it is
 -- filled (or says it has nothing), unless the menu has been closed or filled again for another opening meanwhile.
 local function lazy(menu, option, sub, item, ctx, report)
@@ -210,6 +224,7 @@ local function lazy(menu, option, sub, item, ctx, report)
         local row = into:addOption(Theme.t(id), nil, nil)
         Menu.give(into, row, "info")
     end
+    ancestors(sub)
     say(sub, "menuWorking")
     option.onHighlightParams = {}
     local function highlighted(_, _, on)
@@ -222,6 +237,7 @@ local function lazy(menu, option, sub, item, ctx, report)
             if option.onHighlight ~= highlighted or Safe.call(menu, "getSubMenu", option.subOption) ~= sub then return end
             filled = true
             sub:clear()
+            ancestors(sub)
             local inner = { offered = {}, hidden = {} }
             local items = prepare(Log.guard(site(ctx, "children", entry), entry.children, ctx, out), ctx, inner, item.path .. "/")
             if #items == 0 then say(sub, "menuEmpty") else render(sub, items, ctx, inner) end
@@ -292,6 +308,7 @@ local function overflow(menu, items, first, ctx, report)
 end
 
 render = function(menu, items, ctx, report)
+    ancestors(menu)
     for i, item in ipairs(items) do
         local option = addItem(menu, item, ctx, report)
         if option and not option.iconTexture then

@@ -137,7 +137,7 @@ test("a saved route's menu, the picked list's menu and the results' menus: every
     check("what is picked", Actions.picked, { surface = "picked" })
     check("an item found", Actions.item, { surface = "results", group = Items.byName["Nails"] })
     check("a setting found", Actions.settingMenu("pins"), { surface = "results" })
-    check("a setting found, a choice", Actions.settingMenu("size"), { surface = "results" })
+    check("a setting found, a choice", Actions.settingMenu("log"), { surface = "results" })
     check("a setting found, a switch", Actions.settingMenu("labels"), { surface = "results" })
     check("a saved search", Actions.savedSearch({ name = "axes", query = "axe" }), { surface = "results" })
     check("a sentence's lines", Actions.explainActions({ "The roads could not be read from the game, so searches wait for them." }), { surface = "results" })
@@ -258,6 +258,41 @@ test("the search field's results: the menu of each kind of result has an icon on
             end
         end
     end
+end)
+
+-- Long lists --------------------------------------------------------------------------------------------------------------------------------
+-- A menu holds as many options as it has distinct icons: the lists of the module that have no bound (saved routes, the stops to start
+-- from, folders) go through the core menu's overflow, so the sixtieth option has its own icon like the first, and none repeats.
+test("sixty saved routes, sixty stops to start from and sixty folders: every option in every menu and submenu has an icon, none repeats", function()
+    local many = 60
+    local saved = {}
+    for i = 1, many do
+        local stops = { { id = 1, name = "From " .. i, x = 10, y = 10 } }
+        for n = 2, many do stops[n] = { id = n, name = "Stop " .. n, x = 10 + n, y = 10 } end
+        saved[i] = { name = "Route " .. i, stops = stops, vias = {}, avoid = {}, prefer = {}, areas = {}, nextId = many + 1 }
+    end
+    local routes, list, hidden = Places.routes, Places.list, Places.hiddenFolders
+    Places.routes = saved
+    local menu, count = check("the route's menu with sixty saved routes", Actions.routeChildren(), { surface = "card" })
+    -- Every saved route is somewhere in the menu: none was dropped to make room.
+    local found = 0
+    walk(menu, function(_, option) if tostring(option.name):find("^Route %d+  %(") then found = found + 1 end end)
+    eq(found, many, "all sixty saved routes are offered")
+    check("a saved route with sixty stops", Actions.savedRouteMenu(saved[1]), { surface = "results" })
+    Places.routes = routes
+    Places.list = {}
+    for i = 1, many do Places.list[i] = { id = i, name = "Place " .. i, x = i, y = i, z = 0, icon = "map_star", folder = "Folder " .. i } end
+    Places.hiddenFolders = {}
+    local function folders(label, entries, ctx)
+        local opened = check(label, entries, ctx)
+        local n = 0
+        walk(opened, function(_, option) if tostring(option.name):find("^Folder %d+$") then n = n + 1 end end)
+        eq(n, many, label .. ": all sixty folders are offered")
+    end
+    folders("the place's menu with sixty folders", Actions.place, { surface = "card", target = Targets.saved(Places.list[1]), x = 1, y = 1 })
+    folders("the map's layers with sixty folders", Actions.map, { target = Targets.point(200, 100), x = 200, y = 100, road = edge })
+    Places.list, Places.hiddenFolders = list, hidden
+    eq(count > 0, true)
 end)
 
 -- Nothing opened above touched the game's speed -------------------------------------------------------------------------------------------

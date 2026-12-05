@@ -557,6 +557,22 @@ test("a loop cycle begins only when the spare fuel covers the whole of it: with 
         "nothing begun: crafts " .. tostring(world.crafts) .. " nails " .. count(p.inventory, NAILS))
 end)
 
+test("a loop does not walk to a station without one craft's inputs: 9 nails are not the 10 the furnace takes", function()
+    reset()
+    install({forgeNails, extractIron})
+    -- Both stations are 6 or more tiles away: a walk would be needed.
+    station(108, 100, "Primitive Forge", {"Forge_Nails"})
+    station(106, 102, "Primitive Furnace", {"ExtractIronFromSmallerItems"})
+    local p = smith()
+    add(p.inventory, "Base.CeramicCrucible")
+    add(p.inventory, NAILS, 9)
+    add(p.inventory, CHARCOAL, 12)
+    start(p, "smithing")
+    until_(p, function() return false end, 60)
+    stopAll(p)
+    assert(W.walked == 0 and (world.crafts or 0) == 0, "no walk for nothing: walked " .. W.walked .. " crafts " .. tostring(world.crafts))
+end)
+
 test("a loop under way stops burning fuel when the allowance is set to burn none", function()
     reset()
     install({forgeNails, extractIron})

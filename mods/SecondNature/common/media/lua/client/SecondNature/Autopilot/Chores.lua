@@ -82,6 +82,19 @@ function Chores.inUse(item)
     return nil
 end
 
+-- Whether a chore must leave this item alone: it is in use (inUse), or in a favourite bag, however deep.
+function Chores.guarded(item)
+    local why = Chores.inUse(item)
+    if why then return why end
+    local holder = try(item, "getContainer")
+    for _ = 1, 5 do
+        local bag = holder and try(holder, "getContainingItem")
+        if not bag then return nil end
+        if Grid.favorite(bag) then return "in a favourite bag" end
+        holder = try(bag, "getContainer")
+    end
+end
+
 -- An item by its id anywhere in what is carried.
 function Chores.find(player, id)
     for _, entry in ipairs(Chores.carried(player).items) do
@@ -280,7 +293,7 @@ function Chores.probe(ctx, candidates, limit)
             local takes = {}
             if not candidate.consumed and kind then takes[kind] = 0 end
             for _, input in ipairs(inputs or {}) do
-                if Chores.inUse(input) then ok = false end
+                if Chores.guarded(input) then ok = false end
                 local full = try(input, "getFullType")
                 if candidate.tools and candidate.tools[full] and Chores.toolWorn(input) then ok = false end
                 if (input == candidate.anchor or (candidate.consumed and candidate.consumed[full])) and Chores.fullBag(input) then ok = false end

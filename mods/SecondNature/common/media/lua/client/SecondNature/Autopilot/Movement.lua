@@ -164,6 +164,8 @@ local function moveClass()
         local player, line = self.character, self.line
         -- As the stock path action does: the player at the controls ends it.
         if player:pressedMovement(false) or player:pressedCancelAction() then self:forceStop() return end
+        -- Only its owner moves the survivor (Core/Body/Control): when Defense holds it, this walk ends and writes nothing more.
+        if not require("SecondNature/Autopilot/Controller").holdsBody(player, "walking") then self:forceStop() return end
         local homing = self.leg > self.legs
         local goal = self.leg % 2 == 1 and line.b or line.a
         local tx, ty = goal:getX() + 0.5, goal:getY() + 0.5

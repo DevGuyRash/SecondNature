@@ -1,4 +1,4 @@
--- Safety engine rules (from ZedWatch's Rules): the single source of truth for how Build 42.22's close combat
+-- Safety engine rules (from Defense's Rules): the single source of truth for how Build 42.22's close combat
 -- works. Pure data; no game API.
 --
 -- Every fact comes from the game itself: animation clip lengths, speed scales and event
@@ -9,14 +9,14 @@
 -- from it:
 --   doom    every uncertain quantity at its worst for the survivor: the slowest blows, the
 --           shortest staggers, no knock-downs, every fall the dice allow, the fastest lunges, the
---           longest recoil. ZedWatch decides with this profile, and the arena tests against
+--           longest recoil. Defense decides with this profile, and the arena tests against
 --           it, so the decisions that come out hold when luck runs against the survivor.
 --   normal  the measured medians.
 --   happy   the best measured case.
 -- Other modules read these facts and never hard-code them. Movement speeds stay in Model.lua.
 -- What the game's own files say about each melee weapon type (attack and shove animations:
 -- clip length, playback speed, when the blow lands) comes from GameFacts.lua, generated from
--- them by `zw-lab facts`; a weapon's own values (reach, cone, damage, speed) are read from the
+-- them by `sn-lab facts`; a weapon's own values (reach, cone, damage, speed) are read from the
 -- item in game (Sense.weaponProfile). So any weapon the game or a mod adds is handled by its
 -- type's facts and its own script values.
 
@@ -37,7 +37,7 @@ local bite = Facts.bites.standing
 local function played(node) return node.clip / node.speed end
 
 -- The constants IsoGameCharacter.calculateCombatSpeed loads, in bytecode order (GameFacts
--- .formulas, read from the game's own code by `zw-lab facts`, which checks their count): the
+-- .formulas, read from the game's own code by `sn-lab facts`, which checks their count): the
 -- base, the factor for a two-hander in one hand, the penalties per endurance and per
 -- heavy-load moodle level, the bonuses per weapon-skill and per Fitness level, the factor
 -- for a bag in the off hand, the per-swing roll's range, the limits (greatest, then least)
@@ -81,7 +81,7 @@ local turnAround = Facts.formulas["IsoGameCharacter.shouldBeTurningAround"]
 local prone = Facts.formulas["CombatManager.getNearestMeleeTargetPosAndDot"]
 
 -- What a blow does a zombie (CombatManager.getHitDamage, getRangeDel; IsoGameCharacter
--- .processHitDamage, hitConsequences), each constant read from the method by `zw-lab facts`:
+-- .processHitDamage, hitConsequences), each constant read from the method by `sn-lab facts`:
 -- the split per target in the hit list (getHitDamage's first: 0.5, the first target taking
 -- twice its roll), the endurance moodle's cuts (its eighth to eleventh: 0.5, 0.2, 0.1, 0.05)
 -- and the tired moodle's (its twelfth to fifteenth), what panic and stress take off a blow a
@@ -365,7 +365,7 @@ Rules.engine = {
     stompDelay = Facts.stomp.delay,
     -- Being dragged down: this many zombies on the survivor at once, within dragNear of it.
     dragDown = dragged[15], dragNear = math.sqrt(draggers[1]),
-    -- ZedWatch's own think step (the controller decides this often; a frame reflex in between).
+    -- Defense's own think step (the controller decides this often; a frame reflex in between).
     think = 0.2,
 }
 
@@ -449,7 +449,7 @@ Rules.profiles = {
     },
 }
 
--- Measured in game (Measured.lua, written from the lab's combat traces by `zw-lab calibrate`):
+-- Measured in game (Measured.lua, written from the lab's combat traces by `sn-lab calibrate`):
 -- doom takes the worst reading the game has shown, normal the median, happy the best; which
 -- end is worse for the survivor is given here (either: every profile takes the median), and what part of a reading the engine's own
 -- facts already account for (taken off, never below none). With fewer than MIN_MEASURED

@@ -7,6 +7,7 @@
 --   Threat.spotted(body)       -> { id, x, y, z } for each zombie the character has in sight now: the engine's own
 --                                 list read directly (Safety/Spotted), never a picture
 --   Threat.age(body)           -> milliseconds since the last complete picture, nil before the first
+--   Threat.hurry(body)         -> the next picture() starts a refresh now, not when the interval is up
 --   Threat.options(body, opts) -> Defense's settings, kept on the body's memory and applied to every refresh whoever
 --                                 triggers it: `arming` and `proof` (Assess.assess's arguments), `refuge` (a floor:
 --                                 while the survivor is on it, zombies on other floors are left out of the summary but
@@ -68,6 +69,14 @@ function Threat.options(body, opts)
     if not rec then return end
     opts = opts or {}
     rec.arming, rec.proof, rec.refuge, rec.fight = opts.arming, opts.proof, opts.refuge, opts.fight
+end
+
+-- A caller that cannot wait out the interval (close combat's reflex has left a moment to the planner) asks for the next
+-- refresh now: the next `picture` starts one at once. The refresh is the same bounded job, a few zombies a frame, so
+-- asking costs no more per frame than the interval's own.
+function Threat.hurry(body)
+    local rec = body and body.threat
+    if rec then rec.tried = -1e12 end
 end
 
 function Threat.age(body)

@@ -44,7 +44,8 @@ def package_files() -> dict[str, bytes]:
             raise ValueError(f"Unexpected mod in package: {relative}")
         hud_art = path.suffix == ".png" and relative.startswith(f"mods/{MOD_ID}/common/media/ui/SecondNature/hud/")
         translation = relative == f"mods/{MOD_ID}/common/media/lua/shared/Translate/EN/UI.json"
-        if path.name != "mod.info" and relative not in MENU_ICONS and not hud_art and not translation and not (path.suffix == ".lua" and ("/media/lua/client/" in relative or "/media/lua/shared/" in relative)):
+        world_art = path.suffix == ".png" and relative.startswith(f"mods/{MOD_ID}/common/media/textures/SecondNature/")
+        if path.name != "mod.info" and relative not in MENU_ICONS and not hud_art and not translation and not world_art and not (path.suffix == ".lua" and ("/media/lua/client/" in relative or "/media/lua/shared/" in relative)):
             raise ValueError(f"Unsupported package input: {relative}")
         result["Contents/" + relative] = path.read_bytes()
     if any("Contents/" + icon not in result for icon in MENU_ICONS):

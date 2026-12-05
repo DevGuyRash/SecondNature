@@ -811,7 +811,26 @@ function Controller.canShareMindfulnessWatch(state,phase)
         or (watch.target=="pain" and phase=="meditation"))
 end
 
+-- The survivor is one body with one owner at a time (Core/Body/Control): a batch is queued only as its owner, at the care
+-- priority, so one Defense holds (it outranks care) is never driven by this module, and Defense's own queue clear is not
+-- followed by another batch of ours. The claim is short-lived: it lapses by itself when the batches stop.
+Controller.CLAIM_MS = 20000
+function Controller.holdsBody(player, phase)
+    local Body = require "SecondNature/Core/Body/Body"
+    local Control = require "SecondNature/Core/Body/Control"
+    local ok, holder = Control.claim(Body.of(player), "autopilot", "care", phase, { ttlMs = Controller.CLAIM_MS })
+    -- (Another automation mod driving the survivor is Autopilot's own Coexist rules to weigh, urgent needs included: only a
+    -- Second Nature module holding it is a refusal here.)
+    if not ok and holder and holder.module == "external" then return true end
+    return ok, holder
+end
+
 local function ownBatch(player, state, phase, message, addActions)
+    local held, holder = Controller.holdsBody(player, phase)
+    if not held then
+        Log.event(player, "queue.refused", "phase", phase, "intent", message, "why", "the survivor is held by " .. tostring(holder and holder.module or "another"))
+        return false
+    end
     -- What a receipt covers is on the disk before the action that changes it is queued (Receipt.durable): when the write
     -- failed, nothing is queued and the next try writes it again.
     if not Receipt.durable(player) then

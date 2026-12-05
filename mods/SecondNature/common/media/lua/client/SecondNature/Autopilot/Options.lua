@@ -192,11 +192,10 @@ Options.windowText.stationFuel = {"Fuel for station crafts", "Charcoal and fire 
 
 -- Crafting loops and their lead-ins use up only material (metal, scrap, cloth, planks) and what they made themselves: never a tool some
 -- recipe keeps, a container, cookware, clothing, a weapon, food or a keepsake (a gold cup, a coin), unless this is on.
-local keepsakes = settings:getOption("craftKeepsakes") or settings:addTickBox("craftKeepsakes",
-    "Crafting loops may use up tools, containers and keepsakes", false,
+tick("craftKeepsakes", "Crafting loops may use up tools, containers and keepsakes", false,
     "Off: a loop works from material only (metal, scrap, cloth, planks) and what it made itself. On: it may also use up tools, bags, cookware, clothing, weapons, gold cups and the like, beyond the last five and never a favourite.")
 Options.windowText.craftKeepsakes = {"Loops may use up keepsakes", "Off: crafting loops work from material only (metal, scrap, cloth, planks) and what they made themselves. On: they may also use up tools, bags, cookware, clothing, weapons and keepsakes, beyond the last five and never a favourite."}
-function Options.craftKeepsakes() return keepsakes:getValue() == true end
+function Options.craftKeepsakes() return value("craftKeepsakes") == true end
 
 -- Mechanics (plan R10, 0.32.0): the lowest chance of success it takes a part on at, and what it does with a part that is at 0%.
 -- What a failure does, from ISUninstallVehiclePart:complete and ISInstallVehiclePart:complete (B42.22.2): no injury; a failed

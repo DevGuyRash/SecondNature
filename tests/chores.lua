@@ -14,7 +14,6 @@ local Recovery = require "SecondNature/Autopilot/Recovery"
 local Receipt = require "SecondNature/Autopilot/Receipt"
 local Registry = require "SecondNature/Autopilot/Registry"
 local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
-local Saved = require "SecondNature/Autopilot/Saved"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end

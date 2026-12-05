@@ -307,7 +307,7 @@ test("a loop whose first cycle comes back short is set aside with the reason, an
     assert(noted, "the plan says it set the loop aside")
     stopAll(p)
     -- The reason is kept with the survivor, so a later session does not try it again.
-    assert(p:getModData().AutoMindfulLoops["TestJoin+TestSplit"] == reason)
+    assert(require("SecondNature/Core/Data/State").get(p, "Loops")["TestJoin+TestSplit"] == reason)
     world.after = nil
 end)
 

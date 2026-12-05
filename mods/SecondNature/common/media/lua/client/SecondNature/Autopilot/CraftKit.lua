@@ -571,19 +571,20 @@ function CraftKit.loopsFor(perk)
     return list
 end
 
--- A loop set aside for good, with the reason (kept with the survivor).
+-- A loop set aside for good, with the reason (kept with the survivor, through Data/State's "Loops").
 function CraftKit.blocked(player, key)
-    local data = player and try(player, "getModData")
-    local rows = data and data.AutoMindfulLoops
+    if not player then return nil end
+    local State = require "SecondNature/Core/Data/State"
+    local rows = State.get(player, "Loops")
     return type(rows) == "table" and rows[key] or nil
 end
 
 function CraftKit.block(player, key, reason)
-    local Saved = require "SecondNature/Autopilot/Saved"
-    local data = player:getModData()
-    local rows = type(data.AutoMindfulLoops) == "table" and data.AutoMindfulLoops or {}
+    local State = require "SecondNature/Core/Data/State"
+    local rows = State.get(player, "Loops")
+    rows = type(rows) == "table" and rows or {}
     rows[key] = reason
-    Saved.set(player, "AutoMindfulLoops", rows)
+    State.set(player, "Loops", rows)
 end
 
 -- ------------------------------------------------------------------ chains

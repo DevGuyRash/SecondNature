@@ -113,6 +113,11 @@ do
     eq(Danger.within(body, 15), 0, "within counts the loaded zombies")
     w.zombies = { D.zombie({ x = 3, y = 4 }), D.zombie({ x = 3, y = 4, z = 2 }), D.zombie({ x = 3, y = 4, dead = true }) }
     eq(Danger.within(body, 5), 1, "exactly 5 tiles counts; two floors up and a dead one do not")
+    -- Around a point (the middle of a walk, a door): 10,0 is sqrt(49 + 16) = 8.06 tiles from 3,4; the floor is still the
+    -- survivor's.
+    eq(Danger.within(body, 8, 10, 0), 0, "8.06 tiles from the point is outside 8")
+    eq(Danger.within(body, 9, 10, 0), 1, "and inside 9; two floors up and the dead one still do not count")
+    eq(Danger.within(body, 1, 3, 4), 1, "on the point")
     w.zombies = {}
     eq(Danger.quietFor(body, t0 + 10500 + 20000), 0, "unwatched for 20 s: that stretch says nothing")
     eq(Danger.quietFor(body, t0 + 10500 + 23000), 3000, "and quiet counts again from there")

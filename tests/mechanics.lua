@@ -428,6 +428,20 @@ test("below 100% a removal the game's roll failed is not held against the part, 
     settings.chance, rolls = 100, {}
 end)
 
+test("a tyre already at 0% whose removal fails twice on the roll (its condition cannot drop) is still not set aside", function()
+    reset()
+    settings.chance = 50
+    local p, w = fixture({level = 0, car = tyreCar})
+    w.car.parts.TireFrontLeft.condition = 0
+    -- Off twice: 99 fails, ZombRand(35) = 0 is below 100, ZombRand(5, 10) = 7 off a part already at 0; then 0 and it comes off; on: 0.
+    rolls = {99, 0, 7, 99, 0, 7, 0, 0}
+    start(p, "mechanics")
+    assert(until_(p, function() return attempts("ISUninstallVehiclePart") >= 3 and allOn(w.car) and not Receipt.owed(p) end, 800),
+        "the third removal came: " .. attempts("ISUninstallVehiclePart") .. " " .. tostring(waiting(p)))
+    stopAll(p)
+    settings.chance, rolls = 100, {}
+end)
+
 test("a fully broken hood is left on, and the row says why; with the setting off it is worked", function()
     reset()
     -- By hand: the hood asks Mechanics 3 (100% at level 3), its template says repairMechanic and vehiclesfixing.txt has fixes for it.
@@ -467,6 +481,16 @@ test("with repair first on, a fully broken hood is repaired once by the game's o
     assert(#W.attempted == 0 and W.fixQueued == nil, "nothing was touched")
     stopAll(p)
     stock("Base.Screws", 1)
+    -- A favourite sheet carried: the game's repair takes the first sheet it finds (FixingManager.useFixer), so none is done.
+    local sheet
+    for _, item in ipairs(p.inventory.items) do if item.fullType == "Base.SheetMetal" then sheet = item end end
+    sheet.isFavorite = function() return true end
+    VehicleWork.seen = nil
+    start(p, "mechanics")
+    for _ = 1, 20 do step(p) end
+    assert(waiting(p) and waiting(p):find("not repaired while a favourite", 1, true) and W.fixQueued == nil, tostring(waiting(p)))
+    stopAll(p)
+    sheet.isFavorite = nil
     VehicleWork.seen = nil
     start(p, "mechanics")
     worked(p)
@@ -534,6 +558,37 @@ test("on a server too, where the client's place action is stopped once the serve
     assert(attempts("ISUninstallVehiclePart") == 1 and W.placed[1].place == true and not onFloor(bag), "one removal, the bag placed and picked up: " .. attempts("ISUninstallVehiclePart") .. " " .. tostring(onFloor(bag)))
     stopAll(p)
     T.client = false
+end)
+
+test("a bag is not set down when, off the back at its full weight for a moment, it would reach Heavy Load's damaging tier; the row says why", function()
+    reset()
+    local p, w = fixture({level = 1, car = tyreCar})
+    local bag = packed(p, w)
+    G.tool(T, bag:getInventory(), "Stone", "Base.Stone2", {}).weight = 11
+    -- By hand: a pack holding 16 kg (17 off the back) that weighs 3 on it, so 7 carried with the kit; the tyre (8) makes 15, past 13, and
+    -- 12 with the pack down; but coming off, the pack weighs 17: 7 - 3 + 17 = 21, past Heavy Load's third tier at 1.5 x 13 = 19.5.
+    function bag:getEquippedWeight() return 3 end
+    function p:getInventoryWeight() return 7 end
+    W.placed = nil
+    start(p, "mechanics")
+    for _ = 1, 20 do step(p) end
+    assert(waiting(p) == "Setting a bag down for the IGUI_VehiclePartTireFrontLeft would strain the survivor: off the back a bag weighs its full weight for a moment.",
+        tostring(waiting(p)))
+    assert(#W.attempted == 0 and W.placed == nil and p.worn[1].item == bag, "nothing was set down or taken off")
+    stopAll(p)
+end)
+
+test("a bag set down for a part that then is not worked (the car given up) is worn again within seconds, while the plan goes on", function()
+    reset()
+    local p, w = fixture({level = 1, car = tyreCar})
+    local bag = packed(p, w)
+    start(p, "mechanics")
+    assert(until_(p, function() return onFloor(bag) and not Receipt.owed(p) end, 600), "the bag is down before the part's turn")
+    VehicleWork.forget(p)
+    local at = T.now
+    assert(until_(p, function() return p.worn[1] and p.worn[1].item == bag end, 120), "the bag was worn again")
+    assert(T.now - at >= 15000 and T.now - at <= 40000 and C.stateFor(p).plan ~= nil and #W.attempted == 0, "promptly, the plan still running: " .. (T.now - at))
+    stopAll(p)
 end)
 
 test("after a Stop with the part off and the bag set down, the part goes back on first and then the bag is worn again", function()

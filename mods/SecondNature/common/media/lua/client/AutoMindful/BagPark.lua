@@ -493,7 +493,8 @@ end
 
 -- The next step for one bag: "done", "manual" (with a reason), or a step to
 -- queue: "walk" (square), "pick" (Fetch entry), "wear" (action).
-local function step(player, entry)
+-- strict: a bag Carry set down for room, picked up only below Heavy Load's damaging tier.
+local function step(player, entry, strict)
     local inventory = player:getInventory()
     local wearing, worn = wornState(player, entry)
     if wearing then return "done" end
@@ -522,7 +523,11 @@ local function step(player, entry)
     if not Grid.reachable(here, square) then
         return "left", "Your bag is still on the floor at " .. where(square) .. ", out of reach."
     end
-    if not inventory:hasRoomFor(player, item) then
+    -- Picked up, a bag weighs its full weight until it is worn: never into Heavy Load's damaging tier (1.5 x what the survivor can carry).
+    local max = read(function() return player:getMaxWeight() end, 0)
+    local strains = strict and max > 0 and not read(function() return player:isUnlimitedCarry() end, false)
+        and read(function() return player:getInventoryWeight() end, 0) + item:getUnequippedWeight() >= max * 1.5
+    if not inventory:hasRoomFor(player, item) or strains then
         return "left", "Your bag is still on the floor at " .. where(square) .. ": too heavy to pick up with what you carry."
     end
     return "pick", Fetch.entry(item, nil, world)
@@ -534,7 +539,7 @@ end
 function BagPark.next(player, receipt)
     for _, entry in ipairs(receipt.bags) do
         if not entry.done then
-            local kind, detail = step(player, entry)
+            local kind, detail = step(player, entry, receipt.carry)
             entry.attempts = (entry.attempts or 0) + 1
             if kind ~= "done" and kind ~= "manual" and kind ~= "left" and entry.attempts > maxSteps then
                 local _, _, square = findOnFloor(player, entry)

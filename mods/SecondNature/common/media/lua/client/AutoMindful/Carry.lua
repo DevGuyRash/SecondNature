@@ -10,9 +10,9 @@
 --   * What hurts: past getMaxWeight the Heavy Load moodle rises, and at its third tier the hands and arms lose health
 --     (0.27.0's carry guard), so what Mechanics carries stays within it.
 --   * Making room: only bags the survivor wears are set down, beside the survivor, with the game's place action (BagPark), the
---     fewest that make it fit, and none that holds what the work needs. They go in Yoga's bag receipt (state.bagPark, kept with the
---     survivor), marked as Carry's: the activity that set them down picks them up again in its own restore (after the part is back,
---     after a Stop, after a load); Controller.restoreBags does it once nothing is owed and no plan runs.
+--     heaviest first, never when coming off would reach Heavy Load's damaging tier. They go in Yoga's bag receipt (state.bagPark,
+--     kept with the survivor), marked as Carry's: the activity that set them down picks them up again in its own restore (after the
+--     part is back, after a Stop, after a load); Controller.restoreBags does it once nothing is owed and the work did not begin.
 local BagPark = require "AutoMindful/BagPark"
 
 local Carry = {}
@@ -40,44 +40,36 @@ function Carry.fits(player, weight, heavy, freed)
     return true
 end
 
--- Whether this bag holds one of these items (ids), at any depth.
-local function holds(bag, keep)
-    if not keep then return false end
-    local inner = read(function() return bag:getInventory() end, nil)
-    local list = inner and read(function() return inner:getItems() end, nil)
-    for index = 0, list and list:size() - 1 or -1 do
-        local item = list:get(index)
-        if keep[read(function() return item:getID() end, nil)] then return true end
-        if instanceof(item, "InventoryContainer") and holds(item, keep) then return true end
-    end
-    return false
+-- Heavy Load's third tier (MoodleClock: 1.5 x what the survivor can carry), where the body is strained and loses health. A bag
+-- coming off or going back on weighs its full weight in the main inventory for a moment, so neither is done past it.
+function Carry.strains(player, load)
+    if read(function() return player:isUnlimitedCarry() end, false) == true then return false end
+    local max = tonumber(read(function() return player:getMaxWeight() end, 0)) or 0
+    return max > 0 and load >= max * 1.5
 end
 
 -- The worn bags to set down so that `weight` fits: {bags = {{item, slot}}, keep = {}}, with bags empty when it fits already; nil
--- when no set of them does it or one has nowhere to go. The fewest bags; of those, the lightest load set down. `keep`: item ids the
--- work needs, whose bags stay on.
-function Carry.plan(player, weight, heavy, keep)
+-- when none does it or one has nowhere to go, and "strain" when taking one off would reach the damaging tier. The bag that frees
+-- the most first.
+function Carry.plan(player, weight, heavy)
     if Carry.fits(player, weight, heavy) then return {bags = {}, keep = {}} end
-    local bags = {}
-    for _, bag in ipairs(BagPark.wornBags(player)) do
-        if not holds(bag.item, keep) then bags[#bags + 1] = bag end
-    end
-    local best
-    for mask = 1, 2 ^ #bags - 1 do
-        local chosen, freed, rest = {}, 0, mask
-        for index = 1, #bags do
-            if rest % 2 == 1 then
-                chosen[#chosen + 1] = bags[index]
-                freed = freed + (tonumber(read(function() return bags[index].item:getEquippedWeight() end, 0)) or 0)
-            end
-            rest = math.floor(rest / 2)
-        end
-        if Carry.fits(player, weight, heavy, freed) and (not best or #chosen < #best.bags or (#chosen == #best.bags and freed < best.freed)) then
-            best = {bags = chosen, freed = freed, keep = {}}
+    local bags = BagPark.wornBags(player)
+    local function equipped(bag) return tonumber(read(function() return bag.item:getEquippedWeight() end, 0)) or 0 end
+    table.sort(bags, function(a, b) return equipped(a) > equipped(b) end)
+    local carried = tonumber(read(function() return player:getInventoryWeight() end, 0)) or 0
+    local chosen, freed = {}, 0
+    for _, bag in ipairs(bags) do
+        local full = tonumber(read(function() return bag.item:getUnequippedWeight() end, 0)) or 0
+        if Carry.strains(player, carried - freed - equipped(bag) + full) then return nil, "strain" end
+        chosen[#chosen + 1] = bag
+        freed = freed + equipped(bag)
+        if Carry.fits(player, weight, heavy, freed) then
+            local plan = {bags = chosen, keep = {}}
+            if not BagPark.canPlace(player, plan) then return nil end
+            return plan
         end
     end
-    if best and not BagPark.canPlace(player, best) then return nil end
-    return best
+    return nil
 end
 
 -- Queues setting the plan's bags down beside the survivor and writes them in the bag receipt. True when queued.
@@ -85,7 +77,7 @@ function Carry.park(player, state, plan)
     if not state or #plan.bags == 0 then return #plan.bags == 0 end
     local receipt = BagPark.queuePlace(player, plan, state.bagPark)
     if not receipt then return false end
-    receipt.carry = true
+    receipt.carry, receipt.parkedAt = true, getTimestampMs()
     BagPark.save(player, receipt)
     state.bagPark = receipt
     return true
@@ -118,18 +110,25 @@ function Carry.restore(ctx, phase)
     return nil
 end
 
--- What a craft makes, by weight: each output's first item as the recipe script names it, times its amount.
+-- What a craft makes, by weight: each output's item for the inputs the logic chose (OutputScript.getItem, which follows the
+-- recipe's mapping: a box of .45 makes .45 rounds, not the first kind the recipe lists), else its first possible item, times the
+-- most it can make.
 function Carry.outputWeight(logic)
-    local recipe = read(function() return logic:getRecipeData():getRecipe() end, nil)
+    local data = read(function() return logic:getRecipeData() end, nil)
+    local recipe = data and read(function() return data:getRecipe() end, nil)
     local outputs = recipe and read(function() return recipe:getOutputs() end, nil)
     local total = 0
     for index = 0, outputs and outputs:size() - 1 or -1 do
         local output = outputs:get(index)
-        local items = read(function() return output:getPossibleResultItems() end, nil)
-        local first = items and items:size() > 0 and items:get(0) or nil
-        if first then
-            local amount = math.max(1, tonumber(read(function() return output:getIntAmount() end, 1)) or 1)
-            total = total + (tonumber(read(function() return first:getActualWeight() end, 0)) or 0) * amount
+        local item = read(function() return output:getItem(data) end, nil)
+        if not item then
+            local items = read(function() return output:getPossibleResultItems() end, nil)
+            item = items and items:size() > 0 and items:get(0) or nil
+        end
+        if item then
+            local amount = math.max(1, tonumber(read(function() return output:getIntAmount() end, 1)) or 1,
+                tonumber(read(function() return output:getIntMaxAmount() end, 1)) or 1)
+            total = total + (tonumber(read(function() return item:getActualWeight() end, 0)) or 0) * amount
         end
     end
     return total

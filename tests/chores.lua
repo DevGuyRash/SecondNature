@@ -980,4 +980,17 @@ test("a partly filled magazine returns the right rounds to the bag: the survivor
     end
 end)
 
+test("a craft's output is weighed as the item its chosen input makes, not the recipe's first possible output", function()
+    -- By hand from recipes_ammunition.txt and the item scripts: a box of .45 opens into 50 rounds of 0.025 kg (1.25 kg); the
+    -- recipe's first possible output, 9 mm at 0.02 kg, would say 1.0 and let the game drop the rest (Actions.addOrDropItem).
+    local function item(weight) return {getActualWeight = function() return weight end} end
+    local nine, fortyFive = item(0.02), item(0.025)
+    local data
+    local output = {getPossibleResultItems = function() return T.list({nine, fortyFive}) end, getIntAmount = function() return 50 end,
+        getIntMaxAmount = function() return 50 end, getItem = function(_, given) return given == data and fortyFive or nil end}
+    data = {getRecipe = function() return {getOutputs = function() return T.list({output}) end} end}
+    local weight = require("AutoMindful/Carry").outputWeight({getRecipeData = function() return data end})
+    assert(math.abs(weight - 1.25) < 1e-9, tostring(weight))
+end)
+
 print("PASS " .. passes .. " chore cases")

@@ -959,9 +959,11 @@ function Firearms.plan(record, live, options)
             end
             return nil
         end
-        -- Picked up from the floor only when they fit (the game's pick-up refuses otherwise): until then they wait there.
+        -- Picked up from the floor only when they fit (the game's pick-up refuses otherwise). Not waited for: they stay where they
+        -- were placed (placed items are not cleaned up), and the card says so.
         if floor and floor.fits == false then
-            return {kind = "wait", why = "waiting for room in your inventory for the " .. #here .. " rounds set down", key = "wait:" .. key}
+            return {kind = "short", why = "no room in your inventory for the " .. #here .. " rounds set down; they stay where they were placed",
+                key = "short:" .. key}
         end
         return {kind = "unpark", key = key, count = #here, roundsKey = "unpark:" .. key .. ":" .. #here}
     end

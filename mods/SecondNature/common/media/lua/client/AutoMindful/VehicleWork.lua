@@ -26,6 +26,7 @@
 --   what it did (Saved), and a part counts as worked when either says so.
 local Carry = require "AutoMindful/Carry"
 local Chores = require "AutoMindful/Chores"
+local Grid = require "AutoMindful/Grid"
 local Exercise = require "AutoMindful/Exercise"
 local Outdoors = require "AutoMindful/Outdoors"
 local Saved = require "AutoMindful/Saved"
@@ -450,10 +451,13 @@ end
 -- Spare uses of a fixing row beyond what the repair takes and the last five (Chores.keep): every carried item of its type, bags
 -- included (a drainable by its uses), less what it uses. (Fixing.countUses stops counting at what the repair needs.) Short:
 -- {type, count} to fetch, else nil.
+-- A favourite of the kind carried, bags included, is returned as `favourite`: the game's repair (FixingManager.useFixer) takes the
+-- first item of the kind it finds, which may be the favourite, so no repair is done then.
 local function shortOf(player, fixing, row)
     local need, full, have = number(try(row, "getNumberOfUse")), fixerType(fixing, row), 0
     for _, entry in ipairs(Chores.carried(player).items) do
         if try(entry.item, "getFullType") == full then
+            if Grid.favorite(entry.item) then return {favourite = try(entry.item, "getDisplayName") or full} end
             have = have + (instanceof(entry.item, "DrainableComboItem") and number(try(entry.item, "getCurrentUses")) or 1)
         end
     end
@@ -462,11 +466,12 @@ local function shortOf(player, fixing, row)
 end
 
 -- The game's own repair of this part the survivor's levels allow, with spare supplies carried: {fixing, fixer} (their indices, as
--- ISInventoryPaneContextMenu.onFix takes them). Else nil and, when a skilled repair lacks supplies, what to fetch for it.
+-- ISInventoryPaneContextMenu.onFix takes them). Else nil and, when a skilled repair lacks supplies, what to fetch for it (or
+-- {favourite = name} when a favourite of a kind it uses is carried).
 function VehicleWork.repairFor(player, part)
     local item = try(part, "getInventoryItem")
     local fixes = fixesOf(item)
-    local lacking
+    local lacking, favourite
     for i = 0, fixes and number(try(fixes, "size")) - 1 or -1 do
         local fixing = try(fixes, "get", i)
         local fixers = try(fixing, "getFixers")
@@ -477,11 +482,11 @@ function VehicleWork.repairFor(player, part)
                 local global = try(fixing, "getGlobalItem")
                 short = short or (global and shortOf(player, fixing, global))
                 if not short then return {fixing = i, fixer = j} end
-                lacking = lacking or short
+                if short.favourite then favourite = favourite or short else lacking = lacking or short end
             end
         end
     end
-    return nil, lacking
+    return nil, favourite or lacking
 end
 
 local function drainable(full)
@@ -528,16 +533,22 @@ function VehicleWork.choose(ctx)
                 return {label = "Repair the " .. name .. " once (it is at 0%), then work it", repair = fix, part = unit.broken, sig = unit.sig,
                     vehicle = vehicle, xp = 4, ms = 60 * VehicleWork.tickMs + VehicleWork.walkMs}
             end
-            if short then
+            if short and short.favourite then
+                broken = broken or ("The " .. name .. " is fully broken: left on, and not repaired while a favourite " .. short.favourite
+                    .. " is carried (the game's repair could use it).")
+            elseif short then
                 fetch = fetch or {want = "vfix:" .. short.type, count = short.count, name = name}
             else
                 broken = broken or ("The " .. name .. " is fully broken: left on, as the game repairs it only while it is on the car"
                     .. (repaired[unit.sig] and " (one repair was tried)." or "."))
             end
         else
-            local park = not unit.roomy and Carry.plan(player, unit.weight, true)
+            local park, strain
+            if not unit.roomy then park, strain = Carry.plan(player, unit.weight, true) end
             if not unit.roomy and not park then
-                blocked = "The survivor cannot carry the part: no room for it, or it would overload them, even with a bag set down."
+                blocked = strain == "strain" and ("Setting a bag down for the " .. unit.name .. " would strain the survivor: off the back a bag "
+                    .. "weighs its full weight for a moment.")
+                    or "The survivor cannot carry the part: no room for it, or it would overload them, even with a bag set down."
             else
                 local gather, lack = toolsFor(player, unit)
                 if not lack then
@@ -638,11 +649,13 @@ end
 function VehicleWork.step(ctx, setup)
     if setup.repair then return repairStep(ctx, setup) end
     local player, chain, vehicle = ctx.player, setup.chain, setup.vehicle
-    -- Each part's condition as it was: a removal the game's roll failed takes 5 to 9 off it (ISUninstallVehiclePart:complete).
-    local conditions = {}
+    -- A part still fitted after its removal ran to its end, or that lost condition (a failed roll takes 5 to 9 off it): the game's
+    -- roll failed (ISUninstallVehiclePart:complete). A part already at 0% cannot lose any, so the action's end counts too.
+    local performed, conditions = {}, {}
     local function rolled()
         for index, part in ipairs(chain) do
-            if try(part, "getInventoryItem") and not (conditions[index] and number(try(part, "getCondition")) < conditions[index]) then return false end
+            if try(part, "getInventoryItem") and not performed[part]
+                    and not (conditions[index] and number(try(part, "getCondition")) < conditions[index]) then return false end
         end
         return true
     end
@@ -657,8 +670,12 @@ function VehicleWork.step(ctx, setup)
             for index = before + 1, #queue do
                 local action = queue[index]
                 if action.Type == "ISUninstallVehiclePart" then
-                    local valid = action.isValid
+                    local valid, perform = action.isValid, action.perform
                     action.isValid = function(self) return not VehicleWork.refusal(player, vehicle) and valid(self) end
+                    action.perform = function(self, ...)
+                        performed[self.part] = true
+                        return perform(self, ...)
+                    end
                 end
             end
         end,

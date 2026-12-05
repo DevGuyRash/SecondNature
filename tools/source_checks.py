@@ -104,6 +104,7 @@ def created_problems(files=None, root: Path = ROOT, shared_dir: Path = src.SHARE
 LUA_GLOBALS = {
     "_G assert error getfenv getmetatable ipairs math os pairs pcall print rawget rawset require select setfenv setmetatable "
     "string table tonumber tostring type unpack": "Lua 5.1's own (and Kahlua's) globals; next, loadstring, io, debug and coroutine are not Kahlua's",
+    "rawequal": "a Lua 5.1 built-in Kahlua has too (Logistics' object menu compares scopes without a metamethod)",
 }
 # The game's Java globals (functions of LuaManager$GlobalObject), found with javap; `--game` checks each is still there.
 GAME_FUNCTIONS = {
@@ -121,6 +122,8 @@ GAME_FUNCTIONS = {
     "isJoypadRightStickButtonPressed isJoypadUp isKeyDown isMouseButtonDown isQuitCooldown isServer isShiftKeyDown "
     "moduleDotType pauseSoundAndMusic sendClientCommand setGameSpeed setShowPausedMessage transformIntoKahluaTable "
     "wasMouseActiveMoreRecentlyThanJoypad": "functions of the game's Java side (LuaManager$GlobalObject)",
+    "addAreaHighlightForPlayer getAllItems getVehicleById isItemTransactionConsistent isKeyPressed screenToIsoX screenToIsoY triggerEvent":
+        "Java globals of LuaManager$GlobalObject (found with javap), read by Logistics",
 }
 # Java classes the game exposes to Lua (zombie.Lua.LuaManager$Exposer), by the name Lua sees.
 GAME_CLASSES = {
@@ -132,6 +135,8 @@ GAME_CLASSES = {
     "Registries ResourceLocation ResourceType SafeHouse ScriptManager Temperature Translator UIFont UIManager "
     "Vector2 Vector3f VehiclePart WeaponCategory WeaponReloadType WorldGenParams":
         "Java classes and enums the game exposes to Lua",
+    "CraftRecipeManager FluidUtil InputFlag IsoPlayer ISWorldObjectContextMenuLogic Key KeybindId LuaEventManager":
+        "Java classes the game exposes to Lua, read by Logistics",
 }
 # Globals the game's own Lua defines (media/lua client and shared): its UI classes, timed actions, systems and helpers.
 GAME_LUA = {
@@ -159,6 +164,12 @@ GAME_LUA = {
     "forceDropHeavyItems getCampingFuelMax getJoypadData getPlayerContextMenu getPlayerHotbar getPlayerInfoPanel "
     "getPlayerInventory getPlayerLoot getPlayerMiniMap getPlayerVehicleDashboard isForceDropHeavyItem keyBinding luautils "
     "setJoypadFocus updateJoypadFocus xpSystemText": "globals the game's own Lua defines (media/lua client and shared)",
+    "CancelAction ISAddFluidFromItemAction ISAddTakeDispenserBottle ISClothingExtraAction ISContextManager ISDisassembleMenu ISEnterVehicle "
+    "ISExitVehicle ISFluidContainerMenu ISForageAction ISForageIcon ISHandcraftAction ISHotbar ISInventoryWindowContainerControls "
+    "ISInventoryWindowContainerControls_HandlerList ISInventoryWindowControlHandler ISInventoryWindowControlHandler_TransferSameType "
+    "ISLockDoors ISLockVehicleDoor ISLootWindowContainerControls ISLootWindowContainerControls_FloorHandlerList "
+    "ISLootWindowContainerControls_HandlerList ISObjectClickHandler ISRecipeTooltip ISSwitchVehicleSeat ISVehicleMenu forageData forageSystem getJoypadFocus":
+        "defined by the game's own Lua (media/lua), read by Logistics",
 }
 # Game names that the two lists above cannot show: judged by hand against the game's Lua.
 GAME_OTHER = {
@@ -180,6 +191,7 @@ OTHER_MODS = {
     "LITERATURE_HIDDEN UI_BORDER_SPACING":
         "NOT defined by the game or the mods checked: read behind `x and ...` / `x or default` so a nil changes nothing "
         "(UI_BORDER_SPACING is a local of one vanilla file, so the `or 5` always wins); listed in the report for the owner to decide",
+    "NeatInventory KeyNamer": "globals of the Neat Inventory and Key Namer mods, read behind a nil test for their presence (Logistics)",
 }
 # The mod's own globals.
 OWN = {

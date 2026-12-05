@@ -134,4 +134,21 @@ function Carry.outputWeight(logic)
     return total
 end
 
+-- What a recipe's outputs weigh with no craft under way: each output's first possible item times the most it can make.
+function Carry.recipeWeight(recipe)
+    local outputs = read(function() return recipe:getOutputs() end, nil)
+    local total = 0
+    for index = 0, outputs and outputs:size() - 1 or -1 do
+        local output = outputs:get(index)
+        local items = read(function() return output:getPossibleResultItems() end, nil)
+        local item = items and items:size() > 0 and items:get(0) or nil
+        if item then
+            local amount = math.max(1, tonumber(read(function() return output:getIntAmount() end, 1)) or 1,
+                tonumber(read(function() return output:getIntMaxAmount() end, 1)) or 1)
+            total = total + (tonumber(read(function() return item:getActualWeight() end, 0)) or 0) * amount
+        end
+    end
+    return total
+end
+
 return Carry

@@ -509,7 +509,7 @@ local function survey(ctx)
         local kind = try(item, "getFullType")
         if not kind then return end
         have[kind] = (have[kind] or 0) + 1
-        if not Chores.inUse(item) and not Chores.fullBag(item) then
+        if not Chores.guarded(item) and not Chores.fullBag(item) then
             free[kind] = free[kind] or {}
             free[kind][#free[kind] + 1] = item
         end
@@ -642,11 +642,50 @@ local function stockedSpare(s, rec)
     return true
 end
 
+-- Whether what one craft of the recipe takes is at hand, counted and unprotected, with no floor kept: the gate for a loop's walk to
+-- a station or table.
+local function stockedCount(s, rec)
+    local free = freeFor(s, rec)
+    for _, slot in ipairs(rec.slots) do
+        if #slot.types < 200 then
+            local takes = (slot.keep or slot.uses) and 1 or slot.count
+            local most = 0
+            for _, kind in ipairs(slot.types) do most = math.max(most, free[kind] and #free[kind] or 0) end
+            if most < takes then return false end
+        end
+    end
+    return true
+end
+
+-- What a loop's steps give back, by full type.
+local function loopGives(loop)
+    local gives = {}
+    for _, other in ipairs(loop.recs) do
+        for _, output in ipairs(other.outputs) do gives[output.type] = true end
+    end
+    return gives
+end
+
+-- What a step of a loop uses up that the loop does not give back, for the surplus rule (#253): the kinds its own steps output are
+-- the loop's to cycle, so the last five of them need not stay; every other kind the slot accepts (scissors in a steel slot, a mail
+-- bag in a sack slot) keeps the rule, and so do fuel and whole or mixed drainable items.
+function CraftKit.loopConsumed(rec, loop)
+    local gives, out = loopGives(loop), {}
+    for kind in pairs(rec.consumed) do
+        local whole = false
+        for _, slot in ipairs(rec.slots) do if slot.whole and slot.whole[kind] then whole = true end end
+        if not gives[kind] or whole or (rec.fuel and rec.fuel[kind]) then out[kind] = true end
+    end
+    return out
+end
+
 -- A craft of the recipe started from this anchor, as Chores.probe takes it. `leave`: the uses of a drainable the craft must
 -- leave behind it (a reserve, or the rest of a loop's cycle). `spare`: the surplus rule applies (a loop that has proved itself
 -- gives back what it uses, so it does not; its fuel is still kept above the allowance). station: where a station recipe is made.
 local function craftOf(s, rec, anchor, leave, loop, spare, station)
-    local craft = {recipe = rec.recipe, anchor = anchor, rec = rec, loop = loop, consumed = spare and rec.consumed or rec.fuel or {}, tools = rec.tools,
+    local consumed = rec.consumed
+    if not spare then consumed = loop and CraftKit.loopConsumed(rec, loop) or rec.fuel or {} end
+    local craft = {recipe = rec.recipe, anchor = anchor, rec = rec, loop = loop, consumed = consumed, tools = rec.tools,
         station = station}
     if station then
         local Stations = require "SecondNature/Autopilot/Stations"
@@ -693,7 +732,7 @@ local function craftNow(ctx, s, rec, leave, loop, perk, spare, rider)
         -- Away from the table it worked at before a walk to a station: back to that table, when what it needs is at hand.
         local at = ctx.plan and ctx.plan.craftSurface
         local square = at and getCell and read(function() return getCell():getGridSquare(at.x, at.y, at.z) end)
-        if not square or rider or not (spare and stockedSpare(s, rec) or not spare and stocked(rec, haveFor(s, rec))) then return nil end
+        if not square or rider or not (spare and stockedSpare(s, rec) or not spare and stockedCount(s, rec)) then return nil end
         return {walk = {square = square, x = at.x, y = at.y, z = at.z, title = "work surface it used before"}, rec = rec}
     end
     local station
@@ -702,7 +741,7 @@ local function craftNow(ctx, s, rec, leave, loop, perk, spare, rider)
         if not station then return nil end
         local Stations = require "SecondNature/Autopilot/Stations"
         if not Stations.reach(ctx.player, station) then
-            if rider or not (spare and stockedSpare(s, rec) or not spare and stocked(rec, haveFor(s, rec))) then return nil end
+            if rider or not (spare and stockedSpare(s, rec) or not spare and stockedCount(s, rec)) then return nil end
             return {walk = station, rec = rec}
         end
     end
@@ -716,7 +755,12 @@ local function craftNow(ctx, s, rec, leave, loop, perk, spare, rider)
                 if (have[kind] or 0) > 0 and free[kind] and (not rider or (s.made[kind] or 0) > 0) then kinds[#kinds + 1] = kind end
             end
             -- The kind there is most of first: it is the one with something to spare.
-            table.sort(kinds, function(a, b) return (have[a] or 0) > (have[b] or 0) end)
+            -- A loop's own kinds first: what it gives back is the one to start from.
+            local gives = loop and loopGives(loop) or {}
+            table.sort(kinds, function(a, b)
+                if (gives[a] or false) ~= (gives[b] or false) then return gives[a] or false end
+                return (have[a] or 0) > (have[b] or 0)
+            end)
             for index = 1, math.min(#kinds, 4) do
                 anchors[#anchors + 1] = craftOf(s, rec, free[kinds[index]][1], leave, loop, spare, station)
             end
@@ -806,6 +850,15 @@ local function loopReady(ctx, s, loop)
     return true
 end
 
+-- The uses of drainables and fuel one craft of the recipe spends (what balance counts as a loop's cost).
+local function usesOf(rec)
+    local total = 0
+    for _, slot in ipairs(rec.slots) do
+        if slot.uses or (slot.fuel and not slot.keep) then total = total + slot.count end
+    end
+    return total
+end
+
 -- Whether a loop stands between two whole cycles: every recipe has run the same whole number of times its repeat count (none yet counts).
 local function between(loop, runs)
     if not runs then return true end
@@ -814,6 +867,19 @@ local function between(loop, runs)
         local times = (runs.ran[name] or 0) / loop.repeats[n]
         if times ~= math.floor(times) or (cycles and times ~= cycles) then return false end
         cycles = times
+    end
+    return true
+end
+
+-- Whether what every step of a cycle makes fits on the survivor, so that a cycle never begins that cannot finish (two tires made into a
+-- double that fits, whose split then makes a load that does not). The steps' outputs are counted together, as each step's inputs are
+-- still carried when its output is added.
+local function loopFits(ctx, loop)
+    local Carry = require "SecondNature/Autopilot/Carry"
+    local total = 0
+    for n, rec in ipairs(loop.recs) do
+        total = total + Carry.recipeWeight(rec.recipe) * loop.repeats[n]
+        if total > 0 and not Carry.fits(ctx.player, total) then return false end
     end
     return true
 end
@@ -875,21 +941,33 @@ local function candidates(ctx, perk)
             local midway = runs ~= nil and runs.count > 0 and not proven
             -- A loop proves itself on one whole cycle first: the recipe furthest behind its repeat count goes next, never one that has
             -- had its share, and a cycle is begun only when all of it can run.
-            local order = {}
+            -- `left`: the crafts each recipe still has in the cycle under way (its repeat count when between cycles).
+            local cycles
             for n, rec in ipairs(loop.recs) do
-                local behind = loop.repeats[n] - (runs and runs.ran[rec.name] or 0)
-                if proven or behind > 0 then order[#order + 1] = {n = n, rec = rec, behind = behind} end
+                local whole = math.floor((runs and runs.ran[rec.name] or 0) / loop.repeats[n])
+                cycles = cycles and math.min(cycles, whole) or whole
+            end
+            local left, order = {}, {}
+            for n, rec in ipairs(loop.recs) do
+                left[n] = math.max(0, loop.repeats[n] - ((runs and runs.ran[rec.name] or 0) - cycles * loop.repeats[n]))
+                if proven or left[n] > 0 then order[#order + 1] = {n = n, rec = rec, behind = left[n]} end
             end
             table.sort(order, function(a, b) if a.behind ~= b.behind then return a.behind > b.behind end return a.n < b.n end)
-            -- A cycle begins only when all of it can run, its fuel included; one under way goes on.
-            if not between(loop, runs) or loopReady(ctx, s, loop) then
+            -- A cycle begins only when all of it can run, its fuel included, and what its steps make fits; one under way goes on.
+            if not between(loop, runs) or (loopReady(ctx, s, loop) and loopFits(ctx, loop)) then
                 for _, row in ipairs(order) do
                     local rec = row.rec
                     if stocked(rec, haveFor(s, rec)) and available(ctx, rec) then
-                        local own = 0
-                        for _, slot in ipairs(rec.slots) do if slot.uses then own = own + slot.count end end
-                        local leave = midway and 0 or CraftKit.reserve + loop.uses - own
-                        local craft = craftNow(ctx, s, rec, leave, loop, perk, not proven, false)
+                        -- The uses of a drainable the rest of this cycle still takes after this craft stay behind it, with the reserve.
+                        local after = 0
+                        for n, other in ipairs(loop.recs) do
+                            local crafts = n == row.n and left[n] - 1 or left[n]
+                            after = after + math.max(0, crafts) * usesOf(other)
+                        end
+                        local leave = midway and 0 or CraftKit.reserve + after
+                        -- No last-five surplus rule on a loop's inputs it gives back, proven or not (#253): a failed first cycle costs
+                        -- one cycle's worth, and Chores.probe still refuses favourites, worn and held items. Fuel keeps its own rule.
+                        local craft = craftNow(ctx, s, rec, leave, loop, perk, false, false)
                         if craft then
                             list[#list + 1] = {craft = craft, rec = rec, xp = loop.xp[perk], units = loop.uses, ms = loop.ms, loop = loop}
                             break
@@ -962,6 +1040,78 @@ function CraftKit.pick(ctx, perk, options)
     return setup
 end
 
+-- An item kind as the player knows it: its script's DisplayName.
+local function kindName(kind)
+    local name = read(function() return getScriptManager():getItem(kind):getDisplayName() end, nil)
+        or (type(getItemDisplayName) == "function" and read(function() return getItemDisplayName(kind) end, nil))
+    return name or tostring(kind):gsub("^.*%.", "")
+end
+
+-- What a loop's slot lacks, in words, or nil when it has what a cycle takes. `fuelKeep`: what the fuel allowance leaves.
+local function lackOf(s, rec, slot, loop, gives)
+    local free = freeFor(s, rec)
+    local most = 0
+    for _, kind in ipairs(slot.types) do most = math.max(most, free[kind] and #free[kind] or 0) end
+    local takes = (slot.keep or slot.uses) and 1 or slot.count
+    local more = false
+    if slot.fuel and not slot.keep then
+        -- The cycle's whole burn, and the allowance above it (loopReady's rule), over every kind of fuel the loop burns.
+        local floor, burns = CraftKit.fuelKeep(), 0
+        if not floor then return nil, most end
+        for n, other in ipairs(loop.recs) do
+            for _, o in ipairs(other.slots) do if o.fuel and not o.keep then burns = burns + loop.repeats[n] * o.count end end
+        end
+        local total = 0
+        for _, kind in ipairs(slot.types) do total = total + (free[kind] and #free[kind] or 0) end
+        if total >= burns + floor then return nil, most end
+        takes, most, more = burns + floor, total, true
+    elseif most >= takes then
+        return nil, most
+    end
+    -- A broad slot is named by a kind the loop itself makes (the one it cycles), the first it takes only if none.
+    local kind = slot.types[1]
+    for _, candidate in ipairs(slot.types) do if gives[candidate] then kind = candidate; break end end
+    local text = (takes > 1 and (takes .. " ") or "") .. kindName(kind)
+    if more and takes > 1 then return text, most end
+    if #slot.types > 1 then text = text .. (takes > 1 and " of one kind" or " or something like it") end
+    return text, most
+end
+
+-- What the closest open loop for the perk lacks to start, in words ("2 Tire - Old, Lug Wrench"), or nil when it lacks nothing carried or
+-- nearby that it could start from (its trouble is a station, the light, ...). The loop lacking the fewest kinds is the closest, in the
+-- step of its cycle nearest to stocked; a step that lacks no input is the one it would start with, and its blocker is named.
+function CraftKit.loopNeeds(ctx, s, perk)
+    local best, bestNear
+    for _, loop in ipairs(CraftKit.loopsFor(perk)) do
+        local open = not CraftKit.blocked(ctx.player, loop.key)
+        for _, rec in ipairs(loop.recs) do
+            if (rec.levels[perk] or 0) > ctx.level then open = false end
+        end
+        if open then
+            local gives, ready = loopGives(loop), false
+            local pick, pickNear
+            for _, rec in ipairs(loop.recs) do
+                local lacks, near = {}, 0
+                for _, slot in ipairs(rec.slots) do
+                    if #slot.types < 200 then
+                        local text, most = lackOf(s, rec, slot, loop, gives)
+                        if text then lacks[#lacks + 1] = text; near = near + most end
+                    end
+                end
+                if #lacks == 0 then
+                    ready = true
+                    -- The step it would begin with has everything it takes: what stops it is the table.
+                    if rec.surface and not s.surface then pick, pickNear = {"a work surface within reach"}, math.huge; break end
+                elseif not pick or #lacks < #pick or (#lacks == #pick and near > pickNear) then pick, pickNear = lacks, near end
+            end
+            -- A step that can begin means the loop is not waiting for inputs.
+            if ready and not (pick and pickNear == math.huge) then pick = nil end
+            if pick and (not best or #pick < #best or (#pick == #best and pickNear > bestNear)) then best, bestNear = pick, pickNear end
+        end
+    end
+    return best and table.concat(best, ", ") or nil
+end
+
 -- Why nothing can be made now, in one sentence.
 function CraftKit.why(ctx, perk, options)
     local kit = CraftKit.catalog()
@@ -980,7 +1130,11 @@ function CraftKit.why(ctx, perk, options)
     end
     local name = titleOf(perk)
     if not any then return "No loaded recipe gives " .. name .. " XP" end
-    if options and options.loopsOnly then return "No loop of recipes gives " .. name .. " XP with what is carried and the stations in reach" end
+    if options and options.loopsOnly then
+        local text = "No loop of recipes gives " .. name .. " XP with what is carried and the stations in reach"
+        local need = CraftKit.loopNeeds(ctx, s, perk)
+        return need and (text .. ": needs " .. need) or text
+    end
     if not level then return "No recipe for " .. name .. " is open at this level" end
     if s.fireWait then return tostring(s.fireWait.title) .. " lights a fire, which is done only while you are at the controls" end
     if not reach then

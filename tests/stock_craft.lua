@@ -109,6 +109,30 @@ test("the loops the installed recipes hold: the four stationless pairs, and with
     assert(not loops.truncated, "the search finished inside its budget")
 end)
 
+test("a loop keeps the last-five rule on what its slots accept but it does not give back: scissors, saucepans, a mail bag", function()
+    -- ExtractSteelFromSmallItem takes item 1 tags[base:smeltablesteelsmall] (scissors, saucepans, armour...); the small-sheet loop gives back
+    -- Base.SmallSheetMetal only; ScrapSackLarge takes tags[base:largesack] (a mail bag among them) and SewSackGunny gives back a gunny sack.
+    local seen = {steel = 0, sack = 0}
+    for _, loop in ipairs(CraftKit.loops()) do
+        for _, rec in ipairs(loop.recs) do
+            local consumed = CraftKit.loopConsumed(rec, loop)
+            if rec.name == "ExtractSteelFromSmallItem" then
+                seen.steel = seen.steel + 1
+                assert(consumed["Base.Scissors"] and consumed["Base.Saucepan"], loop.key .. ": scissors and saucepans keep the rule")
+                if loop.key == "ExtractSteelFromSmallItem+Forge_Small_Steel_Sheet" then
+                    assert(not consumed["Base.SmallSheetMetal"], "the sheets that loop gives back do not")
+                end
+            elseif rec.name == "ScrapSackLarge" and loop.key == "ScrapSackLarge+SewSackGunny" then
+                seen.sack = seen.sack + 1
+                assert(consumed["Base.Bag_Mail"], "a mail bag keeps the rule")
+                assert(not consumed[kit.byName.SewSackGunny.outputs[1].type], "the gunny sack the loop makes does not")
+            end
+        end
+    end
+    -- The small-sheet loop and the three drill rings hold the steel slot; the gunny loop the sack slot.
+    assert(seen.steel >= 4 and seen.sack == 1, "loops seen: steel " .. seen.steel .. " sack " .. seen.sack)
+end)
+
 test("one-way chains are rejected: Knapping's nodule to long blade to blade has no way back to a nodule", function()
     -- MakeLongStoneBlade: item 1 [Base.FlintNodule] -> Base.StoneBladeLong (70 XP). RemakeLongStoneBlade: Base.StoneBladeLong -> Base.StoneBlade.
     local make, remake = kit.byName.MakeLongStoneBlade, kit.byName.RemakeLongStoneBlade

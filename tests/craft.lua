@@ -65,6 +65,14 @@ local pair = {
     {name = "TestJoin", time = 100, perks = {MetalWelding = 7}, inHand = true, slots = {{types = {"Base.TestA"}, count = 2}}, outputs = {{type = "Base.TestB"}}},
     {name = "TestSplit", time = 100, perks = {MetalWelding = 9}, inHand = true, slots = {{types = {"Base.TestB"}}}, outputs = {{type = "Base.TestA", count = 2}}},
 }
+-- The installed W900 shape (mods 3409472393): Tags = AnySurfaceCraft;CanBeDoneFromFloor, MetalWelding 2, 15 XP a craft; two tires and a
+-- lug wrench (kept) make a double tire, and a double tire and the wrench make two tires.
+local tires = {
+    {name = "Make_Valu_Double_Tires", time = 150, perks = {MetalWelding = 15}, levels = {MetalWelding = 2}, surface = true, floor = true,
+        slots = {{types = {"Base.OldTire2"}, count = 2}, {types = {"Base.LugWrench"}, keep = true}}, outputs = {{type = "Base.DoubleOldTire2"}}},
+    {name = "Dismantle_Valu_Double_Tires", time = 150, perks = {MetalWelding = 15}, levels = {MetalWelding = 2}, surface = true, floor = true,
+        slots = {{types = {"Base.DoubleOldTire2"}}, {types = {"Base.LugWrench"}, keep = true}}, outputs = {{type = "Base.OldTire2", count = 2}}},
+}
 local function recipes(...)
     local all = {}
     for _, list in ipairs({...}) do
@@ -253,7 +261,7 @@ test("a pair of recipes that undo each other is found by itself and trained, and
     reset()
     install(pair)
     local p = survivor({})
-    -- 8 As: a loop proves itself on a first cycle under the surplus rule (the last five stay), so 2 are spare to start with.
+    -- 8 As: more than a cycle's 2 (no last-five rule on a loop's inputs, #253).
     local mark = add(p.inventory, "Base.TestA", 8)
     start(p, "metalworking")
     assert(until_(p, function() return (world.crafts or 0) >= 6 end, 200), "the loop ran: " .. tostring(C.status(p).message) .. " | " .. tostring(C.status(p).plan and C.status(p).plan.entries[1].status)
@@ -262,7 +270,7 @@ test("a pair of recipes that undo each other is found by itself and trained, and
     local joins, splits = world.made.TestJoin or 0, world.made.TestSplit or 0
     assert(p.xpOf.MetalWelding == 7 * joins + 9 * splits and joins >= 2 and splits >= 2, "XP " .. tostring(p.xpOf.MetalWelding))
     stopAll(p)
-    -- Only 4 As, below the five kept of a kind: a loop gives its inputs back, so the rule does not stop it. Whole cycles end as they began.
+    -- A loop gives its inputs back, so whole cycles end as they began.
     local as, bs = mine(p, "Base.TestA"), mine(p, "Base.TestB")
     assert(as + 2 * bs == 8, "nothing was lost: " .. as .. " As and " .. bs .. " Bs")
     assert(not CraftKit.blocked(p, "TestJoin+TestSplit"), "the first cycle returned its inputs, so the loop stays")
@@ -432,13 +440,7 @@ end)
 
 test("a loop that works from the floor: the tires beside the survivor are inputs, and tires the pack could not hold are found on the floor", function()
     reset()
-    -- The installed W900 shape: Tags = AnySurfaceCraft;CanBeDoneFromFloor, two tires and a lug wrench make a double tire and back.
-    local tires = {
-        {name = "Make_Valu_Double_Tires", time = 150, perks = {MetalWelding = 15}, levels = {MetalWelding = 2}, surface = true, floor = true,
-            slots = {{types = {"Base.OldTire2"}, count = 2}, {types = {"Base.LugWrench"}, keep = true}}, outputs = {{type = "Base.DoubleOldTire2"}}},
-        {name = "Dismantle_Valu_Double_Tires", time = 150, perks = {MetalWelding = 15}, levels = {MetalWelding = 2}, surface = true, floor = true,
-            slots = {{types = {"Base.DoubleOldTire2"}}, {types = {"Base.LugWrench"}, keep = true}}, outputs = {{type = "Base.OldTire2", count = 2}}},
-    }
+    -- The installed W900 shape (see `tires` above).
     install(tires)
     world.surface = {}
     world.dropOutputs = true
@@ -451,6 +453,229 @@ test("a loop that works from the floor: the tires beside the survivor are inputs
     stopAll(p)
     assert(count(world.floor, "Base.OldTire2") + 2 * count(world.floor, "Base.DoubleOldTire2") == 8, "every tire is on the floor, whole or doubled")
     assert(p.xpOf.MetalWelding == 15 * world.crafts)
+end)
+
+test("a loop starts from one cycle's inputs: the W900 tire pair with 2 tires and a favourite, which is never used", function()
+    reset()
+    install(tires)
+    world.surface = {}
+    local p = survivor({MetalWelding = 2})
+    add(p.inventory, "Base.LugWrench")
+    add(p.inventory, "Base.OldTire2", 2)
+    local favourite = add(p.inventory, "Base.OldTire2", 1, {favorite = true})[1]
+    start(p, "metalworking")
+    assert(until_(p, function() return (world.crafts or 0) >= 4 end, 400), "it trained on one cycle's tires: " .. tostring(C.status(p).message))
+    stopAll(p)
+    assert(not CraftKit.blocked(p, "Dismantle_Valu_Double_Tires+Make_Valu_Double_Tires"), "no tire was lost")
+    -- 2 plain tires and the favourite: the plain two are 1 double or 2 tires, the favourite one more, always.
+    local plain, doubles = 0, mine(p, "Base.DoubleOldTire2")
+    for _, item in ipairs(p.inventory.items) do
+        if item.fullType == "Base.OldTire2" and item ~= favourite then plain = plain + 1 end
+    end
+    assert(plain + 2 * doubles == 2, "the two plain tires are all there: " .. plain .. " tires, " .. doubles .. " doubles")
+    local there = false
+    for _, item in ipairs(p.inventory.items) do if item == favourite then there = true end end
+    assert(there and favourite:isFavorite(), "the favourite tire was not touched")
+    assert(world.made.Make_Valu_Double_Tires >= 2 and world.made.Dismantle_Valu_Double_Tires >= 2, "joined and split at least twice each")
+    assert(p.xpOf.MetalWelding == 15 * world.crafts, "15 XP a craft")
+end)
+
+test("the W900 row: one plain tire and a favourite are not a cycle's inputs, and the row says it needs 2 Tire - Old; with two, it asks for the table", function()
+    reset()
+    -- The installed recipe takes only Base.OldTire2, which the game's English translation (ItemName.json) calls "Tire - Old".
+    world = W.install(T, recipes(tires), {["Base.OldTire2"] = {displayName = "Tire - Old"}})
+    world.known = {}
+    CraftKit.reset()
+    world.surface = {}
+    local p = survivor({MetalWelding = 2})
+    add(p.inventory, "Base.LugWrench")
+    add(p.inventory, "Base.OldTire2", 1)
+    add(p.inventory, "Base.OldTire2", 1, {favorite = true})
+    start(p, "metalworking")
+    until_(p, function() return false end, 40)
+    assert(world.crafts == 0, "the favourite is not the second tire")
+    local function why()
+        CraftKit.forgetChoice()
+        local setup, text = CraftKit.choose({player = p, level = 2, cache = {}, plan = {made = {}}, state = {loans = {}}}, "MetalWelding", {loopsOnly = true})
+        assert(setup == nil)
+        return text
+    end
+    assert(why():find("needs 2 Tire - Old", 1, true) and not why():find("of one kind", 1, true), why())
+    stopAll(p)
+    -- Two plain tires but no table: the combine step has all it takes, and what stops it is the surface.
+    add(p.inventory, "Base.OldTire2", 1)
+    world.surface = nil
+    CraftKit.reset()
+    assert(why():find("needs a work surface within reach", 1, true), why())
+end)
+
+test("a slot of several kinds names the one the loop makes and says 'of one kind'; a fuel slot counts the cycle's burn and the allowance", function()
+    reset()
+    local Options = require "SecondNature/Autopilot/Options"
+    local fuelKeep = Options.fuelKeep
+    Options.fuelKeep = function() return 4 end
+    -- A synthetic pair: two of either tyre kind make a double, which splits into two of kind A. A burns 3 charcoal a cycle.
+    local either = {
+        {name = "TestMake", time = 100, perks = {MetalWelding = 15}, inHand = true,
+            slots = {{types = {"Base.TyreB", "Base.TyreA"}, count = 2}, {types = {"Base.Charcoal"}, count = 3, line = "item 3 tags[base:charcoal],"}},
+            outputs = {{type = "Base.TyreDouble"}}},
+        {name = "TestSplit", time = 100, perks = {MetalWelding = 15}, inHand = true, slots = {{types = {"Base.TyreDouble"}}},
+            outputs = {{type = "Base.TyreA", count = 2}}},
+    }
+    world = W.install(T, recipes(either), {["Base.TyreA"] = {displayName = "Tyre A"}, ["Base.TyreB"] = {displayName = "Tyre B"},
+        ["Base.Charcoal"] = {displayName = "Charcoal"}})
+    world.known = {}
+    CraftKit.reset()
+    local p = survivor({})
+    add(p.inventory, "Base.TyreA", 1)
+    add(p.inventory, "Base.Charcoal", 7)
+    start(p, "metalworking")
+    until_(p, function() return false end, 20)
+    assert(world.crafts == 0, "one tyre and 7 charcoal: not a cycle")
+    local function why()
+        CraftKit.forgetChoice()
+        local _, text = CraftKit.choose({player = p, level = 0, cache = {}, plan = {made = {}}, state = {loans = {}}}, "MetalWelding", {loopsOnly = true})
+        return text
+    end
+    -- Two tyres of one kind (named by the kind the loop makes), and the fuel: 3 burnt and 4 kept is 7, which is carried, so only tyres.
+    assert(why():find("needs 2 Tyre A of one kind", 1, true) and not why():find("Charcoal", 1, true), why())
+    ISTimedActionQueue.clear(p)
+    stopAll(p)
+    -- Two tyres but 5 charcoal: the fuel is what is short, 3 burnt + 4 kept = 7 are needed.
+    for index = #p.inventory.items, 1, -1 do
+        if p.inventory.items[index].fullType == "Base.Charcoal" then table.remove(p.inventory.items, index) end
+    end
+    add(p.inventory, "Base.Charcoal", 5)
+    add(p.inventory, "Base.TyreA", 1)
+    assert(why():find("7 Charcoal", 1, true), why())
+    Options.fuelKeep = fuelKeep
+end)
+
+test("a loop never uses up a kind its slot accepts but the loop does not give back: scissors stay while a matching small item is used", function()
+    reset()
+    -- The shape of ExtractSteelFromSmallItem: a slot that takes the small sheet or scissors (and more), but the loop returns only small sheets.
+    install({
+        {name = "TestMelt", time = 100, perks = {MetalWelding = 5}, inHand = true,
+            slots = {{types = {"Base.TestSmall", "Base.TestScissors"}}}, outputs = {{type = "Base.TestSheet"}}},
+        {name = "TestMake", time = 100, perks = {MetalWelding = 5}, inHand = true,
+            slots = {{types = {"Base.TestSheet"}}}, outputs = {{type = "Base.TestSmall"}}},
+    })
+    local p = survivor({})
+    local scissors = add(p.inventory, "Base.TestScissors", 1)[1]
+    start(p, "metalworking")
+    until_(p, function() return false end, 40)
+    assert(world.crafts == 0 and mine(p, "Base.TestScissors") == 1, "the only scissors are not melted: " .. tostring(world.crafts))
+    add(p.inventory, "Base.TestSmall", 1)
+    assert(until_(p, function() return (world.crafts or 0) >= 4 end, 200), "it runs on the small piece: " .. tostring(C.status(p).message))
+    stopAll(p)
+    assert(mine(p, "Base.TestScissors") == 1 and scissors.container == p.inventory, "the scissors are still there")
+    assert(mine(p, "Base.TestSmall") + mine(p, "Base.TestSheet") == 1, "the small piece is whole again")
+end)
+
+test("a loop starts from the kind it gives back even when more of other kinds its slot accepts are carried", function()
+    reset()
+    -- The slot takes five kinds; four are carried 3 each (more than the one small piece), and none of them comes back.
+    install({
+        {name = "TestMelt", time = 100, perks = {MetalWelding = 5}, inHand = true,
+            slots = {{types = {"Base.TestJunk1", "Base.TestJunk2", "Base.TestJunk3", "Base.TestJunk4", "Base.TestSmall"}}},
+            outputs = {{type = "Base.TestSheet"}}},
+        {name = "TestMake", time = 100, perks = {MetalWelding = 5}, inHand = true,
+            slots = {{types = {"Base.TestSheet"}}}, outputs = {{type = "Base.TestSmall"}}},
+    })
+    local p = survivor({})
+    for index = 1, 4 do add(p.inventory, "Base.TestJunk" .. index, 3) end
+    add(p.inventory, "Base.TestSmall", 1)
+    start(p, "metalworking")
+    assert(until_(p, function() return (world.crafts or 0) >= 4 end, 200), "it began from the small piece: " .. tostring(C.status(p).message))
+    stopAll(p)
+    local junk = 0
+    for index = 1, 4 do junk = junk + mine(p, "Base.TestJunk" .. index) end
+    assert(junk == 12 and mine(p, "Base.TestSmall") + mine(p, "Base.TestSheet") == 1, "only the loop's own piece was used")
+end)
+
+test("what is inside a favourite bag is as protected as the bag", function()
+    reset()
+    install(pair)
+    local p = survivor({})
+    local bag = W.item(T, "Base.Bag", {favorite = true})
+    bag.kind = "InventoryContainer"
+    bag.inventory = T.container(0, 0)
+    bag.inventory.containingItem = bag
+    T.add(p.inventory, bag)
+    for _ = 1, 2 do T.add(bag.inventory, W.item(T, "Base.TestA")) end
+    start(p, "metalworking")
+    until_(p, function() return false end, 40)
+    assert(world.crafts == 0 and #bag.inventory.items == 2, "the two As in the favourite bag are left alone: " .. tostring(world.crafts))
+    stopAll(p)
+end)
+
+test("a cycle is begun only when what every step makes fits: two tires and a double fit, the double's split does not", function()
+    reset()
+    install(tires)
+    world.surface = {}
+    -- Kilograms: a tire 8, the double 15, so the split makes 16. The pack holds 40: two tires carried are 16, 15 more fits, 15 + 16 more does not.
+    W.weights["Base.OldTire2"], W.weights["Base.DoubleOldTire2"] = 8, 15
+    local p = survivor({MetalWelding = 2})
+    local capacity = 40
+    function p.inventory:hasRoomFor(_, weight)
+        local carried = 0
+        for _, item in ipairs(self.items) do carried = carried + (W.weights[item.fullType] or 0) end
+        return carried + weight <= capacity
+    end
+    add(p.inventory, "Base.LugWrench")
+    add(p.inventory, "Base.OldTire2", 2)
+    start(p, "metalworking")
+    until_(p, function() return false end, 60)
+    assert(world.crafts == 0, "no cycle that could not finish: " .. tostring(world.crafts))
+    capacity = 60
+    CraftKit.forgetChoice()
+    assert(until_(p, function() return (world.crafts or 0) >= 4 end, 300), "with room it runs: " .. tostring(C.status(p).message))
+    stopAll(p)
+    W.weights["Base.OldTire2"], W.weights["Base.DoubleOldTire2"] = nil, nil
+end)
+
+test("a modded loop found among the loaded recipes starts from one cycle's inputs, 2 of one kind, and keeps looping", function()
+    reset()
+    install(pair)
+    local p = survivor({})
+    add(p.inventory, "Base.TestA", 2)
+    start(p, "metalworking")
+    assert(until_(p, function() return (world.crafts or 0) >= 4 end, 200), "it ran on 2 inputs: " .. tostring(C.status(p).message))
+    stopAll(p)
+    local joins, splits = world.made.TestJoin or 0, world.made.TestSplit or 0
+    assert(joins >= 2 and splits >= 2 and p.xpOf.MetalWelding == 7 * joins + 9 * splits, "XP " .. tostring(p.xpOf.MetalWelding))
+    assert(mine(p, "Base.TestA") + 2 * mine(p, "Base.TestB") == 2, "both inputs are still there")
+    assert(not CraftKit.blocked(p, "TestJoin+TestSplit"))
+end)
+
+test("the vanilla metal sheet loop runs on one spare sheet, and the torch's reserve still holds", function()
+    reset()
+    -- MakeMetalSheet and MakeSmallMetalSheet as the scripts have them: MetalWelding 4, 25 XP; 4 small sheets and 2 torch uses make a
+    -- sheet, a sheet and 2 uses make 4 small sheets (tests/stock_craft.lua checks these against the files).
+    install({
+        {name = "MakeMetalSheet", time = 100, perks = {MetalWelding = 25}, levels = {MetalWelding = 4}, inHand = true,
+            slots = {{types = {"Base.SmallSheetMetal"}, count = 4}, {types = {"Base.BlowTorch"}, count = 2, uses = true}, {types = {"Base.WeldingMask"}, keep = true}},
+            outputs = {{type = "Base.SheetMetal"}}},
+        {name = "MakeSmallMetalSheet", time = 100, perks = {MetalWelding = 25}, levels = {MetalWelding = 4}, inHand = true,
+            slots = {{types = {"Base.SheetMetal"}}, {types = {"Base.BlowTorch"}, count = 2, uses = true}, {types = {"Base.WeldingMask"}, keep = true}},
+            outputs = {{type = "Base.SmallSheetMetal", count = 4}}},
+    })
+    local p = survivor({MetalWelding = 4})
+    add(p.inventory, "Base.SheetMetal", 1)
+    add(p.inventory, "Base.WeldingMask")
+    -- A cycle burns 4 uses and the last 5 stay: the split must leave the weld its 2 and the 5 (7), so 9 uses can begin it and 8 cannot.
+    local torch = add(p.inventory, "Base.BlowTorch", 1, {uses = 8})[1]
+    start(p, "metalworking")
+    until_(p, function() return false end, 40)
+    assert(world.crafts == 0, "the torch's reserve holds: 8 uses cannot pay a cycle and leave 5")
+    torch.uses = 13
+    assert(until_(p, function() return (world.crafts or 0) >= 4 end, 300), "one sheet was enough: " .. tostring(C.status(p).message) .. " " .. tostring(C.status(p).plan and C.status(p).plan.entries[1].status) .. " " .. tostring(C.status(p).plan and C.status(p).plan.entries[1].reason) .. " crafts " .. world.crafts)
+    until_(p, function() return false end, 40)
+    stopAll(p)
+    -- 13 uses: cycle 1 leaves 9; cycle 2 splits to 7 and welds to 5, the five kept; a third needs 4 uses and the 5 kept, 9, and 5 are left.
+    assert(world.crafts == 4 and torch.uses == 5, "two cycles, 5 uses left: " .. world.crafts .. " crafts, " .. torch.uses .. " uses")
+    assert(mine(p, "Base.SheetMetal") + mine(p, "Base.SmallSheetMetal") / 4 == 1, "the sheet is still there")
+    assert(p.xpOf.MetalWelding == 100)
 end)
 
 test("sharpening and mending, where both inputs are tools, are offered when the game says the item needs it", function()

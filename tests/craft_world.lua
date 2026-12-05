@@ -11,7 +11,9 @@ local W = {}
 local function listOf(items)
     return {size = function() return #items end, get = function(_, index) return items[index + 1] end, isEmpty = function() return #items == 0 end}
 end
-local function scriptItem(full) return {getFullName = function() return full end, full = full} end
+-- W.weights: full type -> kilograms an output weighs (Carry.recipeWeight reads it from the script item).
+W.weights = {}
+local function scriptItem(full) return {getFullName = function() return full end, full = full, getActualWeight = function() return W.weights[full] or 0 end} end
 W.listOf = listOf
 
 -- A CraftRecipe as Lua sees it.
@@ -164,7 +166,8 @@ function W.install(T, defs, items)
         manager.getItem = function(_, full)
             local script = items and items[full]
             if not script then return nil end
-            return {getReplaceOnDeplete = function() return script.replaceOnDeplete end, getUseDelta = function() return script.useDelta end}
+            return {getReplaceOnDeplete = function() return script.replaceOnDeplete end, getUseDelta = function() return script.useDelta end,
+                getDisplayName = function() return script.displayName end}
         end
         return manager
     end

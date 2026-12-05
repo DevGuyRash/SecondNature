@@ -5,11 +5,17 @@
 --                                              the same tag (a batch of light items is one action); still never with anyone else's
 --   Actions.own(body, module, fn, tag)         run fn; every action it queues for this body is the module's.
 --                                              Returns true and the list, or false and the error
+--   Actions.claim(action, module[, tag])      stamp and watch an action the module queues itself (it is added after this)
+--                                              or that one of its running actions made; false when already stamped
+--   Actions.mine(action[, module])             the action is the module's (with no module: any module's)
 --   Actions.foreign(body[, module])            the first queued action that is not ours (not the module's; with no
 --                                              module, one no Second Nature module stamped), or nil
 --   Actions.busy(body[, module])               one of the module's (any module's) actions is still queued or running
 --   Actions.occupied(body, module[, lenient])  the body is held by something that is not the module's: a foreign
 --                                              action queued, or the engine busy beyond the head
+--   Actions.nativeBusy(body)                   the engine is running an action for the body (whoever's)
+--   Actions.canClear(body, head)               a clear would stop only this head: it is the running head and the engine
+--                                              runs nothing else (stock clear stops the whole native stack)
 --   Actions.clearOwn(body, module)             take the module's own actions out of the queue, never anyone else's,
 --                                              unless the module holds the body with opts.clears. true when done;
 --                                              false while the engine still drains (ask again next frame)
@@ -55,6 +61,8 @@ local function mine(action, module)
     if module == nil then return owner ~= nil end
     return owner ~= nil and owner.module == module
 end
+
+Actions.mine = mine
 
 local function refuse() return false end
 local function nothing() end
@@ -144,6 +152,13 @@ function Actions.watch(action, handlers, module)
     return state
 end
 
+function Actions.claim(action, module, tag)
+    if type(action) ~= "table" or action.secondNatureOwner or module == nil then return false end
+    stamp(action, module, tag)
+    Actions.watch(action, nil, module)
+    return true
+end
+
 function Actions.queue(body, module, action, tag, opts)
     if not body or type(action) ~= "table" or not (ISTimedActionQueue and ISTimedActionQueue.add) then return nil end
     if action.character ~= body.character then return nil, "wrong character" end
@@ -221,6 +236,8 @@ local function nativeBusy(body)
     return (ISTimedActionQueue.isPlayerDoingAction and Safe.try(ISTimedActionQueue.isPlayerDoingAction, c) == true)
         or Safe.call(c, "hasTimedActions") == true
 end
+
+function Actions.nativeBusy(body) return body ~= nil and nativeBusy(body) end
 
 function Actions.occupied(body, module, lenient)
     local queue = timedQueue(body)
@@ -365,6 +382,11 @@ local function canClearHead(body, timed, head)
     if not native then return false end
     return Safe.call(native, "isEmpty") == true
         or (Num.of(Safe.call(native, "size"), 0) == 1 and head.action ~= nil and Safe.call(native, "contains", head.action) == true)
+end
+
+function Actions.canClear(body, head)
+    local timed = timedQueue(body)
+    return timed ~= nil and canClearHead(body, timed, head)
 end
 
 function Actions.clearOwn(body, module)

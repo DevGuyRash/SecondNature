@@ -8,6 +8,8 @@
 --   Presence.sample(body)        once a frame: reads what the game shows of the player's own input (movement, aim,
 --                                attack, a controller, the chat box, the mouse) and observes it
 --   Presence.lastInput(body)     wall-clock ms of the last input
+--   Presence.aloneMs(body)       ms since the last input (0 before any)
+--   Presence.quietMs(body)       ms since the last deliberate input: after an AFK pin the pointer alone does not count
 --   Presence.level(body)         "present", "unsure" or "away"
 --   Presence.pin(body, on)       "I am going AFK": the pointer alone no longer counts, a key, click or step does
 --   Presence.attending(body)     input within 15 s: a map or menu left open by somebody who walked off is no reason
@@ -174,6 +176,10 @@ local function quietMs(body)
     local last = e.pinned and (e.act or e.input) or e.input
     return last and now() - last or 0
 end
+
+function Presence.aloneMs(body) return body and aloneMs(body) or 0 end
+
+function Presence.quietMs(body) return body and quietMs(body) or 0 end
 
 function Presence.level(body)
     if not body then return "away" end

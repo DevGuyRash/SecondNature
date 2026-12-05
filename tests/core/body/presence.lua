@@ -439,6 +439,23 @@ do
     eq(Presence.activity(ab), "idle", "nor a path")
 end
 
+-- aloneMs and quietMs ----------------------------------------------------------------------------------------------------
+do
+    local q = newBody({ num = 3 })
+    eq(Presence.aloneMs(q), 0, "nothing seen yet: alone for no time")
+    clock.ms = 5000000
+    Presence.observe(q, "key")
+    clock.ms = 5004000
+    Presence.observe(q, "pointer")
+    clock.ms = 5007000
+    eq(Presence.aloneMs(q), 3000, "since the last input, the pointer included")
+    eq(Presence.quietMs(q), 3000, "not pinned: the pointer counts as for away")
+    Presence.pin(q, true)
+    eq(Presence.quietMs(q), 7000, "pinned: since the last deliberate input, the key")
+    eq(Presence.aloneMs(nil), 0, "no body")
+    eq(Presence.quietMs(nil), 0, "no body")
+end
+
 -- forget ---------------------------------------------------------------------------------------------------------------
 Presence.forget(b)
 eq(Presence.lastInput(b), nil, "a forgotten body has seen nothing")

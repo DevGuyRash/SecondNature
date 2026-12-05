@@ -10,6 +10,8 @@
 --       opts.instance   `owner` is one of many instances wrapped the same way: they share one guard state
 --   Hooks.wrapClass(module, javaClass, method, wrapper[, opts])   the same for a Java class's Lua-visible method
 --   Hooks.original(owner, name)                      the function under every wrapper installed here
+--   Hooks.isOff(module)                              whether the module has been switched off
+--   Hooks.quiet(except, fn, ...)                     runs fn with every other module's wrappers passing straight through
 --   Hooks.swap(owner, name, temp, fn, ...)           `temp` in place of the function for one call of fn, always restored
 -- A module that is off registers nothing, and its wrappers (which cannot be taken out) pass straight through. A
 -- missing event, function or class is skipped with one warning per module and target. Nothing here touches the
@@ -45,6 +47,21 @@ end
 local function isOff(module)
     local m = modules[module]
     return m ~= nil and m.off
+end
+
+-- Whether a module has been switched off (a module nobody has switched off, or named, is on): what the core's HUD pieces
+-- and tooltip sections ask, so a switched-off feature draws nothing.
+function Hooks.isOff(module) return isOff(module) == true end
+
+-- While `Hooks.quiet(except, fn)` runs, every wrapper installed here for a module other than `except` passes straight through,
+-- so a read of what other mods draw does not take in the core's own modules' wrappers.
+local quietExcept = nil
+function Hooks.quiet(except, fn, ...)
+    local before = quietExcept
+    quietExcept = except
+    local r = pack(pcall(fn, ...))
+    quietExcept = before
+    return unpack(r, 1, r.n)
 end
 
 local warned = {}
@@ -154,7 +171,7 @@ local DOWNSTREAM = {}
 -- One call through one layer. A wrapper that returns without calling `nextFn` consumes the call.
 local function dispatch(entry, ...)
     local inner = entry.inner
-    if entry.superseded or isOff(entry.module) then return inner(...) end
+    if entry.superseded or isOff(entry.module) or (quietExcept ~= nil and entry.module ~= quietExcept) then return inner(...) end
     local called, failure, result = false, nil, nil
     local function nextFn(...)
         called = true
@@ -226,6 +243,9 @@ local function settle()
 end
 
 local function queue(owner, entry)
+    for _, item in ipairs(pending) do
+        if item.entry == entry then return end
+    end
     pending[#pending + 1] = { owner = owner, entry = entry }
     if not ticking then
         local tick = eventOf("OnTick")
@@ -257,7 +277,14 @@ function Hooks.wrap(module, owner, name, wrapper, opts)
         if layer.module == module and not layer.superseded
             and ((opts.id ~= nil and layer.id == opts.id) or layer.wrapper == wrapper) then
             layer.wrapper = wrapper
-            if onTop(chain, owner[name]) then return layer.fn end
+            if onTop(chain, owner[name]) then
+                -- Already outside: another mod may still wrap over it before the first tick, so look once more then too.
+                if layer.outermost or opts.outermost then
+                    layer.outermost = true
+                    queue(owner, layer)
+                end
+                return layer.fn
+            end
             local fresh = reinstall(owner, name, layer, chain)
             if fresh.outermost or opts.outermost then
                 fresh.outermost = true

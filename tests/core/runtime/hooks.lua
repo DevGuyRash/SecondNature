@@ -381,4 +381,44 @@ do
     game.fire("OnTick")
     eq(worked, 1, "and it works on the next frame once the state is right")
 end
+-- outermost is checked again when a repeat wrap finds its wrapper already on top ---------------------------------------
+-- (A second world: the wrapper is outside at game start, and a mod then wraps over it with something that never calls it.)
+do
+    local Tip3 = { render = function() return "game" end }
+    local cardWrap = function(nextFn) return "card+" .. tostring(nextFn()) end
+    Hooks.wrap("card3", Tip3, "render", cardWrap, { outermost = true })
+    game.fire("OnTick")
+    Hooks.wrap("card3", Tip3, "render", cardWrap, { outermost = true })      -- the next world's game start: already on top
+    local inner = Tip3.render
+    Tip3.render = function() return "mod's own" end
+    game.fire("OnTick")
+    check(Tip3.render ~= inner and Tip3.render() == "card+mod's own", "put outside the mod that wrapped after the second start")
+    -- A wrapper that is not outermost is left where it is.
+    local Tip4 = { render = function() return "game" end }
+    local plain = function(nextFn) return nextFn() end
+    Hooks.wrap("card4", Tip4, "render", plain)
+    Hooks.wrap("card4", Tip4, "render", plain)
+    local own = Tip4.render
+    Tip4.render = function() return "mod's own" end
+    game.fire("OnTick")
+    eq(Tip4.render(), "mod's own", "an ordinary wrapper is not put back on top")
+end
+-- isOff and quiet ------------------------------------------------------------------------------------------------------
+do
+    eq(Hooks.isOff("never named"), false, "a module nobody named is on")
+    Hooks.off("beta")
+    eq(Hooks.isOff("beta"), true, "off")
+    Hooks.enable("beta")
+    eq(Hooks.isOff("beta"), false, "on again")
+    local Tip5 = { render = function() return "game" end }
+    Hooks.wrap("core", Tip5, "render", function(nextFn) return "core+" .. tostring(nextFn()) end)
+    Hooks.wrap("autopilot", Tip5, "render", function(nextFn) return "food+" .. tostring(nextFn()) end)
+    eq(Tip5.render(), "food+core+game", "both wrappers run")
+    local ok, seen = Hooks.quiet("core", Tip5.render)
+    check(ok and seen == "core+game", "quiet for the core: the other module's wrapper passes through, its own runs: " .. tostring(seen))
+    eq(Tip5.render(), "food+core+game", "and everything is as it was afterwards")
+    local failed, why = Hooks.quiet("core", function() error("inside") end)
+    check(not failed and tostring(why):find("inside", 1, true), "a failure inside comes back as pcall's")
+    eq(Tip5.render(), "food+core+game", "also after a failure")
+end
 S.pass("runtime/hooks")

@@ -317,6 +317,12 @@ for _, t in ipairs(targets) do eq(t.owner[t.name], wrapped[t], "a second boot: "
 fire("OnGameStart")
 for _, t in ipairs(targets) do eq(t.owner[t.name], wrapped[t], "game start: " .. t.label .. " keeps its one wrapper") end
 print("PASS a second boot does not register or wrap anything twice")
+-- The module's own game start runs to its end (the runtime guards it, which would hide a failure part-way).
+do
+    local ok, failure = pcall(require("SecondNature/Autopilot/Feature").gameStart)
+    if not ok then error("Feature.gameStart raised: " .. tostring(failure)) end
+end
+print("PASS the module's game start runs to its end")
 
 -- Another mod that wraps the health panel at game start stays outside Second Nature's wrapper, as it did when the
 -- module put its wrapper in at load: the refresh runs from the runtime's handler, subscribed when the mod loaded, which

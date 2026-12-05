@@ -433,7 +433,7 @@ function Window:show()
     self:bringToTop()
     local slot = slotOf(self)
     if slot then
-        self.prevFocus = slot.focus
+        if slot.focus ~= self then self.prevFocus = slot.focus end
         setJoypadFocus(self.player, self)
     end
     -- The list takes the keyboard only for the player who has it; a controller player works in it through the controller.

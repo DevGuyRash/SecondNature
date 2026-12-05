@@ -102,7 +102,9 @@ end
 
 function Host:saveGeometry(g)
     local window = self.window
-    g = g or {x = window.x, y = window.y, width = window.width, height = window.height}
+    -- (While the strip shows, the size to keep is the window's own: the strip's is only its look.)
+    local full = window.mini and window.fullSize or nil
+    g = g or {x = window.x, y = window.y, width = full and full.width or window.width, height = full and full.height or window.height}
     local kept = self.geometry
     kept.x, kept.y = math.floor(g.x), math.floor(g.y)
     kept.width = (window.userSized or self.keepWidth) and math.floor(g.width) or nil
@@ -173,7 +175,7 @@ function Host:openWindowMenu()
     local host = self
     Menu.open(self.player:getPlayerNum(), {
         {id = "stop", label = "Stop", icon = "stop", when = function() return host.status.active == true end, run = function() Jobs.stop(host.player, "window-menu") end},
-        {id = "fit", label = "Fit window to contents", icon = "fit", when = function() return host.window.userSized == true end, run = function() host:resetSize(true) end},
+        {id = "fit", label = "Fit window to contents", icon = "fit", when = function() return host.window.userSized == true or host.keepWidth == true end, run = function() host:resetSize(true) end},
         {id = "close", label = "Close", icon = "close", run = function() host:close() end},
     }, {module = "autopilot"}, getMouseX(), getMouseY())
     return true

@@ -17,6 +17,7 @@
 -- comes off anyway is picked straight back up and placed. Once the job ends
 -- the bags go back on, the kept ones too (Lifestyle leaves them off).
 local Facts = require "SecondNature/Autopilot/WellnessFacts"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Grid = require "SecondNature/Autopilot/Grid"
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
@@ -224,8 +225,7 @@ local function placeAction(player, item, used)
     for _, square in ipairs(candidates) do
         if not used[square] then
             local x, y, z = ISTransferAction.GetDropItemOffset(player, square, item)
-            local action = ISDropWorldItemAction:new(player, item, square, x, y, z, 0, false)
-            action.isPlaceItem = true
+            local action = Transfer.place(player, item, square, x, y, z)
             if action:isValid() then
                 used[square] = true
                 return action, square

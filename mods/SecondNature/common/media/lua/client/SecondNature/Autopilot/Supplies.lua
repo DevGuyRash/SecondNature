@@ -12,6 +12,7 @@ local Grid = require "SecondNature/Autopilot/Grid"
 local PainCare = require "SecondNature/Autopilot/PainCare"
 local Wants = require "SecondNature/Core/Items/Wants"
 local Watch = require "SecondNature/Core/Items/Watch"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 
 local Handles = require "SecondNature/Autopilot/Handles"
 local Supplies = {}
@@ -869,15 +870,9 @@ end
 
 local function guardStorageAction(player, action, container)
     if not (Storage.partFor(container) or Storage.corpseFor(container)) then return true end
-    local function accessible()
+    return Transfer.guard(action, function()
         return Storage.containerReachable(player, container, reachable(player, containerSquare(container)))
-    end
-    if not accessible() then return false end
-    local nativeValid = action.isValid
-    action.isValid = function(self)
-        return accessible() and (not nativeValid or nativeValid(self))
-    end
-    return true
+    end)
 end
 
 function Supplies.careLoanAllowed(player, loan, worldAllowed)
@@ -900,41 +895,14 @@ end
 
 Supplies.painLoanAllowed = Supplies.careLoanAllowed
 
-local function guardCareLoanAction(action, accessible)
-    if not accessible() then return false end
-    local nativeValid = action.isValid
-    action.isValid = function(self)
-        return accessible() and (not nativeValid or nativeValid(self))
-    end
-    return true
-end
-
-local function refuseMerge() return false end
-local function onExactTransferComplete() end
-
-local function exactTransfer(player, item, source, target)
-    local action = ISInventoryTransferUtil.newInventoryTransferAction(player, item, source, target)
-    if action.canMergeAction then
-        -- Stock's merged head replaces self.item. An exact loan guard and
-        -- ownership receipt belong to one item, not a batch of same-shelf moves.
-        action.canMergeAction = refuseMerge
-        -- Stock also rejects merging an incoming action with an onComplete.
-        -- This protects our action if some other work becomes the native head.
-        if action.setOnComplete and not action.onCompleteFunc then
-            action:setOnComplete(onExactTransferComplete)
-        end
-    end
-    return action
-end
-
 function Supplies.transfer(player, item, careLoan, beforeQueue)
     local source = item:getContainer()
     if source == player:getInventory() then return true end
     if not player:getInventory():hasRoomFor(player, item) then return false end
-    local action = exactTransfer(player, item, source, player:getInventory())
-    if action.ignoreAction then return false end
+    local action = Transfer.move(player, item, source, player:getInventory(), true)
+    if Transfer.refused(action) then return false end
     if careLoan then
-        if not guardCareLoanAction(action, function()
+        if not Transfer.guard(action, function()
             if item ~= careLoan.original or item:getContainer() ~= careLoan.origin then return false end
             if careLoan.floor then
                 local world = item:getWorldItem()
@@ -960,11 +928,11 @@ function Supplies.transferMany(player, items)
         local world = item:getWorldItem()
         if world and inventory:hasRoomFor(player, item) then
             -- Lying on the ground: the game's own pick-up (the item's container is not set once it is dropped).
-            ISTimedActionQueue.add(Grid.grabAction(player, item, world))
+            ISTimedActionQueue.add(Transfer.grab(player, item, world))
             queued = queued + 1
         elseif source and source ~= inventory and inventory:hasRoomFor(player, item) then
-            local action = ISInventoryTransferUtil.newInventoryTransferAction(player, item, source, inventory)
-            if not action.ignoreAction and guardStorageAction(player, action, source) then
+            local action = Transfer.move(player, item, source, inventory)
+            if not Transfer.refused(action) and guardStorageAction(player, action, source) then
                 ISTimedActionQueue.add(action)
                 queued = queued + 1
             end
@@ -1120,8 +1088,7 @@ local function returnStock(player, loan)
         local actions, sent = {}, {}
         for index = 1, math.min(loan.count, owed, returnLimit) do
             local item = loose[index]
-            local action = ISDropWorldItemAction:new(player, item, loan.floor.square, loan.floor.x, loan.floor.y, loan.floor.z, 0, false)
-            action.isPlaceItem = true
+            local action = Transfer.place(player, item, loan.floor.square, loan.floor.x, loan.floor.y, loan.floor.z)
             if action:isValid() then actions[#actions + 1], sent[#sent + 1] = action, item:getID() end
         end
         if #actions == 0 then return nil, "Borrowed supplies stay with you because the original floor square cannot accept them." end
@@ -1144,8 +1111,8 @@ local function returnStock(player, loan)
     local actions, sent = {}, {}
     for index = 1, math.min(loan.count, owed, returnLimit) do
         local item = loose[index]
-        local action = ISInventoryTransferUtil.newInventoryTransferAction(player, item, inventory, origin)
-        if action.ignoreAction then break end
+        local action = Transfer.move(player, item, inventory, origin)
+        if Transfer.refused(action) then break end
         if not owned and not guardStorageAction(player, action, origin) then
             return nil, "Borrowed supplies stay with you because the original container cannot currently accept them."
         end
@@ -1202,9 +1169,8 @@ function Supplies.returnAction(player, loan)
             return nil, "Borrowed supplies stay with you because their original floor square is out of reach."
         end
         local floor = loan.floor
-        local action = ISDropWorldItemAction:new(player, item, floor.square, floor.x, floor.y, floor.z, 0, false)
-        action.isPlaceItem = true
-        if loan.pain and not guardCareLoanAction(action, painReturnAllowed) then
+        local action = Transfer.place(player, item, floor.square, floor.x, floor.y, floor.z)
+        if loan.pain and not Transfer.guard(action, painReturnAllowed) then
             return nil, "Borrowed supplies stay with you because their original floor square cannot be accessed."
         end
         protectFavoriteReturn(action, item)
@@ -1221,8 +1187,8 @@ function Supplies.returnAction(player, loan)
     if not origin:hasRoomFor(player, item) then
         return nil, "Borrowed supplies stay with you because their original container is full."
     end
-    local action = exactTransfer(player, item, item:getContainer(), origin)
-    local guarded = not action.ignoreAction and ((loan.pain and guardCareLoanAction(action, painReturnAllowed))
+    local action = Transfer.move(player, item, item:getContainer(), origin, true)
+    local guarded = not Transfer.refused(action) and ((loan.pain and Transfer.guard(action, painReturnAllowed))
         or (not loan.pain and guardStorageAction(player, action, origin)))
     if guarded then protectFavoriteReturn(action, item) end
     if not guarded or not action:isValid() then

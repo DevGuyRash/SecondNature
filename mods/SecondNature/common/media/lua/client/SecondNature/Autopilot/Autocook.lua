@@ -8,6 +8,7 @@
 -- are the game's own knob values, read from its oven and microwave windows,
 -- so a mod that changes the knobs is followed.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Danger = require "SecondNature/Core/Safety/Danger"
 local Body = require "SecondNature/Core/Body/Body"
 local Kitchen = require "SecondNature/Autopilot/Kitchen"
@@ -431,7 +432,7 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
                 job.resumeFor = job.resumeFor or {}
                 job.resumeFor[id] = true
             end
-            ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, item, container, inventory))
+            ISTimedActionQueue.add(Transfer.move(player, item, container, inventory))
             job.takenOut[id] = now
             log:event("autocook.takeout", {"item", job.names[id] or "food", "resume", job.resume == true}, player)
         else

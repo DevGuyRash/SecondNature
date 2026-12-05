@@ -2,6 +2,7 @@
 -- another, put it back. Each finds the vessel again by id afterwards, because a
 -- multiplayer move or sync may have replaced the object.
 local Watch = require "SecondNature/Core/Items/Watch"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("logistics")
 local Num = require "SecondNature/Core/Lang/Num"
@@ -98,7 +99,7 @@ end
 function Vessels.fetch(flow, loan, done, failed)
     local main = flow.player:getInventory()
     flow:act({ op = "fetch", begin = function()
-        ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(flow.player, loan.item, loan.from, main))
+        ISTimedActionQueue.add(Transfer.move(flow.player, loan.item, loan.from, main))
     end }, function()
         flow:await(function() return main:getItemWithID(loan.id) end, function(item)
             loan.item = item
@@ -115,13 +116,10 @@ function Vessels.giveBack(flow, loan, done, failed)
     if not item or item:getContainer() ~= player:getInventory() then return failed("The vessel is no longer in your inventory") end
     flow:act({ op = "return", begin = function()
         if loan.spot then
-            require "TimedActions/ISDropWorldItemAction"
             local spot = loan.spot
-            local action = ISDropWorldItemAction:new(player, item, spot.square, spot.x, spot.y, spot.z, spot.rotation, false)
-            action.isPlaceItem = true
-            ISTimedActionQueue.add(action)
+            ISTimedActionQueue.add(Transfer.place(player, item, spot.square, spot.x, spot.y, spot.z, spot.rotation))
         else
-            ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, item, player:getInventory(), loan.from))
+            ISTimedActionQueue.add(Transfer.move(player, item, player:getInventory(), loan.from))
         end
     end }, function()
         local function sameVessel(candidate) return candidate:getID() == loan.id end

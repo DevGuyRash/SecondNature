@@ -30,6 +30,7 @@
 -- (Controller.treat). Refused steps are tried again; the shoes and the ask are never given up. While a round exists Autopilot's first
 -- aid and the bleeding guard leave the feet to it, and its care breaks wait for anything short of critical.
 local Chores = require "SecondNature/Autopilot/Chores"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Danger = require "SecondNature/Core/Safety/Danger"
 local Body = require "SecondNature/Core/Body/Body"
 -- Read when first used: the Registry loads the activity with every other, and FirstAid brings the game's doctor actions with it.
@@ -349,7 +350,7 @@ local function exitStep(player, state, queue, at, round)
             if item then
                 if not attempt(player, at, "wear:" .. worn.slot) then return true end
                 if item:getContainer() ~= inventory then
-                    ISTimedActionQueue.add(exiting(ISInventoryTransferUtil.newInventoryTransferAction(player, item, item:getContainer(), inventory)))
+                    ISTimedActionQueue.add(exiting(Transfer.move(player, item, item:getContainer(), inventory)))
                 end
                 ISTimedActionQueue.add(exiting(ISWearClothing:new(player, item)))
                 log:event("glass.exit", {"step", "wear", "slot", worn.slot}, player)

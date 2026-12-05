@@ -13,6 +13,7 @@
 --     or (remove) back into the inventory; ISRadioAction(mode, character, device, value) does ToggleOnOff, SetVolume, SetChannel and
 --     TogglePlayMedia; a device plays while isPlayingMedia, and stops by itself after the last line.
 local Chores = require "SecondNature/Autopilot/Chores"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
@@ -209,7 +210,7 @@ function Media.step(ctx, setup)
             if Safe.call(data, "hasMedia") == true or not luautils.walkAdj(player, square, true) then return end
             local inventory = player:getInventory()
             if setup.holder and setup.holder ~= inventory then
-                ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, setup.item, setup.holder, inventory))
+                ISTimedActionQueue.add(Transfer.move(player, setup.item, setup.holder, inventory))
             end
             ISTimedActionQueue.add(ISDeviceMediaAction:new(player, false, setup.item, square))
             if Safe.call(data, "getIsTurnedOn") ~= true then ISTimedActionQueue.add(mine(ISRadioAction:new("ToggleOnOff", player, object))) end
@@ -296,7 +297,7 @@ local function homeward(player, record)
     end
     if not tape or not bag then return nil end
     return {phase = "media-restore", key = "home", kind = "home", once = true, message = "Putting the tape back in its bag.",
-        queue = function() ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, tape, inventory, bag)) end}
+        queue = function() ISTimedActionQueue.add(Transfer.move(player, tape, inventory, bag)) end}
 end
 
 function Media.restore(ctx, record, options)

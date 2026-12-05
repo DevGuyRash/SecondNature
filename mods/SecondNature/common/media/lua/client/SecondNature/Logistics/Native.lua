@@ -15,6 +15,7 @@ require "TimedActions/ISEquipWeaponAction"
 require "TimedActions/ISUnequipAction"
 
 local Carry = require "SecondNature/Logistics/Carry"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Num = require "SecondNature/Core/Lang/Num"
 local Facts = require "SecondNature/Logistics/Facts"
 local Actions = require "SecondNature/Core/Body/Actions"
@@ -737,7 +738,7 @@ local function gearStep(self, state)
             return nil, "Safehouse permissions do not allow taking this gear"
         end
         if not main:hasRoomFor(player, item) then return nil, "The native hard carrying limit prevents taking this bag", "capacity" end
-        return submit(self, state, ISInventoryTransferUtil.newInventoryTransferAction(player, item, source, main),
+        return submit(self, state, Transfer.move(player, item, source, main),
             function()
                 local present = main:getItemWithID(state.itemId)
                 return sameItem(present, state.itemId, state.fullType) and present:getContainer() == main
@@ -924,7 +925,7 @@ function Native:begin(op)
             op.item, state.entries = items[1], entries
             local actions = {}
             for index, item in ipairs(items) do
-                actions[index] = ISInventoryTransferUtil.newInventoryTransferAction(self.player, item, op.source, op.destination)
+                actions[index] = Transfer.move(self.player, item, op.source, op.destination)
             end
             if op.destinationPoint then freezeFloorDestinations(self, op, actions[1]) end
             local accepted, refusal, refusalCode = submit(self, state, actions[1], function() return transferred(self, state) end, "done")

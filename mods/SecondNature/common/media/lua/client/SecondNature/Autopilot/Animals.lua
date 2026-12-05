@@ -22,6 +22,7 @@
 --     hutch) from the hutch's entry square, 1 XP an egg, not while a hen sits in that box. Hens without a hutch lay on the ground.
 --   * On a server these actions complete there and the animal's new state reaches the client after; none checks a safehouse.
 local Chores = require "SecondNature/Autopilot/Chores"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Roam = require "SecondNature/Autopilot/Roam"
 local Tending = require "SecondNature/Autopilot/Tending"
 local Wants = require "SecondNature/Core/Items/Wants"
@@ -394,7 +395,7 @@ function Animals.step(ctx, setup)
             end
             if setup.kind == "goods" then
                 if not luautils.walkAdj(player, row.square, true) then return end
-                for _, good in ipairs(goodsOn(row.square)) do add(Grid.grabAction(player, good.item, good.world)) end
+                for _, good in ipairs(goodsOn(row.square)) do add(Transfer.grab(player, good.item, good.world)) end
                 return
             end
             local animal = row.animal

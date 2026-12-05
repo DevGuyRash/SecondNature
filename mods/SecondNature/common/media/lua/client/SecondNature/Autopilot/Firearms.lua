@@ -14,6 +14,7 @@ local Wants = require "SecondNature/Core/Items/Wants"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Chores = require "SecondNature/Autopilot/Chores"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Num = require "SecondNature/Core/Lang/Num"
 
 local Firearms = {}
@@ -1087,7 +1088,7 @@ local function transferRounds(player, entries, destination, count, from)
     for _, entry in ipairs(entries) do
         if moved >= count then break end
         if entry.holder == from then
-            local action = ISInventoryTransferUtil.newInventoryTransferAction(player, entry.ref, entry.holder, destination)
+            local action = Transfer.move(player, entry.ref, entry.holder, destination)
             if not action.ignoreAction then
                 ISTimedActionQueue.add(action)
                 sent[#sent + 1] = Chores.idOf(entry.ref)
@@ -1212,11 +1213,11 @@ function Firearms.restoreStep(ctx, record, options)
             for _, entry in ipairs((live.parkedHere or {})[step.key] or {}) do
                 if moved >= (step.count or math.huge) then break end
                 if entry.world then
-                    ISTimedActionQueue.add(Grid.grabAction(player, entry.ref, entry.world))
+                    ISTimedActionQueue.add(Transfer.grab(player, entry.ref, entry.world))
                     sent[#sent + 1] = Chores.idOf(entry.ref)
                     moved = moved + 1
                 else
-                    local action = ISInventoryTransferUtil.newInventoryTransferAction(player, entry.ref, entry.holder, inventory)
+                    local action = Transfer.move(player, entry.ref, entry.holder, inventory)
                     if not action.ignoreAction then
                         ISTimedActionQueue.add(action)
                         sent[#sent + 1] = Chores.idOf(entry.ref)

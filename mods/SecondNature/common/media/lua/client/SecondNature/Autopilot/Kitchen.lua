@@ -3,6 +3,7 @@
 -- never leaves a burner it lit unattended: the stove and the dish are written
 -- down in the survivor's modData until both are dealt with.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Describe = require("SecondNature/Core/Runtime/Log").describe
@@ -472,7 +473,7 @@ end
 Kitchen.toggle = toggle
 
 local function transfer(player, item, from, to)
-    local action = ISInventoryTransferUtil.newInventoryTransferAction(player, item, from, to)
+    local action = Transfer.move(player, item, from, to)
     ISTimedActionQueue.add(action)
     return action
 end

@@ -14,6 +14,7 @@
 --     kept with the survivor), marked as Carry's: the activity that set them down picks them up again in its own restore (after the
 --     part is back, after a Stop, after a load); Controller.restoreBags does it once nothing is owed and the work did not begin.
 local BagPark = require "SecondNature/Autopilot/BagPark"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
@@ -254,7 +255,7 @@ local function placeAction(player, item, square)
         x, y = player:getX(), player:getY()
         x, y = x - math.floor(x), y - math.floor(y)
     end
-    return ISDropWorldItemAction:new(player, item, square, x, y, z, 0, false)
+    return Transfer.place(player, item, square, x, y, z)
 end
 
 -- Sets products down on the first square around the survivor that can take each (the game refuses an item once the square would hold

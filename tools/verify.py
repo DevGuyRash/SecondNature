@@ -35,6 +35,12 @@ def check(evidence: Path, name: str, command: list[str], *, cwd: Path = ROOT, en
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
 
 
+# Core suites under tests/core/, named by package and service; they run in both lanes.
+CORE_SUITES = tuple(("core-lang-" + name, "core/lang/" + name + ".lua")
+                    for name in ("safe", "num", "sort", "tables", "text", "geom")) + (
+    ("core-runtime-log", "core/runtime/log.lua"),)
+
+
 def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str | None = None,
            autoall: Path | None = None) -> bool:
     evidence = evidence.expanduser().resolve()
@@ -80,8 +86,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("pain-journey", "pain_journey.lua"), ("nearby-contracts", "nearby.lua"),
                          ("places", "places.lua"), ("places-trip", "places_trip.lua"),
                          ("outdoors", "outdoors.lua"), ("outdoors-trip", "outdoors_trip.lua"), ("forecast", "forecast.lua"),
-                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"),
-                         ("core-runtime-log", "core/runtime/log.lua")):
+                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua")) + CORE_SUITES:
         suite = [lua, "tests/" + script]
         if game and script in ("water_sources.lua", "fluid_transfers.lua", "tier_options.lua", "sleep_healing.lua", "shared_actions.lua"):
             suite.append(str(game.expanduser().resolve() / "media"))
@@ -174,8 +179,8 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-nearby-contracts", "nearby.lua"),
                                      ("native-places", "places.lua"), ("native-places-trip", "places_trip.lua"),
                                      ("native-outdoors", "outdoors.lua"), ("native-outdoors-trip", "outdoors_trip.lua"),
-                                     ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"),
-                                     ("native-core-runtime-log", "core/runtime/log.lua")):
+                                     ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"))\
+                                     + tuple(("native-" + name, script) for name, script in CORE_SUITES):
                     if script in ("lifestyle_hygiene.lua", "mindfulness_native.lua") and not reference_root:
                         continue
                     suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua") else reference_root

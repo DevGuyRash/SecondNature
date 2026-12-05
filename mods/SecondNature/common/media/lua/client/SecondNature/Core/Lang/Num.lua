@@ -1,24 +1,32 @@
 -- Numbers from the game: Java Integers arrive as userdata, so they are converted through their text.
 local Num = {}
 
--- A Lua number from a number, a Java number or a numeric string; `fallback` (nil by default) for anything else.
+-- The bounds saved data is checked with: an infinite or absurd value is not a reading. A caller that means the range
+-- of a Java int (native ids and indexes) passes Num.INT_MIN and Num.INT_MAX.
+Num.LIMIT = 1e12
+Num.INT_MIN, Num.INT_MAX = -2147483648, 2147483647
+
+-- A real Lua number from a number, a Java number or a numeric string; `fallback` (nil by default) for anything else,
+-- including NaN and infinities (Kahlua's tonumber reads "nan" and "Infinity" as numbers).
 function Num.of(value, fallback)
-    if type(value) == "number" then return value end
-    if value == nil then return fallback end
-    local number = tonumber(tostring(value))
-    if number == nil then return fallback end
+    local number = value
+    if type(number) ~= "number" then
+        if value == nil then return fallback end
+        number = tonumber(tostring(value))
+    end
+    if number == nil or number ~= number or number == math.huge or number == -math.huge then return fallback end
     return number
 end
 
--- A real number (not NaN or infinite), within lo..hi where those are given.
+-- A real number (not NaN or infinite) within lo..hi, by default plus or minus Num.LIMIT.
 function Num.finite(value, lo, hi)
     if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then return false end
-    return (lo == nil or value >= lo) and (hi == nil or value <= hi)
+    return value >= (lo or -Num.LIMIT) and value <= (hi or Num.LIMIT)
 end
 
--- A whole number within lo..hi; by default what a Java int holds, which is what the game's native indexes and ids take.
+-- A whole number within lo..hi, by default plus or minus Num.LIMIT.
 function Num.integer(value, lo, hi)
-    if not Num.finite(value, lo or -2147483648, hi or 2147483647) then return false end
+    if not Num.finite(value, lo, hi) then return false end
     return value == math.floor(value)
 end
 

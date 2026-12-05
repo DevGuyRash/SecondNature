@@ -63,21 +63,61 @@ for _, v in ipairs(ties) do
     last[v.k] = v.id
 end
 
--- The stepped form: nothing happens until stepped; each step does at most its budget; it ends with true, and
--- finishes the same sort.
-local jobList = {}
-for i = 1, 100 do jobList[i] = {k = (i * 37) % 11, id = i} end
-local step, calls = Sort.job(jobList, before), 0
-S.eq(jobList[1].id, 1, "job does nothing until stepped")
-while not step(10) do calls = calls + 1; S.check(calls < 1000, "job terminates") end
-S.check(calls > 5, "job took several steps")
-local expected = {}
-for i = 1, 100 do expected[i] = {k = (i * 37) % 11, id = i} end
-Sort.sort(expected, before)
-S.same(ids(jobList), ids(expected), "job gives the sort's order")
-S.eq(step(10), true, "a finished job stays finished")
+-- The stepped form: step(units, over) returns finished, done. Nothing happens until stepped.
+-- Worked by hand on {4,3,2,1}: pass 1 merges (4,3) and (2,1), one move each element, 4 moves, the first of which
+-- compares 3 with 4; pass 2 merges (3,4) with (1,2), 4 more moves. 8 moves in all, no copy back.
+local hand, compares = {4, 3, 2, 1}, {}
+local handStep = Sort.job(hand, function(x, y) compares[#compares + 1] = x .. "<" .. y; return x < y end)
+S.eq(#compares, 0, "job compares nothing until stepped")
+local finished, done = handStep(1)
+S.check(finished == false and done == 1, "one unit is one move")
+S.eq(#compares, 1, "one move is one comparison")
+S.eq(compares[1], "3<4", "the first comparison is right against left")
+finished, done = handStep(3)
+S.check(finished == false and done == 3, "three units are three moves")
+finished, done = handStep(100)
+S.check(finished == true and done == 4, "the rest of the 8 moves: " .. tostring(done))
+S.same(hand, {1, 2, 3, 4}, "hand-worked result")
+finished, done = handStep(100)
+S.check(finished == true and done == 0, "a finished job stays finished and does nothing")
+-- {1,2,3}: pass 1 is 3 moves (the lone 3 is carried over), pass 2 is 3 more.
+local three = Sort.job({1, 2, 3})
+finished, done = three(100)
+S.check(finished == true and done == 6, "three elements take 6 moves: " .. tostring(done))
+-- over() ends the step after the move that made it true, and is not asked when no move was made.
+local overCalls = 0
+local stopper = Sort.job({4, 3, 2, 1})
+finished, done = stopper(100, function() overCalls = overCalls + 1; return true end)
+S.check(finished == false and done == 1 and overCalls == 1, "over stops the step after one move")
+finished, done = stopper(100, function() return false end)
+S.check(finished == true and done == 7, "a false over never stops it: " .. tostring(done))
+-- With no budget a step is Sort.STEP = 100 moves: 300 elements need 9 passes of 300 moves and a copy back.
+local wide = {}
+for i = 1, 300 do wide[i] = 301 - i end
+finished, done = Sort.job(wide)()
+S.check(finished == false and done == 100, "the default step is 100 moves")
 local tiny = Sort.job({1}, nil)
-S.eq(tiny(1), true, "a one-element job is done at once")
+finished, done = tiny(1)
+S.check(finished == true and done == 0, "a one-element job is done at once")
+
+-- Many steps, with an over that cuts some short, end in the order an insertion sort (written here) gives.
+local jobList, reference = {}, {}
+for i = 1, 100 do jobList[i] = {k = (i * 37) % 11, id = i} end
+for i = 1, 100 do
+    local at = #reference + 1
+    while at > 1 and reference[at - 1].k > jobList[i].k do at = at - 1 end
+    table.insert(reference, at, jobList[i])
+end
+local job, calls, total, cut = Sort.job(jobList, before), 0, 0, 0
+repeat
+    finished, done = job(10, function() cut = cut + 1; return cut % 3 == 0 end)
+    total, calls = total + done, calls + 1
+    S.check(done <= 10, "a step never exceeds its units")
+    S.check(calls < 1000, "job terminates")
+until finished
+S.check(calls > 10, "job took many steps")
+S.eq(total, 100 * 7 + 100, "100 elements: 7 passes of 100 moves, then a copy back of 100")
+S.same(ids(jobList), ids(reference), "job gives the independent reference's order")
 -- A budget of one move at a time still gets there.
 local small = {3, 1, 2}
 local one = Sort.job(small)

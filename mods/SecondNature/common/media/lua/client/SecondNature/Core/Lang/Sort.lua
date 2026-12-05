@@ -3,13 +3,16 @@
 -- and compares the same pairs everywhere. Pure Lua.
 local Sort = {}
 
--- Moves a step makes when it is not told how many.
-Sort.STEP = 256
+-- Moves a step makes when it is not told how many (a Kahlua move costs 5 to 10 times a plain Lua one).
+Sort.STEP = 100
 
 local function lower(a, b) return a < b end
 
--- A step function that sorts `list` in place a few moves at a time. step(moves) does up to `moves` moves (Sort.STEP
--- by default) and returns true once the list is sorted. Merges ping-pong between the list and one scratch array.
+-- A step function that sorts `list` in place a few moves at a time. step(units, over) does up to `units` moves
+-- (Sort.STEP by default), stopping early when the optional over() says the frame's time is up, and returns
+-- `finished, done`: whether the list is sorted, and how many moves this step made. Merges ping-pong between the list
+-- and one scratch array, so a list is valid only once the job has finished: a job whose `less` throws, or that is
+-- abandoned, leaves the list half merged.
 function Sort.job(list, less)
     if type(less) ~= "function" then less = lower end
     local count = #list
@@ -18,8 +21,8 @@ function Sort.job(list, less)
     local a, b, mid, hi, to
     local copyAt
     local finished = count < 2
-    return function(moves)
-        local done, budget = 0, moves or Sort.STEP
+    return function(units, over)
+        local done, budget = 0, units or Sort.STEP
         while not finished and done < budget do
             if copyAt then
                 list[copyAt] = src[copyAt]
@@ -44,8 +47,9 @@ function Sort.job(list, less)
                 to, done = to + 1, done + 1
                 if to >= hi then lo, a = hi, nil end
             end
+            if done > 0 and type(over) == "function" and over() then break end
         end
-        return finished
+        return finished, done
     end
 end
 

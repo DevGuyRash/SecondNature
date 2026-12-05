@@ -47,13 +47,15 @@ function Tables.list(source)
     local out = {}
     if source == nil then return out end
     if type(source) == "table" and source.size == nil then
-        for _, v in ipairs(source) do out[#out + 1] = v end
+        for i = 1, #source do
+            if source[i] ~= nil then out[#out + 1] = source[i] end
+        end
         return out
     end
-    local ok, size = pcall(function() return source:size() end)
+    local ok, size = pcall(source.size, source)
     size = ok and tonumber(tostring(size)) or 0
     for i = 0, size - 1 do
-        local got, v = pcall(function() return source:get(i) end)
+        local got, v = pcall(source.get, source, i)
         if got and v ~= nil then out[#out + 1] = v end
     end
     return out

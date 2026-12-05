@@ -25,7 +25,7 @@ function Text.startsWith(s, prefix) return string.sub(s, 1, #prefix) == prefix e
 -- Text safe to hand to ISRichTextPanel and ISToolTip.description. Those read "<...>" as a command and decode only
 -- &lt; and &gt; (not &amp;), so only < and > are escaped; a newline is the panel's own " <LINE> "; returns dropped.
 function Text.escapeRich(text)
-    local s = tostring(text == nil and "" or text)
+    local s = tostring(text or "")
     s = string.gsub(s, "<", "&lt;")
     s = string.gsub(s, ">", "&gt;")
     s = string.gsub(s, "\r", "")

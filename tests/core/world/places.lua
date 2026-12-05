@@ -113,6 +113,29 @@ for x = 0, 9 do square(x, 0, 0); square(x, 0, 1) end
 tiles = Places.frontier({{z = 1, rects = {{x = 0, y = 0, x2 = 10, y2 = 1}}}}, {x = 100, y = 0, z = 2}, {x = 0, y = 0, z = 0})
 S.eq(tiles[1].z, 1, "toward floor 2 from floor 0, a tile on floor 1")
 
+
+-- 3b. Autopilot's sampling (opts.exact): every third tile from the rectangle's first tile, and a bound of 1500 samples a level
+-- whatever is loaded. A hallway whose only loaded tile is x = 3 is found that way (the grid 0, 3, 6, 9) and is not by the
+-- default grid (from the second tile: 1, 4, 7).
+World.newWorld()
+local hall = record(0, 0, 10, 1)
+square(3, 0, 0)
+local hallRooms = {{z = 0, rects = {{x = 0, y = 0, x2 = 10, y2 = 1}}}}
+S.eq(#Places.frontier(hallRooms, target, here), 0, "from the second tile the stepping tile at x = 3 is missed")
+tiles = Places.frontier(hallRooms, target, here, {exact = true})
+S.eq(#tiles, 1, "from the first tile it is found"); S.eq(tiles[1].x, 3, "at x = 3")
+-- The bound: a 300 by 300 room (10000 samples) is looked at 1500 times, not 20000.
+World.newWorld()
+local calls = 0
+local realGetCell = getCell
+function getCell() return {getGridSquare = function(_, x, y, z) calls = calls + 1; return nil end} end
+Places.frontier({{z = 0, rects = {{x = 0, y = 0, x2 = 300, y2 = 300}}}}, {x = 1000, y = 1000, z = 0}, {x = 0, y = 0, z = 0}, {exact = true})
+S.check(calls <= 1500, "an exact sample is bounded by 1500, took " .. calls)
+calls = 0
+Places.frontier({{z = 0, rects = {{x = 0, y = 0, x2 = 300, y2 = 300}}}}, {x = 1000, y = 1000, z = 0}, {x = 0, y = 0, z = 0})
+S.check(calls > 1500, "the default reach is wider (Logistics'), took " .. calls)
+getCell = realGetCell
+
 -- 4. slice and apart: an 8x8 grid from the top left, the last pieces cut short; a floor counts as 12 tiles.
 local pieces = {}
 Places.slice(0, 0, 20, 9, function(x1, y1, x2, y2) pieces[#pieces + 1] = x1 .. "," .. y1 .. "," .. x2 .. "," .. y2 end)

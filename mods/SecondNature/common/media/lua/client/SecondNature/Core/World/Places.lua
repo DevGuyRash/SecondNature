@@ -1167,6 +1167,8 @@ end
 --     loaded tile it refuses still counts against the budget
 --   opts.visited: a set of "x:y:z" keys already walked to or refused
 --   opts.limit: how many to give (16); opts.ring: with none found, try a ring of tiles around `here`
+--   opts.exact: sample from each rectangle's first tile and count every sample, loaded or not, against the 1500 a level (Autopilot's
+--     bound, a few hundred microseconds a call) instead of from its second tile and only the loaded ones against a reach of 20000
 function Places.frontier(rooms, point, here, opts)
     opts = opts or {}
     local cell = getCell()
@@ -1190,7 +1192,7 @@ function Places.frontier(rooms, point, here, opts)
     end
     -- Each rectangle's own grid of every third tile, outward from its point nearest the target, so the nearer ones come first.
     local function outward(first, last, from)
-        first = first + math.min(1, last - first)
+        if not opts.exact then first = first + math.min(1, last - first) end
         from = math.max(first, first + math.floor((from - first) / 3) * 3)
         local values, step = {}, 0
         while from - step >= first or from + step <= last do
@@ -1213,7 +1215,7 @@ function Places.frontier(rooms, point, here, opts)
         end
         Sort.sortBy(rects, function(value) return value.away, value.rect.y, value.rect.x end)
         -- Unloaded tiles cost little, so only loaded ones count against the budget; the reach is bounded too.
-        local budget, reach = 1500, 20000
+        local budget, reach = 1500, opts.exact and math.huge or 20000
         for _, entry in ipairs(rects) do
             if budget <= 0 or reach <= 0 or #candidates >= limit then break end
             local rect = entry.rect
@@ -1224,7 +1226,7 @@ function Places.frontier(rooms, point, here, opts)
                 if budget <= 0 or reach <= 0 then break end
                 for _, x in ipairs(columns) do
                     reach = reach - 1
-                    if consider(x, y, level, entry.room) then budget = budget - 1 end
+                    if consider(x, y, level, entry.room) or opts.exact then budget = budget - 1 end
                     if budget <= 0 or reach <= 0 then break end
                 end
             end

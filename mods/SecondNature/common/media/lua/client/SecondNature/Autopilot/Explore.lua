@@ -115,7 +115,7 @@ function Explore.next(scope, here, progress, options)
                 local point = {x = (section.x1 + section.x2 - 1) / 2, y = (section.y1 + section.y2 - 1) / 2, z = section.z}
                 -- A tile already walked to, or refused, is not chosen again: the next best is.
                 local square, hopKey, refused
-                local tiles = Places.frontier(scope.rooms, point, standing, {accept = accept, visited = progress.tiles, limit = 4})
+                local tiles = Places.frontier(scope.rooms, point, standing, {accept = accept, visited = progress.tiles, limit = 4, exact = true})
                 for _, tile in ipairs(tiles) do
                     square = cell:getGridSquare(tile.x, tile.y, tile.z)
                     hopKey = "explore:" .. section.id .. ":" .. tile.x .. ":" .. tile.y .. ":" .. tile.z

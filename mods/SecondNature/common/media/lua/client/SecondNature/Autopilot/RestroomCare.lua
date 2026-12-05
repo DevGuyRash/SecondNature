@@ -31,7 +31,7 @@ end
 function Restroom.need(player) return Safe.try(need, player) or 0 end
 
 local function permitted(player, square)
-    return square and (not isClient() or SafeHouse.isSafehouseAllowInteract(square, player))
+    return square and Find.permitted(player, square, "interact")
 end
 local function safeHere(player, privacy)
     local sq = player:getSquare()

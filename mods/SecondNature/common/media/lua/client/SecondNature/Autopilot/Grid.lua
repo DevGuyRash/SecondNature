@@ -2,6 +2,7 @@
 -- "nearby" and "the same spot" mean. Read-only.
 local Storage = require "SecondNature/Autopilot/Storage"
 local Find = require "SecondNature/Core/Items/Find"
+local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 
 local Grid = {}
 
@@ -24,13 +25,8 @@ function Grid.reachable(here, square)
     return here == square or not here.canReachTo or here:canReachTo(square)
 end
 
-function Grid.containerSquare(container)
-    local square = container:getSourceGrid()
-    if square then return square end
-    local holder = container:getContainingItem()
-    local world = holder and holder:getWorldItem()
-    return world and world:getSquare()
-end
+-- Where a container is: its own square, or that of the bag lying on the floor (Core/Items/ContainerKey).
+function Grid.containerSquare(container) return ContainerKey.square(container) end
 
 function Grid.favorite(item)
     return item ~= nil and item.isFavorite ~= nil and item:isFavorite() == true

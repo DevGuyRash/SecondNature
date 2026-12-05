@@ -1,5 +1,6 @@
 -- Optional Lifestyle 0.4.0.3 / PZ 42.22 adapter. Read the real moodles.
 -- The only effectful operations are normal player timed actions.
+local Find = require "SecondNature/Core/Items/Find"
 local Care = {}
 
 local function finite(v, high)
@@ -87,8 +88,7 @@ function Care.snapshot(player, item)
 end
 
 local function permitted(player, square, ground)
-    return not isClient() or (SafeHouse.isSafehouseAllowInteract(square, player)
-        and (not ground or SafeHouse.isSafehouseAllowLoot(square, player)))
+    return Find.permitted(player, square, ground and "take" or "interact")
 end
 
 local function appliance(object)

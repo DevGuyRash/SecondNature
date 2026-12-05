@@ -3,6 +3,7 @@ require "TimedActions/ISTakeWaterAction"
 require "TimedActions/ISWaitWhileGettingUp"
 require "TimedActions/ISWearClothing"
 local Fluids = require "SecondNature/Autopilot/Fluids"
+local Find = require "SecondNature/Core/Items/Find"
 local IntakeGuard = require "SecondNature/Autopilot/IntakeGuard"
 
 local Handles = require "SecondNature/Autopilot/Handles"
@@ -24,10 +25,8 @@ function WaterSources.inspect(player, object, part)
     if not square then return nil end
     local ground = instanceof(object, "IsoWorldInventoryObject")
     local partSquare=part:getSquare()
-    if isClient() and (not SafeHouse.isSafehouseAllowInteract(square, player)
-            or not SafeHouse.isSafehouseAllowInteract(partSquare,player)
-            or (ground and (not SafeHouse.isSafehouseAllowLoot(square, player)
-                or not SafeHouse.isSafehouseAllowLoot(partSquare, player)))) then return nil end
+    local mode = ground and "take" or "interact"
+    if not (Find.permitted(player, square, mode) and Find.permitted(player, partSquare, mode)) then return nil end
     if instanceof(object, "IsoThumpable") and object:isLockedToCharacter(player) then return nil end
     if object:getFluidAmount() <= 0 or object:isTaintedWater() and not Fluids.allowTainted then return nil end
     local item = ground and object:getItem() or nil

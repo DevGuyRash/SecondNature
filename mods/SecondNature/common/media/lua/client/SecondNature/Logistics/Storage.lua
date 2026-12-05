@@ -17,6 +17,7 @@
 -- world:nearHere(fixed)         -> destination.near for a job that stays around here
 -- world:atHome(range)           -> the nearest storage that stays where it is, within range tiles
 local Labels = require "SecondNature/Logistics/Labels"
+local Find = require "SecondNature/Core/Items/Find"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Safe = require "SecondNature/Core/Lang/Safe"
@@ -79,7 +80,7 @@ end
 -- Returns whether the name now belongs to the game, or nil and why not.
 function Storage:rename(container, name)
     if not fixture(container) then return false end
-    if SafeHouse and not SafeHouse.isSafehouseAllowInteract(call(call(container, "getParent"), "getSquare"), self.player) then
+    if not Find.permitted(self.player, call(call(container, "getParent"), "getSquare"), "interact") then
         return nil, "This storage is in a safehouse you may not use"
     end
     container:setCustomName(name and name ~= "" and name or Storage.plainName(container))

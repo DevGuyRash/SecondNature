@@ -1,11 +1,12 @@
 -- Time for deadlines and timers, one place for all of it.
---   Clock.now()     real milliseconds that stop while the game is paused and cap a long frame, so a
---                   deadline is not used up by a pause or a stall
---   Clock.wall()    wall-clock seconds, for the few places that must ignore pauses
---   Clock.wallMs()  the same in whole milliseconds (what a step is bounded by)
---   Clock.every(ms[, wall])  a due-check: `t:due()` is true once every `ms` (the first call is due at once);
+--   Clock.tick()    called once a frame by the runtime (Features.boot subscribes it to OnTickEvenPaused); it adds
+--                   the real milliseconds since the last tick, nothing while the game is paused, at most 250 for
+--                   one long frame. Reading never advances the clock, so a slow reader loses no time.
+--   Clock.now()     the milliseconds counted so far
+--   Clock.wallMs()  wall-clock whole milliseconds, for what bounds a step and for the few things that must ignore pauses
+--   Clock.every(ms) a due-check: `t:due()` is true once every `ms` of Clock.now (the first call is due at once);
 --                   `t:reset()` starts the wait again from now
--- Built from LootBox's Clock, Defense's wall clock and KnoxAtlas's tick clock. No game call is made at load.
+-- Built from LootBox's Clock and KnoxAtlas's tick clock. No game call is made at load.
 local Clock = {}
 
 -- A frame longer than this counts as this much (a stall, a load, a breakpoint).
@@ -16,23 +17,20 @@ local function stamp() return getTimestampMs and getTimestampMs() or 0 end
 
 function Clock.wallMs() return stamp() end
 
-function Clock.wall() return stamp() / 1000 end
-
-function Clock.now()
+function Clock.tick()
     local at = stamp()
-    if at == last then return total end
     local passed = last and not (isGamePaused and isGamePaused()) and at - last or 0
     total = total + math.max(0, math.min(FRAME_CAP_MS, passed))
     last = at
-    return total
 end
+
+function Clock.now() return total end
 
 local Timer = {}
 Timer.__index = Timer
 
 function Timer:due()
-    local at = self.wall and stamp() or Clock.now()
-    -- A clock that went back (a new session, a test) starts the wait again rather than waiting for ever.
+    local at = Clock.now()
     if self.at == nil or at < self.at or at - self.at >= self.ms then
         self.at = at
         return true
@@ -40,12 +38,10 @@ function Timer:due()
     return false
 end
 
-function Timer:reset()
-    self.at = self.wall and stamp() or Clock.now()
-end
+function Timer:reset() self.at = Clock.now() end
 
-function Clock.every(ms, wall)
-    return setmetatable({ ms = ms, wall = wall == true, at = nil }, Timer)
+function Clock.every(ms)
+    return setmetatable({ ms = ms, at = nil }, Timer)
 end
 
 return Clock

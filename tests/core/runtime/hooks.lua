@@ -27,8 +27,11 @@ local h = Hooks.on("alpha", "OnGameStart", function(a, b) seen[#seen + 1] = tost
 check(h ~= nil, "handler registered")
 game.fire("OnGameStart", 1, 2)
 eq(seen[1], "12", "handler gets the event's arguments")
-eq(Hooks.on("alpha", "OnNoSuchEvent", function() end), nil, "an event this build lacks is skipped quietly")
-eq(faults(Log, "alpha", "alpha:OnNoSuchEvent"), 0, "and is not a fault")
+eq(Hooks.on("alpha", "OnNoSuchEvent", function() end), nil, "an event this build lacks is skipped")
+eq(count("alpha", " W hook.skipped ", Log), 1, "and said once, as a warning")
+Hooks.on("alpha", "OnNoSuchEvent", function() end)
+eq(count("alpha", " W hook.skipped ", Log), 1, "not again for the same module and event")
+eq(faults(Log, "alpha", "alpha:OnNoSuchEvent"), 0, "and it is not a fault")
 
 Hooks.on("alpha", "OnPlayerUpdate", function() error("boom") end)
 game.fire("OnPlayerUpdate")
@@ -84,6 +87,19 @@ eq(Map.onMouseUp("ground"), "vanilla", "other calls reach the game")
 eq(clicks, 1, "once")
 Hooks.wrap("gamma", Map, "onKey", function() end)
 eq(Map.onKey, nil, "wrapping a function that does not exist installs nothing")
+eq(count("gamma", " W hook.skipped ", Log), 1, "and says so once")
+Hooks.wrap("gamma", Map, "onKey", function() end)
+eq(count("gamma", " W hook.skipped ", Log), 1, "not again for the same target")
+-- opts.add: a method the game leaves undefined gets a no-op inside, so the wrapper can still add behaviour.
+local Menu = {}
+Hooks.wrap("gamma", Menu, "onKeyPress", function(nextFn, key)
+    if key == 1 then return true end
+    return nextFn(key)
+end, { add = true })
+eq(type(Menu.onKeyPress), "function", "the missing method now exists")
+eq(Menu.onKeyPress(1), true, "the wrapper's behaviour works")
+eq(Menu.onKeyPress(2), nil, "and a call it passes on reaches the no-op")
+eq(Hooks.original(Menu, "onKeyPress"), nil, "the game has no original of it")
 local Swallow = { f = function() return 5 end }
 Hooks.wrap("gamma", Swallow, "f", function() end)
 eq(select("#", Swallow.f()), 0, "a wrapper that consumes and returns nothing returns nothing")
@@ -91,14 +107,15 @@ eq(select("#", Swallow.f()), 0, "a wrapper that consumes and returns nothing ret
 -- wrap: a fault never swallows the game's behaviour --------------------------------------------------------------------
 local ran, got = 0, nil
 local Fault = { f = function(...) ran = ran + 1; got = table.concat({ ... }, ","); return "game" end }
-Hooks.wrap("delta", Fault, "f", function(nextFn, ...) error("wrapper bug") end)
+local faultyRuns = 0
+Hooks.wrap("delta", Fault, "f", function(nextFn, ...) faultyRuns = faultyRuns + 1; error("wrapper bug") end)
 eq(Fault.f(7, 8), "game", "a throwing wrapper falls back to the game's function")
 eq(got, "7,8", "with the same arguments")
 eq(ran, 1, "once")
 eq(faults(Log, "delta", "delta:f"), 1, "and the fault is logged against the module and function")
--- Rested: after three failures the guard stops calling the wrapper; the game still works.
+-- Rested: after eight failures in a row the guard stops calling the wrapper; the game still works.
 for i = 1, 10 do Fault.f(i) end
-eq(Log.resting("delta:f"), true, "the site rests after repeated failures")
+eq(faultyRuns, 8, "the wrapper stopped being called after eight failures")
 ran = 0
 eq(Fault.f(9), "game", "a rested wrapper passes straight through")
 eq(ran, 1, "and the game's function ran once")
@@ -119,6 +136,26 @@ local ok, err = pcall(Boom.f)
 eq(ok, false, "an error from the game's function reaches the caller")
 eq(err, "game says no", "unchanged")
 eq(failing, 1, "and was not retried")
+-- Errors that are the game's are not the wrapper's: twelve of them never rest a wrapper that does nothing wrong.
+local wrapperRuns = 0
+local Vanilla = {}
+function Vanilla.f() error("vanilla bug", 0) end
+Hooks.wrap("quiet", Vanilla, "f", function(nextFn) wrapperRuns = wrapperRuns + 1; return nextFn() end)
+for _ = 1, 12 do
+    local okV, errV = pcall(Vanilla.f)
+    eq(errV, "vanilla bug", "the game's error reaches the caller unchanged")
+end
+eq(wrapperRuns, 12, "the wrapper ran every time: it was never rested")
+eq(faults(Log, "quiet", "quiet:f"), 0, "and no fault was logged against it")
+check(not Log.resting("quiet:f"), "its site is not resting")
+-- The same holds for an error from the next layer down.
+local layered = 0
+local Stack = {}
+function Stack.f() error("bottom", 0) end
+Hooks.wrap("lower", Stack, "f", function(nextFn) return nextFn() end)
+Hooks.wrap("upper", Stack, "f", function(nextFn) layered = layered + 1; return nextFn() end)
+for _ = 1, 10 do eq(select(2, pcall(Stack.f)), "bottom", "propagates through both layers") end
+eq(layered, 10, "the upper wrapper is not rested by the error below it")
 
 -- wrap: a module that is off ----------------------------------------------------------------------------------------
 local offRan = 0
@@ -185,6 +222,7 @@ eq(methods.requestServerItems({}, 5), "sent", "the class method's result passes 
 eq(requested[1], 5, "the game's method ran")
 eq(watched[1], 5, "the wrapper saw the call")
 eq(Hooks.wrapClass("watch", Container, "noSuchMethod", function() end), nil, "a method the class lacks is skipped")
+eq(count("watch", " W hook.skipped ", Log), 1, "and said once")
 eq(Hooks.wrapClass("watch", { class = "Other" }, "x", function() end), nil, "a class without a metatable is skipped")
 eq(Hooks.wrapClass("watch", nil, "x", function() end), nil, "a missing class is skipped")
 Hooks.off("watch")
@@ -232,6 +270,95 @@ eq(rawget(instance, "greet"), nil, "no own field left behind")
 eq(instance.greet(), "class", "the class function still answers")
 -- A swapped non-function value (a class field) works too.
 local Pane = { MAX = 50 }
-Hooks.swap(Pane, "MAX", 1000, function() eq(Pane.MAX, 1000, "field swapped") end)
+local seenMax
+local fieldOk = Hooks.swap(Pane, "MAX", 1000, function() seenMax = Pane.MAX end)
+eq(fieldOk, true, "the call succeeded")
+eq(seenMax, 1000, "the field was swapped during the call")
 eq(Pane.MAX, 50, "field restored")
+
+-- Guard state is per registration -------------------------------------------------------------------------------------
+for _, id in ipairs({ "mine" }) do Log.module(id) end
+local badRuns, goodRuns = 0, 0
+Hooks.on("mine", "OnPlayerUpdate", function() badRuns = badRuns + 1; error("always") end, "bad")
+Hooks.on("mine", "OnPlayerUpdate", function() goodRuns = goodRuns + 1 end, "good")
+for _ = 1, 12 do game.fire("OnPlayerUpdate") end
+eq(goodRuns, 12, "the healthy handler runs every time")
+eq(badRuns, 8, "the failing one rests after eight failures in a row, however healthy its neighbour is")
+-- A same-named wrapper on another owner has its own state.
+local ownerA, ownerB = {}, {}
+function ownerA.onRightMouseUp() return "a" end
+function ownerB.onRightMouseUp() return "b" end
+local runsA, runsB = 0, 0
+Hooks.wrap("pair", ownerA, "onRightMouseUp", function(nextFn) runsA = runsA + 1; error("A bug") end)
+Hooks.wrap("pair", ownerB, "onRightMouseUp", function(nextFn) runsB = runsB + 1; return nextFn() .. "!" end)
+for _ = 1, 12 do ownerA.onRightMouseUp(); ownerB.onRightMouseUp() end
+eq(runsA, 8, "the failing owner's wrapper rests")
+eq(runsB, 12, "the healthy owner's wrapper never does")
+eq(ownerB.onRightMouseUp(), "b!", "and still works")
+
+-- Hooks.on with an id replaces the earlier registration ------------------------------------------------------------
+local firstRuns, secondRuns = 0, 0
+Hooks.on("again", "OnGameStart", function() firstRuns = firstRuns + 1 end, "books")
+local before = game.count("OnGameStart")
+Hooks.on("again", "OnGameStart", function() secondRuns = secondRuns + 1 end, "books")
+eq(game.count("OnGameStart"), before, "a repeated id does not add a second handler")
+game.fire("OnGameStart")
+eq(firstRuns, 0, "the old one is gone")
+eq(secondRuns, 1, "the new one runs")
+Hooks.off("again")
+Hooks.enable("again")
+game.fire("OnGameStart")
+eq(secondRuns, 2, "off and on brings back the current one only")
+eq(firstRuns, 0, "never the replaced one")
+
+-- A wrapper another mod has displaced is put on top again when asked for again ------------------------------------------
+local Lifestyle = {}
+function Lifestyle.doBuildMenu() return "stock" end
+local menuWrapper = function(nextFn) return nextFn() .. "+ours" end
+Hooks.wrap("menu", Lifestyle, "doBuildMenu", menuWrapper)
+eq(Lifestyle.doBuildMenu(), "stock+ours", "wrapped")
+local ours = Lifestyle.doBuildMenu
+Lifestyle.doBuildMenu = function() return "replaced" end     -- another mod replaces it outright
+Hooks.wrap("menu", Lifestyle, "doBuildMenu", menuWrapper)
+eq(Lifestyle.doBuildMenu(), "replaced+ours", "asked again: it goes on top of what replaced it")
+local top = Lifestyle.doBuildMenu
+Hooks.wrap("menu", Lifestyle, "doBuildMenu", menuWrapper)
+eq(Lifestyle.doBuildMenu, top, "asked once more with nothing in the way: nothing changes")
+-- A new closure under the same id replaces the wrapper instead of stacking (a hook rebuilt at each world start).
+local Tool = {}
+function Tool.render() return "tip" end
+Hooks.wrap("card", Tool, "render", function(nextFn) return nextFn() .. "1" end, { id = "card" })
+Hooks.wrap("card", Tool, "render", function(nextFn) return nextFn() .. "2" end, { id = "card" })
+eq(Tool.render(), "tip2", "one layer, the newer closure")
+
+-- outermost is checked again when a repeat wrap finds its wrapper displaced -------------------------------------------
+local Tip2 = {}
+local order2 = {}
+function Tip2.render() order2[#order2 + 1] = "game" end
+local cardWrap = function(nextFn) order2[#order2 + 1] = "card"; return nextFn() end
+Hooks.wrap("card2", Tip2, "render", cardWrap, { outermost = true })
+game.fire("OnTick")
+local inner2 = Tip2.render
+Tip2.render = function(...) order2[#order2 + 1] = "foreign"; return inner2(...) end   -- the next world: another mod wraps
+Hooks.wrap("card2", Tip2, "render", cardWrap, { outermost = true })      -- OnGameStart runs the hook again
+local mid = Tip2.render
+Tip2.render = function(...) order2[#order2 + 1] = "late"; return mid(...) end        -- and wraps again before the tick
+game.fire("OnTick")
+order2 = {}
+Tip2.render()
+eq(table.concat(order2, ","), "card,late,foreign,game", "after the next tick the card is outermost and runs once; its older layers pass through")
+
+-- Per-instance wraps keep their chain on the instance ---------------------------------------------------------------------
+local Pane2 = {}
+function Pane2.onMouseDown() return "class" end
+local paneA, paneB = setmetatable({}, { __index = Pane2 }), setmetatable({}, { __index = Pane2 })
+for _, pane in ipairs({ paneA, paneB }) do
+    Hooks.wrap("panes", pane, "onMouseDown", function(nextFn) return nextFn() .. "+wrapped" end, { instance = true })
+end
+eq(paneA.onMouseDown(), "class+wrapped", "an instance is wrapped")
+eq(paneB.onMouseDown(), "class+wrapped", "each instance has its own")
+eq(Pane2.onMouseDown(), "class", "the class is untouched")
+eq(Hooks.original(paneA, "onMouseDown"), Pane2.onMouseDown, "original() of an instance is the class's function")
+check(rawget(paneA, "_secondNatureHooks") ~= nil, "the chain lives on the instance")
+check(rawget(Pane2, "_secondNatureHooks") == nil, "and not on its class")
 S.pass("runtime/hooks")

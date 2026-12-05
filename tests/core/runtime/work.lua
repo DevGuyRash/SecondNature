@@ -152,6 +152,30 @@ Work.tick(10, 4)
 eq(chained.n, 2, "the job started from done ran its first slice")
 check(not Work.busy(), "and finished")
 
+-- An onCancel that cancels its own key must not take a neighbour with it.
+Work = fresh()
+local neighbour = steps(9, 0)
+Work.add("first", steps(9, 0).step, nil, nil, function() Work.cancel("first") end)
+Work.add("second", neighbour.step)
+Work.cancel("first")
+check(not Work.busy("first"), "the cancelled job is gone")
+check(Work.busy("second"), "its neighbour in the queue is still there")
+Work.cancelLike("fir")
+check(Work.busy("second"), "and a prefix cancel from the callback side also leaves it")
+
+-- Guard state is per operation, not per numbered job: eight failures of "menu1".."menu8" rest "work:menu".
+Work = fresh()
+local menuRuns = 0
+for i = 1, 8 do
+    Work.add("menu" .. i, function() menuRuns = menuRuns + 1; error("menu bug") end)
+end
+Work.tick(15, 50)
+eq(menuRuns, 8, "eight failing jobs ran")
+check(Log.resting("work:menu"), "the operation rests under one stable name")
+Work.add("menu9", function() menuRuns = menuRuns + 1; return true end)
+Work.tick(15, 50)
+eq(menuRuns, 8, "the next numbered job of that operation waits out the rest")
+
 -- finish runs a step to its end at once.
 local f = steps(7, 1)
 fresh().finish(f.step)

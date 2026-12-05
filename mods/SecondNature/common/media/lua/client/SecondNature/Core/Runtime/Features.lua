@@ -3,16 +3,18 @@
 -- which is handed to `Features.declare`. `Features.boot(opts)` then decides, for each declared module in the fixed
 -- order, whether it runs, and calls `install(core)` for those that do.
 --   Features.declare(decl)       -> decl, or nil and why
---   Features.boot(opts)          opts.switch(id) -> bool (default true: the Settings service supplies it);
+--   Features.boot(opts)          opts.switch(id) -> bool (nil or no function: on; the Settings service supplies it);
 --                                opts.conflict(id) -> reason or nil (the former mods enabled alongside; Data/Legacy
 --                                supplies it); opts.core is handed to `install`
 --   Features.on(id)              whether the module is installed and on
 --   Features.status()            list of { id, title, on, why }, in install order
+-- Boot also subscribes `Clock.tick` to OnTickEvenPaused, the one per-frame tick the clock advances from.
 -- A module that is off registers nothing: it is switched off in Hooks before anything of it can subscribe. Boot may run
 -- again at the next world; a module that was installed and is now off has its handlers taken out and its wrappers pass
 -- through, and one switched back on gets its handlers back (it is not installed twice).
 local Log = require "SecondNature/Core/Runtime/Log"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Clock = require "SecondNature/Core/Runtime/Clock"
 
 local Features = {}
 
@@ -61,30 +63,41 @@ local function settle(id, on, why)
     return changed
 end
 
+-- Asks the Settings or Legacy function about one module under the guard: a throw (or no function) is `default`.
+local function ask(site, fn, id, default)
+    if type(fn) ~= "function" then return default end
+    local value, done = nil, false
+    Log.guard(site, function()
+        value = fn(id)
+        done = true
+    end)
+    if done then return value end
+    return default
+end
+
 function Features.boot(opts)
     opts = opts or {}
     logger()
-    local switch, conflict = opts.switch, opts.conflict
+    -- The one per-frame tick the runtime owns: the clock advances from it. A repeat boot replaces it.
+    Hooks.on("core", "OnTickEvenPaused", Clock.tick, "clock")
     for _, id in ipairs(installOrder()) do
         local decl = declared[id]
-        local wanted = true
-        if switch then
-            local value = switch(id)
-            wanted = value ~= false and value ~= nil
-        end
-        local reason = conflict and conflict(id) or nil
+        -- No answer means on; a switch that throws leaves the module as it is.
+        local wanted = ask("feature:switch", opts.switch, id, true) ~= false
+        local reason = ask("feature:conflict", opts.conflict, id, nil)
         local s = state[id]
         if not wanted or reason then
             Hooks.off(id)
             local why = reason and ("off while " .. tostring(reason) .. " is enabled") or "switched off in the settings"
             if settle(id, false, why) then logger():event("feature.off", { id = id, why = why }) end
         elseif s and s.installed then
-            Hooks.enable(id)
             if s.failed then
                 -- Installing failed earlier this session: it is not tried again until the game restarts.
                 Hooks.off(id)
-            elseif settle(id, true, "on") then
-                logger():event("feature.on", { id = id })
+                settle(id, false, "install failed, see the log")
+            else
+                Hooks.enable(id)
+                if settle(id, true, "on") then logger():event("feature.on", { id = id }) end
             end
         else
             Hooks.enable(id)

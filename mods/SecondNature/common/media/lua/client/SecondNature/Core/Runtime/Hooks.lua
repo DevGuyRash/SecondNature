@@ -1,24 +1,40 @@
 -- The only way to subscribe to events or wrap game functions. See docs/core/index.md, "Hooks".
---   Hooks.on(module, event, fn)                      guarded handler; nothing if the event does not exist in this build
+--   Hooks.on(module, event, fn[, id])                guarded handler; a repeated id replaces the earlier registration
 --   Hooks.off(module) / Hooks.enable(module)         take a module's handlers out and let its wrappers pass through / put them back
---   Hooks.wrap(module, owner, name, wrapper, opts)   wrapper(nextFn, ...) in a chain; opts.outermost stays outside later wrappers
---   Hooks.wrapClass(module, javaClass, method, wrapper)   the same for a Java class's Lua-visible method
+--   Hooks.wrap(module, owner, name, wrapper, opts)   wrapper(nextFn, ...) in a chain
+--       opts.outermost  stay outside wrappers other mods add later (re-checked on the first tick)
+--       opts.add        the game leaves the method undefined: a missing target gets a no-op inside
+--       opts.id         names the layer, so a new closure under the same id replaces the wrapper (a hook put in again)
+--       opts.instance   `owner` is one of many instances wrapped the same way: they share one guard state
+--   Hooks.wrapClass(module, javaClass, method, wrapper[, opts])   the same for a Java class's Lua-visible method
 --   Hooks.original(owner, name)                      the function under every wrapper installed here
 --   Hooks.swap(owner, name, temp, fn, ...)           `temp` in place of the function for one call of fn, always restored
--- A module that is off registers nothing, and its wrappers (which cannot be taken out) pass straight through.
--- Nothing here touches the game until it is called.
+-- A module that is off registers nothing, and its wrappers (which cannot be taken out) pass straight through. A
+-- missing event, function or class is skipped with one warning per module and target. Nothing here touches the
+-- game until it is called.
 local Log = require "SecondNature/Core/Runtime/Log"
 
 local Hooks = {}
 
 local function pack(...) return { n = select("#", ...), ... } end
+local function noop() end
 
--- Per module: { off = bool, handlers = { {event, handler}, ... } }. A module nobody has named is on.
+-- Where a table keeps its chains: on the table itself, so a wrapped instance and its chains are freed together
+-- (Kahlua has no weak tables to do it for a registry).
+local KEY = "_secondNatureHooks"
+
+local serial = 0
+local function nextSerial()
+    serial = serial + 1
+    return serial
+end
+
+-- Per module: { off = bool, handlers = { entry, ... }, byId = { [id] = entry } }. A module nobody has named is on.
 local modules = {}
 local function record(module)
     local m = modules[module]
     if not m then
-        m = { off = false, handlers = {} }
+        m = { off = false, handlers = {}, byId = {} }
         modules[module] = m
     end
     return m
@@ -29,26 +45,57 @@ local function isOff(module)
     return m ~= nil and m.off
 end
 
+local warned = {}
+local function skipped(module, target, why)
+    local key = tostring(module) .. "|" .. target
+    if warned[key] then return end
+    warned[key] = true
+    Log.module(module):warn("hook.skipped", { target = target, why = why })
+end
+
 local function eventOf(name)
     local event = Events and Events[name]
     if event and type(event.Add) == "function" then return event end
     return nil
 end
 
-function Hooks.on(module, event, fn)
+local function detach(entry)
+    if entry.active then
+        local source = eventOf(entry.event)
+        if source and type(source.Remove) == "function" then source.Remove(entry.handler) end
+        entry.active = false
+    end
+end
+
+-- Each registration has its own guard site, so a healthy handler on the same event never resets (or hides) the
+-- failures of another. An id gives the site a stable name across re-installs.
+function Hooks.on(module, event, fn, id)
     if isOff(module) or type(fn) ~= "function" then return nil end
     local source = eventOf(event)
-    if not source then return nil end
-    local site = tostring(module) .. ":" .. tostring(event)
-    local entry = { event = event, active = false }
+    if not source then
+        skipped(module, "event " .. tostring(event), "no such event in this build")
+        return nil
+    end
+    local m = record(module)
+    local key = id ~= nil and tostring(id) or nil
+    if key and m.byId[key] then
+        local old = m.byId[key]
+        detach(old)
+        old.dead = true
+        for i = #m.handlers, 1, -1 do
+            if m.handlers[i] == old then table.remove(m.handlers, i) end
+        end
+    end
+    local site = tostring(module) .. ":" .. tostring(event) .. (key and (":" .. key) or ("#" .. nextSerial()))
+    local entry = { event = event, active = false, dead = false }
     entry.handler = function(...)
-        if isOff(module) then return end
+        if entry.dead or isOff(module) then return end
         return Log.guard(site, fn, ...)
     end
     source.Add(entry.handler)
     entry.active = true
-    local list = record(module).handlers
-    list[#list + 1] = entry
+    m.handlers[#m.handlers + 1] = entry
+    if key then m.byId[key] = entry end
     return entry.handler
 end
 
@@ -56,13 +103,7 @@ end
 function Hooks.off(module)
     local m = record(module)
     m.off = true
-    for _, entry in ipairs(m.handlers) do
-        if entry.active then
-            local source = eventOf(entry.event)
-            if source and type(source.Remove) == "function" then source.Remove(entry.handler) end
-            entry.active = false
-        end
-    end
+    for _, entry in ipairs(m.handlers) do detach(entry) end
 end
 
 -- The module is on again: handlers it had come back, its wrappers work again.
@@ -71,7 +112,7 @@ function Hooks.enable(module)
     if not m then return end
     m.off = false
     for _, entry in ipairs(m.handlers) do
-        if not entry.active then
+        if not entry.active and not entry.dead then
             local source = eventOf(entry.event)
             if source then
                 source.Add(entry.handler)
@@ -81,16 +122,12 @@ function Hooks.enable(module)
     end
 end
 
--- owner -> name -> { original = fn, layers = { entry, ... } }
-local chains = setmetatable({}, { __mode = "k" })
-local pending, ticking = {}, nil
-
 local function chainOf(owner, name, create)
-    local byName = chains[owner]
+    local byName = rawget(owner, KEY)
     if not byName then
         if not create then return nil end
         byName = {}
-        chains[owner] = byName
+        rawset(owner, KEY, byName)
     end
     local chain = byName[name]
     if not chain and create then
@@ -99,6 +136,17 @@ local function chainOf(owner, name, create)
     end
     return chain
 end
+
+local function onTop(chain, top)
+    for _, layer in ipairs(chain.layers) do
+        if layer.fn == top then return true end
+    end
+    return false
+end
+
+-- Marks an error that came out of `nextFn` (the game's, or the next layer's): it is the caller's to get, not a fault of
+-- the wrapper that happened to be on the stack.
+local DOWNSTREAM = {}
 
 -- One call through one layer. A wrapper that returns without calling `nextFn` consumes the call.
 local function dispatch(entry, ...)
@@ -110,37 +158,52 @@ local function dispatch(entry, ...)
         local r = pack(pcall(inner, ...))
         if not r[1] then
             failure = r
-            error(r[2], 0)
+            error(DOWNSTREAM, 0)
         end
         result = r
         return unpack(r, 2, r.n)
     end
     local finished, out = false, nil
     Log.guard(entry.site, function(...)
-        out = pack(entry.wrapper(nextFn, ...))
-        finished = true
+        local r = pack(pcall(entry.wrapper, nextFn, ...))
+        if r[1] then
+            out, finished = r, true
+            r = nil
+        elseif r[2] ~= DOWNSTREAM then
+            -- The wrapper's own fault: the guard logs it against this layer.
+            error(r[2], 0)
+        end
+        -- A downstream error returns normally here: it is not charged to the wrapper.
     end, ...)
-    if finished then return unpack(out, 1, out.n) end
+    if finished then return unpack(out, 2, out.n) end
+    if failure then error(failure[2], 0) end
     -- The wrapper failed, or is resting. If it had already run the game's own function, that stands.
-    if called then
-        if failure then error(failure[2], 0) end
-        if result then return unpack(result, 2, result.n) end
-    end
+    if called and result then return unpack(result, 2, result.n) end
     return inner(...)
 end
 
-local function install(module, owner, name, wrapper, opts, chain)
-    local inner = owner[name]
-    local entry = { module = module, owner = owner, name = name, wrapper = wrapper, inner = inner,
-        site = tostring(module) .. ":" .. tostring(name), outermost = opts and opts.outermost == true }
+local function install(module, owner, name, wrapper, opts, chain, inner)
+    local entry = { module = module, name = name, wrapper = wrapper, inner = inner, id = opts.id,
+        outermost = opts.outermost == true, instance = opts.instance == true }
+    entry.site = tostring(module) .. ":" .. tostring(name) .. (entry.instance and "" or ("#" .. nextSerial()))
     entry.fn = function(...) return dispatch(entry, ...) end
     owner[name] = entry.fn
     chain.layers[#chain.layers + 1] = entry
     return entry
 end
 
--- On the first tick: a wrapper that asked to be outermost and was wrapped over puts a new layer on top. Its old
--- layer passes straight through, so the wrapper runs once, outside the wrapper that came after it.
+-- A layer that something else has been put over: a new layer goes on top of it. The old layer passes straight
+-- through, so the wrapper runs once, outside the wrapper that came after it.
+local function reinstall(owner, name, layer, chain)
+    layer.superseded = true
+    for i = #chain.layers, 1, -1 do
+        if chain.layers[i] == layer then table.remove(chain.layers, i) end
+    end
+    return install(layer.module, owner, name, layer.wrapper, layer, chain, owner[name])
+end
+
+local pending, ticking = {}, nil
+
 local function settle()
     if ticking then
         local tick = eventOf("OnTick")
@@ -149,54 +212,84 @@ local function settle()
     end
     local list = pending
     pending = {}
-    for _, entry in ipairs(list) do
-        if not entry.superseded and not isOff(entry.module) and entry.owner[entry.name] ~= entry.fn then
-            local chain = chainOf(entry.owner, entry.name, true)
-            entry.superseded = true
-            local fresh = install(entry.module, entry.owner, entry.name, entry.wrapper, nil, chain)
-            fresh.outermost = true
+    for _, item in ipairs(list) do
+        local entry, owner = item.entry, item.owner
+        if not entry.superseded and not isOff(entry.module) and owner[entry.name] ~= entry.fn
+            and type(owner[entry.name]) == "function" then
+            local chain = chainOf(owner, entry.name, true)
+            reinstall(owner, entry.name, entry, chain)
+        end
+    end
+end
+
+local function queue(owner, entry)
+    pending[#pending + 1] = { owner = owner, entry = entry }
+    if not ticking then
+        local tick = eventOf("OnTick")
+        if tick then
+            ticking = function() Log.guard("hooks:settle", settle) end
+            tick.Add(ticking)
         end
     end
 end
 
 function Hooks.wrap(module, owner, name, wrapper, opts)
-    if isOff(module) or type(owner) ~= "table" or type(wrapper) ~= "function" then return nil end
-    local inner = owner[name]
-    if type(inner) ~= "function" then return nil end
-    local chain = chainOf(owner, name, true)
-    -- The same wrapper asked for again (a hook installed at each world start) is the one already there.
-    for _, layer in ipairs(chain.layers) do
-        if layer.module == module and layer.wrapper == wrapper and not layer.superseded then return layer.fn end
+    if isOff(module) then return nil end
+    opts = opts or {}
+    if type(owner) ~= "table" or type(wrapper) ~= "function" then
+        skipped(module, tostring(name), "nothing to wrap")
+        return nil
     end
-    if not chain.original then chain.original = inner end
-    local entry = install(module, owner, name, wrapper, opts, chain)
-    if entry.outermost then
-        pending[#pending + 1] = entry
-        if not ticking then
-            local tick = eventOf("OnTick")
-            if tick then
-                ticking = function() Log.guard("hooks:settle", settle) end
-                tick.Add(ticking)
+    local inner, added = owner[name], false
+    if type(inner) ~= "function" then
+        if not opts.add then
+            skipped(module, tostring(name), "no such function in this build")
+            return nil
+        end
+        inner, added = noop, true
+    end
+    local chain = chainOf(owner, name, true)
+    -- The same wrapper (or the same id) asked for again, as a hook put in at each world start.
+    for _, layer in ipairs(chain.layers) do
+        if layer.module == module and not layer.superseded
+            and ((opts.id ~= nil and layer.id == opts.id) or layer.wrapper == wrapper) then
+            layer.wrapper = wrapper
+            if onTop(chain, owner[name]) then return layer.fn end
+            local fresh = reinstall(owner, name, layer, chain)
+            if fresh.outermost or opts.outermost then
+                fresh.outermost = true
+                queue(owner, fresh)
             end
+            return fresh.fn
         end
     end
+    if not chain.seen then
+        chain.seen = true
+        if not added then chain.original = inner end
+    end
+    local entry = install(module, owner, name, wrapper, opts, chain, inner)
+    if entry.outermost then queue(owner, entry) end
     return entry.fn
 end
 
 -- A Java class's methods are reached through its class metatable; patching `__index` there patches every call.
-function Hooks.wrapClass(module, javaClass, method, wrapper)
+function Hooks.wrapClass(module, javaClass, method, wrapper, opts)
     local metas = __classmetatables
     local class = javaClass and javaClass.class
     local meta = metas and class and metas[class]
     local methods = meta and meta.__index
-    if type(methods) ~= "table" then return nil end
-    return Hooks.wrap(module, methods, method, wrapper)
+    if type(methods) ~= "table" then
+        if not isOff(module) then skipped(module, "class method " .. tostring(method), "no such class in this build") end
+        return nil
+    end
+    return Hooks.wrap(module, methods, method, wrapper, opts)
 end
 
 function Hooks.original(owner, name)
-    local chain = type(owner) == "table" and chainOf(owner, name, false)
-    if chain and chain.original then return chain.original end
-    return type(owner) == "table" and owner[name] or nil
+    if type(owner) ~= "table" then return nil end
+    local chain = chainOf(owner, name, false)
+    if chain and chain.seen then return chain.original end
+    return owner[name]
 end
 
 -- Runs fn(...) with owner[name] set to `temp`, and puts back what was there, whatever fn does. Returns what

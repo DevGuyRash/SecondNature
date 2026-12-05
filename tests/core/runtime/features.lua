@@ -15,7 +15,7 @@ local function faults(Log, id, site)
     return n
 end
 local Log = S.fresh(LOG)
-local game = S.events({ "OnGameStart", "OnPlayerUpdate" })
+local game = S.events({ "OnGameStart", "OnPlayerUpdate", "OnTickEvenPaused" })
 local Hooks = S.fresh "SecondNature/Core/Runtime/Hooks"
 local Features = S.fresh "SecondNature/Core/Runtime/Features"
 local eq, check = S.eq, S.check
@@ -87,7 +87,7 @@ eq(#installed, 0, "without a second install")
 -- A fresh registry for first-boot cases.
 S.game()
 Log = S.fresh(LOG)
-game = S.events({ "OnGameStart", "OnPlayerUpdate" })
+game = S.events({ "OnGameStart", "OnPlayerUpdate", "OnTickEvenPaused" })
 Hooks = S.fresh "SecondNature/Core/Runtime/Hooks"
 Features = S.fresh "SecondNature/Core/Runtime/Features"
 installed, handled = {}, {}
@@ -119,7 +119,7 @@ eq(installed[#installed], "map", "installed once")
 -- An install that throws leaves its module off, removes what it had registered, and does not stop the others.
 S.game()
 Log = S.fresh(LOG)
-game = S.events({ "OnGameStart", "OnPlayerUpdate" })
+game = S.events({ "OnGameStart", "OnPlayerUpdate", "OnTickEvenPaused" })
 Hooks = S.fresh "SecondNature/Core/Runtime/Hooks"
 Features = S.fresh "SecondNature/Core/Runtime/Features"
 installed, handled = {}, {}
@@ -139,6 +139,54 @@ game.fire("OnPlayerUpdate")
 eq(handled.logistics, nil, "its partial registrations were taken out")
 Features.boot({ core = core })
 eq(Features.on("logistics"), false, "it is not retried until restart")
+
+-- Boot's switch and conflict functions: nil means on, and a throw changes nothing and stops nothing.
+S.game()
+Log = S.fresh(LOG)
+game = S.events({ "OnGameStart", "OnPlayerUpdate", "OnTickEvenPaused" })
+Hooks = S.fresh "SecondNature/Core/Runtime/Hooks"
+Features = S.fresh "SecondNature/Core/Runtime/Features"
+installed, handled = {}, {}
+for _, id in ipairs({ "autopilot", "logistics", "defense" }) do Features.declare(decl(id)) end
+Features.boot({ core = core, switch = function(id) return nil end })
+check(Features.on("autopilot") and Features.on("logistics"), "a switch that answers nil means on")
+Features.boot({ core = core,
+    switch = function(id) if id == "autopilot" then error("settings service not ready") end return true end,
+    conflict = function(id) if id == "logistics" then error("legacy list broke") end end })
+check(Features.on("autopilot") and Features.on("logistics") and Features.on("defense"), "a throwing switch or conflict leaves modules on")
+eq(#installed, 3, "and boot went on to every module")
+check(#Log.module("feature"):recent(100, "site=feature:switch") > 0, "the throw is logged")
+
+-- Reasons stay accurate: a failed install, switched off, then on again, still says the install failed.
+S.game()
+Log = S.fresh(LOG)
+game = S.events({ "OnGameStart", "OnPlayerUpdate", "OnTickEvenPaused" })
+Hooks = S.fresh "SecondNature/Core/Runtime/Hooks"
+Features = S.fresh "SecondNature/Core/Runtime/Features"
+Features.declare(decl("autopilot", { install = function() error("bad install") end }))
+Features.boot({ core = core })
+eq(Features.status()[1].why, "install failed, see the log", "failed")
+Features.boot({ core = core, switch = function() return false end })
+eq(Features.status()[1].why, "switched off in the settings", "then switched off")
+Features.boot({ core = core })
+eq(Features.on("autopilot"), false, "switched on again: still off")
+eq(Features.status()[1].why, "install failed, see the log", "and the reason is the install, not the switch")
+
+-- Boot subscribes the clock's tick, once however often it runs, and the clock advances from it.
+S.game()
+Log = S.fresh(LOG)
+game = S.events({ "OnGameStart", "OnPlayerUpdate", "OnTickEvenPaused" })
+local clock = S.clock(7000)
+Hooks = S.fresh "SecondNature/Core/Runtime/Hooks"
+local Clock = S.fresh "SecondNature/Core/Runtime/Clock"
+Features = S.fresh "SecondNature/Core/Runtime/Features"
+Features.boot({ core = core })
+Features.boot({ core = core })
+eq(game.count("OnTickEvenPaused"), 1, "one tick handler however many boots")
+game.fire("OnTickEvenPaused")
+clock.ms = clock.ms + 40
+game.fire("OnTickEvenPaused")
+eq(Clock.now(), 40, "the clock advances from the runtime's tick")
 
 -- The entry file: inert, and only the global.
 Features, Hooks = nil, nil

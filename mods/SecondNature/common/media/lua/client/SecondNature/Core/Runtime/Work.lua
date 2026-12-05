@@ -3,7 +3,8 @@
 --   Work.now(key, step, done, failed)           something the player is waiting for; it runs its first slice at once, and
 --                                               a new job with the same key replaces an unfinished one
 --   Work.add(name, step, done, failed, onCancel) background; `onCancel` lets go of what the job holds open (a file)
---   Work.routine(name, step, done, failed)      background that comes round again by itself; its end is not logged
+--   Work.routine(name, step, done, failed)      background like add, but its end is not logged; the caller adds it again
+--                                               when it wants it to come round (`done` or its own timer)
 --   Work.cancel(key) / Work.cancelLike(prefix) / Work.busy([key])
 --   Work.tick(frontMs, backMs)                  once a frame (OnTickEvenPaused): front jobs first, background only when no
 --                                               front job waits
@@ -31,11 +32,17 @@ local function job(name, step, done, failed, onCancel)
     return { name = name, step = step, done = done, failed = failed, ms = 0, slices = 0, longest = 0, onCancel = onCancel }
 end
 
+-- Guard state is kept per operation, not per job: a key is a word and a number ("menu12"), and one site for each
+-- number would leave a record behind for every job that ever ran.
+local function site(j, what)
+    return "work:" .. string.gsub(j.name, "%d+$", "") .. (what and (":" .. what) or "")
+end
+
 local function released(j)
     local f = j.onCancel
     if f then
         j.onCancel = nil
-        Log.guard("work:" .. j.name .. ":cancel", f)
+        Log.guard(site(j, "cancel"), f)
     end
 end
 
@@ -49,17 +56,21 @@ function Work.routine(name, step, done, failed)
     Work.queue[#Work.queue + 1] = j
 end
 
+-- Takes the matching jobs out of the lists first, then lets each go: a callback that cancels a key of its own
+-- finds the lists already settled, and cannot remove a neighbour.
 local function cancelWhere(match)
     for i = 1, #running do if match(running[i].name) then running[i].cancelled = true end end
+    local gone = {}
     for _, list in ipairs({ Work.front, Work.queue }) do
         for i = #list, 1, -1 do
             if match(list[i].name) then
                 list[i].cancelled = true
-                released(list[i])
+                gone[#gone + 1] = list[i]
                 table.remove(list, i)
             end
         end
     end
+    for _, j in ipairs(gone) do released(j) end
 end
 
 function Work.cancel(key)
@@ -95,7 +106,7 @@ local function run(list, budgetMs, quiet)
         local j, from = list[1], Clock.wallMs()
         running[#running + 1] = j
         local ran, finished = false, false
-        Log.guard("work:" .. j.name, function()
+        Log.guard(site(j), function()
             finished = advance(j, deadline)
             ran = true
         end)
@@ -115,8 +126,8 @@ local function run(list, budgetMs, quiet)
             elseif not (quiet or j.quiet) then
                 logger():event("job", fields)
             end
-            if ran and j.done then Log.guard("work:" .. j.name .. ":done", j.done)
-            elseif not ran and j.failed then Log.guard("work:" .. j.name .. ":failed", j.failed) end
+            if ran and j.done then Log.guard(site(j, "done"), j.done)
+            elseif not ran and j.failed then Log.guard(site(j, "failed"), j.failed) end
         end
         if Clock.wallMs() >= deadline then return end
     end

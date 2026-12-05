@@ -215,7 +215,7 @@ D.files["media/ui/SecondNature/Foo.png"] = true
 D.missing["media/ui/Perks/Foo.png"], D.missing["media/ui/Perks/Bar.png"] = true, true
 eq(Theme.icon("Foo").name, "media/ui/SecondNature/Foo.png", "shipped art first")
 eq(Theme.icon("Bar"), nil, "nothing found is nil, not an error")
-Theme.stock.Bar = "FavoriteStar"
+Theme.setStock("Bar", "FavoriteStar")
 eq(Theme.icon("Bar").name, "FavoriteStar", "else the stock fallback the module that ships the art named")
 local real = getTexture
 local asked = {}
@@ -235,3 +235,50 @@ near(green.g, 0.82, "full is green") near(red.r, 0.62, "empty is dark red")
 near(Theme.timeLeft(0.125).r, 0.76, "halfway between the first two stops: (0.62 + 0.90) / 2")
 near(Theme.timeLeft(-5).r, 0.62, "below empty is empty") near(Theme.timeLeft("x").r, 0.62, "not a number is empty")
 S.pass("theme: spans, rich text, translation, icons, time colours")
+
+-- A name with no art is asked of the engine once, not every frame (a row asks for its icon each time it draws).
+do
+    local real2 = getTexture
+    local asked2, fileAsks = 0, 0
+    function getTexture(name) asked2 = asked2 + 1; return real2(name) end
+    local realExists = fileExists
+    function fileExists(path) fileAsks = fileAsks + 1; return realExists(path) end
+    D.missing["media/ui/Perks/Nothing.png"] = true
+    for _ = 1, 50 do eq(Theme.icon("Nothing"), nil, "no art") end
+    check(asked2 <= 2 and fileAsks <= 1, "50 frames of a missing icon cost " .. asked2 .. " texture lookups and " .. fileAsks .. " file checks")
+    D.files["media/ui/SecondNature/Later.png"] = true
+    eq(Theme.icon("Later").name, "media/ui/SecondNature/Later.png", "found art is kept")
+    local before = asked2
+    for _ = 1, 50 do Theme.icon("Later") end
+    eq(asked2, before, "and not asked for again")
+    Theme.forget()
+    Theme.icon("Nothing")
+    check(asked2 > before, "forget lets the kept icons go")
+    getTexture, fileExists = real2, realExists
+end
+
+-- A character of its own in the game's Lua stays one: the degree sign is UTF-16 unit 176 there (and two bytes in plain Lua),
+-- so "A" and the sign are two characters and a one-character width puts them on two lines in both.
+do
+    local deg = "\194\176"
+    D.font(7, 16); Theme.forget()
+    local lines2 = Theme.wrap("A" .. deg, 7)
+    eq(#lines2, 2, "one character to a line")
+    eq(lines2[1], "A", "the first") eq(lines2[2], deg, "and the sign whole")
+    local parts = Theme.pieces("A" .. deg .. "B", 7, Theme.metrics().small)
+    eq(#parts, 3, "pieces of a word never join a sign to its letter")
+    -- A cut falls after a whole character too.
+    eq(Theme.fit("A" .. deg .. "BBBBBBBB", 7 * 4), "A...", "a cut before the sign is clean: room for one character and the dots")
+end
+
+-- Span layouts kept on a list are bounded.
+do
+    local spans2 = { { "alpha beta gamma delta epsilon" } }
+    for w = 40, 400, 20 do Theme.wrapSpans(spans2, w) end
+    local n = 0
+    for k in pairs(spans2.__layout) do if k ~= "count" then n = n + 1 end end
+    check(n <= 4, "a list dragged through many widths keeps a few layouts, not one per width: " .. n)
+    local again = Theme.wrapSpans(spans2, 400)
+    eq(Theme.wrapSpans(spans2, 400), again, "the latest is still kept")
+end
+S.pass("theme: icon misses kept, UTF-16 characters, bounded span layouts")

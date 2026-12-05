@@ -182,7 +182,7 @@ local Clock = S.fresh "SecondNature/Core/Runtime/Clock"
 Features = S.fresh "SecondNature/Core/Runtime/Features"
 Features.boot({ core = core })
 Features.boot({ core = core })
-eq(game.count("OnTickEvenPaused"), 1, "one tick handler however many boots")
+eq(game.count("OnTickEvenPaused"), 2, "the clock and the work scheduler each have one tick handler however many boots")
 game.fire("OnTickEvenPaused")
 clock.ms = clock.ms + 40
 game.fire("OnTickEvenPaused")
@@ -209,3 +209,30 @@ local list = SecondNature.features()
 eq(type(list), "table", "the feature list is read on demand")
 eq(#list, 0, "empty before any module is declared")
 S.pass("runtime/features")
+
+-- Boot runs the work scheduler from the frame tick: a job waiting for the tick finishes, and its frame ends with the drawing.
+do
+    local ev = S.events({ "OnTickEvenPaused", "OnPostUIDraw" })
+    local clk = S.clock(900000)
+    for _, name in ipairs({ "Clock", "Work", "Hooks", "Features" }) do package.loaded["SecondNature/Core/Runtime/" .. name] = nil end
+    local W = require "SecondNature/Core/Runtime/Work"
+    local F = require "SecondNature/Core/Runtime/Features"
+    local steps = 0
+    W.add("late", function() steps = steps + 1; return steps >= 3 end)
+    eq(steps, 0, "nothing runs before boot")
+    F.boot({})
+    eq(ev.count("OnPostUIDraw"), 1, "the end of the frame is wired once")
+    F.boot({})
+    eq(ev.count("OnPostUIDraw"), 1, "however often boot runs")
+    local frames = W.frame
+    ev.fire("OnTickEvenPaused")
+    check(steps >= 1, "a background job runs from the frame tick")
+    for _ = 1, 5 do ev.fire("OnTickEvenPaused"); ev.fire("OnPostUIDraw") end
+    eq(steps, 3, "and finishes")
+    check(W.frame > frames, "frames are counted")
+    local front = 0
+    W.now("front", function() front = front + 1; clk.ms = clk.ms + 4; return front >= 3 end)
+    for _ = 1, 4 do ev.fire("OnTickEvenPaused"); ev.fire("OnPostUIDraw") end
+    eq(front, 3, "a job the player waits for finishes through the same tick")
+end
+S.pass("runtime/features: boot wires the work scheduler")

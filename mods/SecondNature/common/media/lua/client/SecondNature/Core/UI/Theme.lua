@@ -143,10 +143,12 @@ end
 local KEPT_MAX = 2000
 local widths, widthsN, fits, fitsN, wraps, wrapsN = {}, 0, {}, 0, {}, 0
 local heights = {}
+local icons = {}
 
 -- Lets every kept measure, cut and wrap go (a font reload, or the tests, which stand in fonts of other sizes).
 function Theme.forget()
     widths, widthsN, fits, fitsN, wraps, wrapsN, heights, current = {}, 0, {}, 0, {}, 0, {}, nil
+    icons = {}
 end
 
 -- How many measures, cuts and wraps are kept (the tests read it).
@@ -180,13 +182,16 @@ function Theme.width(text, font)
     return w
 end
 
--- A unit that continues the character before it: a UTF-8 continuation byte (portable Lua) or the second half of a
--- surrogate pair (the game's strings are Java strings and string.byte gives a UTF-16 unit). A cut before one splits
--- a character, so it moves back. (A Latin-1 unit in the game looks like a continuation byte: the cut moves back
--- one character further, which costs nothing but a character.)
+-- A unit that continues the character before it. In the game's Lua a string is a Java string and string.byte gives a
+-- UTF-16 unit: only the second half of a surrogate pair (an emoji) continues a character, and a unit such as the degree
+-- sign (176) is a character of its own. In plain Lua a string is bytes of UTF-8, and a byte 0x80..0xBF continues one. (A
+-- literal "\195\169" is one unit in the game's Lua and two bytes in plain Lua: that tells the two apart.)
+local UTF16 = #"\195\169" == 1
 local function continues(text, i)
     local u = string.byte(text, i)
-    return u ~= nil and ((u >= 0x80 and u <= 0xBF) or (u >= 0xDC00 and u <= 0xDFFF))
+    if u == nil then return false end
+    if UTF16 then return u >= 0xDC00 and u <= 0xDFFF end
+    return u >= 0x80 and u <= 0xBF
 end
 
 -- The longest start of `text` (in units) for which `ok(start)` holds, never ending inside a character; 0 when none.
@@ -298,7 +303,7 @@ end
 -- Translated text: `UI_SecondNature_<id>` with the game's %1 .. %n arguments. The core's own few strings have English
 -- defaults here until a translation file carries them; an id with neither is returned as it is.
 Theme.defaults = {
-    menuWorking = "Working...", menuEmpty = "Nothing to show",
+    menuWorking = "Working...", menuEmpty = "Nothing to show", menuMore = "More...",
 }
 function Theme.t(id, ...)
     local key = "UI_SecondNature_" .. tostring(id)
@@ -357,9 +362,21 @@ function Theme.game(name) return lookup(name) end
 Theme.stock = {}
 
 -- The icon `name`: shipped art (media/ui/SecondNature/<name>.png), else its stock fallback, else the game's perk art.
+-- What was found, and that nothing was, is kept per name: a row asks for its icon every frame. `Theme.setStock` and
+-- `Theme.forget` let it go.
 function Theme.icon(name)
     if not name then return nil end
-    return Theme.file("media/ui/SecondNature/" .. name .. ".png") or lookup(Theme.stock[name]) or lookup("media/ui/Perks/" .. name .. ".png")
+    local kept = icons[name]
+    if kept ~= nil and (kept == false or Theme.usable(kept)) then return kept or nil end
+    local texture = Theme.file("media/ui/SecondNature/" .. name .. ".png") or lookup(Theme.stock[name]) or lookup("media/ui/Perks/" .. name .. ".png")
+    icons[name] = texture or false
+    return texture
+end
+
+-- The stock texture a name falls back to when its art is not mounted.
+function Theme.setStock(name, texture)
+    Theme.stock[name] = texture
+    icons[name] = nil
 end
 
 -- Coloured text ------------------------------------------------------------------------------------------------------
@@ -382,7 +399,7 @@ end
 local layoutKey = "__layout"
 
 -- Lines of placed words, each word {text, color, x}; wraps only at spaces. A span list keeps its layouts on itself
--- (per font, line height and width): a row is rebuilt twice a second and drawn every frame, so a frame only reads
+-- (per font, line height and width, the last four): a row is rebuilt twice a second and drawn every frame, so a frame only reads
 -- them, and they go when the list does. The result is shared: read it, never change it.
 function Theme.wrapSpans(spans, width, font)
     font = fontOf(font)
@@ -390,8 +407,10 @@ function Theme.wrapSpans(spans, width, font)
     local known = spans[layoutKey]
     if known and known[key] then return known[key] end
     local lines = Theme.layoutSpans(spans, width, font)
-    if not known then known = {}; spans[layoutKey] = known end
+    -- A few layouts only (a window dragged wider would otherwise leave one per width on a list that is kept).
+    if not known or (known.count or 0) >= 4 then known = { count = 0 }; spans[layoutKey] = known end
     known[key] = lines
+    known.count = known.count + 1
     return lines
 end
 

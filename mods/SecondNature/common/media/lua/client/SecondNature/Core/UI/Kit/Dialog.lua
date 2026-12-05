@@ -7,7 +7,10 @@
 -- entered text, and Escape is no or cancel; in `choose` 1 and 2 give the two answers (each button says its number) and
 -- Escape cancels. A key answers on its release, and only if it was pressed while the dialog was up, so the key that
 -- opened the dialog does not answer it too; the keys a dialog uses are kept from the window under it and from the game.
--- The controller: A is the first answer, B the last.
+-- The controller: the dialog's controls (the entry, then the answer buttons) are in its navigation, so the D-pad reaches each
+-- and A presses it (on the entry A opens the on-screen keyboard); where there are two answers A is the first and B the last,
+-- in `choose` and `ask` B cancels. A text too long for the viewport scrolls (wheel; up and down on a controller) above
+-- answer buttons that stay in view.
 --
 -- opts, for every dialog: text, player (the local player index: the dialog is centred on that player's screen), intent
 -- (a name for the log). ask: default, ok(value), cancel(), empty (an empty answer is allowed), longest (characters).
@@ -75,8 +78,17 @@ function Box:prerender()
     ISPanelJoypad.prerender(self)
     local m = Theme.metrics()
     local c = colors.text
-    for index, line in ipairs(self.lines) do
-        self:drawTextCentre(line, self.width / 2, self.textTop + (index - 1) * m.smallH, c.r, c.g, c.b, 1, m.small)
+    -- Only the lines in view are drawn, inside their own stencil: the text never reaches the answers below it.
+    self:setStencilRect(0, self.textTop, self.width, self.visibleLines * m.smallH)
+    for index = self.scroll + 1, math.min(#self.lines, self.scroll + self.visibleLines) do
+        self:drawTextCentre(self.lines[index], self.width / 2, self.textTop + (index - self.scroll - 1) * m.smallH, c.r, c.g, c.b, 1, m.small)
+    end
+    self:clearStencilRect()
+    if self.visibleLines < #self.lines then
+        local room = self.visibleLines * m.smallH
+        local span = math.max(8, room * self.visibleLines / #self.lines)
+        local top = self.scroll / (#self.lines - self.visibleLines) * (room - span)
+        self:drawRect(self.width - 5, self.textTop + top, 3, span, 0.6, colors.dim.r, colors.dim.g, colors.dim.b)
     end
     if self.okButton and self.entry then
         local value = Text.trim(self.entry:getText())
@@ -84,10 +96,39 @@ function Box:prerender()
     end
 end
 
+-- The controller's way around: the entry (if any) on the first line, the answers on the next, so up and down move between
+-- them, left and right along the answers, A presses the one that is focused. B is the last answer; A is the first only
+-- where there are two answers and no entry (a question is answered at once).
 function Box:onGainJoypadFocus(joypadData)
     ISPanelJoypad.onGainJoypadFocus(self, joypadData)
-    if self.buttons[1] then self:setISButtonForA(self.buttons[1]) end
-    if self.buttons[#self.buttons] then self:setISButtonForB(self.buttons[#self.buttons]) end
+    self.joypadButtonsY, self.joypadButtons, self.joypadIndexY, self.joypadIndex = {}, {}, 1, 1
+    if self.entry then self:insertNewLineOfButtons(self.entry) end
+    self:insertNewLineOfButtons(unpack(self.buttons))
+    if self.entry then self.entry:setJoypadFocused(true, joypadData) end
+    if self.bind.a and self.buttons[1] then self:setISButtonForA(self.buttons[1]) end
+    if self.bind.b and self.buttons[#self.buttons] then self:setISButtonForB(self.buttons[#self.buttons]) end
+end
+
+function Box:onJoypadDirDown(joypadData)
+    if self.entry and self.joypadIndexY == 1 then self.entry:setJoypadFocused(false, joypadData) end
+    if self.entry or self.visibleLines >= #self.lines then ISPanelJoypad.onJoypadDirDown(self, joypadData)
+    else self:scrollBy(1) end
+end
+function Box:onJoypadDirUp(joypadData)
+    if self.entry or self.visibleLines >= #self.lines then
+        ISPanelJoypad.onJoypadDirUp(self, joypadData)
+        if self.entry and self.joypadIndexY == 1 then self.entry:setJoypadFocused(true, joypadData) end
+    else self:scrollBy(-1) end
+end
+
+-- Lines of text that do not all fit are scrolled.
+function Box:scrollBy(lines)
+    self.scroll = math.max(0, math.min(#self.lines - self.visibleLines, self.scroll + lines))
+end
+function Box:onMouseWheel(delta)
+    if self.visibleLines >= #self.lines then return false end
+    self:scrollBy(delta > 0 and 1 or -1)
+    return true
 end
 
 -- Closes the dialog, then runs what the answer was: the dialog is gone before anything it starts can open another.
@@ -99,11 +140,11 @@ function Box:answer(run, as)
     self:removeFromUIManager()
     if self.joypad then pcall(setJoypadFocus, self.player, self.prevFocus) end
     Log.module("core"):event("ui.dialog", { intent = self.intent, answered = as }, self.player)
-    if run then Log.guard("core.dialog:" .. tostring(self.intent or "dialog"), run, self.value and self.value(self)) end
+    if run then Log.guard(tostring(self.module or "core") .. ":dialog." .. tostring(self.intent or "dialog"), run, self.value and self.value(self)) end
 end
 
 -- Builds the panel: `lines` of text, an optional entry, and the buttons ({label, run, as, tone, primary}).
-local function build(opts, buttons, entryFirst)
+local function build(opts, buttons, bind)
     local m = Theme.metrics()
     local sx, sy, sw, sh = screenOf(opts.player)
     local roomW = math.min(Dialog.maxTextWidth(), sw - 72)
@@ -112,10 +153,13 @@ local function build(opts, buttons, entryFirst)
     for _, line in ipairs(lines) do widest = math.max(widest, Theme.width(line, m.small)) end
     -- Buttons sized by their labels, not by the text; a label is cut only when one button alone cannot fit the screen.
     local labelMax = sw - 80 - 2 * m.pad
+    -- A button that carries a controller glyph (32 pixels and 5 either side, as ISButton:setWidthToTitle adds) is that much wider.
+    local joypad = opts.player ~= nil and JoypadState and JoypadState.players[opts.player + 1] ~= nil
     local bw = 0
-    for _, b in ipairs(buttons) do
+    for index, b in ipairs(buttons) do
         b.shown = Theme.fit(b.label, labelMax, m.small)
-        bw = math.max(bw, Theme.width(b.shown, m.small) + 2 * m.pad)
+        local glyph = joypad and ((bind.a and index == 1) or (bind.b and index == #buttons))
+        bw = math.max(bw, Theme.width(b.shown, m.small) + 2 * m.pad + (glyph and 37 or 0))
     end
     -- Side by side where they fit the screen, else one under another.
     local stacked = bw * #buttons + (#buttons - 1) * m.gap + 40 > sw - 40
@@ -123,19 +167,23 @@ local function build(opts, buttons, entryFirst)
     local entryH = opts.entry and (m.entry + m.pad) or 0
     local width = math.min(sw - 20, math.max(widest + 2 * m.pad, rowW + 2 * m.pad, opts.entry and 360 or 0))
     local buttonsH = stacked and (#buttons * (m.button + m.gap)) or m.button
-    local height = m.pad + #lines * m.smallH + m.pad + entryH + buttonsH + m.pad
+    -- The text takes what the viewport leaves above the entry and the answers, which stay in view; the rest scrolls.
+    local fixed = m.pad + m.pad + entryH + buttonsH + m.pad
+    local visibleLines = math.max(1, math.min(#lines, math.floor((sh - 20 - fixed) / m.smallH)))
+    local height = m.pad + visibleLines * m.smallH + m.pad + entryH + buttonsH + m.pad
     local box = Box:new(sx + math.floor((sw - width) / 2), sy + math.floor((sh - height) / 2), width, height)
     box:initialise()
     box.backgroundColor = { r = colors.window.r, g = colors.window.g, b = colors.window.b, a = 0.97 }
     box.borderColor = colors.border
     box.moveWithMouse = true
     box.lines, box.textTop, box.intent, box.player, box.buttons = lines, m.pad, opts.intent, opts.player, {}
-    box.entryTop = m.pad + #lines * m.smallH + m.pad
+    box.visibleLines, box.scroll, box.bind, box.module = visibleLines, 0, bind or {}, opts.module
+    box.entryTop = m.pad + visibleLines * m.smallH + m.pad
     local top = box.entryTop + entryH
     for index, b in ipairs(buttons) do
         local x = stacked and math.floor((width - bw) / 2) or math.floor((width - rowW) / 2) + (index - 1) * (bw + m.gap)
         local y = stacked and (top + (index - 1) * (m.button + m.gap)) or top
-        local widget = Kit.button(box, b.shown, function() box:answer(b.run, b.as) end, { tone = b.tone, width = bw, id = "dialog" })
+        local widget = Kit.button(box, b.shown, function() box:answer(b.run, b.as) end, { tone = b.tone, width = bw, id = opts.module })
         widget:setX(x)
         widget:setY(y)
         b.widget = widget
@@ -159,7 +207,7 @@ end
 -- Something to know, with only an OK. Return, Enter and Escape close it.
 function Dialog.tell(opts)
     local buttons = { { label = getText("UI_Ok"), as = "ok", tone = "primary", run = opts.ok } }
-    local box = build(opts, buttons)
+    local box = build(opts, buttons, { a = true })
     local close = { as = "ok", run = function() box:answer(opts.ok, "ok") end }
     Dialog.keys(box, { [Keyboard.KEY_RETURN] = close, [Keyboard.KEY_NUMPADENTER] = close, [Keyboard.KEY_ESCAPE] = close })
     return show(box, opts)
@@ -171,7 +219,7 @@ function Dialog.confirm(opts)
         { label = opts.yesLabel or getText("UI_Yes"), as = "yes", tone = "primary", run = opts.yes },
         { label = opts.noLabel or getText("UI_No"), as = "no", run = opts.no },
     }
-    local box = build(opts, buttons)
+    local box = build(opts, buttons, { a = true, b = true })
     local yes = { as = "yes", run = function() box:answer(opts.yes, "yes") end }
     local no = { as = "no", run = function() box:answer(opts.no, "no") end }
     Dialog.keys(box, { [Keyboard.KEY_RETURN] = yes, [Keyboard.KEY_NUMPADENTER] = yes, [Keyboard.KEY_ESCAPE] = no })
@@ -187,7 +235,7 @@ function Dialog.choose(opts)
         { label = "2. " .. tostring(second.label), as = "second", tone = "primary", run = second.run },
         { label = getText("UI_Cancel"), as = "cancel", run = opts.cancel },
     }
-    local box = build(opts, buttons)
+    local box = build(opts, buttons, { b = true })
     Dialog.keys(box, {
         [Keyboard.KEY_1] = { as = "first", run = function() box:answer(first.run, "first") end },
         [Keyboard.KEY_2] = { as = "second", run = function() box:answer(second.run, "second") end },
@@ -203,7 +251,7 @@ function Dialog.ask(opts)
         { label = getText("UI_Ok"), as = "ok", tone = "primary" },
         { label = getText("UI_Cancel"), as = "cancel", run = cancel },
     }
-    local box = build({ text = opts.text, player = opts.player, intent = opts.intent, entry = true }, buttons)
+    local box = build({ text = opts.text, player = opts.player, intent = opts.intent, module = opts.module, entry = true }, buttons, { b = true })
     box.empty = opts.empty == true
     local entry = ISTextEntryBox:new(tostring(opts.default or ""), 0, 0, box.width - 2 * Theme.metrics().pad, Theme.metrics().entry)
     entry:initialise()

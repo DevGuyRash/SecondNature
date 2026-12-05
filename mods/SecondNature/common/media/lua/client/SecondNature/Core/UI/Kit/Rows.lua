@@ -45,6 +45,20 @@ function Rows.kind(name, definition) Rows.kinds[name] = definition end
 
 local function guard(site, fn, ...) return Log.guard(site, fn, ...) end
 
+-- Guard sites belong to the list (its `id`, module-qualified: "logistics.pane"), so one failing handler never rests
+-- another list's: "<id>:rows.<what>", logged to the module the id names.
+function Rows:site(what) return tostring(self.id or "core") .. ":rows." .. what end
+
+-- A row's identity across rebuilds: its key, else its id, title, text or label (a view builds new tables twice a second).
+local function keyOf(row) return row.key or row.id or row.title or row.text or row.label end
+
+-- Highlights row i (0: none), remembering which row it is.
+function Rows:setIndex(i)
+    self.index = i
+    local entry = self.layout[i]
+    self.indexKey = entry and keyOf(entry.row) or nil
+end
+
 function Rows:new(x, y, width, height)
     local o = ISPanelJoypad.new(self, x, y, width, height)
     o:noBackground()
@@ -143,14 +157,19 @@ kinds.bar = {
     measure = function() return Theme.metrics().smallH + 14 end,
     draw = function(self, row, x, y, w)
         local m = Theme.metrics()
+        local rightText = row.right
         local rightW = row.rightSpans and Theme.spansWidth(row.rightSpans) or row.right and Theme.width(row.right) or 0
+        if rightW > math.floor(w * 0.5) then
+            rightText = Theme.fit(row.right or Theme.joinSpans(row.rightSpans), math.floor(w * 0.5))
+            rightW = Theme.width(rightText)
+        end
         local gainW = row.gain and Theme.width(row.gain) + 10 or 0
         local room = w - (rightW > 0 and rightW + 8 or 0) - gainW
         local label = Theme.fit(row.label, room)
         self:text(label, x, y, colors.text)
         if row.gain then self:text(row.gain, x + Theme.width(label) + 10, y, row.loss and colors.bad or colors.good) end
-        if row.rightSpans then self:spansRight(row.rightSpans, x + w, y, colors.dim)
-        elseif row.right then self:textRight(row.right, x + w, y, colors.dim) end
+        if row.rightSpans and rightText == nil then self:spansRight(row.rightSpans, x + w, y, colors.dim)
+        elseif rightText then self:textRight(rightText, x + w, y, colors.dim) end
         self:rect(x, y + m.smallH + 2, w, 5, colors.line)
         local c = row.color or colors.accent
         self:rect(x, y + m.smallH + 2, w * math.max(0, math.min(1, row.fraction or 0)), 5, c, 1)
@@ -205,7 +224,11 @@ kinds.row = {
         local data = {}
                 local x = leftEdge(row, m)
         local rightW = 0
-        if row.rightSpans then rightW = math.min(Theme.spansWidth(row.rightSpans), math.floor((w - x) * 0.5))
+        if row.rightSpans then
+            -- Never more than the half reserved here: wider coloured text is drawn as plain text cut to it.
+            local full = Theme.spansWidth(row.rightSpans)
+            rightW = math.min(full, math.floor((w - x) * 0.5))
+            if full > rightW then data.right = Theme.fit(Theme.joinSpans(row.rightSpans), rightW); rightW = Theme.width(data.right) end
         elseif row.right then
             data.right = Theme.fit(row.right, math.floor((w - x) * 0.45))
             rightW = Theme.width(data.right)
@@ -261,7 +284,7 @@ kinds.row = {
         local base = x + tx
         local tone = toneOf(row)
         local rightTone = colors[row.rightTone or "dim"] or colors.dim
-        if row.rightSpans then self:spansRight(row.rightSpans, x + w, top, rightTone)
+        if row.rightSpans and not data.right then self:spansRight(row.rightSpans, x + w, top, rightTone)
         elseif data.right then self:textRight(data.right, x + w, top, rightTone, nil, fade)
         elseif data.chevron then self:textRight(">", x + w, top, colors.dim) end
         if data.titleLines then
@@ -313,13 +336,13 @@ function Rows:measure()
             local kind = kinds[name]
             local h, data = 0, nil
             if kind then
-                h, data = guard("core.rows:measure:" .. name, kind.measure, row, w, self)
+                h, data = guard(self:site("measure:" .. name), kind.measure, row, w, self)
                 h = tonumber(h) or 0
             end
             data = data or {}
             data.index = index
             list[index] = { row = row, kind = kind, name = name, x = x, y = y, w = w, h = h, data = data,
-                zones = kind and kind.zones and guard("core.rows:zones:" .. name, kind.zones, row, x, y, w, h) or nil }
+                zones = kind and kind.zones and guard(self:site("zones:" .. name), kind.zones, row, x, y, w, h) or nil }
             y = y + h
         end
         self.contentHeight = y + p
@@ -338,12 +361,16 @@ function Rows:setRows(rows, keep)
     self.rows = rows or {}
     if not keep then self.scroll = 0 end
     self:measure()
-    if self.index > #self.layout then self.index = 0 end
-    -- A row moved by the keyboard stays highlighted however the rows are made again.
-    if self.follow then
-        for i, entry in ipairs(self.layout) do if entry.row.key == self.follow then self.index = i end end
-    end
-    if self.follow and self.index > 0 then self:showRow(self.index) end
+    -- The highlight stays on the same row however the rows are made again (a view rebuilds them twice a second): found by
+    -- its key; a row that is gone drops the highlight.
+    if self.indexKey ~= nil then
+        local found = 0
+        for i, entry in ipairs(self.layout) do if keyOf(entry.row) == self.indexKey then found = i; break end end
+        self.index = found
+        if found == 0 then self.indexKey = nil end
+    elseif self.index > #self.layout then self.index = 0 end
+    if self.moved and self.index > 0 then self:showRow(self.index) end
+    self.moved = nil
 end
 
 -- Lines broken to fit are broken again for a new size.
@@ -391,12 +418,17 @@ end
 function Rows:onMouseMove() self.pointer = true; self:updateDrag(); return true end
 function Rows:onMouseMoveOutside() self.pointer = nil; self:updateDrag(); return true end
 
-local function menuOpen()
-    return ISContextMenu and ISContextMenu.instance and ISContextMenu.instance.visibleCheck
+-- Whether a context menu is open for this list's player (the game keeps one per player: getPlayerContextMenu).
+local playerOf
+local function menuOpen(self)
+    local index = playerOf(self)
+    if index == nil or not getPlayerContextMenu then return false end
+    local menu = getPlayerContextMenu(index)
+    return menu ~= nil and menu:isAnyVisible() == true
 end
 
 function Rows:hovered()
-    if not self.pointer or menuOpen() then return nil end
+    if not self.pointer or menuOpen(self) then return nil end
     local mx = self:getMouseX()
     if mx < 0 or mx >= self.width then return nil end
     return self:rowAt(self:getMouseY())
@@ -420,7 +452,26 @@ local function checkHit(self, entry)
     return mx >= x and mx < x + box(m) + m.gap
 end
 
+-- The scroll bar: a thumb at the right edge that can be dragged, and a track that jumps to where it is clicked.
+function Rows:thumb()
+    local span = math.max(8, self.height * self.height / self.contentHeight)
+    local room = self.contentHeight - self.height
+    return room > 0 and (self.scroll / room * (self.height - span)) or 0, span
+end
+
+function Rows:scrollToThumb(top)
+    local _, span = self:thumb()
+    local room = self.height - span
+    if room <= 0 then return end
+    self.scroll = math.max(0, math.min(1, top / room)) * (self.contentHeight - self.height)
+    self:clamp()
+end
+
 function Rows:prerender()
+    -- A click outside the list lets the keyboard go: the keys a list takes are its own only while it has the keyboard.
+    local down = isMouseButtonDown and isMouseButtonDown(0) or false
+    if down and not self.wasDown and Rows.focused == self and not self:isMouseOver() then Rows.focused = nil end
+    self.wasDown = down
     local m = Theme.metrics()
     self:setStencilRect(0, 0, self.width, self.height)
     local hovered = self:hovered()
@@ -442,7 +493,7 @@ function Rows:prerender()
                 zones = {}
                 for k, z in ipairs(e.zones) do zones[k] = { x = z.x, y = z.y - self.scroll, w = z.w, h = z.h, target = z.target } end
             end
-            guard("core.rows:draw:" .. e.name, e.kind.draw, self, e.row, e.x, y, e.w, e.h, hovered == i, e.data, zones)
+            guard(self:site("draw:" .. e.name), e.kind.draw, self, e.row, e.x, y, e.w, e.h, hovered == i, e.data, zones)
         end
     end
     if self.drag and self.drag.dropAt then
@@ -453,9 +504,8 @@ function Rows:prerender()
     end
     self:clearStencilRect()
     if self.contentHeight > self.height then
-        local span = math.max(8, self.height * self.height / self.contentHeight)
-        local top = self.scroll / (self.contentHeight - self.height) * (self.height - span)
-        self:drawRect(self.width - 4, top, 3, span, 0.6, colors.dim.r, colors.dim.g, colors.dim.b)
+        local top, span = self:thumb()
+        self:drawRect(self.width - 4, top, 3, span, self.barDrag and 0.9 or 0.6, colors.dim.r, colors.dim.g, colors.dim.b)
     end
     self:updateTip(hovered)
 end
@@ -495,7 +545,7 @@ end
 local function sound() if getSoundManager then getSoundManager():playUISound("UIActivateButton") end end
 
 -- The player whose menus these are: set on the list, else the one a parent window carries.
-local function playerOf(self)
+playerOf = function(self)
     local node = self
     while node do
         if node.player ~= nil then
@@ -507,13 +557,15 @@ local function playerOf(self)
     end
 end
 
-function Rows:openMenu(i)
+-- `atPointer`: opened by a click, so it opens where the pointer is; by the keyboard or the controller it opens under the row.
+function Rows:openMenu(i, atPointer)
     local entry = self.layout[i]
     local row = entry and entry.row
     if not (row and row.menu) then return false end
     local sx, sy = self:getAbsoluteX() + 40, self:getAbsoluteY() + entry.y - self.scroll + entry.h
+    if atPointer then sx, sy = getMouseX(), getMouseY() end
     if type(row.menu) == "function" then
-        guard("core.rows:menu", row.menu, row, sx, sy, self)
+        guard(self:site("menu"), row.menu, row, sx, sy, self)
         return true
     end
     local index = playerOf(self)
@@ -522,7 +574,7 @@ function Rows:openMenu(i)
         return false
     end
     local Menu = require "SecondNature/Core/UI/Menu"
-    Menu.open(index, row.menu, { row = row, list = self }, sx, sy)
+    Menu.open(index, row.menu, { row = row, list = self, module = self.module }, sx, sy)
     return true
 end
 
@@ -531,20 +583,32 @@ function Rows:activate(i)
     local row = entry and entry.row
     if not row or not self:can(row) then return end
     sound()
-    if row.run then guard("core.rows:run", row.run, row, self)
-    elseif self.onRun and not row.menu then guard("core.rows:run", self.onRun, row, self)
-    elseif row.check ~= nil and row.flip then guard("core.rows:flip", row.flip, row, self)
+    if row.run then guard(self:site("run"), row.run, row, self)
+    elseif self.onRun and not row.menu then guard(self:site("run"), self.onRun, row, self)
+    elseif row.check ~= nil and row.flip then guard(self:site("flip"), row.flip, row, self)
     elseif row.menu and (row.openOnActivate or not row.flip) then self:openMenu(i) end
 end
 
 function Rows:onMouseDown(x, y)
+    self.barDrag = nil
+    if self.contentHeight > self.height and x >= self.width - 10 then
+        local top, span = self:thumb()
+        if y >= top and y < top + span then self.barDrag = { offset = y - top }
+        else self:scrollToThumb(y - span / 2) end
+        self:setCapture(true)
+        return true
+    end
     self.pressed = self:rowAt(y)
-    self.pressedTarget = nil
+    self.pressedTarget, self.pressedKey, self.pressedPart = nil, nil, nil
     self.pressY, self.drag = y, nil
     local entry = self.layout[self.pressed or 0]
     if entry then
         local target, part = targetAt(self, entry)
-        if part and part:sub(1, 4) == "zone" then self.pressedTarget = target end
+        self.pressedKey = keyOf(entry.row) or self.pressed -- a row with nothing to name it is its place
+        if part and part:sub(1, 4) == "zone" then
+            self.pressedTarget, self.pressedPart = target, part
+            self.pressedLabel = target.text or target.title or target.label
+        end
     end
     return true
 end
@@ -560,6 +624,11 @@ function Rows:dragTo()
 end
 
 function Rows:updateDrag()
+    if self.barDrag then
+        if isMouseButtonDown and not isMouseButtonDown(0) then self.barDrag = nil; self:setCapture(false)
+        else self:scrollToThumb(self:getMouseY() - self.barDrag.offset) end
+        return
+    end
     if self.onReorder and self.pressed and isMouseButtonDown and isMouseButtonDown(0) then
         local entry = self.layout[self.pressed]
         if entry and entry.row.movable and (self.drag or math.abs(self:getMouseY() - (self.pressY or 0)) > 6) then
@@ -570,27 +639,37 @@ function Rows:updateDrag()
 end
 
 function Rows:onMouseUp(x, y)
-    local pressed, target, drag = self.pressed, self.pressedTarget, self.drag
-    self.pressed, self.pressedTarget, self.drag = nil, nil, nil
+    if self.barDrag then self.barDrag = nil; self:setCapture(false); return true end
+    local pressed, drag, key, part, label = self.pressed, self.drag, self.pressedKey, self.pressedPart, self.pressedLabel
+    self.pressed, self.pressedTarget, self.pressedKey, self.pressedPart, self.drag = nil, nil, nil, nil, nil
     if drag and drag.dropAt and pressed then
         local to = drag.dropAt > pressed and drag.dropAt - 1 or drag.dropAt
-        if to ~= pressed and self.onReorder then guard("core.rows:reorder", self.onReorder, self.layout[pressed].row, to) end
+        if to ~= pressed and self.onReorder then guard(self:site("reorder"), self.onReorder, self.layout[pressed].row, to) end
         return true
     end
+    -- The row pressed is the row released on: the same row by identity, in whatever place the rebuild gave it. The rows are
+    -- the new ones, so what runs is the current row, never another that took the pressed one's place.
     local i, entry = self:rowAt(y)
-    if i and i == pressed then
-        self.index, Rows.focused, self.follow = i, self, nil
+    if i and key ~= nil and (keyOf(entry.row) or i) == key then
+        Rows.focused = self
+        self:setIndex(i)
+        local target
+        if part then
+            local current, now = targetAt(self, entry)
+            if now == part and current and (current.text or current.title or current.label) == label then target = current else return true end
+        end
         if target then
-            if target.onClick and not target.disabled then sound(); guard("core.rows:zone", target.onClick, target, self) end
-        elseif checkHit(self, entry) then sound(); guard("core.rows:flip", entry.row.flip, entry.row, self)
+            if target.onClick and not target.disabled then sound(); guard(self:site("zone"), target.onClick, target, self) end
+        elseif checkHit(self, entry) then sound(); guard(self:site("flip"), entry.row.flip, entry.row, self)
         else self:activate(i) end
     end
     return true
 end
 
 function Rows:onMouseUpOutside(x, y)
+    if self.barDrag then self.barDrag = nil; self:setCapture(false) end
     if self.drag then return self:onMouseUp(x, y) end
-    self.pressed, self.pressedTarget = nil, nil
+    self.pressed, self.pressedTarget, self.pressedKey, self.pressedPart = nil, nil, nil, nil
     return true
 end
 
@@ -598,10 +677,18 @@ function Rows:onRightMouseDown() return true end
 function Rows:onRightMouseUp(x, y)
     local i = self:rowAt(y)
     if i then
-        self.index, Rows.focused, self.follow = i, self, nil
-        self:openMenu(i)
+        Rows.focused = self
+        self:setIndex(i)
+        self:openMenu(i, true)
+        return true
     end
-    return true
+    -- Nothing under the pointer: the window the list is in may have a menu of its own (a window's right-click menu).
+    local node = self.parent
+    while node do
+        if node.onRightClick then return node:onRightClick(x, y) end
+        node = node.parent
+    end
+    return false
 end
 
 function Rows:onMouseWheel(delta)
@@ -622,7 +709,7 @@ function Rows:step(delta)
         if not e then return false end
         if self:can(e.row) then break end
     end
-    self.index = i
+    self:setIndex(i)
     self:showRow(i)
     return true
 end
@@ -637,9 +724,9 @@ function Rows:moveRow(delta)
     end
     if not to then return true end
     -- The rows are made again (now or later): the highlight follows the row.
-    self.follow = entry.row.key
-    self.index = to
-    guard("core.rows:reorder", self.onReorder, entry.row, to)
+    self.indexKey = keyOf(entry.row)
+    self.index, self.moved = to, true
+    guard(self:site("reorder"), self.onReorder, entry.row, to)
     self:showRow(self.index)
     return true
 end
@@ -651,7 +738,7 @@ function Rows.onKey(key)
     if not list:isReallyVisible() then Rows.focused = nil; return false end
     local up, down = key == Keyboard.KEY_UP, key == Keyboard.KEY_DOWN
     if (up or down) and isCtrlKeyDown() then return list:moveRow(up and -1 or 1) end
-    if up or down then list.follow = nil; list:step(up and -1 or 1); return true end
+    if up or down then list:step(up and -1 or 1); return true end
     if key == Keyboard.KEY_RETURN or key == Keyboard.KEY_NUMPADENTER then
         if list.index > 0 then list:activate(list.index) end
         return true
@@ -669,7 +756,7 @@ function Rows.takes(key)
     local list = Rows.focused
     if not (list and list:isReallyVisible()) then return false end
     return key == Keyboard.KEY_UP or key == Keyboard.KEY_DOWN or key == Keyboard.KEY_RETURN or key == Keyboard.KEY_NUMPADENTER
-        or key == Keyboard.KEY_APPS or key == Keyboard.KEY_F10 or key == Keyboard.KEY_ESCAPE
+        or key == Keyboard.KEY_APPS or (key == Keyboard.KEY_F10 and isShiftKeyDown()) or key == Keyboard.KEY_ESCAPE
 end
 
 -- Gives this list the keyboard (a window does when it opens with a list in front).
@@ -687,7 +774,7 @@ function Rows:onJoypadDown(button, joypadData)
     if button == Joypad.AButton then
         if self.index > 0 then self:activate(self.index) end
     elseif button == Joypad.XButton then
-        if entry and entry.row.check ~= nil and entry.row.flip then guard("core.rows:flip", entry.row.flip, entry.row, self)
+        if entry and entry.row.check ~= nil and entry.row.flip then guard(self:site("flip"), entry.row.flip, entry.row, self)
         elseif self.index > 0 then self:openMenu(self.index) end
     elseif button == Joypad.YButton then
         if self.index > 0 then self:openMenu(self.index) end

@@ -61,10 +61,13 @@ function D.renderer:renderline(_, x, y, x2, y2, r, g, b, a, thickness)
     D.drawn[#D.drawn + 1] = { kind = "screenline", x = x, y = y, x2 = x2, y2 = y2, color = { r = r, g = g, b = b, a = a } }
 end
 function getRenderer() return D.renderer end
-function getPlayerScreenLeft(n) return 0 end
-function getPlayerScreenTop(n) return 0 end
-function getPlayerScreenWidth(n) return D.screen.width end
-function getPlayerScreenHeight(n) return D.screen.height end
+-- Each local player's viewport: the whole screen unless the test splits it (D.split(playerNum, left, top, width, height)).
+D.viewports = {}
+function D.split(player, left, top, width, height) D.viewports[player] = { left, top, width, height } end
+function getPlayerScreenLeft(n) return D.viewports[n] and D.viewports[n][1] or 0 end
+function getPlayerScreenTop(n) return D.viewports[n] and D.viewports[n][2] or 0 end
+function getPlayerScreenWidth(n) return D.viewports[n] and D.viewports[n][3] or D.screen.width end
+function getPlayerScreenHeight(n) return D.viewports[n] and D.viewports[n][4] or D.screen.height end
 
 D.texts = {}
 function getText(key, ...)
@@ -100,10 +103,22 @@ GameKeyboard = { eatKeyPress = function(key) D.eaten[#D.eaten + 1] = key end }
 function getMouseX() return D.mouse.x end
 function getMouseY() return D.mouse.y end
 function isMouseButtonDown(button) return D.mouse.down[button] == true end
+-- A controller player has a slot at players[playerNum + 1] (a table), as the game's JoypadState has; `focus` is the element that
+-- has the controller. setJoypadFocus hands it over, telling the old and the new element.
 JoypadState = { players = {} }
-Joypad = { AButton = 1, BButton = 2, XButton = 3, YButton = 4 }
-function setJoypadFocus() end
-function wasMouseActiveMoreRecentlyThanJoypad() return true end
+Joypad = { AButton = 1, BButton = 2, XButton = 3, YButton = 4, LBumper = 5, RBumper = 6, Texture = { AButton = "AButtonGlyph", BButton = "BButtonGlyph" } }
+function D.controller(playerNum) JoypadState.players[playerNum + 1] = { player = playerNum, focus = nil } end
+function setJoypadFocus(player, focus)
+    local slot = JoypadState.players[player + 1]
+    if not slot then return end
+    local old = slot.focus
+    slot.focus = focus
+    if old and old ~= focus and old.onLoseJoypadFocus then old:onLoseJoypadFocus(slot) end
+    if focus and focus.onGainJoypadFocus then focus:onGainJoypadFocus(slot) end
+end
+function getJoypadData(player) return JoypadState.players[player + 1] end
+D.mouseActive = false
+function wasMouseActiveMoreRecentlyThanJoypad() return D.mouseActive end
 function isGamePaused() return false end
 
 -- The UI manager ------------------------------------------------------------------------------------------------------------
@@ -205,12 +220,12 @@ end
 function ISUIElement:setWidth(w)
     self.width = w
     if self:getKeepOnScreen() then self.x = math.max(0, math.min(self.x, getCore():getScreenWidth() - self.width)) end
-    if self.javaObject then self.javaObject:setWidth(w) end
+    if self.javaObject then self.javaObject:setWidth(w); self.javaObject:setX(self.x) end
 end
 function ISUIElement:setHeight(h)
     self.height = h
     if self:getKeepOnScreen() then self.y = math.max(0, math.min(self.y, getCore():getScreenHeight() - self.height)) end
-    if self.javaObject then self.javaObject:setHeight(h) end
+    if self.javaObject then self.javaObject:setHeight(h); self.javaObject:setY(self.y) end
 end
 function ISUIElement:getX() return self.x end
 function ISUIElement:getY() return self.y end
@@ -343,16 +358,35 @@ function ISPanel:close() self:setVisible(false) end
 ISPanelJoypad = ISPanel:derive("ISPanelJoypad")
 function ISPanelJoypad:new(x, y, width, height)
     local o = ISPanel.new(self, x, y, width, height)
-    o.joypadButtons, o.joypadIndex = {}, 0
+    o.joypadButtons, o.joypadButtonsY, o.joypadIndex, o.joypadIndexY = {}, {}, 1, 1
     return o
 end
-function ISPanelJoypad:onGainJoypadFocus() end
-function ISPanelJoypad:onLoseJoypadFocus() end
-function ISPanelJoypad:setISButtonForA() end
-function ISPanelJoypad:setISButtonForB() end
-function ISPanelJoypad:onJoypadDirUp() end
-function ISPanelJoypad:onJoypadDirDown() end
-function ISPanelJoypad:onJoypadDown() end
+function ISPanelJoypad:onGainJoypadFocus() self.joyfocus = true end
+function ISPanelJoypad:onLoseJoypadFocus() self.joyfocus = nil end
+function ISPanelJoypad:setISButtonForA(button) self.ISButtonA = button; button:setJoypadButton(Joypad.Texture.AButton) end
+function ISPanelJoypad:setISButtonForB(button) self.ISButtonB = button; button:setJoypadButton(Joypad.Texture.BButton) end
+function ISPanelJoypad:insertNewLineOfButtons(...)
+    local line = {}
+    for _, b in ipairs({ ... }) do line[#line + 1] = b end
+    self.joypadButtonsY[#self.joypadButtonsY + 1] = line
+    return line
+end
+-- D-pad moves along the lines of controls the panel registered; A on a button clicks it, on an entry opens the on-screen keyboard.
+function ISPanelJoypad:focusedChild() return self.joypadButtonsY[self.joypadIndexY] and self.joypadButtonsY[self.joypadIndexY][self.joypadIndex] end
+function ISPanelJoypad:onJoypadDirRight() if self.joypadButtonsY[self.joypadIndexY] and self.joypadIndex < #self.joypadButtonsY[self.joypadIndexY] then self.joypadIndex = self.joypadIndex + 1 end end
+function ISPanelJoypad:onJoypadDirLeft() if self.joypadIndex > 1 then self.joypadIndex = self.joypadIndex - 1 end end
+function ISPanelJoypad:onJoypadDirDown() if self.joypadIndexY < #self.joypadButtonsY then self.joypadIndexY = self.joypadIndexY + 1; self.joypadIndex = 1 end end
+function ISPanelJoypad:onJoypadDirUp() if self.joypadIndexY > 1 then self.joypadIndexY = self.joypadIndexY - 1; self.joypadIndex = 1 end end
+function ISPanelJoypad:onJoypadDown(button)
+    local child = self:focusedChild()
+    if button == Joypad.AButton and child and child.isButton then child:forceClick(); return end
+    if (button == Joypad.AButton or button == Joypad.XButton) and child and child.Type == "ISTextEntryBox" then
+        child.keyboardOpened = (child.keyboardOpened or 0) + 1
+        return
+    end
+    if button == Joypad.BButton and self.ISButtonB then self.ISButtonB:forceClick()
+    elseif button == Joypad.AButton and self.ISButtonA then self.ISButtonA:forceClick() end
+end
 
 -- Buttons, labels, rich text, text entry, tooltips -------------------------------------------------------------------------------
 ISButton = ISPanel:derive("ISButton")
@@ -399,6 +433,13 @@ function ISButton:setEnable(enabled)
         self.backgroundColor = { r = 0, g = 0, b = 0, a = 1 }
     end
 end
+function ISButton:forceClick()
+    if not self:getIsVisible() or not self.enable then return end
+    getSoundManager():playUISound("UIActivateButton")
+    self.onclick(self.target, self, self.onClickArgs[1], self.onClickArgs[2], self.onClickArgs[3], self.onClickArgs[4])
+end
+function ISButton:setJoypadButton(texture) self.isJoypad, self.joypadTexture = true, texture end
+function ISButton:clearJoypadButton() self.isJoypad, self.joypadTexture = false, nil end
 function ISButton:isEnabled() return self.enable end
 function ISButton:setImage(image) self.image = image end
 function ISButton:setTextureColor(c) self.textureColor = c end
@@ -419,11 +460,17 @@ function ISButton:render()
         local w, h = self.forcedWidthImage or self.width, self.forcedHeightImage or self.height
         self:drawTextureScaled(self.image, (self.width - w) / 2, (self.height - h) / 2, w, h, 1, 1, 1, 1)
     end
-    if self.title and self.title ~= "" then
-        local y = (self.height - lineHeight(self.font)) / 2
-        if self.titleLeft then self:drawText(self.title, 3, y, 1, 1, 1, 1, self.font)
-        else self:drawTextCentre(self.title, self.width / 2, y, 1, 1, 1, 1, self.font) end
+    -- As ISButton:render does: the title is drawn left-aligned from the middle less half its width; a button with a
+    -- controller glyph (32 pixels, 5 either side) pushes the title right to start after the glyph.
+    local textW = (self.title and self.title ~= "") and D.textWidth(self.title, self.font) or 0
+    local x = self.width / 2 - textW / 2
+    if self.isJoypad and self.joypadTexture then
+        local texX = math.max(5, x - 5 - 32)
+        self:drawTextureScaled(self.joypadTexture, texX, self.height / 2 - 16, 32, 32, 1, 1, 1, 1)
+        x = texX + 32 + 5
     end
+    if self.titleLeft then x = 3 end
+    if textW > 0 then self:drawText(self.title, x, (self.height - lineHeight(self.font)) / 2, 1, 1, 1, 1, self.font) end
 end
 
 ISLabel = ISUIElement:derive("ISLabel")
@@ -470,6 +517,7 @@ function ISTextEntryBox:focus() self.focused = true end
 function ISTextEntryBox:unfocus() self.focused = false end
 function ISTextEntryBox:isFocused() return self.focused end
 function ISTextEntryBox:selectAll() end
+function ISTextEntryBox:setJoypadFocused(focused) self.joypadFocused = focused end
 function ISTextEntryBox:setTooltip(t) self.tooltip = t end
 function ISTextEntryBox:onCommandEntered() end
 function ISTextEntryBox:onTextChange() if self.onTextChangeFunction then self.onTextChangeFunction(self.target, self) end end
@@ -611,13 +659,26 @@ function getPlayerContextMenu(player)
         local m = ISContextMenu:new(0, 0, 1, 1, 1)
         m.player = player
         m:initialise(); m:instantiate()
+        m:setVisible(false) -- the game creates a player's menu hidden; ISContextMenu.get shows it
         m.instanceMap, m.subMenuPool = {}, {}
         menus[player] = m
     end
     return menus[player]
 end
 function D.resetMenus() menus = {} end
-function ISContextMenu:hideAndChildren() self:setVisible(false) end
+function ISContextMenu:hideSelf() self:setVisible(false); self.visibleCheck = false; self.forceVisible = false end
+function ISContextMenu:hideAndChildren()
+    self:hideSelf()
+    for _, option in ipairs(self.options) do
+        if option.subOption and self:getSubMenu(option.subOption) then self:getSubMenu(option.subOption):hideAndChildren() end
+    end
+end
+function ISContextMenu:isAnyVisible() return self:isVisible() end
+function ISContextMenu:removeLastOption()
+    table.insert(self.optionPool, self.options[self.numOptions - 1])
+    self.options[self.numOptions - 1] = nil
+    self.numOptions = self.numOptions - 1
+end
 function ISContextMenu:setSlideGoalX() end
 function ISContextMenu:setSlideGoalY() end
 function ISContextMenu:setForceCursorVisible() end
@@ -629,7 +690,17 @@ function ISContextMenu:calcHeight() end
 function ISContextMenu:calcWidth() return 1 end
 function ISContextMenu:isOptionSingleMenu() return false end
 function ISContextMenu:getDefaultOptionCount() return 0 end
-function ISContextMenu:closeAll() self.closed = true; self:setVisible(false) end
+function ISContextMenu:closeAll()
+    self:hideAndChildren()
+    local isJoypad = JoypadState.players[self.player + 1]
+    local parent = self.parent
+    if isJoypad and parent == nil then setJoypadFocus(self.player, self.origin) end
+    while parent do
+        parent:setVisible(false)
+        if isJoypad and parent.parent == nil then setJoypadFocus(self.player, parent.origin) end
+        parent = parent.parent
+    end
+end
 function ISContextMenu:allocOption(name, target, onSelect, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10)
     if #self.optionPool == 0 then table.insert(self.optionPool, {}) end
     local option = table.remove(self.optionPool, #self.optionPool)
@@ -735,6 +806,10 @@ local function keyTargets()
     end
     return list
 end
+-- As Build 42's UI manager does: for each element that wants keys, top first, onKeyPress (or onKeyRelease) and THEN
+-- isKeyConsumed; an element that consumes the key keeps it from those below it and from the game. The list is taken before
+-- the first call, so an element that hides itself in onKeyRelease is still asked. Returns true when a UI element consumed
+-- it (the game's own handlers, such as the pause and main-menu keys, then never see it).
 function D.pressKey(key)
     D.keys[key], D.eventKey = true, key
     for _, element in ipairs(keyTargets()) do
@@ -751,7 +826,8 @@ function D.releaseKey(key)
     end
     return false
 end
-function D.key(key) D.pressKey(key); D.tick(); return D.releaseKey(key) end
+-- A whole key stroke; true when the game never saw it (some element consumed the press and the release).
+function D.key(key) local a = D.pressKey(key); D.tick(); local b = D.releaseKey(key); return a and b end
 
 -- The records of one draw pass, by kind and owner.
 function D.reset() D.drawn = {} end
@@ -787,5 +863,7 @@ function D.reset_all()
     D.font(7, 16)
     D.missing, D.files = {}, {}
     D.resetMenus()
+    JoypadState.players = {}
+    D.viewports, D.mouseActive = {}, false
 end
 return D

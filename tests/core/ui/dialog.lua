@@ -74,9 +74,10 @@ D.releaseKey(Keyboard.KEY_ESCAPE)
 eq(#got, 0, "a key still held at the first tick is not taken as a new press")
 -- A callback that throws never reaches the game.
 reset()
-box = Kit.confirm({ text = "Sure?", yes = function() error("boom") end, intent = "test.throw" })
+Log.module("defense")
+box = Kit.confirm({ text = "Sure?", yes = function() error("boom") end, intent = "test.throw", module = "defense" })
 check(pcall(function() D.key(Keyboard.KEY_RETURN) end), "a failing answer is caught")
-check(#Log.module("core"):recent(50, "site=core.dialog:test.throw") >= 1, "and logged against the dialog")
+check(#Log.module("defense"):recent(50, "site=defense:dialog.test.throw") >= 1, "and logged to the module that opened it")
 -- Nothing of the game's speed is touched.
 check(not D.speedTouched and not D.pausedMessage, "closing a dialog never touches the game's speed or its paused message")
 S.pass("dialog: confirm keys, buttons, held keys, failing answers")
@@ -208,11 +209,104 @@ for _, size in ipairs({ { 5, 13 }, { 7, 16 }, { 10, 22 }, { 14, 30 } }) do
 end
 reset()
 -- The dialog is for a player: centred on that player's own screen.
-local real = getPlayerScreenLeft
-function getPlayerScreenLeft(n) return n * 1000 end
-function getPlayerScreenWidth(n) return 1000 end
+D.split(1, 1000, 0, 1000, 1036)
 box = Kit.tell({ text = "Hi", player = 1 })
 check(math.abs(box.x + box.width / 2 - 1500) <= 1, "centred on player 1's viewport, not the whole screen")
-getPlayerScreenLeft = real
-function getPlayerScreenWidth() return D.screen.width end
 S.pass("dialog: placement and wrapping at every font size and screen width")
+
+-- The controller: every control is in the dialog's navigation ------------------------------------------------------------------------------
+do
+    reset(); D.controller(0); got = {}
+    local slot = JoypadState.players[1]
+    local box = Kit.ask({ text = "Name it", default = "Home", player = 0, ok = function(v) got[#got + 1] = "ok:" .. v end, cancel = function() got[#got + 1] = "cancel" end })
+    eq(slot.focus, box, "a dialog opened for a controller player takes the controller")
+    eq(#box.joypadButtonsY, 2, "two lines of controls: the entry, then the answers")
+    eq(box.joypadButtonsY[1][1], box.entry, "the entry is reachable")
+    eq(#box.joypadButtonsY[2], 2, "and both answer buttons")
+    box:onJoypadDown(Joypad.AButton, slot)
+    eq(box.entry.keyboardOpened, 1, "A on the entry opens the on-screen keyboard")
+    box:onJoypadDirDown(slot)
+    eq(box.joypadIndexY, 2, "down goes to the answers")
+    box:onJoypadDown(Joypad.AButton, slot)
+    eq(got[1], "ok:Home", "A presses the focused answer")
+    -- B cancels.
+    box = Kit.ask({ text = "Name it", default = "Home", player = 0, ok = function(v) got[#got + 1] = "ok:" .. v end, cancel = function() got[#got + 1] = "cancel" end })
+    box:onJoypadDown(Joypad.BButton, slot)
+    eq(got[#got], "cancel", "B cancels")
+    -- Choose: the second answer is reachable and selectable.
+    local function chooser() return Kit.choose({ text = "Which?", player = 0, first = { label = "First", run = function() got[#got + 1] = "first" end },
+        second = { label = "Second", run = function() got[#got + 1] = "second" end }, cancel = function() got[#got + 1] = "cancel" end }) end
+    box = chooser()
+    box:onJoypadDown(Joypad.AButton, slot)
+    eq(got[#got], "first", "A on the first answer")
+    box = chooser()
+    box:onJoypadDirRight(slot)
+    box:onJoypadDown(Joypad.AButton, slot)
+    eq(got[#got], "second", "right then A: the second answer, which a controller player could not reach before")
+    box = chooser()
+    box:onJoypadDown(Joypad.BButton, slot)
+    eq(got[#got], "cancel", "B cancels a choice")
+    -- Confirm: A and B are yes and no.
+    box = Kit.confirm({ text = "Sure?", player = 0, yes = function() got[#got + 1] = "yes" end, no = function() got[#got + 1] = "no" end })
+    box:onJoypadDown(Joypad.BButton, slot)
+    eq(got[#got], "no", "B is no")
+    eq(slot.focus ~= box, true, "an answered dialog gives the controller up")
+end
+
+-- The A and B glyphs take room: the labels stay inside their buttons -----------------------------------------------------------------------
+for _, size in ipairs({ { 5, 13 }, { 7, 16 }, { 10, 22 }, { 14, 30 } }) do
+    for _, mode in ipairs({ "normal", "large" }) do
+        reset(); D.controller(0)
+        D.font(size[1], size[2]); Theme.forget(); Theme.apply(mode, "normal")
+        for _, make in ipairs({
+            function() return Kit.confirm({ text = "Sure?", player = 0, yes = function() end }) end,
+            function() return Kit.choose({ text = "Which?", player = 0, first = { label = "Move" }, second = { label = "Copy" } }) end,
+            function() return Kit.tell({ text = "Done", player = 0 }) end,
+            function() return Kit.ask({ text = "Name", player = 0, ok = function() end }) end,
+        }) do
+            local b = make()
+            JoypadState.players[1].focus = nil
+            setJoypadFocus(0, b)
+            D.reset()
+            for _, button in ipairs(b.buttons) do button:prerender(); button:render() end
+            check(D.insideBoxes(nil, "glyph buttons at font " .. size[2] .. " " .. mode) >= 1, "labels drawn")
+        end
+    end
+end
+reset()
+
+-- A text taller than the viewport scrolls above answers that stay in view -------------------------------------------------------------------
+do
+    for _, mode in ipairs({ "normal", "large" }) do
+        reset()
+        D.font(14, 30); Theme.forget(); Theme.apply(mode, "normal")
+        D.split(0, 0, 0, 800, 360)
+        local text = {}
+        for i = 1, 40 do text[i] = "Line number " .. i .. " of a long explanation" end
+        for _, make in ipairs({
+            function() return Kit.confirm({ text = table.concat(text, "\n"), player = 0, yes = function() end }) end,
+            function() return Kit.ask({ text = table.concat(text, "\n"), player = 0, ok = function() end }) end,
+        }) do
+            local b = make()
+            check(b.y >= 0 and b.y + b.height <= 360, "the dialog fits its 360 pixel viewport (" .. b.y .. ".." .. (b.y + b.height) .. ") at " .. mode)
+            check(b.visibleLines < #b.lines, "some of the text scrolls")
+            for _, button in ipairs(b.buttons) do check(button.y + button.height <= b.height, "an answer button stays inside the dialog") end
+            D.reset(); b:prerender()
+            local drawn = 0
+            for _, e in ipairs(D.drawn) do if e.kind == "text" and e.owner == b then drawn = drawn + 1 end end
+            eq(drawn, b.visibleLines, "only the lines in view are drawn")
+            local first = D.texts_of(b)[1].text
+            b:onMouseWheel(-1)
+            eq(b.scroll, 0, "not above the first line")
+            for _ = 1, 100 do b:onMouseWheel(1) end
+            eq(b.scroll, #b.lines - b.visibleLines, "the wheel reaches the last line")
+            D.reset(); b:prerender()
+            local lastShown
+            for _, e in ipairs(D.drawn) do if e.kind == "text" and e.owner == b then lastShown = e.text end end
+            eq(lastShown, "Line number 40 of a long explanation", "and it is drawn")
+            D.insideBoxes(b, "scrolled dialog")
+            D.ui = {}
+        end
+    end
+end
+S.pass("dialog: controller navigation, glyph room, oversized text")

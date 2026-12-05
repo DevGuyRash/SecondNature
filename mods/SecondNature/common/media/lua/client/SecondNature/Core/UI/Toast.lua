@@ -7,8 +7,8 @@
 --   theme   a palette colour name (`good`, `warn`, ...) or an accent id of `Theme.accent`; default `good`
 --   status  "stopped" draws a square in the badge instead of a mark
 --   mark    "check" (default) or a list of line segments {x1, y1, x2, y2} on a 32-unit grid centred on the badge
--- Nothing runs at load: `Toast.install()` (the runtime calls it, and `Toast.show` does when first used) puts the draw
--- and the clearing in through Hooks.
+-- Nothing runs at load: `Toast.install()` (the first `Toast.show` calls it; the runtime may too) puts the draw and the
+-- clearing in through Hooks.
 -- Built from Autopilot's and LootBox's identical CompletionHUD.
 local Theme = require "SecondNature/Core/UI/Theme"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"

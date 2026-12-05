@@ -6,9 +6,14 @@ local game = S.game()
 local D = S.load("core/ui/doubles.lua")
 local check, eq = S.check, S.eq
 local clock = S.clock(5000)
+local events = S.events({ "OnTickEvenPaused", "OnPostUIDraw" })
 local Log = S.fresh "SecondNature/Core/Runtime/Log"
 S.fresh "SecondNature/Core/Runtime/Clock"
 local Work = S.fresh "SecondNature/Core/Runtime/Work"
+S.fresh "SecondNature/Core/Runtime/Hooks"
+-- The runtime's boot wires Work.tick to the frame tick: the lazy submenus below finish through it, as in the game.
+S.fresh("SecondNature/Core/Runtime/Features").boot({})
+local function frame() clock.ms = clock.ms + 16; events.fire("OnTickEvenPaused"); events.fire("OnPostUIDraw") end
 S.fresh "SecondNature/Core/UI/Theme"
 local Menu = S.fresh "SecondNature/Core/UI/Menu"
 Log.module("core"):setLevel("detailed")
@@ -254,8 +259,8 @@ eq(jobs, 0, "moving off an entry starts nothing")
 menu:highlight(option, true)
 eq(jobs, 1, "pointing at it starts the job")
 check(Work.busy(), "the job is queued under Work, not run in one go")
-for _ = 1, 10 do Work.tick(15, 4) end
-eq(steps, 3, "the step ran until it said it was finished")
+for _ = 1, 10 do frame() end
+eq(steps, 3, "the step ran, through the runtime's frame tick, until it said it was finished")
 eq(#lazySub.options, 3, "then the submenu holds what children(ctx, out) gave")
 eq(lazySub.options[1].name, "thing 1", "in order")
 iconsOk(menu, "lazy")
@@ -268,7 +273,7 @@ Menu.fill(menu, { { id = "e", label = "Empty one", icon = "walk", job = function
 option = menu.options[1]
 lazySub = menu:getSubMenu(option.subOption)
 menu:highlight(option, true)
-for _ = 1, 3 do Work.tick(15, 4) end
+for _ = 1, 3 do frame() end
 eq(D.optionNames(lazySub)[1], "Nothing to show", "an empty result is said, not left on 'working'")
 iconsOk(menu, "lazy empty")
 
@@ -283,7 +288,7 @@ menu:highlight(option, true)
 check(Work.busy(), "the slow job is still under way when the menu is built again")
 menu = open(0)
 Menu.fill(menu, { { id = "other", label = "Other", icon = "lock", run = function() end } }, { playerIndex = 0 })
-for _ = 1, 10 do Work.tick(15, 4) end
+for _ = 1, 10 do frame() end
 eq(menu.options[1].name, "Other", "the new menu is as it was built")
 for _, o in ipairs(lazySub.options) do check(o.name ~= "Late", "the old submenu is not filled for a menu that is gone") end
 
@@ -296,3 +301,121 @@ menu:highlight(option, true)
 menu:highlight(option, true)
 eq(attempts, 2, "a job that could not start is asked for again")
 S.pass("menu: lazy job submenus through Work (working, filled, empty, stale, failing)")
+
+-- Split screen: every fill has a context of its own, the player resolved from the event ------------------------------------------------
+do
+    local shared, who = { note = "kept" }, {}
+    local entries = { { id = "w", label = "Who", icon = "info", run = function(ctx) who[#who + 1] = ctx.player:getPlayerNum() .. ":" .. ctx.playerIndex end } }
+    local m0 = open(0)
+    Menu.fill(m0, entries, shared)
+    local m1 = Menu.open(1, entries, shared, 5, 5)
+    m1:select(m1.options[1])
+    eq(who[1], "1:1", "a context first used for player 0 and handed to player 1's menu acts for player 1")
+    eq(shared.player, nil, "the caller's own table is not written to")
+    eq(shared.note, "kept", "its other fields reach the entries (a copy)")
+    local p0 = open(0)
+    Menu.fill(p0, entries, shared)
+    p0:select(p0.options[1])
+    eq(who[2], "0:0", "and back to player 0")
+    -- The root builder too.
+    local m = open(1)
+    Menu.root(m, { id = "r", label = "R", icon = "switch" }, entries, shared)
+    local rs = m:getSubMenu(m.options[1].subOption)
+    rs:select(rs.options[1])
+    eq(who[3], "1:1", "a shared root acts for the event's player")
+end
+
+-- An explicit greyed entry with its reason; hidden stays the default ------------------------------------------------------------------
+do
+    local ran = 0
+    menu = open(0)
+    Menu.fill(menu, {
+        { id = "d", label = "Needs a tool", icon = "lock", disabled = "Carry a hammer first.", run = function() ran = ran + 1 end },
+        { id = "f", label = "Dynamic", icon = "info", disabled = function() return nil end, run = function() ran = ran + 10 end },
+        { id = "g", label = "Gone", icon = "fit", when = function() return false end, disabled = "never shown", run = function() end },
+    }, { playerIndex = 0 })
+    eq(#menu.options, 2, "a greyed entry is shown, a hidden one is not")
+    check(menu.options[1].notAvailable == true, "greyed")
+    eq(menu.options[1].toolTip.description, "Carry a hammer first.", "with its reason as the tooltip")
+    check(menu.options[1].iconTexture ~= nil, "and an icon")
+    eq(menu:select(menu.options[1]), false, "it cannot be chosen")
+    eq(ran, 0, "and nothing runs")
+    check(not menu.options[2].notAvailable, "a disabled function that gives no reason is a plain entry")
+    menu:select(menu.options[2])
+    eq(ran, 10, "which runs")
+end
+
+-- More options than there are unique icons: the overflow is a submenu, nothing is lost and no icon repeats ------------------------------
+do
+    for _, count in ipairs({ 24, 25, 30, 60 }) do
+        menu = open(0)
+        local list = {}
+        for i = 1, count do list[i] = { id = "n" .. i, label = "Option " .. i, run = function() end } end
+        Menu.fill(menu, list, { playerIndex = 0 })
+        iconsOk(menu, count .. " entries")
+        local labels = {}
+        walk(menu, function(_, option) labels[option.name] = true end)
+        for i = 1, count do check(labels["Option " .. i], "option " .. i .. " of " .. count .. " is reachable") end
+        if count > #Menu.ladder then check(labels["More..."], "the overflow is a submenu called More at " .. count) end
+        check(#menu.options <= #Menu.ladder + 1, "a menu holds no more options than it has icons for: " .. #menu.options)
+    end
+end
+
+-- A controller player's menu takes the controller and gives it back ----------------------------------------------------------------------
+do
+    local list = { name = "the originating list" }
+    D.controller(1)
+    local fromList = Menu.open(1, { { id = "a", label = "A", icon = "info", run = function() end } }, { list = list }, 10, 10)
+    eq(JoypadState.players[2].focus, fromList, "the opening player's own controller slot (not player 0's) is handed to the menu")
+    eq(fromList.mouseOver, 1, "its first option is highlighted")
+    eq(fromList.origin, list, "closing it gives the controller back to the list it was opened from")
+    fromList:closeAll()
+    eq(JoypadState.players[2].focus, list, "closed, the controller is the list's again")
+    check(JoypadState.players[1] == nil, "there is no slot for player 0")
+    local other = Menu.open(0, { { id = "a", label = "A", icon = "info", run = function() end } }, { list = list }, 10, 10)
+    eq(other.origin, nil, "a menu for a player with no controller takes none and has no origin")
+    D.mouseActive = true
+    local byMouse = Menu.open(1, { { id = "a", label = "A", icon = "info", run = function() end } }, { list = list }, 10, 10)
+    check(JoypadState.players[2].focus ~= byMouse, "a controller player who is using the mouse keeps the controller where it is")
+    D.mouseActive = false
+    -- A lazy submenu filled for a second player's controller highlights its first option, in that player's slot.
+    D.reset_all()
+    D.controller(1)
+    menu = open(1)
+    Menu.fill(menu, { { id = "z", label = "Lazy", icon = "walk", job = function() return function() return true end, { 1 } end,
+        children = function() return { { id = "c", label = "Child", icon = "info", run = function() end } } end } }, { playerIndex = 1 })
+    local lz = menu.options[1]
+    local subMenu = menu:getSubMenu(lz.subOption)
+    menu:highlight(lz, true)
+    for _ = 1, 3 do frame() end
+    eq(subMenu.mouseOver, 1, "a filled lazy submenu has its first option highlighted for player 1's controller")
+end
+
+-- Nothing applies: the menu is hidden the way the game hides one ----------------------------------------------------------------------------
+do
+    local none = Menu.open(0, { { label = "x", icon = "info", when = function() return false end, run = function() end } }, {}, 1, 1)
+    eq(none, nil, "no menu")
+    local game0 = getPlayerContextMenu(0)
+    eq(game0.visibleCheck, false, "and it no longer counts as the open menu (visibleCheck)")
+    eq(game0.forceVisible, false, "nor as forced visible")
+    eq(game0:isVisible(), false, "and is not visible")
+end
+
+-- One module's failing handler never silences another's ----------------------------------------------------------------------------------------
+do
+    Log.module("alpha"); Log.module("beta")
+    local betaRuns = 0
+    local function entry(fail) return { id = "same", label = "Same id", icon = "info", run = function() if fail then error("boom") end; betaRuns = betaRuns + 1 end } end
+    for _ = 1, 10 do
+        menu = open(0)
+        Menu.fill(menu, { entry(true) }, { playerIndex = 0, module = "alpha" })
+        menu:select(menu.options[1])
+    end
+    check(Log.resting("alpha.menu.run:same"), "alpha's handler has failed enough to rest")
+    menu = open(0)
+    Menu.fill(menu, { entry(false) }, { playerIndex = 0, module = "beta" })
+    menu:select(menu.options[1])
+    eq(betaRuns, 1, "beta's entry with the same id still runs")
+    check(#Log.module("alpha"):recent(100, "site=alpha.menu.run:same") >= 1, "alpha's faults are in alpha's log")
+end
+S.pass("menu: own context per fill, greyed entries, overflow, controller, hidden menu, per-module sites")

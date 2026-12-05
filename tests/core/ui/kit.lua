@@ -47,9 +47,10 @@ check(near(button.backgroundColor.r, Theme.colors.bad.r) and Theme.colors.bad.g 
 Theme.apply("normal", "normal")
 button:setText("A much longer caption")
 eq(button.width, 21 * 7 + 18, "a new caption resizes it")
-local failing = Kit.button(host, "Bad", function() error("boom") end, { id = "bad" })
+Log.module("logistics") -- a module that has used its logger: its faults are written there
+local failing = Kit.button(host, "Bad", function() error("boom") end, { id = "logistics.pane" })
 check(pcall(function() D.click(failing, 3, 3) end), "a failing click is caught")
-check(#Log.module("core"):recent(50, "site=core.kit:bad") >= 1, "and logged against the button")
+check(#Log.module("logistics"):recent(50, "site=logistics.pane:kit.button") >= 1, "and logged to the module the id names, against that button")
 local icon = Kit.icon(host, "Item_Pan", 30, function() clicks[#clicks + 1] = "icon" end, { tooltip = "Pan" })
 eq(icon.width, 30, "square") eq(icon.height, 30, "square") eq(icon.image.name, "Item_Pan", "the picture") eq(icon.forcedWidthImage, 18, "drawn at 62% of its box")
 D.click(icon, 3, 3)
@@ -170,7 +171,7 @@ local function make(extra)
         id = "test.window", title = "Test window", width = 520, height = 380, minWidth = 400, minHeight = 240, player = 0,
         tabs = { { id = "now", title = "Now" }, { id = "settings", title = "Settings", right = true } },
         geometry = { load = function(id) return store end, save = function(id, g) saves[#saves + 1] = { id = id, g = g } end },
-        build = function(window, body) built = built + 1; listBody = Kit.rows(body, { player = 0 }); listBody:setRows({ { title = "A", run = function() end }, { title = "B", run = function() end } }) end,
+        build = function(window, body) built = built + 1; listBody = Kit.rows(body, { player = 0 }); window:setList(listBody); listBody:setRows({ { title = "A", run = function() end }, { title = "B", run = function() end } }) end,
         layout = function(window, body, w, h) layouts[#layouts + 1] = { w = w, h = h }; if listBody then Kit.place(listBody, 0, 0, w, h) end end,
         onTab = function(id) tabsChosen[#tabsChosen + 1] = id end,
         onClose = function() closed = closed + 1 end,
@@ -220,21 +221,57 @@ before = #layouts
 window:select("settings")
 eq(tabsChosen[1], "settings", "choosing a tab tells the module") eq(window:current(), "settings", "it is current")
 check(#layouts > before, "and lays the body out again")
--- Keys: Down belongs to a list that has the keyboard, Escape closes the window.
+-- Keys, as Build 42's UI manager delivers them (onKeyRelease, then isKeyConsumed; true from D.key means the game never saw
+-- the stroke). A window that nothing in asked for the keyboard takes none: Escape still cancels the player's action.
+Rows.focused = nil
+D.mouse.x, D.mouse.y = 5000, 5000
+eq(D.key(Keyboard.KEY_ESCAPE), false, "Escape with the pointer elsewhere and no list in use goes to the game (cancel action, main menu)")
+eq(closed, 0, "and the window stays open")
+eq(D.key(Keyboard.KEY_DOWN), false, "Down is the game's when no list has the keyboard")
+eq(D.key(Keyboard.KEY_RETURN), false, "and so is Return (it toggles the chat)")
+eq(D.key(Keyboard.KEY_F10), false, "and F10")
+-- A list that was used has the keyboard.
 listBody:focus()
-check(window:isKeyConsumed(Keyboard.KEY_DOWN), "a key the focused list uses is the window's to keep")
-check(not window:isKeyConsumed(65), "other keys are not")
-D.key(Keyboard.KEY_DOWN)
+check(D.key(Keyboard.KEY_DOWN), "Down is the focused list's, kept from the game")
 eq(listBody.index, 2, "Down moves the list, it does not close anything")
+eq(D.key(Keyboard.KEY_F10), false, "plain F10 is never taken (it is the screenshot key); only Shift+F10 is the menu key")
+D.shift = true
+check(D.key(Keyboard.KEY_F10), "Shift+F10 is the list's")
+D.shift = false
 eq(closed, 0, "the window is open")
-D.key(Keyboard.KEY_ESCAPE)
-eq(Rows.focused, nil, "the first Escape lets the list go")
+check(D.key(Keyboard.KEY_ESCAPE), "the first Escape lets the list go, and is kept from the game")
+eq(Rows.focused, nil, "the list has let go")
 eq(closed, 0, "and the window stays")
-D.key(Keyboard.KEY_ESCAPE)
-eq(closed, 1, "the next Escape closes the window")
+eq(D.key(Keyboard.KEY_ESCAPE), false, "the next Escape, with the pointer elsewhere, is the game's again")
+-- Pointer over the window: Escape closes it, and the release that closes it is still the window's.
+D.pointAt(window, 50, 50)
+local pressed = D.pressKey(Keyboard.KEY_ESCAPE)
+check(pressed, "Escape over the window is taken on its press")
+local released = D.releaseKey(Keyboard.KEY_ESCAPE)
+eq(closed, 1, "and closes it")
+check(released, "and the release that hid the window is consumed too: it never reaches the pause handler")
 eq(window:getIsVisible(), false, "it is hidden") eq(#D.ui, 0, "and out of the UI manager")
+eq(D.key(Keyboard.KEY_ESCAPE), false, "afterwards Escape is the game's: nothing is left of the window's claim")
+-- A click outside the list lets the keyboard go.
+window = make({ geometry = { load = function() return nil end, save = function() end } })
+window:show()
+check(Rows.focused == listBody, "the list has the keyboard when the window opens")
+D.mouse.x, D.mouse.y = 5000, 5000
+D.mouse.down[0] = true
+listBody:prerender()
+D.mouse.down[0] = nil
+eq(Rows.focused, nil, "a click away from the list releases the keyboard")
+eq(D.key(Keyboard.KEY_DOWN), false, "so Down is the game's again")
+listBody:focus()
+D.pointAt(listBody, 20, 20)
+D.mouse.down[0] = true
+listBody:prerender()
+D.mouse.down[0] = nil
+eq(Rows.focused, listBody, "a click on the list keeps it")
 window:close()
-eq(closed, 1, "closing twice tells the module once")
+eq(closed, 2, "closing tells the module")
+window:close()
+eq(closed, 2, "closing twice tells it once")
 -- Close saves a change that was not saved yet.
 window = make({ geometry = { load = function() return nil end, save = function(id, g) saves[#saves + 1] = { id = id, g = g } end } })
 window:show()
@@ -312,3 +349,235 @@ if io and io.open then
     end
     S.pass("kit: no UI file pauses or changes the speed")
 end
+
+-- Build before layout ------------------------------------------------------------------------------------------------------------------
+do
+    reset()
+    local order, widget = {}, nil
+    local w = Kit.window({ id = "test.order", width = 500, height = 300, tabs = { { id = "a", title = "A" } },
+        geometry = { load = function() return nil end, save = function() end },
+        build = function(win, body) order[#order + 1] = "build"; widget = Kit.label(body, "made in build") end,
+        -- A module's layout touches what its build made, unguarded, as every module does.
+        layout = function(win, body, width, height) order[#order + 1] = "layout"; widget:setX(3); Kit.place(widget, 3, 3, width - 6) end })
+    w:show()
+    eq(order[1], "build", "the module builds before it is ever laid out")
+    check(#order >= 2 and order[2] == "layout", "and is laid out after")
+    check(#Log.module("core"):recent(200, "site=test.order:window.layout") == 0, "with no fault from a layout that ran too early")
+end
+
+-- Right click on the window, its tabs, its body and the empty part of its list ----------------------------------------------------------------
+do
+    reset()
+    local clicks, list = {}, nil
+    local w = Kit.window({ id = "test.menu", width = 500, height = 300, tabs = { { id = "a", title = "A" } },
+        geometry = { load = function() return nil end, save = function() end },
+        onRightClick = function(win, x, y) clicks[#clicks + 1] = "menu" end,
+        build = function(win, body) list = Kit.rows(body, {}); win:setList(list); list:setRows({ { title = "Only row", run = function() end } }) end,
+        layout = function(win, body, width, height) Kit.place(list, 0, 0, width, height) end })
+    w:show()
+    check(w:onRightMouseUp(5, 5), "the window's own right click is taken when the module has a menu")
+    w.tabs:onRightMouseUp(5, 5)
+    w.body:onRightMouseUp(5, 5)
+    eq(#clicks, 3, "so are the tabs' and the body's")
+    local emptyY = list.layout[1].y + list.layout[1].h + 40
+    D.pointAt(list, 100, emptyY)
+    check(list:onRightMouseUp(100, emptyY), "the empty part of a list passes the click up to the window")
+    eq(#clicks, 4, "and the module's menu is asked")
+    D.pointAt(list, 100, list.layout[1].y + 5)
+    list:onRightMouseUp(100, list.layout[1].y + 5)
+    eq(#clicks, 4, "a row without a menu of its own does not")
+    local plain = Kit.window({ id = "test.plain", geometry = { load = function() return nil end, save = function() end } })
+    plain:show()
+    eq(plain:onRightMouseUp(1, 1), false, "a window with no menu leaves the click to the game")
+end
+
+-- Mini strip, fit to content, double click on a handle, close on death ------------------------------------------------------------------------
+do
+    reset()
+    local ml, saved2, resets = {}, {}, {}
+    local dead = false
+    local survivor = players and nil
+    local function me() return { isDead = function() return dead end, getPlayerNum = function() return 0 end } end
+    local me0 = me()
+    function getSpecificPlayer(i) return i == 0 and me0 or nil end
+    local w = Kit.window({ id = "test.mini", width = 520, height = 380, player = 0, closeOnDeath = true,
+        tabs = { { id = "a", title = "A" } },
+        geometry = { load = function() return nil end, save = function(id, g) saved2[#saved2 + 1] = g end },
+        onResetSize = function(win, corner) resets[#resets + 1] = corner end,
+        mini = { height = 24, width = 300, build = function(win, strip) ml[#ml + 1] = "build" end,
+            layout = function(win, strip, width, height) ml[#ml + 1] = width .. "x" .. height end } })
+    w:show()
+    eq(ml[1], "build", "the mini strip is built once")
+    local full = { w.width, w.height }
+    w:setMini(true)
+    eq(w.width, 300, "mini: the width the module asked for") eq(w.height, 17 + 24, "and the title bar and the strip's height")
+    check(w.strip:getIsVisible() and not w.body:getIsVisible() and not w.tabs:getIsVisible(), "the strip shows, the body and tabs do not")
+    check(not w.resizeWidget:getIsVisible(), "and no resize handle")
+    eq(ml[#ml], "300x24", "the strip is laid out at its size")
+    local n = #saved2
+    D.tick(); D.tick()
+    eq(#saved2, n, "the mini size is never saved as the window's size")
+    w:setMini(false)
+    eq(w.width, full[1], "back: the size it had") eq(w.height, full[2], "both")
+    check(w.body:getIsVisible() and w.tabs:getIsVisible() and not w.strip:getIsVisible(), "the body and tabs are back")
+    -- Fit to content: grows only, until the player has chosen a size.
+    reset()
+    D.options.fontSize = 2
+    local f = Kit.window({ id = "test.fit", width = 520, height = 380, minHeight = 240, tabs = { { id = "a", title = "A" } },
+        geometry = { load = function() return nil end, save = function() end }, onResetSize = function(win, corner) resets[#resets + 1] = "reset:" .. tostring(corner) end })
+    f:show()
+    f:fit(150, true)
+    eq(f.height, 240, "short content: not below the minimum height")
+    f:fit(300)
+    eq(f.height, 17 + 26 + 300 + 13, "content of 300: the title bar, the tabs, the content and the handle")
+    f:fit(100)
+    eq(f.height, 17 + 26 + 300 + 13, "less content: the window does not shrink within a view")
+    f:fit(100, true)
+    eq(f.height, 240, "a new view lets it shrink")
+    f:fit(100000)
+    eq(f.height, math.floor(1036 * 0.82), "never more than 82% of the viewport")
+    f.resizeWidget:resize(0, -50)
+    local fixed = f.height
+    check(f.userSized, "a size the player chose")
+    f:fit(100, true)
+    eq(f.height, fixed, "is left alone")
+    f.resizeWidget.onMouseDoubleClick()
+    eq(resets[#resets], "reset:true", "a double click on the corner handle asks the module to fit again (corner)")
+    eq(f.userSized, false, "and the player's size is forgotten")
+    f.resizeWidget2.onMouseDoubleClick()
+    eq(resets[#resets], "reset:false", "the bottom handle (height only)")
+    f:fit(100, true)
+    eq(f.height, 240, "fit works again")
+    -- Close on death.
+    w:show()
+    check(w:getIsVisible(), "open")
+    dead = true
+    D.tick()
+    eq(w:getIsVisible(), false, "a window closes when its player dies")
+    local keep = Kit.window({ id = "test.alive", player = 0, geometry = { load = function() return nil end, save = function() end } })
+    keep:show()
+    D.tick()
+    check(keep:getIsVisible(), "and not otherwise (closeOnDeath is for the module to ask)")
+end
+
+-- A vertical navigation rail --------------------------------------------------------------------------------------------------------------------
+do
+    reset()
+    local layouts2 = {}
+    local picked
+    local w = Kit.window({ id = "test.rail", width = 600, height = 400, tabsPosition = "left",
+        tabs = { { id = "one", title = "One" }, { id = "two", title = "A longer name" }, { id = "three", title = "Three", badge = "7" } }, current = "one",
+        geometry = { load = function() return nil end, save = function() end }, onTab = function(id) picked = id end,
+        layout = function(win, body, width, height) layouts2[#layouts2 + 1] = { x = body.x, y = body.y, w = width, h = height } end })
+    w:show()
+    local m = Theme.metrics()
+    local rail = w.tabs:minWidth()
+    eq(rail, Theme.width("A longer name") + 2 * m.pad, "the rail is as wide as its longest name and two pads")
+    eq(w.tabs.width, rail, "and set to that")
+    eq(w.body.x, rail, "the body is right of the rail")
+    eq(w.body.width, w.width - rail, "and as wide as what is left")
+    eq(w.body.y, 17, "under the title bar, not under a strip")
+    eq(w.tabs.slots[2].y, m.row, "tabs stack, a row each")
+    D.pointAt(w.tabs, 5, m.row + 3)
+    w.tabs.pointer = true
+    w.tabs:onMouseDown()
+    eq(picked, "two", "a click on a row of the rail chooses it")
+    D.reset(); w.tabs:prerender()
+    check(D.insideBoxes(w.tabs, "rail") >= 3, "the rail's text is inside it")
+    local bar
+    for _, e in ipairs(D.drawn) do if e.kind == "rect" and e.w == 3 and e.owner == w.tabs then bar = e end end
+    check(bar and bar.y == m.row, "the current tab has the accent bar")
+    check(w.minimumWidth >= rail + 160, "the window is never narrower than its rail and some body")
+end
+
+-- The title fits the title bar at the large text size -----------------------------------------------------------------------------------------------
+do
+    reset(); D.font(14, 30); Theme.forget(); Theme.apply("large", "normal")
+    local w = Kit.window({ id = "test.title", title = "A fairly long title for a window", width = 500, height = 300, geometry = { load = function() return nil end, save = function() end } })
+    w:show()
+    local m = Theme.metrics()
+    eq(w.titleFontHgt, m.smallH, "the title bar is sized from the font the title is drawn in")
+    check(w:titleBarHeight() >= m.smallH + 1, "so it is as tall as the title")
+    D.reset(); w:prerender()
+    local t
+    for _, e in ipairs(D.drawn) do if e.kind == "text" and e.owner == w and e.y < w:titleBarHeight() then t = e end end
+    check(t and t.y + t.h <= w:titleBarHeight() + 1, "the title is drawn inside the bar (" .. tostring(t and (t.y + t.h)) .. " of " .. w:titleBarHeight() .. ")")
+    reset()
+end
+
+-- Split screen: a window is centred in, and kept inside, its own player's viewport ---------------------------------------------------------------------
+do
+    reset()
+    D.split(1, 960, 0, 960, 1036)
+    local function geo(g) return { load = function() return g end, save = function() end } end
+    local w = Kit.window({ id = "test.split", player = 1, width = 520, height = 380, geometry = geo(nil) })
+    eq(w.x, 960 + (960 - 520) / 2, "centred in player 1's half, not on the whole screen")
+    local s = Kit.window({ id = "test.split2", player = 1, width = 520, height = 380, geometry = geo({ x = 10, y = 10, width = 700, height = 400 }) })
+    eq(s.x, 960, "a saved place left of the viewport is brought into it")
+    local t = Kit.window({ id = "test.split3", player = 1, width = 520, height = 380, geometry = geo({ x = 1800, y = 10, width = 700, height = 400 }) })
+    check(t.x + t.width <= 1920, "and one that would overhang its right edge is moved in")
+    check(t.width <= 960 - 20, "a size wider than the viewport is cut to it")
+    w:show()
+    w.resizeWidget:resize(5000, 5000)
+    check(w.width <= 960, "a drag cannot make it wider than the viewport")
+    local z = Kit.window({ id = "test.split4", player = 0, width = 520, height = 380, geometry = geo(nil) })
+    eq(z.x, (1920 - 520) / 2, "a window of a player with the whole screen is centred on it")
+end
+
+-- The controller ----------------------------------------------------------------------------------------------------------------------------------
+do
+    reset()
+    D.controller(0)
+    local list2, ran2, tabs2 = nil, {}, {}
+    local make2 = function() return Kit.window({ id = "test.pad", player = 0, width = 520, height = 380,
+        tabs = { { id = "a", title = "A" }, { id = "b", title = "B" } }, onTab = function(id) tabs2[#tabs2 + 1] = id end,
+        geometry = { load = function() return nil end, save = function() end },
+        build = function(win, body)
+            list2 = Kit.rows(body, { player = 0 }); win:setList(list2)
+            list2:setRows({ { title = "One", run = function() ran2[#ran2 + 1] = "one" end }, { title = "Two", run = function() ran2[#ran2 + 1] = "two" end } })
+        end,
+        layout = function(win, body, w, h) Kit.place(list2, 0, 0, w, h) end }) end
+    local before = { name = "what had the controller" }
+    JoypadState.players[1].focus = before
+    local w = make2()
+    w:show()
+    eq(JoypadState.players[1].focus, w, "a window opened for a controller player takes the controller")
+    eq(list2.index, 1, "and its list has a highlighted row, so it is usable without a mouse")
+    w:onJoypadDirDown(JoypadState.players[1])
+    eq(list2.index, 2, "the D-pad moves the list")
+    w:onJoypadDown(Joypad.AButton, JoypadState.players[1])
+    eq(ran2[1], "two", "A runs the highlighted row")
+    w:onJoypadDown(Joypad.RBumper, JoypadState.players[1])
+    eq(tabs2[1], "b", "the right bumper goes to the next tab")
+    w:onJoypadDown(Joypad.LBumper, JoypadState.players[1])
+    eq(tabs2[2], "a", "the left bumper to the one before")
+    w:onJoypadDown(Joypad.BButton, JoypadState.players[1])
+    eq(w:getIsVisible(), false, "B closes it")
+    eq(JoypadState.players[1].focus, before, "and the controller goes back to what had it")
+    -- A player with no controller is not given one.
+    reset()
+    local w2 = Kit.window({ id = "test.nopad", player = 0, geometry = { load = function() return nil end, save = function() end } })
+    w2:show()
+    local slots = 0
+    for _ in pairs(JoypadState.players) do slots = slots + 1 end
+    eq(slots, 0, "no controller slot is invented for a keyboard player")
+end
+
+-- Per-window guard sites ---------------------------------------------------------------------------------------------------------------------------
+do
+    reset()
+    Log.module("alpha"); Log.module("beta")
+    local betaLaid = 0
+    local function win(id, layout) return Kit.window({ id = id, width = 500, height = 300, geometry = { load = function() return nil end, save = function() end }, layout = layout }) end
+    local a = win("alpha.w", function() error("boom") end)
+    a:show()
+    for _ = 1, 10 do a:layoutBody() end
+    check(Log.resting("alpha.w:window.layout"), "alpha's layout has failed enough to rest")
+    local b = win("beta.w", function() betaLaid = betaLaid + 1 end)
+    b:show()
+    local was = betaLaid
+    b:layoutBody()
+    eq(betaLaid, was + 1, "beta's window is still laid out")
+    check(#Log.module("alpha"):recent(100, "site=alpha.w:window.layout") >= 1, "alpha's faults are in alpha's log")
+end
+S.pass("kit: build before layout, right click, mini, fit, rail, title, split screen, controller, per-window sites")

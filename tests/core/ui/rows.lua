@@ -183,7 +183,7 @@ eq(log[5], "run2", "and the rest of it runs")
 list.x, list.y = 40, 60
 D.pointAt(list, 100, list.layout[5].y + 5)
 list:onRightMouseUp(100, list.layout[5].y + 5)
-eq(log[6], "menu:" .. (40 + 40) .. "," .. (60 + list.layout[5].y + list.layout[5].h), "right click: the menu opens under the row, at the list's place on the screen")
+eq(log[6], "menu:" .. (40 + 100) .. "," .. (60 + list.layout[5].y + 5), "right click: the menu opens where the pointer is")
 D.pointAt(list, 100, list.layout[4].y + 5)
 list:onRightMouseUp(100, list.layout[4].y + 5)
 eq(#log, 6, "a row with no menu opens none")
@@ -423,3 +423,171 @@ list:setRows({ { title = "a", run = function() end } }, true)
 eq(list.index, 0, "a highlight past the new rows is dropped")
 eq(list.scroll, 0, "and the scroll is within them")
 S.pass("rows: zones, custom kinds, tooltips, empty text")
+
+-- Rows are acted on by identity, not by place: a view rebuilds them twice a second -------------------------------------------------------
+do
+    local ran = {}
+    local function make(withNew, tag)
+        local rows = {}
+        if withNew then rows[#rows + 1] = { key = "new", title = "Newcomer", run = function() ran[#ran + 1] = "new:" .. tag end } end
+        for _, k in ipairs({ "a", "b", "c" }) do
+            rows[#rows + 1] = { key = k, title = "Row " .. k, run = function() ran[#ran + 1] = k .. ":" .. tag end }
+        end
+        return rows
+    end
+    local l = fresh()
+    l:setRows(make(false, "old"))
+    local yB = l.layout[2].y + 5
+    -- Press on b, the view rebuilds with new tables (nothing moved), release: b runs, the NEW b.
+    D.pointAt(l, 100, yB); l:onMouseDown(100, yB)
+    l:setRows(make(false, "rebuilt"), true)
+    l:onMouseUp(100, yB)
+    eq(ran[1], "b:rebuilt", "a rebuild between press and release: the row pressed runs, as the view now has it")
+    -- Press on b, a row appears above it so the pointer is now over another row: no click on that other row.
+    l:setRows(make(false, "old"))
+    D.pointAt(l, 100, yB); l:onMouseDown(100, yB)
+    l:setRows(make(true, "shifted"), true)
+    l:onMouseUp(100, yB)
+    eq(#ran, 1, "a row that took the pressed row's place is not clicked")
+    -- A row with nothing to name it is its place.
+    l:setRows({ { title = nil, run = function() ran[#ran + 1] = "anon" end } })
+    D.click(l, 100, l.layout[1].y + 5)
+    eq(ran[#ran], "anon", "an unnamed row still clicks")
+    -- The highlight stays on its row through rebuilds, and Return runs that row.
+    l = fresh()
+    l:setRows(make(false, "old"))
+    l:focus()
+    Rows.onKey(Keyboard.KEY_DOWN)
+    eq(l.index, 2, "b is highlighted")
+    l:setRows(make(true, "kept"), true)
+    eq(l.index, 3, "a row inserted above: the highlight is still on b")
+    Rows.onKey(Keyboard.KEY_RETURN)
+    eq(ran[#ran], "b:kept", "Return runs the row that was highlighted, not whichever is now at its old place")
+    l:setRows({ { key = "other", title = "Other", run = function() end } }, true)
+    eq(l.index, 0, "a highlighted row that is gone drops the highlight")
+    -- A zone (a button in a row) too.
+    local got = {}
+    local function zrows(tag) return { { kind = "buttons", key = "bs", buttons = { { text = "One", onClick = function() got[#got + 1] = "one:" .. tag end }, { text = "Two", onClick = function() got[#got + 1] = "two:" .. tag end } } } } end
+    l = fresh()
+    l:setRows(zrows("old"))
+    local z = l.layout[1].zones[2]
+    D.pointAt(l, z.x + 3, z.y + 3); l:onMouseDown(z.x + 3, z.y + 3)
+    l:setRows(zrows("new"), true)
+    l:onMouseUp(z.x + 3, z.y + 3)
+    eq(got[1], "two:new", "a button pressed is the button released on, after a rebuild")
+end
+
+-- A coloured right-hand value never takes more than the room set aside for it ---------------------------------------------------------------
+do
+    for _, mode in ipairs({ "normal", "large" }) do
+        D.font(7, 16); Theme.forget(); Theme.apply(mode, "normal")
+        local l = Kit.rows(nil, {})
+        l:setWidth(140); l:setHeight(200)
+        l:setRows({
+            { title = "Hi", rightSpans = { { "a very long " }, { "coloured value", Theme.colors.good }, { " with more words" } }, run = function() end },
+            { kind = "bar", label = "Bar label", rightSpans = { { "also a very long right side " }, { "in two colours", Theme.colors.warn } }, fraction = 0.5 },
+            { kind = "fact", label = "Fact", valueSpans = { { "a long " }, { "value in spans", Theme.colors.bad } } },
+        })
+        l.pointer = nil
+        D.reset(); l:prerender()
+        D.insideBoxes(l, "right spans " .. mode)
+        local title, right
+        for _, e in ipairs(D.drawn) do if e.kind == "text" and e.text == "Hi" then title = e end end
+        for _, e in ipairs(D.drawn) do
+            if e.kind == "text" and title and e.y == title.y and e ~= title then right = right or e end
+        end
+        check(title and right and right.x >= title.x + title.w, "the right-hand text starts after the title ends (" .. mode .. ")")
+    end
+    D.font(7, 16); Theme.forget(); Theme.apply("normal", "normal")
+end
+S.pass("rows: identity across rebuilds, right-hand spans within their room")
+
+-- The scroll bar can be dragged and clicked ------------------------------------------------------------------------------------------------
+do
+    local l = fresh()
+    l:setRows(many)
+    -- 500 rows of 28 and two pads of 9: 14018 high in a view 200 high. The thumb is 8 pixels (the least) in a track of 192.
+    local top, span = l:thumb()
+    eq(top, 0, "at the top") eq(span, 8, "the smallest thumb")
+    D.pointAt(l, 295, 3); l:onMouseDown(295, 3)
+    check(l.barDrag, "pressing on the thumb takes hold of it")
+    D.mouse.down[0] = true
+    D.pointAt(l, 295, 3 + 96)
+    l:onMouseMove(0, 96)
+    eq(l.scroll, 96 / 192 * (14018 - 200), "dragged half the track: half the scroll (14018 - 200 = 13818 of room)")
+    D.pointAt(l, 295, 5000)
+    l:onMouseMoveOutside(0, 0)
+    eq(l.scroll, 14018 - 200, "dragged far past the end: the bottom")
+    D.mouse.down[0] = nil
+    l:onMouseUp(295, 5000)
+    eq(l.barDrag, nil, "let go")
+    eq(select(1, l:rowAt(100)) ~= nil, true, "the list still works")
+    -- A click on the track away from the thumb jumps there (thumb centred on the click).
+    l.scroll = 0
+    D.pointAt(l, 295, 100); l:onMouseDown(295, 100)
+    eq(l.scroll, (100 - 4) / 192 * (14018 - 200), "a click on the track centres the thumb on it")
+    l:onMouseUp(295, 100)
+    -- A click not at the right edge is a row's.
+    l.scroll = 0
+    D.pointAt(l, 100, 100); l:onMouseDown(100, 100)
+    check(l.pressed ~= nil and not l.barDrag, "elsewhere it is a row")
+    -- A list that fits has no bar to take.
+    l:setRows({ { title = "one" } })
+    D.pointAt(l, 295, 3); l:onMouseDown(295, 3)
+    eq(l.barDrag, nil, "nothing to grab when everything is in view")
+end
+
+-- A click outside lets the keyboard go; plain F10 is not the list's; a context menu holds off hover -------------------------------------------------
+do
+    local l = fresh(300, 200, { player = 0 })
+    l:setRows({ { title = "A", run = function() end, tooltip = "tip" } })
+    l:focus()
+    check(not (function() D.shift = false; return Rows.takes(Keyboard.KEY_F10) end)(), "plain F10 is not taken")
+    D.shift = true; check(Rows.takes(Keyboard.KEY_F10), "Shift+F10 is"); D.shift = false
+    D.mouse.x, D.mouse.y = 4000, 4000
+    D.mouse.down[0] = true
+    l:prerender()
+    D.mouse.down[0] = nil
+    eq(Rows.focused, nil, "a click anywhere else lets the keyboard go")
+    -- Hover is held off while a context menu is open for the list's player.
+    D.pointAt(l, 100, l.layout[1].y + 5)
+    l:onMouseMove(1, 1)
+    D.reset(); l:prerender()
+    eq(l.hover, 1, "hovered with no menu open")
+    ISContextMenu.get(0, 10, 10)
+    D.reset(); l:prerender()
+    eq(l.hover, nil, "not hovered while a context menu is open for this player (the game keeps no ISContextMenu.instance)")
+    check(not l.tipUI:getIsVisible(), "and the tooltip is gone")
+    getPlayerContextMenu(0):hideAndChildren()
+    D.reset(); l:prerender()
+    eq(l.hover, 1, "hovered again once it is closed")
+end
+
+-- Keyboard and controller menus open under the row; right click at the pointer (checked above) ------------------------------------------------------
+do
+    local where
+    local l = fresh()
+    l.x, l.y = 30, 40
+    l:setRows({ { title = "A", run = function() end, menu = function(row, sx, sy) where = sx .. "," .. sy end } })
+    l:focus()
+    D.shift = true
+    Rows.onKey(Keyboard.KEY_F10)
+    D.shift = false
+    eq(where, (30 + 40) .. "," .. (40 + l.layout[1].y + l.layout[1].h), "Shift+F10 opens it under the row")
+end
+
+-- A failing row never silences another list's: sites belong to the list's id -----------------------------------------------------------------------
+do
+    Log.module("alpha"); Log.module("beta")
+    local good = 0
+    local la, lb = fresh(300, 200, { id = "alpha.pane" }), nil
+    la:setRows({ { title = "Bad", run = function() error("boom") end } })
+    for _ = 1, 10 do D.click(la, 100, la.layout[1].y + 5) end
+    check(Log.resting("alpha.pane:rows.run"), "alpha's list has failed enough to rest its run site")
+    lb = Kit.rows(nil, { id = "beta.pane" }); lb:setWidth(300); lb:setHeight(200)
+    lb:setRows({ { title = "Good", run = function() good = good + 1 end } })
+    D.click(lb, 100, lb.layout[1].y + 5)
+    eq(good, 1, "beta's list still runs its rows")
+    check(#Log.module("alpha"):recent(100, "site=alpha.pane:rows.run") >= 1, "and alpha's faults are in alpha's log")
+end
+S.pass("rows: scroll bar drag, keyboard release, menus, per-list guard sites")

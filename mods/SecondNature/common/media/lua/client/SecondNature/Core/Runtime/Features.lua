@@ -8,15 +8,17 @@
 --                                supplies it); opts.core is handed to `install`
 --   Features.on(id)              whether the module is installed and on
 --   Features.status()            list of { id, title, on, why }, in install order
--- Boot also subscribes `Clock.tick` to OnTickEvenPaused, the one per-frame tick the clock advances from.
+-- Boot also subscribes `Work.tick` (front jobs 10 ms a frame, background 4 ms) and `Clock.tick` to OnTickEvenPaused, the one per-frame tick the clock advances from.
 -- A module that is off registers nothing: it is switched off in Hooks before anything of it can subscribe. Boot may run
 -- again at the next world; a module that was installed and is now off has its handlers taken out and its wrappers pass
 -- through, and one switched back on gets its handlers back (it is not installed twice).
 local Log = require "SecondNature/Core/Runtime/Log"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Clock = require "SecondNature/Core/Runtime/Clock"
+local Work = require "SecondNature/Core/Runtime/Work"
 
 local Features = {}
+Features.FRONT_MS, Features.BACK_MS = 10, 4 -- what Work.tick gets each frame
 
 -- The fixed install order. A module declared that is not named here comes after these, in declaration order.
 local ORDER = { "autopilot", "logistics", "defense", "map" }
@@ -80,6 +82,9 @@ function Features.boot(opts)
     logger()
     -- The one per-frame tick the runtime owns: the clock advances from it. A repeat boot replaces it.
     Hooks.on("core", "OnTickEvenPaused", Clock.tick, "clock")
+    -- The work scheduler runs from the same tick, and its frame ends with the drawing (a repeat boot replaces both).
+    Hooks.on("core", "OnTickEvenPaused", function() Work.tick(Features.FRONT_MS, Features.BACK_MS) end, "work")
+    Hooks.on("core", "OnPostUIDraw", Work.endFrame, "work.end")
     for _, id in ipairs(installOrder()) do
         local decl = declared[id]
         -- No answer means on; a switch that throws leaves the module as it is.

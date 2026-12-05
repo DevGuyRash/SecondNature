@@ -1,11 +1,14 @@
 -- The widgets every module builds its windows from, on the game's own ISUI classes and in the look of UI/Theme.
--- Callbacks run under Log.guard, so a failing click is logged once and never reaches the game. Nothing here pauses or
+-- Callbacks run under Log.guard, so a failing click is logged once and never reaches the game. Every widget takes `opts.id`,
+-- module-qualified ("logistics.pane"): its guard sites are "<id>:kit.<what>", so one failing handler never silences another's
+-- and the fault goes to that module's log. Nothing here pauses or
 -- slows the game: a window is just elements in the UI manager.
 --
 --   Kit.button(parent, text, onClick, opts)       opts: tone ("primary" | "plain" | "ghost" | "danger"), tooltip, width, id
 --   Kit.icon(parent, texture, size, onClick, opts) a square button with a picture
 --   Kit.toggle(parent, text, on, onChange, opts)  a tick box with a caption; onChange(on, widget)
---   Kit.tabs(parent, tabs, onSelect, opts)        a flat strip of text tabs {id, title, right?, badge?}; opts: accent
+--   Kit.tabs(parent, tabs, onSelect, opts)        a flat strip of text tabs {id, title, right?, badge?}; opts: accent, current,
+--                                                 vertical (a rail), id
 --   Kit.card(parent, caption, onClick, opts)      a choice shown as caption, value and detail; card:set(value, detail, tone)
 --   Kit.label(parent, text, tone, font)           one line; label:set(text, tone)
 --   Kit.text(parent, text, tone)                  wrapped plain text that draws itself; text:set(...), text:measure(width)
@@ -31,6 +34,10 @@ local Kit = {}
 local colors = Theme.colors
 
 local function guard(site, fn, ...) if fn then return Log.guard(site, fn, ...) end end
+
+-- Guard sites belong to the widget's `id` (module-qualified, "logistics.pane"), so one failing handler never rests
+-- another's, and its faults go to the log of the module the id names; without an id they are the core's.
+function Kit.site(id, what) return tostring(id or "core") .. ":kit." .. what end
 local function rgba(c, scale, alpha) return { r = c.r, g = c.g, b = c.b, a = (alpha or c.a) * (scale or 1) } end
 
 -- Placing -------------------------------------------------------------------------------------------------------------------
@@ -82,7 +89,7 @@ function Kit.button(parent, text, onClick, opts)
     opts = opts or {}
     local m = Theme.metrics()
     local width = opts.width or Theme.width(text, m.small) + 2 * m.pad
-    local button = ISButton:new(0, 0, width, m.button, text, nil, function(_, self) guard("core.kit:" .. (opts.id or "button"), onClick, self) end)
+    local button = ISButton:new(0, 0, width, m.button, text, nil, function(_, self) guard(Kit.site(opts.id, "button"), onClick, self) end)
     button:initialise()
     button.font = m.small
     button.tone = opts.tone or "plain"
@@ -124,7 +131,7 @@ function Kit.toggle(parent, text, on, onChange, opts)
     button:setWidth(size + m.gap + Theme.width(text, m.small) + m.pad)
     button.onclick = function(_, widget)
         widget.on = not widget.on
-        guard("core.kit:" .. (opts.id or "toggle"), onChange, widget.on, widget)
+        guard(Kit.site(opts.id, "toggle"), onChange, widget.on, widget)
     end
     function button:set(value) self.on = value == true end
     function button:render()
@@ -149,19 +156,34 @@ function Tabs:onMouseMove() self.pointer = true end
 function Tabs:onMouseMoveOutside() self.pointer = nil end
 
 function Tabs:at()
-    local x = self:getMouseX()
-    for _, slot in ipairs(self.slots or {}) do if x >= slot.x and x < slot.x + slot.w then return slot end end
+    local x, y = self:getMouseX(), self:getMouseY()
+    for _, slot in ipairs(self.slots or {}) do
+        if self.vertical then
+            if y >= slot.y and y < slot.y + slot.h and x >= 0 and x < self.width then return slot end
+        elseif x >= slot.x and x < slot.x + slot.w then return slot end
+    end
 end
 
--- Where each tab goes: in order from the left; one marked `right` sits at the right edge, apart from the rest.
+-- Where each tab goes: in order from the left; one marked `right` sits at the right edge, apart from the rest. A vertical
+-- strip (a rail) stacks them top to bottom, each a row tall and as wide as the strip.
 function Tabs:arrange(width)
     width = width or self.width
     local m = Theme.metrics()
-    local x, gap = 6, 2
     self.slots = {}
+    if self.vertical then
+        local widest = 0
+        for index, tab in ipairs(self.tabs) do
+            local w = Theme.width(tab.title, m.small) + 2 * m.pad + (tab.badge and Theme.width(tab.badge, m.small) + m.gap or 0)
+            widest = math.max(widest, w)
+            self.slots[#self.slots + 1] = { id = tab.id, title = tab.title, badge = tab.badge, x = 0, y = (index - 1) * m.row, w = width, h = m.row }
+        end
+        self.needed = widest
+        return
+    end
+    local x, gap = 6, 2
     for _, tab in ipairs(self.tabs) do
         local w = Theme.width(tab.title, m.small) + m.smallH + (tab.badge and Theme.width(tab.badge, m.small) + m.gap or 0)
-        local slot = { id = tab.id, title = tab.title, badge = tab.badge, w = w, x = x }
+        local slot = { id = tab.id, title = tab.title, badge = tab.badge, w = w, x = x, y = 0, h = self.height }
         if tab.right then slot.x = math.max(x, width - w - 6) end
         self.slots[#self.slots + 1] = slot
         x = slot.x + w + gap
@@ -180,7 +202,7 @@ end
 function Tabs:select(id)
     if self.current == id then return end
     self.current = id
-    if self.onSelect then guard("core.kit:tabs", self.onSelect, id, self) end
+    if self.onSelect then guard(Kit.site(self.id, "tabs"), self.onSelect, id, self) end
 end
 
 function Tabs:setTabs(tabs)
@@ -188,9 +210,28 @@ function Tabs:setTabs(tabs)
     self:arrange()
 end
 
+-- The rail: a row for each tab, the current one raised with an accent bar at its left edge (LootBox's navigation rail).
+function Tabs:prerenderVertical(over)
+    local m = Theme.metrics()
+    for _, slot in ipairs(self.slots or {}) do
+        local active = slot.id == self.current
+        local a = self.accent or colors.accent
+        if active then
+            self:drawRect(0, slot.y, self.width, slot.h, 0.10, 1, 1, 1)
+            self:drawRect(0, slot.y, 3, slot.h, 1, a.r, a.g, a.b)
+        elseif slot == over then self:drawRect(0, slot.y, self.width, slot.h, colors.raised.a, 1, 1, 1) end
+        local c = (active or slot == over) and colors.text or colors.dim
+        local room = self.width - 2 * m.pad - (slot.badge and Theme.width(slot.badge, m.small) + m.gap or 0)
+        local ty = slot.y + math.floor((slot.h - m.smallH) / 2)
+        self:drawText(Theme.fit(slot.title, room), m.pad, ty, c.r, c.g, c.b, 1, m.small)
+        if slot.badge then self:drawTextRight(slot.badge, self.width - m.pad, ty, a.r, a.g, a.b, 1, m.small) end
+    end
+end
+
 function Tabs:prerender()
     local m = Theme.metrics()
     local over = self.pointer and self:at() or nil
+    if self.vertical then return self:prerenderVertical(over) end
     self:drawRect(0, self.height - 1, self.width, 1, colors.line.a, colors.line.r, colors.line.g, colors.line.b)
     for _, slot in ipairs(self.slots or {}) do
         local active = slot.id == self.current
@@ -223,7 +264,7 @@ function Kit.tabs(parent, tabs, onSelect, opts)
     strip:initialise()
     strip.background = false
     strip.tabs, strip.onSelect, strip.accent = tabs or {}, onSelect, opts.accent
-    strip.current = opts.current
+    strip.current, strip.vertical, strip.id = opts.current, opts.vertical == true, opts.id
     strip:arrange()
     if parent then parent:addChild(strip) end
     return strip
@@ -347,7 +388,7 @@ end
 
 -- A text entry: onChange(text) after the player has stopped typing for 120 ms. It is remembered on the root window so
 -- Kit.unfocus can let the keyboard go when the window closes.
-function Kit.entry(parent, placeholder, onChange)
+function Kit.entry(parent, placeholder, onChange, opts)
     local m = Theme.metrics()
     local entry = ISTextEntryBox:new("", 0, 0, 100, m.entry)
     entry:initialise()
@@ -362,7 +403,7 @@ function Kit.entry(parent, placeholder, onChange)
             if native then native(self) end
             if self.changedAt and getTimestampMs() - self.changedAt >= 120 then
                 self.changedAt = nil
-                guard("core.kit:entry", onChange, self:getText())
+                guard(Kit.site(opts and opts.id, "entry"), onChange, self:getText())
             end
         end
     end
@@ -391,6 +432,7 @@ function Kit.rows(parent, opts)
     local list = Rows:new(0, 0, 100, 100)
     list:initialise()
     list:instantiate()
+    list.id, list.module = opts.id, opts.module
     list.emptyText, list.onRun, list.onReorder, list.onBack, list.player = opts.emptyText, opts.onRun, opts.onReorder, opts.onBack, opts.player
     if opts.background then
         list.background = true

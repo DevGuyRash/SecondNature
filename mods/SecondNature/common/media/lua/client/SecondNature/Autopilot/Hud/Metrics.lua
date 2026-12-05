@@ -9,7 +9,7 @@
 -- weight, body weight and the nutrition values). The Knox infection is one of
 -- them, read from the game's own infection level and flag, not the raw stat.
 --
--- A metric: {id, group, label, about = what it is, read(player) -> value or
+-- A metric: {id, group, label, about = what it is, Safe.read(player) -> value or
 -- nil, min, max, good = "low" | "high" | "middle" | nil, lines = moodle tier
 -- lines or nil, falling = lines fall as it worsens, warn = default problem
 -- line, moodle = MoodleType name or nil, icon = texture path or nil,
@@ -24,14 +24,11 @@
 -- plus the progress toward the next level, so the label says the level and
 -- the bar the progress, both on the game's own XP lines (getTotalXpForLevel).
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Metrics = {}
-
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
 
 local moodleIcon = "media/ui/Moodles/48/"
 -- How each known stat reads to a player: its group, words, which way is good,
@@ -128,13 +125,13 @@ local function pascal(id)
 end
 function Metrics.gameName(id)
     if not getTextOrNull then return nil end
-    local name = read(function() return getTextOrNull("IGUI_StatsAndBody_" .. pascal(id)) end, nil)
+    local name = Safe.read(function() return getTextOrNull("IGUI_StatsAndBody_" .. pascal(id)) end, nil)
     return name ~= "" and name or nil
 end
 
 -- Any of the game's own words by key, else ours.
 local function gameText(key, fallback)
-    local text = getTextOrNull and read(function() return getTextOrNull(key) end, nil)
+    local text = getTextOrNull and Safe.read(function() return getTextOrNull(key) end, nil)
     return (text and text ~= "") and text or fallback
 end
 
@@ -149,10 +146,10 @@ end
 local function stats()
     local list = {}
     local registry = CharacterStat and CharacterStat.REGISTRY
-    local values = registry and ArrayList and read(function() return ArrayList.new(registry:values()) end, nil)
-    local size = values and read(function() return values:size() end, 0) or 0
+    local values = registry and ArrayList and Safe.read(function() return ArrayList.new(registry:values()) end, nil)
+    local size = values and Safe.read(function() return values:size() end, 0) or 0
     for index = 0, size - 1 do
-        local stat = read(function() return values:get(index) end, nil)
+        local stat = Safe.read(function() return values:get(index) end, nil)
         if stat then list[#list + 1] = stat end
     end
     -- No registry to read (an older or changed game): the stats this file knows by name.
@@ -173,7 +170,7 @@ local function nameOf(stat)
         local field = CharacterStat[name]
         if field ~= nil and field == stat then return name end
     end
-    return read(function() return stat:getId() end, nil) or tostring(stat)
+    return Safe.read(function() return stat:getId() end, nil) or tostring(stat)
 end
 
 -- The moodle kind that shows a stat, if any.
@@ -192,7 +189,7 @@ function Metrics.fromStat(stat)
     local metric = {id = id, group = info.group or "Other", label = Metrics.gameName(id) or words(id), good = info.good,
         percent = true, need = info.need,
         about = info.about or ("A stat " .. ((info.group and "the game") or "another mod") .. " keeps: " .. words(id) .. "."),
-        min = read(function() return stat:getMinimumValue() end, 0), max = read(function() return stat:getMaximumValue() end, 1),
+        min = Safe.read(function() return stat:getMinimumValue() end, 0), max = Safe.read(function() return stat:getMaximumValue() end, 1),
         icon = info.icon and (moodleIcon .. info.icon .. ".png") or nil}
     if not info.group then metric.good = nil end
     if kind then
@@ -212,7 +209,7 @@ function Metrics.fromStat(stat)
         -- a degree either side of 37 C.
         metric.min, metric.max, metric.warn, metric.ideal, metric.percent = 33, 41, 1, 37, false
         metric.format = function(value)
-            local celsius = read(function() return getCore():getOptionDisplayAsCelsius() end, true)
+            local celsius = Safe.read(function() return getCore():getOptionDisplayAsCelsius() end, true)
             if celsius then return string.format("%.1f C", value) end
             return string.format("%.1f F", value * 9 / 5 + 32)
         end
@@ -317,7 +314,7 @@ local function derived()
         about = "Weight carried against what the survivor can carry. Past it they are heavily loaded: slower and tiring fast.",
         read = load.value,
         format = function(value, player)
-            local max = player and read(function() return player:getMaxWeight() end, nil)
+            local max = player and Safe.read(function() return player:getMaxWeight() end, nil)
             if max then return string.format("%.1f / %d", value * max, max) end
             return string.format("%d%%", math.floor(value * 100 + 0.5))
         end}
@@ -341,13 +338,13 @@ local function derived()
     -- Moodles other mods register (the game's moodle registry): any that is
     -- not one of the game's own, by its tier.
     local registry = Registries and Registries.MOODLE_TYPE
-    local registered = registry and read(function() return registry:values() end, nil)
-    local count = registered and read(function() return registered:size() end, 0) or 0
+    local registered = registry and Safe.read(function() return registry:values() end, nil)
+    local count = registered and Safe.read(function() return registered:size() end, 0) or 0
     if count > 0 then
         local vanilla = {}
         for name, kind in pairs(MoodleType or {}) do if type(name) == "string" and name:match("^[%u_]+$") then vanilla[tostring(kind)] = true end end
         for index = 0, count - 1 do
-            local kind = read(function() return registered:get(index) end, nil)
+            local kind = Safe.read(function() return registered:get(index) end, nil)
             local id = kind and tostring(kind)
             if id and not vanilla[id] then
                 local short = id:match("([^:/%.]+)$") or id
@@ -421,18 +418,18 @@ local function moodleIconFor(id)
     end
 end
 
-local function textureName(texture) return texture and read(function() return texture:getName() end, nil) end
+local function textureName(texture) return texture and Safe.read(function() return texture:getName() end, nil) end
 
 -- A script item's picture: its texture once loaded, else the icon its script
 -- names (an item whose picture is picked per copy, IconsForTexture, has no
 -- texture until one is made).
 local function itemTexture(item)
-    local loaded = textureName(read(function() return item:getNormalTexture() end, nil))
+    local loaded = textureName(Safe.read(function() return item:getNormalTexture() end, nil))
     if loaded then return loaded end
-    local icon = read(function() return item:getIcon() end, nil)
+    local icon = Safe.read(function() return item:getIcon() end, nil)
     if not icon or icon == "" then return nil end
     local name = "Item_" .. icon
-    return (not getTexture or read(function() return getTexture(name) end, nil)) and name or nil
+    return (not getTexture or Safe.read(function() return getTexture(name) end, nil)) and name or nil
 end
 
 -- The game's pictures for skills, by plain skill id (and English name: the
@@ -447,14 +444,13 @@ local gameIconCache
 local function addBoosts(best, list, keep, order)
     for index = 0, list and list:size() - 1 or -1 do
         local def = list:get(index)
-        local map = keep(def) and read(function() return transformIntoKahluaTable(def:getXpBoosts()) end, nil)
-        local tex = map and textureName(read(function() return def:getTexture() end, nil))
+        local map = keep(def) and Safe.read(function() return transformIntoKahluaTable(def:getXpBoosts()) end, nil)
+        local tex = map and textureName(Safe.read(function() return def:getTexture() end, nil))
         if tex then
-            local count = 0
-            for _ in pairs(map) do count = count + 1 end
+            local count = Tables.count(map)
             for perk, amount in pairs(map) do
                 -- (A Java Integer reaches Lua as userdata: tonumber alone gives nil.)
-                local value, key = tonumber(tostring(amount)), plain(read(function() return perk:getId() end, perk))
+                local value, key = Num.of(amount), plain(Safe.read(function() return perk:getId() end, perk))
                 local have = best[key]
                 if value and value > 0 and (not have or value > have.amount or (value == have.amount
                         and (count < have.count or (count == have.count and order < have.order)))) then
@@ -470,7 +466,7 @@ end
 local function bookSkill(skill)
     local entry = SkillBook and SkillBook[skill]
     local perk = entry and entry.perk
-    return plain(perk and read(function() return perk:getId() end, skill) or skill)
+    return plain(perk and Safe.read(function() return perk:getId() end, skill) or skill)
 end
 
 local function gameIcons()
@@ -484,14 +480,14 @@ local function gameIcons()
     -- the first alphabetically, whatever order mods list them in. (The game's
     -- categories are a Java Set, which Lua cannot walk: read from its text.)
     -- Skill books: an item's SkillTrained names the skill; every volume's cover is noted.
-    local items = read(function() return getScriptManager():getAllItems() end, nil)
+    local items = Safe.read(function() return getScriptManager():getAllItems() end, nil)
     for index = 0, items and items:size() - 1 or -1 do
         local item = items:get(index)
-        local cats = read(function() return tostring(item:getWeaponCategories()) end, nil)
+        local cats = Safe.read(function() return tostring(item:getWeaponCategories()) end, nil)
         if cats and cats ~= "[]" then
-            local shown = read(function() return item:getDisplayCategory() end, nil)
-            local damage = tonumber(tostring(read(function() return item:getMaxDamage() end, 0))) or 0
-            local name = read(function() return item:getName() end, "")
+            local shown = Safe.read(function() return item:getDisplayCategory() end, nil)
+            local damage = Num.of(Safe.read(function() return item:getMaxDamage() end), 0)
+            local name = Safe.read(function() return item:getName() end, "")
             local rank = (shown == "BrokenWeapon" and 4) or (cats:find("improvised", 1, true) and 3)
                 or (shown == "Weapon" and 0) or (shown == "WeaponCrafted" and 2) or 1
             for word in cats:gmatch("[^%[%],%s]+") do
@@ -505,11 +501,11 @@ local function gameIcons()
                 end
             end
         end
-        local skill = read(function() return item:getSkillTrained() end, nil)
+        local skill = Safe.read(function() return item:getSkillTrained() end, nil)
         if skill and skill ~= "" then
             local tex = itemTexture(item)
             if tex then
-                covers[#covers + 1] = {key = bookSkill(skill), level = read(function() return item:getLevelSkillTrained() end, 0), tex = tex}
+                covers[#covers + 1] = {key = bookSkill(skill), level = Safe.read(function() return item:getLevelSkillTrained() end, 0), tex = tex}
             end
         end
     end
@@ -523,20 +519,18 @@ local function gameIcons()
     end
     local generic, most = nil, 1
     for tex, keys in pairs(owners) do
-        local n = 0
-        for _ in pairs(keys) do n = n + 1 end
+        local n = Tables.count(keys)
         if n > most then generic, most = tex, n end
     end
     for _, cover in ipairs(covers) do
-        local n = 0
-        for _ in pairs(owners[cover.tex]) do n = n + 1 end
+        local n = Tables.count(owners[cover.tex])
         if n == 1 and (not low[cover.key] or cover.level < low[cover.key]) then books[cover.key], low[cover.key] = cover.tex, cover.level end
     end
     local boosts = {}
     -- Only a trait worth taking: a skill's picture should not be a weakness.
-    addBoosts(boosts, CharacterTraitDefinition and read(function() return CharacterTraitDefinition.getTraits() end, nil),
-        function(def) return read(function() return def:getCost() end, 0) > 0 end, 1)
-    addBoosts(boosts, CharacterProfessionDefinition and read(function() return CharacterProfessionDefinition.getProfessions() end, nil),
+    addBoosts(boosts, CharacterTraitDefinition and Safe.read(function() return CharacterTraitDefinition.getTraits() end, nil),
+        function(def) return Safe.read(function() return def:getCost() end, 0) > 0 end, 1)
+    addBoosts(boosts, CharacterProfessionDefinition and Safe.read(function() return CharacterProfessionDefinition.getProfessions() end, nil),
         function() return true end, 2)
     local boosted = {}
     for key, entry in pairs(boosts) do boosted[key] = entry.tex end
@@ -560,7 +554,7 @@ local function textureFor(id)
     if not getTexture then return nil end
     for _, pattern in ipairs(Metrics.skillIconPaths) do
         local path = string.format(pattern, id)
-        if read(function() return getTexture(path) end, nil) then return path end
+        if Safe.read(function() return getTexture(path) end, nil) then return path end
     end
 end
 
@@ -588,46 +582,46 @@ function Metrics.gameIcons() gameIconCache, skillCache = nil, nil; return gameIc
 local function skillCatalog()
     local list = PerkFactory and PerkFactory.PerkList
     if not list then skillCache = nil; return nil end
-    local size = read(function() return list:size() end, 0)
+    local size = Safe.read(function() return list:size() end, 0)
     if skillCache and skillCache.list == list and skillCache.size == size then return skillCache end
     local none = Perks and Perks.None
     local skills, parents = {}, {}
     for index = 0, size - 1 do
-        local perk = read(function() return list:get(index) end, nil)
-        local parent = perk and read(function() return perk:getParent() end, nil)
+        local perk = Safe.read(function() return list:get(index) end, nil)
+        local parent = perk and Safe.read(function() return perk:getParent() end, nil)
         -- A skill has a category above it; a category, and the "none" perk, have not.
         if perk and parent ~= nil and parent ~= none and perk ~= none then
             skills[#skills + 1] = {perk = perk, parent = parent, index = index}
-            parents[read(function() return parent:getId() end, tostring(parent))] = true
+            parents[Safe.read(function() return parent:getId() end, tostring(parent))] = true
         end
     end
     local catalog = {list = list, size = size, categories = {}, metrics = {}}
     local byId = {}
     local function category(perk)
-        local id = read(function() return perk:getId() end, nil) or tostring(perk)
+        local id = Safe.read(function() return perk:getId() end, nil) or tostring(perk)
         if not byId[id] then
             byId[id] = {id = id, key = Metrics.skillGroup .. "/" .. id,
-                label = read(function() return perk:getName() end, nil) or words(id)}
+                label = Safe.read(function() return perk:getName() end, nil) or words(id)}
             catalog.categories[#catalog.categories + 1] = byId[id]
         end
         return byId[id]
     end
     -- Categories in the order the game lists them: the category itself, or its first skill.
     for index = 0, size - 1 do
-        local perk = read(function() return list:get(index) end, nil)
-        if perk and parents[read(function() return perk:getId() end, "")] then category(perk) end
+        local perk = Safe.read(function() return list:get(index) end, nil)
+        if perk and parents[Safe.read(function() return perk:getId() end, "")] then category(perk) end
         for _, entry in ipairs(skills) do
             if entry.index == index then category(entry.parent) end
         end
     end
     -- Strength and Fitness lose XP when left untrained: that is the problem a skill row can show.
-    local decay = read(function() return require("SecondNature/Autopilot/SkillDecay").skills end, {})
+    local decay = Safe.read(function() return require("SecondNature/Autopilot/SkillDecay").skills end, {})
     for _, entry in ipairs(skills) do
         local perk = entry.perk
         local cat = category(entry.parent)
-        local pid = read(function() return perk:getId() end, nil) or tostring(perk)
-        local kind = read(function() return perk:getType() end, nil) or perk
-        local name = read(function() return perk:getName() end, nil) or words(pid)
+        local pid = Safe.read(function() return perk:getId() end, nil) or tostring(perk)
+        local kind = Safe.read(function() return perk:getType() end, nil) or perk
+        local name = Safe.read(function() return perk:getName() end, nil) or words(pid)
         local metric = {id = "perk:" .. pid, group = Metrics.skillGroup, sub = cat.id, subKey = cat.key, subLabel = cat.label,
             label = name, skill = pid, min = 0, max = Metrics.maxLevel,
             about = name .. ", a skill in " .. cat.label .. ": its level (0 to " .. Metrics.maxLevel .. ") and a bar filling toward the next, on the game's own XP lines.",
@@ -746,7 +740,7 @@ end
 -- Whether Strength or Fitness is losing XP to going untrained, as SkillDecay forecasts it.
 function Metrics.decaying(metric, player)
     if not (metric.decay and player) then return false end
-    local f = read(function() return require("SecondNature/Autopilot/SkillDecay").forecast(player, metric.decay) end, nil)
+    local f = Safe.read(function() return require("SecondNature/Autopilot/SkillDecay").forecast(player, metric.decay) end, nil)
     return f ~= nil and f.losing == true
 end
 
@@ -761,7 +755,7 @@ function Metrics.problem(metric, value, warn, player)
         return band ~= nil and band.tone ~= "good"
     end
     if metric.calories then
-        local weight = player and read(function() return player:getNutrition():getWeight() end, nil)
+        local weight = player and Safe.read(function() return player:getNutrition():getWeight() end, nil)
         return Metrics.calorieProblem(value, weight)
     end
     if metric.ideal then return math.abs(value - metric.ideal) > (warn or 1) end

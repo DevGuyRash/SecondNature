@@ -66,8 +66,8 @@ CORE_SUITES = tuple(("core-lang-" + name, "core/lang/" + name + ".lua")
     ("core-body-body", "core/body/body.lua"), ("core-body-presence", "core/body/presence.lua"),
     ("core-body-control", "core/body/control.lua"), ("core-body-actions", "core/body/actions.lua")) + tuple(
     ("core-safety-" + name.replace("_", "-"), "core/safety/" + name + ".lua")
-    for name in ("model", "assess", "sound", "sense", "threat", "danger")) + tuple(
-    ("core-ui-" + name, "core/ui/" + name + ".lua") for name in ("theme", "menu", "toast", "kit", "rows", "dialog"))
+    for name in ("model", "assess", "sound", "sense", "threat", "danger", "ladder")) + tuple(
+    ("core-ui-" + name, "core/ui/" + name + ".lua") for name in ("theme", "menu", "toast", "kit", "rows", "dialog", "banner"))
 
 
 # UI part 2: the item card (the former item card's suites, at their new paths), the section API, the HUD frame and markers.
@@ -143,10 +143,12 @@ OWN_PATHS = re.compile(r"SecondNature/Core/[A-Za-z/]*")
 
 
 # The former mod's name appears nowhere in the module that replaced it: not in its code, its tests or its page.
-FORMER_NAME = re.compile(r"loot\s?box", re.IGNORECASE)
+FORMER_NAME = re.compile(r"loot\s?box|auto\s?-?mindful", re.IGNORECASE)
 FORMER_NAME_PATHS = (ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Logistics", ROOT / "tests/logistics",
                      ROOT / "docs/modules/logistics", ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Core/UI",
-                     ROOT / "tests/core/ui", ROOT / "tests/completion_hud.lua")
+                     ROOT / "tests/core/ui", ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Autopilot",
+                     ROOT / "docs/modules/autopilot", ROOT / "art", ROOT / "mods/SecondNature/common/media/ui",
+                     ROOT / "mods/SecondNature/common/media/textures") + tuple(sorted((ROOT / "tests").glob("*.lua")))
 
 
 def former_names(evidence: Path) -> dict:
@@ -160,7 +162,7 @@ def former_names(evidence: Path) -> dict:
                     if FORMER_NAME.search(line):
                         found.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
     log = evidence / "former-names.log"
-    log.write_text("\n".join(found or [f"The former name is in none of the {scanned} files of the Logistics module, its tests and its page."]) + "\n", encoding="utf-8")
+    log.write_text("\n".join(found or [f"The former name is in none of the {scanned} files of the Logistics and Autopilot modules, the core UI, their tests, pages and art."]) + "\n", encoding="utf-8")
     print(f"former-names: {'PASS' if not found else 'FAIL'}", flush=True)
     return {"name": "former-names", "passed": not found, "exitCode": 1 if found else 0,
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
@@ -420,7 +422,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("progress-contracts", "progress.lua"),
                          ("skills-pane-contracts", "skills_pane.lua"), ("yoga-bar-contracts", "yoga_bar.lua"),
                          ("wellness-guide-contracts", "wellness.lua"), ("zen-moodle", "zen_moodle.lua"),
-                         ("completion-hud-contracts", "completion_hud.lua"), ("module-contract", "module_contract.lua"),
+                         ("module-contract", "module_contract.lua"),
                          ("consumable-contracts", "consumables.lua"), ("supply-policy-contracts", "supply_policy.lua"),
                          ("water-source-contracts", "water_sources.lua"), ("fluid-transfer-contracts", "fluid_transfers.lua"),
                          ("pain-policy", "pain_care.lua"), ("pain-supplies", "pain_supplies.lua"),
@@ -460,9 +462,6 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
     if game:
         game = game.expanduser().resolve()
         checks.append(card_text_keys(evidence, game))
-        checks.append(check(evidence, "stock-queue-handoff", [lua, "tests/stock_queue.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-queue-kahlua-lookup",
-                            [lua, "tests/stock_queue.lua", str(game / "media"), "--kahlua-queue-lookup"]))
         checks.append(check(evidence, "stock-native-aim-stop", [lua, "tests/stock_aim.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-scout-route-outcome", [lua, "tests/stock_route_outcome.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-interject", [lua, "tests/stock_interject.lua", str(game / "media")]))
@@ -486,6 +485,8 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
         checks.append(check(evidence, "stock-care-ownership", [lua, "tests/stock_care_ownership.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-skills-pane", [lua, "tests/stock_skills_pane.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-core-body-actions", [lua, "tests/core/body/stock_actions.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-core-body-actions-kahlua-lookup",
+                            [lua, "tests/core/body/stock_actions.lua", str(game / "media"), "--kahlua-queue-lookup"]))
         checks.append(check(evidence, "stock-logistics-pour-stacks", [lua, "tests/logistics/stock_pour_stacks.lua", str(game / "media")]))
         checks.append(check(evidence, "defense-weapon", [lua, "tests/defense/weapon.lua", str(game / "media")]))
         java, jar = game / "jre64/bin/java", game / "projectzomboid.jar"
@@ -524,8 +525,6 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-wellness-guide", "wellness.lua"), ("native-zen-moodle", "zen_moodle.lua"),
                                      ("native-stock-skills-pane", "stock_skills_pane.lua"),
                                      ("native-stock-menu", "stock_menu.lua"),
-                                     ("native-completion-hud-contracts", "completion_hud.lua"),
-                                     ("native-stock-queue-handoff", "stock_queue.lua"),
                                      ("native-stock-supply-loans", "stock_supply_loans.lua"),
                                      ("native-stock-care-ownership", "stock_care_ownership.lua"),
                                      ("native-stock-aim-stop", "stock_aim.lua"), ("native-stock-pain-action", "stock_pain.lua"),
@@ -546,7 +545,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                         ("native-defense-weapon", "defense/weapon.lua")):
                     if script in ("lifestyle_hygiene.lua", "mindfulness_native.lua") and not reference_root:
                         continue
-                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua", "logistics/stock_pour_stacks.lua", "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua", "defense/weapon.lua") + LOGISTICS_GAME_MEDIA else reference_root
+                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua", "logistics/stock_pour_stacks.lua", "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua", "defense/weapon.lua") + LOGISTICS_GAME_MEDIA else reference_root
                     command = [str(java), "-Xmx512m", "-Djava.awt.headless=true", "-cp", os.pathsep.join((str(classes), str(jar))),
                                "KahluaCheck", str(ROOT), str(suite_reference) if suite_reference else "-", script]
                     if script == "mindfulness_native.lua":

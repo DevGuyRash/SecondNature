@@ -1,9 +1,9 @@
 -- How the HUD looks, in one place: the themes (panel, text and track colours),
 -- the accents, the colour ramps a stat runs along as it worsens, the text
--- sizes, and the shapes every panel draws with (rounded panels, pill bars,
--- chevrons, arrows, grips). Rounded shapes are cut from two textures, a disc
+-- sizes, and the shapes the panels' content draws with (rounded boxes, pill
+-- bars, chevrons, arrows, handles; the frames themselves are the core HUD's). Rounded shapes are cut from two textures, a disc
 -- and a ring (tools/hud_textures.py), so any size stays smooth.
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local Style = {}
 
@@ -173,14 +173,6 @@ function Style.arrow(ui, x, y, s, up, a, c)
         ui:drawTextureAllPoint(nil, x + s / 2, y, x + s / 2, y, x + s, y + h, x, y + h, c.r, c.g, c.b, a)
     else
         ui:drawTextureAllPoint(nil, x, y, x + s, y, x + s / 2, y + h, x + s / 2, y + h, c.r, c.g, c.b, a)
-    end
-end
-
--- The resize grip: three dots along the corner's diagonal, bottom right at x, y.
-function Style.grip(ui, x, y, a, c)
-    -- Bottom row three dots, then two, then one: a triangle in the corner.
-    for row = 0, 2 do
-        for col = 0, 2 - row do ui:drawRect(x - 4 - col * 4, y - 4 - row * 4, 2, 2, a, c.r, c.g, c.b) end
     end
 end
 

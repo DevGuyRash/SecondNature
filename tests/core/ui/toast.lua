@@ -141,6 +141,16 @@ Toast.show(0, { brand = "A", title = "Done" }); paint(clock.ms + 1000)
 eq(lines(), 2, "a check mark is two strokes")
 Toast.clear(); Toast.show(0, { brand = "A", title = "Stopped", status = "stopped" }); paint(clock.ms + 1000)
 eq(lines(), 0, "a stopped card draws a square, not strokes")
+do
+    -- The square is filled and centred in the badge, smaller than it, brighter than it (the former card's stop mark).
+    local rects = {}
+    for _, e in ipairs(D.drawn) do if e.kind == "screenrect" then rects[#rects + 1] = e end end
+    local badge, square = rects[5], rects[6] -- shadow, border, fill, accent bar, badge, square
+    check(badge and square and badge.w == badge.h and square.w == square.h and square.w >= 6 and square.w < badge.w, "a square inside a square badge")
+    check(math.abs(square.x + square.w / 2 - (badge.x + badge.w / 2)) <= 0.5 and math.abs(square.y + square.h / 2 - (badge.y + badge.h / 2)) <= 0.5,
+        "centred in the badge")
+    check(square.color.r > badge.color.r and square.color.g > badge.color.g, "brighter than the badge")
+end
 Toast.clear(); Toast.show(0, { brand = "A", title = "Custom", mark = { { 0, -8, 0, 8 }, { -8, 0, 8, 0 }, { -6, -6, 6, 6 } } }); paint(clock.ms + 1000)
 eq(lines(), 3, "a module's own mark")
 -- The theme: a palette name, an accent id, else good.

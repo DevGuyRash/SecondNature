@@ -4,16 +4,19 @@
 -- already carried goes between the running action and the next, through the
 -- game's own "add after". Nothing is cancelled, replaced or reordered.
 require "TimedActions/ISQueueActionsAction"
-local Yield = require "SecondNature/Autopilot/ActionYield"
+local Actions = require "SecondNature/Core/Body/Actions"
+local Body = require "SecondNature/Core/Body/Body"
 local Consumables = require "SecondNature/Autopilot/Consumables"
-local Danger = require "SecondNature/Autopilot/Danger"
-local Log = require "SecondNature/Autopilot/Log"
+local Danger = require "SecondNature/Core/Safety/Danger"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local MaskRestore = require "SecondNature/Autopilot/MaskRestore"
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
-local Snap = require "SecondNature/Autopilot/Snapshot"
+local Describe = require("SecondNature/Core/Runtime/Log").describe
 local Supplies = require "SecondNature/Autopilot/Supplies"
 
 local Interject = {}
+-- Whose a bite is (Core/Body/Actions): Autopilot's, but not a batch of its session's, so its own Stop never clears it.
+Interject.OWNER = "autopilot.interject"
 local retryMs, confirmMs, blockedRetryMs, tries = 20000, 10000, 60000, 6
 -- From the third moodle of hunger or thirst, with Take over for severe needs on,
 -- a bite or sip is retried promptly: waiting a minute is how a survivor starves.
@@ -57,14 +60,13 @@ local function due(player, minLevel)
 end
 
 local function allowed(player, state)
-    return state.active and state.recovery and Danger.read(player) ~= "engaged" and not player:isAiming()
+    return state.active and state.recovery and Danger.read(Body.of(player)) ~= "engaged" and not player:isAiming()
         and not player:isAttacking() and not player:isDraggingCorpse()
 end
 
 -- A stopped action resets the whole stock queue. That is right when the player
 -- asked for it and wrong when a bite could not be finished.
-local function protect(action, player, receipt)
-    action.secondNatureOwner = receipt
+local function protect(action, player)
     action.secondNatureIntake = true
     local begin, validStart, stop, perform = action.begin, action.isValidStart, action.stop, action.perform
     action.perform = function(self, ...)
@@ -81,7 +83,7 @@ local function protect(action, player, receipt)
     action.stop = function(self, ...)
         self.secondNatureStopped = true
         if player:pressedMovement(false) or player:pressedCancelAction() or player:isAiming() then return stop(self, ...) end
-        return Yield.nativeStop(player, receipt, self, stop, ...)
+        return Actions.nativeStop(Body.of(player), Interject.OWNER, self, stop, ...)
     end
 end
 
@@ -97,9 +99,10 @@ local function chooser(player, state, kind, receipt)
         for _, queued in ipairs(timed.queue) do before[queued] = true end
         receipt.item, receipt.before = item, stat(player, kind)
         local mask = not state.maskRestore and MaskRestore.capture(player) or nil
-        Consumables.consume(player, item, kind)
+        local ok, err = Actions.own(Body.of(player), Interject.OWNER, function() Consumables.consume(player, item, kind) end, kind)
+        if not ok then error(err, 0) end
         for _, queued in ipairs(timed.queue) do
-            if not before[queued] then protect(queued, player, receipt); receipt.actions[#receipt.actions + 1] = queued end
+            if not before[queued] then protect(queued, player); receipt.actions[#receipt.actions + 1] = queued end
         end
         -- Should the bite be cut short with the mask off, it goes back on later.
         if mask then state.maskRestore = MaskRestore.track(mask, receipt.actions) end
@@ -111,7 +114,7 @@ local function chooser(player, state, kind, receipt)
         local ok, message = pcall(self.addActionsFunction, self.character)
         local added = self:endAddingActions()
         receipt.queued = ok and added
-        if not ok then Log.error(self.character, "Interject", message) end
+        if not ok then log:error("error", {"where", "Interject", "message", message}, self.character) end
         self:forceComplete()
     end
     return action
@@ -121,7 +124,8 @@ function Interject.settle(player, state, queue, now)
     local receipt = state.interject
     if not receipt then return false end
     for _, action in ipairs(queue) do
-        if action == receipt.action or action.secondNatureOwner == receipt then return true end
+        if action == receipt.action then return true end
+        for _, bite in ipairs(receipt.actions) do if action == bite then return true end end
     end
     if not receipt.queued or not receipt.item then
         state.interject, state.interjectNext = nil, now + blockedRetryMs
@@ -131,8 +135,7 @@ function Interject.settle(player, state, queue, now)
     local value = stat(player, receipt.kind)
     local helped = value < receipt.before - Consumables.restoredThreshold
     if not helped and now >= receipt.leftAt and now - receipt.leftAt < confirmMs then return true end
-    Log.event(player, "interject.result", "kind", receipt.kind, "item", Snap.item(receipt.item), "before", receipt.before,
-        "now", value, "helped", helped)
+    log:event("interject.result", {"kind", receipt.kind, "item", Describe.item(receipt.item), "before", receipt.before, "now", value, "helped", helped}, player)
     local interrupted = false
     for _, action in ipairs(receipt.actions) do if action.secondNatureStopped then interrupted = true end end
     if not helped and not interrupted then Supplies.rejectScoutIntake(state.rejected, receipt.item, receipt.kind, true) end
@@ -150,7 +153,7 @@ function Interject.consider(player, state, queue, now, minLevel)
     if state.interjectNext and now < state.interjectNext and state.interjectNext - now <= blockedRetryMs then return nil end
     local head = queue[1]
     local timed = ISTimedActionQueue.getTimedActionQueue(player)
-    if not head or head.secondNatureOwner == state or not head.isStarted or not head:isStarted() or head.secondNatureStopped
+    if not head or Actions.mine(head, "autopilot") or not head.isStarted or not head:isStarted() or head.secondNatureStopped
             or timed.current ~= head or timed:isCurrentActionAddingOtherActions() or timed.secondNatureHandoff then return nil end
     if not allowed(player, state) then return nil end
     local kinds = due(player, minLevel)
@@ -161,7 +164,7 @@ function Interject.consider(player, state, queue, now, minLevel)
         if not kind and Interject.supply(player, candidate, state.rejected) then kind = candidate end
     end
     if not kind then
-        Log.change(player, "interject.none", table.concat(kinds), "needs", table.concat(kinds, " "), "behind", Snap.action(head))
+        log:change("interject.none", table.concat(kinds), {"needs", table.concat(kinds, " "), "behind", Describe.action(head)}, player)
         return nil
     end
     local receipt = {kind=kind, actions={}}
@@ -169,7 +172,7 @@ function Interject.consider(player, state, queue, now, minLevel)
     if not ISTimedActionQueue.addAfter(head, action) then return nil end
     receipt.action = action
     state.interject = receipt
-    Log.event(player, "interject", "kind", kind, "level", Needs.level(player, kind), "behind", Snap.action(head), "ahead", #queue)
+    log:event("interject", {"kind", kind, "level", Needs.level(player, kind), "behind", Describe.action(head), "ahead", #queue}, player)
     return kind
 end
 

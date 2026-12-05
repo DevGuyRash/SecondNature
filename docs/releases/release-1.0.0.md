@@ -9,3 +9,4 @@
 - **One look.** Text size (normal or large) and contrast (normal or high) in **Look** apply to the windows and cards of every module. Autopilot's HUD panels keep their own theme and text size in **HUD settings**.
 - **Defense plans within a time budget.** It works in small slices with a per-frame budget so that it does not freeze the game, even with many zombies about. It can still be overwhelmed.
 - **Starts fresh.** Settings, key bindings and saved state all start at their defaults. Nothing is carried over from earlier versions.
+- **Running and aimed walks go straight.** The Sprinting and Nimble training walks now follow their line of squares; before, the game turned them 45 degrees off it.

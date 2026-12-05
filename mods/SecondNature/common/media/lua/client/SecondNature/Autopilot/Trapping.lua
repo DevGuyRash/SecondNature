@@ -16,12 +16,14 @@ local Roam = require "SecondNature/Autopilot/Roam"
 local Wants = require "SecondNature/Autopilot/Wants"
 local State = require "SecondNature/Core/Data/State"
 local Keys = require "SecondNature/Autopilot/Keys"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Trapping = {}
 -- Game hours between visits to traps out of the ground the game keeps loaded around the origin.
 Trapping.waitHours = 6
-
-local number, try = Chores.number, Chores.try
 
 Wants.define{id = "trap-bait", label = "bait", match = function(_, item) return instanceof(item, "Food") end}
 
@@ -29,7 +31,7 @@ local function system() return CTrapSystem and CTrapSystem.instance or nil end
 
 local function hours()
     local ok, value = pcall(function() return getGameTime():getWorldAgeHours() end)
-    return ok and number(value) or 0
+    return ok and Num.of(value, 0) or 0
 end
 
 -- The baits that catch something in a trap of this type: full type -> the best chance among its animals (trap + bait).
@@ -67,16 +69,16 @@ end
 function Trapping.traps(player)
     local sys, out = system(), {}
     if not sys then return out end
-    local name = try(player, "getUsername")
+    local name = Safe.call(player, "getUsername")
     local known = player:getModData()[Trapping.key] or {}
-    for index = 1, number(try(sys, "getLuaObjectCount")) do
+    for index = 1, Num.of(Safe.call(sys, "getLuaObjectCount"), 0) do
         local ok, listed = pcall(function() return sys:getLuaObjectByIndex(index) end)
-        local x, y, z = ok and listed and number(listed.x), ok and listed and number(listed.y), ok and listed and number(listed.z)
+        local x, y, z = ok and listed and Num.of(listed.x, 0), ok and listed and Num.of(listed.y, 0), ok and listed and Num.of(listed.z, 0)
         if x then
             -- Asked again by place: the game refreshes it from the trap object when its square is loaded.
-            local trap = try(sys, "getLuaObjectAt", x, y, z) or listed
+            local trap = Safe.call(sys, "getLuaObjectAt", x, y, z) or listed
             local key = x .. ":" .. y .. ":" .. z
-            local loaded = try(trap, "getIsoObject") ~= nil
+            local loaded = Safe.call(trap, "getIsoObject") ~= nil
             local owner = type(trap.player) == "string" and trap.player ~= "" and trap.player or nil
             if owner and loaded then remember(player, key, owner == name) end
             if owner == name or (not owner and not loaded and known[key] ~= false) then
@@ -96,8 +98,8 @@ local function baitFor(player, trapType, cache)
         local rows, plain = {}, {}
         for _, entry in ipairs(Chores.carried(player).items) do
             local item = entry.item
-            if instanceof(item, "Food") and not Chores.inUse(item) and try(item, "isRotten") ~= true and try(item, "isCooked") ~= true
-                    and try(item, "haveExtraItems") ~= true then
+            if instanceof(item, "Food") and not Chores.inUse(item) and Safe.call(item, "isRotten") ~= true and Safe.call(item, "isCooked") ~= true
+                    and Safe.call(item, "haveExtraItems") ~= true then
                 rows[#rows + 1] = entry
                 plain[#plain + 1] = item
             end
@@ -110,7 +112,7 @@ local function baitFor(player, trapType, cache)
     end)()
     local wanted, best, bestChance = Trapping.baits(trapType), nil, nil
     for _, entry in ipairs(cache.foods) do
-        local chance = wanted[try(entry.item, "getFullType")]
+        local chance = wanted[Safe.call(entry.item, "getFullType")]
         if chance and (not bestChance or chance > bestChance) then best, bestChance = entry, chance end
     end
     return best
@@ -180,8 +182,8 @@ function Trapping.nothing(player, state)
 end
 
 local function holdingCatch(player)
-    local hands = try(player, "getPrimaryHandItem")
-    return hands ~= nil and try(hands, "getFullType") == "Base.Animal"
+    local hands = Safe.call(player, "getPrimaryHandItem")
+    return hands ~= nil and Safe.call(hands, "getFullType") == "Base.Animal"
 end
 
 -- Ready while something is due; between rounds it waits at the origin, and a live catch goes home before anything else.
@@ -204,8 +206,8 @@ end
 function Trapping.choose(ctx)
     local player = ctx.player
     local found = Trapping.look(ctx)
-    local px, py = number(player:getX()), number(player:getY())
-    table.sort(found.due, function(a, b) return (a.x - px) ^ 2 + (a.y - py) ^ 2 < (b.x - px) ^ 2 + (b.y - py) ^ 2 end)
+    local px, py = Num.of(player:getX(), 0), Num.of(player:getY(), 0)
+    Sort.sort(found.due, function(a, b) return Geom.dist2(px, py, a.x, a.y) < Geom.dist2(px, py, b.x, b.y) end)
     local trap = found.due[1]
     if not trap then return nil, Trapping.nothing(player) end
     local at = trap.x .. ", " .. trap.y
@@ -223,7 +225,7 @@ function Trapping.step(ctx, setup)
     local trap = setup.trap
     local object = trap.object
     local function state()
-        local live = try(system(), "getLuaObjectAt", trap.x, trap.y, trap.z) or object
+        local live = Safe.call(system(), "getLuaObjectAt", trap.x, trap.y, trap.z) or object
         return type(live.animal) == "table" and live.animal.type ~= nil, live.bait ~= nil and live.bait ~= ""
     end
     local queued = {}
@@ -232,7 +234,7 @@ function Trapping.step(ctx, setup)
     local function emptied() local catch = state(); return setup.catch and (not catch or ran("check")) end
     local function baited() local _, bait = state(); return setup.bait ~= nil and (bait or ran("bait")) end
     if setup.kind == "walk" then
-        local function near() return try(object, "getIsoObject") ~= nil end
+        local function near() return Safe.call(object, "getIsoObject") ~= nil end
         return {phase = "traps", message = setup.label .. ".", unitMs = 20000,
             queue = function()
                 local x, y, z = trap.x, trap.y, trap.z
@@ -249,7 +251,7 @@ function Trapping.step(ctx, setup)
     end
     return {phase = "traps", message = setup.label .. ".", unitMs = 15000,
         queue = function()
-            local square = try(object, "getSquare")
+            local square = Safe.call(object, "getSquare")
             if not square or not luautils.walkAdj(player, square, true) then return end
             if setup.catch then
                 -- As the stock menu does: anything heavy leaves the hands first (on a client, the server does it).

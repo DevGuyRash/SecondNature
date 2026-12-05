@@ -8,13 +8,16 @@
 -- are the game's own knob values, read from its oven and microwave windows,
 -- so a mod that changes the knobs is followed.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
-local Danger = require "SecondNature/Autopilot/Danger"
+local Danger = require "SecondNature/Core/Safety/Danger"
+local Body = require "SecondNature/Core/Body/Body"
 local Kitchen = require "SecondNature/Autopilot/Kitchen"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Tables = require "SecondNature/Core/Lang/Tables"
 local Storage = require "SecondNature/Autopilot/Storage"
-local Theme = require "SecondNature/Autopilot/Theme"
-local Icons = require "SecondNature/Autopilot/MenuIcons"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
 local colors = Theme.colors
 
 local Autocook = {}
@@ -25,12 +28,6 @@ local jobs = {}
 local checkMs, lastCheck = 0, {}
 -- How long a job waits for its appliance to come on: a walk to it and the switch.
 local startGraceMs = 30000
-
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
 
 function Autocook.kindOf(stove)
     if not instanceof(stove, "IsoStove") then return nil end
@@ -52,9 +49,9 @@ local function worldMinutes() return getGameTime():getWorldAgeHours() * 60 end
 local claimMinutes = 15
 local function claimedByOther(player, stove)
     if not isClient() then return false end
-    local data = read(function() return stove:getModData() end, nil)
+    local data = Safe.read(function() return stove:getModData() end, nil)
     local by, at = data and data.secondNatureCookBy, data and data.secondNatureCookAt
-    if not by or by == read(function() return player:getUsername() end, nil) then return false end
+    if not by or by == Safe.read(function() return player:getUsername() end, nil) then return false end
     return at ~= nil and worldMinutes() - at < claimMinutes
 end
 local function claim(player, stove, mine)
@@ -86,10 +83,10 @@ end
 -- The food inside that still cooks: cookable, not burnt.
 function Autocook.foods(stove)
     local list = {}
-    local items = read(function() local box = stove:getContainer(); return box and box:getItems() end, nil)
+    local items = Safe.read(function() local box = stove:getContainer(); return box and box:getItems() end, nil)
     for index = 0, items and items:size() - 1 or -1 do
         local item = items:get(index)
-        if instanceof(item, "Food") and read(function() return item:isCookable() end, false) and not read(function() return item:isBurnt() end, false) then
+        if instanceof(item, "Food") and Safe.read(function() return item:isCookable() end, false) and not Safe.read(function() return item:isBurnt() end, false) then
             list[#list + 1] = item
         end
     end
@@ -116,7 +113,7 @@ function Autocook.plan(player, stove)
     local kind = Autocook.kindOf(stove)
     if not kind then return nil, "Not an oven or microwave." end
     local container = stove:getContainer()
-    if not read(function() return container:isPowered() end, false) then return nil, "No power." end
+    if not Safe.read(function() return container:isPowered() end, false) then return nil, "No power." end
     if not Storage.permitted(player, stove:getSquare(), true) then return nil, "Not yours to use here." end
     if claimedByOther(player, stove) then return nil, "Someone else's Autocook is watching it." end
     if kind == "microwave" then
@@ -145,7 +142,7 @@ function Autocook.plan(player, stove)
         end
         -- Leftovers already cooked come out before they burn: they do not set the timer.
         if burn > cooking and not item:isCooked() then firstBurn = math.min(firstBurn, burn - cooking) end
-        bad = bad or read(function() return item:isBadInMicrowave() end, false)
+        bad = bad or Safe.read(function() return item:isBadInMicrowave() end, false)
     end
     local ready, burns = need / pace, firstBurn / pace
     -- The timer is only a safety net: Autocook switches it off itself once
@@ -177,18 +174,18 @@ function Autocook.tip(plan)
     end
     local lines = {}
     local names = {}
-    for index, item in ipairs(plan.foods) do if index <= 4 then names[#names + 1] = read(function() return item:getDisplayName() end, "food") end end
-    lines[#lines + 1] = {{"Cooks ", colors.muted}, {table.concat(names, ", ") .. (#plan.foods > 4 and (" and " .. (#plan.foods - 4) .. " more") or ""), colors.text}}
-    lines[#lines + 1] = {{"Highest heat", colors.text}, {", timer ", colors.muted}, {plan.timer .. " min", colors.text}, {".", colors.muted}}
-    lines[#lines + 1] = {{"Each item comes out once cooked ", colors.muted}, {"(it would keep cooking in the heat)", colors.faint},
-        {"; off once nothing uncooked is left.", colors.muted}}
+    for index, item in ipairs(plan.foods) do if index <= 4 then names[#names + 1] = Safe.read(function() return item:getDisplayName() end, "food") end end
+    lines[#lines + 1] = {{"Cooks ", colors.dim}, {table.concat(names, ", ") .. (#plan.foods > 4 and (" and " .. (#plan.foods - 4) .. " more") or ""), colors.text}}
+    lines[#lines + 1] = {{"Highest heat", colors.text}, {", timer ", colors.dim}, {plan.timer .. " min", colors.text}, {".", colors.dim}}
+    lines[#lines + 1] = {{"Each item comes out once cooked ", colors.dim}, {"(it would keep cooking in the heat)", colors.faint},
+        {"; off once nothing uncooked is left.", colors.dim}}
     if plan.uncooked > 0 then
         local a, b = when(plan.ready)
-        lines[#lines + 1] = {{"Cooked in about ", colors.muted}, a, b}
+        lines[#lines + 1] = {{"Cooked in about ", colors.dim}, a, b}
     end
     if plan.burns < math.huge then
         local a, b = when(plan.burns)
-        lines[#lines + 1] = {{"First thing burns in ", colors.muted}, a, b, {": it is off before that.", colors.muted}}
+        lines[#lines + 1] = {{"First thing burns in ", colors.dim}, a, b, {": it is off before that.", colors.dim}}
     end
     if not plan.allCook then
         lines[#lines + 1] = {{"Something burns before it cooks: ", colors.warn}, {"it comes out before then, not cooked.", colors.text}}
@@ -201,7 +198,7 @@ local function say(player, text, good)
     if HaloTextHelper then
         if good then HaloTextHelper.addGoodText(player, text) else HaloTextHelper.addBadText(player, text) end
     end
-    Log.event(player, "autocook", "say", text)
+    log:event("autocook", {"say", text}, player)
 end
 
 -- The game will not walk anyone on fast-forward (ISWalkToTimedAction:isValid:
@@ -241,12 +238,12 @@ end
 
 -- Water (or any liquid) inside that is not food: a pot or kettle heating.
 function Autocook.liquidInside(stove)
-    local items = read(function() local box = stove:getContainer(); return box and box:getItems() end, nil)
+    local items = Safe.read(function() local box = stove:getContainer(); return box and box:getItems() end, nil)
     for index = 0, items and items:size() - 1 or -1 do
         local item = items:get(index)
         if not instanceof(item, "Food") then
-            local fluid = read(function() return item:getFluidContainer() end, nil)
-            if fluid and not read(function() return fluid:isEmpty() end, true) then return true end
+            local fluid = Safe.read(function() return item:getFluidContainer() end, nil)
+            if fluid and not Safe.read(function() return fluid:isEmpty() end, true) then return true end
         end
     end
     return false
@@ -267,7 +264,7 @@ function Autocook.start(player, stove)
     if not plan then say(player, why, false); return false end
     local key = keyOf(stove)
     local names = {}
-    for _, item in ipairs(plan.foods) do names[item:getID()] = read(function() return item:getDisplayName() end, "food") end
+    for _, item in ipairs(plan.foods) do names[item:getID()] = Safe.read(function() return item:getDisplayName() end, "food") end
     local switched = true
     if stove:Activated() then setKnobs(stove, plan.temperature, plan.timer) else switched = switchOn(player, stove, plan) end
     if not switched then
@@ -277,8 +274,7 @@ function Autocook.start(player, stove)
     jobs[key] = {stove = stove, kind = plan.kind, player = player, mode = "auto", rates = {}, names = names,
         cookedAtStart = Autocook.cookedNow(plan.foods), startedAt = getTimestampMs()}
     claim(player, stove, true)
-    Log.event(player, "autocook.start", "kind", plan.kind, "items", #plan.foods, "temperature", plan.temperature, "timer", plan.timer,
-        "ready", plan.ready, "burns", plan.burns)
+    log:event("autocook.start", {"kind", plan.kind, "items", #plan.foods, "temperature", plan.temperature, "timer", plan.timer, "ready", plan.ready, "burns", plan.burns}, player)
     say(player, "Autocook: " .. #plan.foods .. (#plan.foods == 1 and " item" or " items") .. ", off when done.", true)
     return true
 end
@@ -290,7 +286,7 @@ end
 
 function Autocook.stop(player, stove, why)
     local key = keyOf(stove)
-    if jobs[key] then finish(player, key, jobs[key]); Log.event(player, "autocook.stop", "why", why) end
+    if jobs[key] then finish(player, key, jobs[key]); log:event("autocook.stop", {"why", why}, player) end
 end
 
 -- What was cooked already when the watch began (leftovers being warmed):
@@ -308,14 +304,14 @@ function Autocook.guard(player, stove)
     local foods, raw, names = Autocook.foods(stove), false, {}
     for _, item in ipairs(foods) do
         if not item:isCooked() then raw = true end
-        names[item:getID()] = read(function() return item:getDisplayName() end, "food")
+        names[item:getID()] = Safe.read(function() return item:getDisplayName() end, "food")
     end
     -- Only warming leftovers: nothing to guard.
     if not raw then return end
     jobs[keyOf(stove)] = {stove = stove, kind = Autocook.kindOf(stove), player = player, mode = "guard", rates = {}, names = names,
         cookedAtStart = Autocook.cookedNow(foods), startedAt = getTimestampMs()}
     claim(player, stove, true)
-    Log.event(player, "autocook.guard", "kind", Autocook.kindOf(stove), "items", #Autocook.foods(stove))
+    log:event("autocook.guard", {"kind", Autocook.kindOf(stove), "items", #Autocook.foods(stove)}, player)
 end
 
 -- Walks to a free tile beside the square from which it can be reached (not
@@ -325,7 +321,7 @@ function Autocook.walkBeside(player, square, job)
     for dx = -1, 1 do
         for dy = -1, 1 do
             local tile = (dx ~= 0 or dy ~= 0) and getCell():getGridSquare(square:getX() + dx, square:getY() + dy, square:getZ())
-            if tile and read(function() return tile:isFree(false) end, false) and read(function() return tile:canReachTo(square) end, false) then
+            if tile and Safe.read(function() return tile:isFree(false) end, false) and Safe.read(function() return tile:canReachTo(square) end, false) then
                 local distance = player:DistTo(tile:getX() + 0.5, tile:getY() + 0.5)
                 if not bestDistance or distance < bestDistance then best, bestDistance = tile, distance end
             end
@@ -368,7 +364,7 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
         if action == job.walk then walking = true end
         local item = action.item
         if item then
-            local id = read(function() return item:getID() end, nil)
+            local id = Safe.read(function() return item:getID() end, nil)
             if id then queuedIds[id] = true end
         end
     end
@@ -388,23 +384,23 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
     -- Someone else's to take? (A safehouse may allow using it, not looting it.)
     if not Storage.permitted(player, stove:getSquare()) then return pending end
     -- Not while the player's hands are needed.
-    local danger = read(function() return Danger.read(player) end, "clear")
+    local danger = Safe.read(function() return Danger.read(Body.of(player)) end, "clear")
     if danger == "engaged" then return pending end
     local here, square = player:getCurrentSquare(), stove:getSquare()
     local container = stove:getContainer()
-    local level = read(function() return player:getZ() end, 0) == read(function() return stove:getZ() end, 0)
+    local level = Safe.read(function() return player:getZ() end, 0) == Safe.read(function() return stove:getZ() end, 0)
     -- In reach as the game's loot window counts it: its square, or one beside the
     -- survivor's that can be reached from there, not through a wall
     -- (ISInventoryPage: "stop grabbing thru walls").
     local beside = level and here ~= nil and (here == square
-        or (read(function() return square:DistToProper(here) end, 99) < 2 and read(function() return here:canReachTo(square) end, false)))
+        or (Safe.read(function() return square:DistToProper(here) end, 99) < 2 and Safe.read(function() return here:canReachTo(square) end, false)))
     local inventory = player:getInventory()
     -- Our transfers already queued: the survivor is busy with ours, not something else.
     -- Only what is in the queue now: a transfer that already finished is not.
     local underWay = false
     for _, action in ipairs(queue) do
         local item = action.item
-        if action == job.walk or (item and read(function() return job.takenOut[item:getID()] ~= nil end, false)) then underWay = true end
+        if action == job.walk or (item and Safe.read(function() return job.takenOut[item:getID()] ~= nil end, false)) then underWay = true end
     end
     -- Busy with something else: a transfer would wait behind it while the food burns.
     if beside and #queue > 0 and not underWay then return pending end
@@ -437,7 +433,7 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
             end
             ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, item, container, inventory))
             job.takenOut[id] = now
-            Log.event(player, "autocook.takeout", "item", job.names[id] or "food", "resume", job.resume == true)
+            log:event("autocook.takeout", {"item", job.names[id] or "food", "resume", job.resume == true}, player)
         else
             blocked[#blocked + 1] = item
         end
@@ -485,8 +481,8 @@ local function watch(player, key, job, now)
     -- name sorts first keeps watching (the same answer on both clients); the
     -- other yields before it touches the switch.
     if claimedByOther(player, stove) then
-        local other = read(function() return stove:getModData().secondNatureCookBy end, "")
-        if tostring(other) < tostring(read(function() return player:getUsername() end, "")) then
+        local other = Safe.read(function() return stove:getModData().secondNatureCookBy end, "")
+        if tostring(other) < tostring(Safe.read(function() return player:getUsername() end, "")) then
             jobs[key] = nil
             say(player, "Autocook: another player is watching the " .. (Autocook.kindOf(stove) or "stove") .. ".", true)
             return
@@ -504,17 +500,17 @@ local function watch(player, key, job, now)
         local id = item:getID()
         local cooking = item:getCookingTime()
         local seen = job.rates[id]
-        local pace = seen and seen.pace or math.max(0.05, read(function() return item:getHeat() end, 1) / 1.5)
+        local pace = seen and seen.pace or math.max(0.05, Safe.read(function() return item:getHeat() end, 1) / 1.5)
         -- Over three game minutes or more (cooking grows in steps), blended with the last reading.
         if seen and minutes - seen.at >= 3 then
             local measured = math.max(0, (cooking - seen.cooking) / (minutes - seen.at))
             pace = seen.pace and measured > 0 and (seen.pace + measured) / 2 or measured
             job.rates[id] = {at = minutes, cooking = cooking, pace = pace}
         elseif not seen then job.rates[id] = {at = minutes, cooking = cooking} end
-        job.names[id] = job.names[id] or read(function() return item:getDisplayName() end, "food")
+        job.names[id] = job.names[id] or Safe.read(function() return item:getDisplayName() end, "food")
         local burn = item:getMinutesToBurn()
         -- Out once cooked, or (an odd item that burns before it cooks) a little before it burns.
-        if read(function() return item:getHeat() end, 1) > 1.6 then hot = true end
+        if Safe.read(function() return item:getHeat() end, 1) > 1.6 then hot = true end
         local nearBurn = cooking + pace * (2 + step * 2) >= burn
         -- A leftover comes out with time to walk over and take it: 15 minutes ahead.
         if job.cookedAtStart[id] then nearBurn = cooking + pace * math.max(15, step * 8) >= burn end
@@ -558,7 +554,7 @@ local function watch(player, key, job, now)
             job.protected, job.resume = true, nil
             if switchOff(player, stove, job, now) then
                 say(player, "Autocook: the " .. what .. " is off before the " .. food .. " burns.", false)
-                Log.event(player, "autocook.protect", "left", uncooked)
+                log:event("autocook.protect", {"left", uncooked}, player)
             elseif not job.toldProtect then
                 job.toldProtect = true
                 say(player, "Turn the " .. what .. " off: the " .. food .. " is about to burn.", false)
@@ -593,7 +589,7 @@ local function watch(player, key, job, now)
         if switchOff(player, stove, job, now) then
             say(player, "Autocook: everything is cooked; the " .. what .. " is off.", true)
             job.saidDone = true
-            Log.event(player, "autocook.done", "taken", #ready)
+            log:event("autocook.done", {"taken", #ready}, player)
         elseif not job.toldOff then
             -- Busy (the food on its way out) or too far: tried again next look.
             job.toldOff = true
@@ -605,7 +601,7 @@ local function watch(player, key, job, now)
     -- Only once what was taken out has really left (a take-out that failed leaves it in).
     -- Every item inside, burnt ones too (the watched list leaves those out).
     local stillIn = false
-    local inside = read(function() local box = stove:getContainer(); return box and box:getItems() end, nil)
+    local inside = Safe.read(function() local box = stove:getContainer(); return box and box:getItems() end, nil)
     for index = 0, inside and inside:size() - 1 or -1 do
         local item = inside:get(index)
         if job.resumeFor and job.resumeFor[item:getID()] then stillIn = true end
@@ -616,14 +612,14 @@ local function watch(player, key, job, now)
         if not plan then
             -- Nothing left to cook, or it cannot be planned: no restart.
             job.resume = nil
-            if why then Log.event(player, "autocook.resume", "failed", why) end
+            if why then log:event("autocook.resume", {"failed", why}, player) end
         else
             job.resumeSince = job.resumeSince or now
             if switchOn(player, stove, plan) then
                 job.resume, job.resumeSince = nil, nil
                 job.wasOn, job.startedAt, job.turningOff = false, now, nil
                 say(player, "Autocook: the " .. what .. " is back on for the rest.", true)
-                Log.event(player, "autocook.resume", "left", uncooked, "timer", plan.timer)
+                log:event("autocook.resume", {"left", uncooked, "timer", plan.timer}, player)
             elseif now - job.resumeSince > 60000 then
                 -- Busy for a minute: the player is told, and the watch ends as the food cools.
                 job.resume, job.resumeSince = nil, nil
@@ -643,7 +639,7 @@ local function watch(player, key, job, now)
         local items = stove:getContainer():getItems()
         for index = 0, items:size() - 1 do
             local item = items:get(index)
-            if job.names[item:getID()] and read(function() return item:isBurnt() end, false) then burnt[#burnt + 1] = job.names[item:getID()] end
+            if job.names[item:getID()] and Safe.read(function() return item:isBurnt() end, false) then burnt[#burnt + 1] = job.names[item:getID()] end
         end
         if #burnt > 0 then say(player, "Autocook: burnt: " .. table.concat(burnt, ", "), false) end
         -- Off with food still raw (its own timer, or the player): said, not left to find.
@@ -653,7 +649,7 @@ local function watch(player, key, job, now)
             -- Off already (a microwave switches off as its last dish comes out).
             say(player, "Autocook: everything is cooked.", true)
         end
-        Log.event(player, "autocook.end", "burnt", #burnt, "left", uncooked, "wasOn", job.wasOn == true)
+        log:event("autocook.end", {"burnt", #burnt, "left", uncooked, "wasOn", job.wasOn == true}, player)
         finish(player, key, job)
     end
 end
@@ -666,13 +662,14 @@ function Autocook.update(player)
     for key, job in pairs(jobs) do
         if job.player == player then
             local ok, failure = pcall(watch, player, key, job, now)
-            if not ok then finish(player, key, job); Log.error(player, "Autocook.watch", failure) end
+            if not ok then finish(player, key, job); log:error("error", {"where", "Autocook.watch", "message", failure}, player) end
         end
     end
 end
 
 -- The right-click menu on an oven or microwave.
 function Autocook.fill(playerIndex, context, worldobjects)
+    local Menu = require "SecondNature/Core/UI/Menu"
     local player = getSpecificPlayer(playerIndex)
     if not player or player:isDead() then return end
     local stove
@@ -687,13 +684,13 @@ function Autocook.fill(playerIndex, context, worldobjects)
     end
     if not stove then return end
     if Autocook.watching(stove) then
-        Icons.give(context, context:addOption(Theme.brand .. ": stop watching the " .. Autocook.kindOf(stove), player, function() Autocook.stop(player, stove, "menu") end), "stop")
+        Menu.give(context, context:addOption(Theme.brand .. ": stop watching the " .. Autocook.kindOf(stove), player, function() Autocook.stop(player, stove, "menu") end), "stop")
         return
     end
     local plan, why = Autocook.plan(player, stove)
     local option = context:addOption(Theme.brand .. ": Autocook", player, function() Autocook.start(player, stove) end)
     if not option then return end
-    Icons.give(context, option, "autocook")
+    Menu.give(context, option, Look.menuIcon("autocook"))
     local tooltip = ISToolTip:new()
     tooltip:initialise()
     tooltip:setName("Autocook")
@@ -746,12 +743,9 @@ function Autocook.settlePending(player)
     Autocook.pending = keep
 end
 
--- Kahlua has no next(): any job at all, by looking.
-local function anyJob() for _ in pairs(jobs) do return true end return false end
-
 function Autocook.onPlayerUpdate(player)
     Autocook.settlePending(player)
-    if anyJob() then Autocook.update(player) end
+    if not Tables.isEmpty(jobs) then Autocook.update(player) end
 end
 
 return Autocook

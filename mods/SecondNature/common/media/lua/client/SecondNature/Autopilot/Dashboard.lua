@@ -6,15 +6,16 @@
 --       events = function(model) return {{text, minutes, tone}} end, -- the Coming up timeline
 --       rows = function(window, model, rows) ... end}                 -- the card's body
 -- Every part but read is optional. Nothing here draws; Views turns it into rows.
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Dashboard = {cards = {}}
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 function Dashboard.register(card)
     for index, known in ipairs(Dashboard.cards) do
         if known.id == card.id then Dashboard.cards[index] = card; card = nil; break end
     end
     if card then Dashboard.cards[#Dashboard.cards + 1] = card end
-    table.sort(Dashboard.cards, function(a, b) return (a.order or 50) < (b.order or 50) end)
+    Sort.sort(Dashboard.cards, function(a, b) return (a.order or 50) < (b.order or 50) end)
 end
 
 -- One card failing to read the game must not take the tab down with it.
@@ -23,7 +24,7 @@ local function guarded(player, card, part, ...)
     if not fn then return nil end
     local ok, value = pcall(fn, ...)
     if ok then return value end
-    Log.detail(player, "ui.card", "card", card.id, "part", part, "error", tostring(value))
+    log:detail("ui.card", {"card", card.id, "part", part, "error", tostring(value)}, player)
 end
 
 -- What every card has to say now: {card, model, pill, glance, events}.
@@ -49,7 +50,7 @@ function Dashboard.timeline(collected, minutes)
             end
         end
     end
-    table.sort(list, function(a, b) return a.minutes < b.minutes end)
+    Sort.sort(list, function(a, b) return a.minutes < b.minutes end)
     return list
 end
 

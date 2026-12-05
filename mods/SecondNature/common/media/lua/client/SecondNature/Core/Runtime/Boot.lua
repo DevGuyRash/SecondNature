@@ -4,10 +4,10 @@
 --                  `boot` function, as Autopilot's Rejoin does) registers those hooks; a module whose switch is off has
 --                  its hooks taken out instead
 --   OnInitWorld    the world starts (before OnCreatePlayer and OnGameStart: IsoWorld.init fires it, the player is made
---                  at the end of loading): Features.boot reads the switches and installs each module that is on
+--                  at the end of loading): the HUD's persistence is given to UI/Hud (a Data/Store file per local player,
+--                  `hud/<number>`) unless a caller did; then Features.boot reads the switches and installs each module that
+--                  is on, and the look (`core.size`, `core.contrast`) is applied to Theme, and checked again each second
 --   OnInitGlobalModData  the world's mod data is loaded (after OnInitWorld): Data/Owner learns whether this is a new game
---                  the look (`core.size`, `core.contrast`) is applied to Theme, and checked again each second; the HUD's
---                  persistence is given to UI/Hud (a Data/Store file per local player, `hud/<number>`) unless a caller did
 --   OnGameStart    a new log session and each module's `gameStart` (its re-wraps, in the place this handler has), once per
 --                  module and world: a mod loaded into a running world runs them itself, right after installing; OnSave / OnDisconnect / OnMainMenuEnter flush it; EveryOneMinute writes what is due
 --   the clock's tick and the work scheduler's frame (OnTickEvenPaused, OnPostUIDraw) are subscribed by Features.boot
@@ -21,6 +21,7 @@ local Settings = require "SecondNature/Core/Data/Settings"
 local Owner = require "SecondNature/Core/Data/Owner"
 local State = require "SecondNature/Core/Data/State"
 local Store = require "SecondNature/Core/Data/Store"
+local Body = require "SecondNature/Core/Body/Body"
 local Theme = require "SecondNature/Core/UI/Theme"
 
 local Boot = {}
@@ -132,10 +133,10 @@ function Boot.hud()
     if Hud.configured then return end
     Hud.configure({
         load = function(num) return (Store.load(hudPath(num), "tagged")) end,
-        save = function(num, values)
+        save = function(num, values, done)
             local copy = {}
             for key, value in pairs(values) do copy[key] = value end
-            Store.queueSave(hudPath(num), copy, "tagged")
+            Store.queueSave(hudPath(num), copy, "tagged", done and function(out) done(out.ok == true) end)
         end,
     })
 end
@@ -144,12 +145,14 @@ local started = {}   -- module id -> true: its `gameStart` has run in this world
 
 function Boot.initWorld()
     Owner.begin()
+    Body.keys(Owner.character)
     started = {}
     Boot.declare()
     Settings.register(Boot.declarations())
+    -- (Before the modules install: a piece made then, as in a world the mod is loaded into, already reads and keeps its settings.)
+    Log.guard("boot:hud", Boot.hud)
     Features.boot({ switch = Boot.switch, core = core, each = Boot.frame })
     Boot.look(true)
-    Log.guard("boot:hud", Boot.hud)
 end
 
 local function version(id)
@@ -192,6 +195,32 @@ function Boot.flush()
     Owner.stamp()
 end
 
+-- A body's safety ladder, let go before its record (a failure here must not keep the record).
+local function letGo(body) pcall(require("SecondNature/Core/Safety/Ladder").forget, body) end
+
+-- A character that died is no longer a body to keep (Kahlua's weak tables are strong: a record is dropped on purpose).
+-- Its safety ladder is let go first (Safety/Ladder.forget: the rung holding it is told, a countdown's banner leaves the
+-- screen), or the banner would stay up attached to a record nobody can reach.
+function Boot.died(character)
+    local body = Body.known(character)
+    if body then letGo(body) end
+    Body.forget(character)
+end
+
+-- The world is going away (back to the main menu, or the server's connection ended): every body record goes with it,
+-- each body's safety ladder let go first.
+function Boot.disconnect()
+    Boot.flush()
+    for body in Body.all() do letGo(body) end
+    Body.clear()
+end
+
+function Boot.menu()
+    Log.flush()
+    for body in Body.all() do letGo(body) end
+    Body.clear()
+end
+
 -- Every minute: what the log has waiting, and the survivors' files that failed or waited too long.
 function Boot.minute()
     Log.flushDue()
@@ -204,8 +233,9 @@ function Boot.install()
     Hooks.on("core", "OnInitGlobalModData", Boot.globalModData, "world.data")
     Hooks.on("core", "OnGameStart", Boot.gameStart, "start")
     Hooks.on("core", "OnSave", Boot.flush, "log.save")
-    Hooks.on("core", "OnDisconnect", Boot.flush, "log.disconnect")
-    Hooks.on("core", "OnMainMenuEnter", Log.flush, "log.menu")
+    Hooks.on("core", "OnDisconnect", Boot.disconnect, "log.disconnect")
+    Hooks.on("core", "OnMainMenuEnter", Boot.menu, "log.menu")
+    Hooks.on("core", "OnPlayerDeath", Boot.died, "body.died")
     Hooks.on("core", "EveryOneMinute", Boot.minute, "log.due")
     -- A loader that brings the mod in after the game has booted and a world is running (a server that does not list
     -- it) will not see those events again: boot now.

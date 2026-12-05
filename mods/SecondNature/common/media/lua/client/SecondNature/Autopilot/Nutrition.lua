@@ -2,6 +2,9 @@
 -- Every number is read live from the game's Nutrition object; the rules are
 -- the game's own (zombie.characters.BodyDamage.Nutrition, B42), so the
 -- projection runs them forward instead of guessing a trend. Reads only.
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Sort = require "SecondNature/Core/Lang/Sort"
+local Num = require "SecondNature/Core/Lang/Num"
 local Nutrition = {}
 
 -- The game's constants. Rates are per in-game second.
@@ -65,11 +68,6 @@ function Nutrition.range(index)
 end
 
 local function real(value) return type(value) == "number" and value == value and math.abs(value) < math.huge end
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
 
 function Nutrition.band(weight)
     for index, band in ipairs(Nutrition.bands) do
@@ -79,7 +77,7 @@ function Nutrition.band(weight)
 end
 
 local function trait(player, name)
-    return read(function() return player:hasTrait(CharacterTrait[name]) end, false) == true
+    return Safe.read(function() return player:hasTrait(CharacterTrait[name]) end, false) == true
 end
 
 -- Above this many calories weight goes up; below lossLine it goes down.
@@ -108,24 +106,24 @@ end
 
 -- What the survivor is doing, as the game counts calories for it.
 local function activity(player)
-    if read(function() return player:isAsleep() end, false) then return "asleep" end
-    local moving = read(function() return player:isPlayerMoving() end, false)
-    if moving and read(function() return player:isRunning() end, false) then return "running" end
-    if moving and read(function() return player:isSprinting() end, false) then return "sprinting" end
+    if Safe.read(function() return player:isAsleep() end, false) then return "asleep" end
+    local moving = Safe.read(function() return player:isPlayerMoving() end, false)
+    if moving and Safe.read(function() return player:isRunning() end, false) then return "running" end
+    if moving and Safe.read(function() return player:isSprinting() end, false) then return "sprinting" end
     if moving then return "walking" end
     return "resting"
 end
 
 -- Warmth costs energy: the game multiplies resting and sleeping burn by this.
 local function thermal(player)
-    local value = read(function() return player:getBodyDamage():getThermoregulator():getEnergyMultiplier() end, 1)
+    local value = Safe.read(function() return player:getBodyDamage():getThermoregulator():getEnergyMultiplier() end, 1)
     return real(value) and value > 0 and value or 1
 end
 
 -- What the current action costs: the game multiplies resting burn by it
 -- (reading 0.5, building and barricading 8, cleaning 5).
 local function effort(player)
-    local value = read(function()
+    local value = Safe.read(function()
         local queue = ISTimedActionQueue.getTimedActionQueue(player).queue
         return queue[1] and queue[1].caloriesModifier
     end, 1)
@@ -143,12 +141,12 @@ end
 -- The live state, or nil when this survivor has no nutrition (sandbox off).
 function Nutrition.read(player)
     if SandboxVars and SandboxVars.Nutrition == false then return nil end
-    local n = read(function() return player:getNutrition() end, nil)
+    local n = Safe.read(function() return player:getNutrition() end, nil)
     if not n then return nil end
     local s = {
-        weight = read(function() return n:getWeight() end, nil), calories = read(function() return n:getCalories() end, nil),
-        carbs = read(function() return n:getCarbohydrates() end, nil), fat = read(function() return n:getLipids() end, nil),
-        protein = read(function() return n:getProteins() end, nil),
+        weight = Safe.read(function() return n:getWeight() end, nil), calories = Safe.read(function() return n:getCalories() end, nil),
+        carbs = Safe.read(function() return n:getCarbohydrates() end, nil), fat = Safe.read(function() return n:getLipids() end, nil),
+        protein = Safe.read(function() return n:getProteins() end, nil),
     }
     for _, key in ipairs({"weight", "calories", "carbs", "fat", "protein"}) do if not real(s[key]) then return nil end end
     s.slow, s.fast = trait(player, "WEIGHT_GAIN"), trait(player, "WEIGHT_LOSS")
@@ -156,9 +154,9 @@ function Nutrition.read(player)
     local rate, boost = Nutrition.rate(s.weight, s.calories, s.carbs, s.fat, s.slow, s.fast)
     s.perDay, s.boost = rate * 86400, boost
     -- The game's own flags: they say which way it moved this moment.
-    s.gaining = read(function() return n:isIncWeight() end, rate > 0) == true
-    s.gainingFast = read(function() return n:isIncWeightLot() end, boost > 1) == true
-    s.losing = read(function() return n:isDecWeight() end, rate < 0) == true
+    s.gaining = Safe.read(function() return n:isIncWeight() end, rate > 0) == true
+    s.gainingFast = Safe.read(function() return n:isIncWeightLot() end, boost > 1) == true
+    s.losing = Safe.read(function() return n:isDecWeight() end, rate < 0) == true
     s.band, s.bandIndex = Nutrition.band(s.weight)
     s.activity, s.warmth = activity(player), thermal(player)
     s.effort = effort(player)
@@ -166,11 +164,9 @@ function Nutrition.read(player)
     s.restHour = Nutrition.burn("resting", s.weight, s.warmth) * 3600
     local p = rules.protein
     s.proteinEffect = s.protein > p.bonus and s.protein < p.bonusTop and "bonus" or s.protein < p.penalty and "penalty" or nil
-    s.fitnessBlocked = read(function() return not n:canAddFitnessXp() end, false) == true
+    s.fitnessBlocked = Safe.read(function() return not n:canAddFitnessXp() end, false) == true
     return s
 end
-
-local function clamp(value, range) return math.max(range.low, math.min(range.high, value)) end
 
 -- What happens if the survivor eats nothing more and rests: the next time
 -- each line is crossed, in in-game minutes. Runs the game's rules forward
@@ -198,10 +194,10 @@ function Nutrition.project(s, days)
     local top, bottom = edges(index)
     while t < limit do
         local burn = Nutrition.burn("resting", w, s.warmth)
-        cal = clamp(cal - burn * step, calories)
-        carbs = clamp(carbs - decay.carbs * step, macros)
-        fat = clamp(fat - decay.fat * step, macros)
-        protein = clamp(protein - decay.protein * step, macros)
+        cal = Num.clamp(cal - burn * step, calories.low, calories.high)
+        carbs = Num.clamp(carbs - decay.carbs * step, macros.low, macros.high)
+        fat = Num.clamp(fat - decay.fat * step, macros.low, macros.high)
+        protein = Num.clamp(protein - decay.protein * step, macros.low, macros.high)
         local rate = Nutrition.rate(w, cal, carbs, fat, s.slow, s.fast)
         w = math.max(rules.weight.floor, w + rate * step)
         t = t + step
@@ -256,7 +252,7 @@ function Nutrition.project(s, days)
             break
         end
     end
-    table.sort(events, function(a, b) return a.minutes < b.minutes end)
+    Sort.sort(events, function(a, b) return a.minutes < b.minutes end)
     return events, week or w
 end
 
@@ -264,9 +260,9 @@ end
 -- the calories come from (carbs and protein 4 kcal/g, fat 9).
 function Nutrition.food(item)
     if not item or not (instanceof and instanceof(item, "Food")) then return nil end
-    local f = {calories = read(function() return item:getCalories() end, 0), carbs = read(function() return item:getCarbohydrates() end, 0),
-        fat = read(function() return item:getLipids() end, 0), protein = read(function() return item:getProteins() end, 0),
-        hunger = read(function() return -item:getHungerChange() end, 0)}
+    local f = {calories = Safe.read(function() return item:getCalories() end, 0), carbs = Safe.read(function() return item:getCarbohydrates() end, 0),
+        fat = Safe.read(function() return item:getLipids() end, 0), protein = Safe.read(function() return item:getProteins() end, 0),
+        hunger = Safe.read(function() return -item:getHungerChange() end, 0)}
     for key, value in pairs(f) do if not real(value) then f[key] = 0 end end
     local energy = f.carbs * 4 + f.fat * 9 + f.protein * 4
     f.share = energy > 0 and {carbs = f.carbs * 4 / energy, fat = f.fat * 9 / energy, protein = f.protein * 4 / energy} or nil

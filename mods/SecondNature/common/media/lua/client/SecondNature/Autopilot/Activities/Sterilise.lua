@@ -3,6 +3,8 @@
 -- borrowed like any other supply and goes back where it came from. Dressings.lua reads the recipes and holds the game's calls.
 local Chores = require "SecondNature/Autopilot/Chores"
 local Wants = require "SecondNature/Autopilot/Wants"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local function dressings() return require "SecondNature/Autopilot/Dressings" end
 
@@ -35,8 +37,8 @@ local function litres(ctx)
     for _, entry in ipairs(Chores.carried(ctx.player).items) do
         local item = entry.item
         if D.roles.spirit.match(item) and not Chores.inUse(item) then
-            local fluid = Chores.try(item, "getFluidContainer")
-            total = total + (fluid and Chores.number(Chores.try(fluid, "getAmount")) or 0)
+            local fluid = Safe.call(item, "getFluidContainer")
+            total = total + (fluid and Num.of(Safe.call(fluid, "getAmount"), 0) or 0)
         end
     end
     return total

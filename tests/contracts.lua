@@ -51,18 +51,18 @@ for _, name in ipairs({"OnPlayerUpdate", "OnPlayerDeath", "OnGameStart", "OnTick
 function getTimestampMs() return T.now end
 function getGameTime() return {getNightsSurvived=function() return T.nights end} end
 HaloTextHelper = {addBadText=function(player,text) player.halos[#player.halos+1]=text end}
-package.preload["SecondNature/Autopilot/CompletionHUD"] = function()
-    PZActionCompletionHUD = {
-        show=function(slot, card)
-            assert(slot == T.player:getPlayerNum(), "Completion card must use the survivor's local slot")
-            -- A request for help is not the end of a session.
-            local list = card.title == "Autopilot needs you" and "alerts" or "cards"
-            T.player[list][#T.player[list]+1] = card
-        end,
-        duration=function(seconds) return string.format("%ds", math.floor(seconds)) end,
-    }
-    return PZActionCompletionHUD
-end
+-- The end-of-job and alert cards (Core/UI/Toast), recorded per survivor.
+package.loaded["SecondNature/Core/UI/Toast"] = {
+    show=function(slot, card)
+        assert(slot == T.player:getPlayerNum(), "Completion card must use the survivor's local slot")
+        -- A request for help is not the end of a session.
+        local list = card.title == "Autopilot needs you" and "alerts" or "cards"
+        T.player[list][#T.player[list]+1] = card
+        return true
+    end,
+    duration=function(seconds) return string.format("%ds", math.floor(seconds)) end,
+    install=function() return true end,
+}
 function isClient() return T.client end
 function getServerOptions() return {getBoolean=function(_, key) return key == "SleepNeeded" and T.sleepNeeded or key == "SleepAllowed" and T.sleepAllowed end} end
 function getText(key) return key end
@@ -310,6 +310,8 @@ function ISTimedActionQueue.getTimedActionQueue(player)
         function q:resetQueue() self.queue={}; self.current=nil end
         function q:clearQueue() self.queue={}; self.current=nil end
         function q:isCurrentActionAddingOtherActions() return false end
+        -- The stock queue's position lookup (ISTimedActionQueue:indexOf): -1 when absent.
+        function q:indexOf(action) for index, entry in ipairs(self.queue) do if entry == action then return index end end return -1 end
         ISTimedActionQueue.queues[player] = q
     end
     return ISTimedActionQueue.queues[player]
@@ -351,6 +353,8 @@ function T.action(player, kind, effect)
         if self.start then self:start() end
     end
     function a:isValid() return true end
+    -- The stock base action's admission check (ISBaseTimedAction:isValidStart): true unless a subclass says otherwise.
+    function a:isValidStart() return true end
     return a
 end
 FluidContainer = {CanTransfer=function(source,target)
@@ -465,13 +469,40 @@ T.controller = C
 -- A module registers nothing at load: the Controller subscribes its events when the module installs.
 -- (tests/module_contract.lua installs the whole module itself.)
 if not SecondNatureModuleContract then C.install() end
+-- Who is at the controls is the core's (Core/Body/Presence) on the wall clock, which is T.now here: a call "at" a time
+-- moves the clock there for that call. Its away threshold is Autopilot's setting, as Feature.install sets it.
 do
-    local policy = require("SecondNature/Autopilot/Presence").policy
+    local Presence, Body = require "SecondNature/Core/Body/Presence", require "SecondNature/Core/Body/Body"
+    Presence.config.awayMs = function() return require("SecondNature/Autopilot/Options").awayMs() end
+    getNumActivePlayers = getNumActivePlayers or function() return 1 end
+    local function at(ms, fn, ...)
+        local now = T.now
+        T.now = ms or now
+        local result = fn(...)
+        T.now = now
+        return result
+    end
+    T.presence = {policy = require("SecondNature/Autopilot/Recovery").waitMs,
+        touch = function(p, ms) return at(ms, Presence.observe, Body.of(p), "key") end,
+        observe = function(p, ms) return at(ms, Presence.sample, Body.of(p)) end,
+        paused = function(p) return Presence.paused(Body.of(p)) end,
+        pin = function(p, on) return Presence.pin(Body.of(p), on) end,
+        pinned = function(p) return Presence.pinned(Body.of(p)) end,
+        aloneMs = function(p, ms) return at(ms, Presence.aloneMs, Body.of(p)) end,
+        level = function(p, ms) return at(ms, Presence.level, Body.of(p)) end,
+        away = function(p, ms) return at(ms, Presence.level, Body.of(p)) == "away" end,
+        attending = function(p, ms) return at(ms, Presence.attending, Body.of(p)) end}
+end
+do
+    local policy = T.presence.policy
     T.presencePolicy = {}
     for key, value in pairs(policy) do T.presencePolicy[key], policy[key] = value, key == "early" and 2000 or 0 end
 end
+-- The next frame: what the core keeps for one frame (Danger.first's zombie walk) is asked afresh.
+function T.frame() require("SecondNature/Core/Runtime/Work").endFrame() end
 function T.tick(p, finish, gameHours)
     T.now = T.now+1000
+    T.frame()
     p.hours = p.hours+(gameHours or 0.01)
     C.update(p)
     local action = ISTimedActionQueue.getTimedActionQueue(p).queue[1]
@@ -501,7 +532,8 @@ test("one terminal meditation card uses observed XP, elapsed time, and the local
     T.tick(p)
     assert(C.status(p).mode=="recovery" and C.status(p).active and #p.cards==1 and #p.halos==0)
     local card=p.cards[1]
-    assert(card.brand=="SECOND NATURE" and card.theme=="mindful")
+    -- Autopilot's own colour and mark on the core's card (Core/UI/Toast: an accent id and line segments).
+    assert(card.brand=="SECOND NATURE" and card.theme=="autopilot_card" and card.mark==require("SecondNature/Autopilot/Alerts").mark)
     assert(card.title=="Meditation session complete" and card.detail=="2s | +1 Meditation XP")
     C.update(p); C.stop(p)
     assert(#p.cards==1, "Repeated terminal events must not generate another card")
@@ -521,6 +553,18 @@ test("yoga level caps use level changes when XP is not recoverable",function()
     assert(C.start(p,"yoga",false)); assert(T.run(p,5).mode=="recovery")
     assert(#p.cards==1 and p.cards[1].title=="Yoga session complete")
     assert(p.cards[1].detail:find("Yoga level 9 to 10",1,true) and not p.cards[1].detail:find("XP",1,true))
+end)
+-- A job's end forgets its record of who is at the controls (Core/Body/Presence.forget), the AFK pin with it, as the
+-- former Autopilot did: the next job counts the player from its own start.
+test("a job's end forgets who was at the controls, its AFK pin with it",function()
+    local p=T.playerNew()
+    assert(C.start(p,"meditation",false)); T.tick(p)
+    T.presence.touch(p,T.now); T.presence.pin(p,true)
+    T.now=T.now+30000
+    assert(T.presence.pinned(p) and T.presence.aloneMs(p,T.now)>=30000,"pinned, and 30 s without input")
+    C.stop(p)
+    assert(not T.presence.pinned(p),"the pin goes with the job")
+    assert(T.presence.aloneMs(p,T.now)==0,"and so does the input record: "..T.presence.aloneMs(p,T.now))
 end)
 test("stopping does not invent XP and idle, rejected, or already-capped requests do not show cards",function()
     local p=T.playerNew()
@@ -875,16 +919,17 @@ test("sleep follows server rules and resumes after waking",function()
     C.stop(p); T.client=false
 end)
 -- What the log was told, before formatting: "event key value key value".
-local Log=require "SecondNature/Autopilot/Log"
-local logOriginals={event=Log.event,headline=Log.headline,detail=Log.detail,state=Log.state}
+local logger=require("SecondNature/Core/Runtime/Log").module("autopilot")
 function captureLog(sink)
-    for name,original in pairs(logOriginals) do
-        Log[name]=sink and function(player,event,...)
-            local out={event}
-            for i=1,select("#",...) do out[#out+1]=tostring((select(i,...))) end
+    for _,name in ipairs({"event","headline","detail"}) do
+        local original=getmetatable(logger).__index[name]
+        logger[name]=sink and function(self,event,fields,...)
+            local out,top={event},0
+            for k in pairs(fields or {}) do if type(k)=="number" and k>top then top=k end end
+            for i=1,top do out[#out+1]=tostring(fields[i]) end
             sink(table.concat(out," ").." ")
-            return original(player,event,...)
-        end or original
+            return original(self,event,fields,...)
+        end or nil
     end
 end
 

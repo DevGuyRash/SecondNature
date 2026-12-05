@@ -8,6 +8,8 @@
 --   Presence.sample(body)        once a frame: reads what the game shows of the player's own input (movement, aim,
 --                                attack, a controller, the chat box, the mouse) and observes it
 --   Presence.lastInput(body)     wall-clock ms of the last input
+--   Presence.aloneMs(body)       ms since the last input (0 before any)
+--   Presence.quietMs(body)       ms since the last deliberate input: after an AFK pin the pointer alone does not count
 --   Presence.level(body)         "present", "unsure" or "away"
 --   Presence.pin(body, on)       "I am going AFK": the pointer alone no longer counts, a key, click or step does
 --   Presence.attending(body)     input within 15 s: a map or menu left open by somebody who walked off is no reason
@@ -16,7 +18,9 @@
 --   Presence.acting(body)        the first reason the player is doing something themselves, or nil
 --   Presence.activity(body)      asleep / afk / driving / seated / fighting / moving / sitting / busy / idle
 --   Presence.mapOpen(body), Presence.menuOpen(body), Presence.inspecting(body)   a map or dialog, a right-click menu,
---                                either of them while attending
+--                                either of them while attending. mapOpen keeps its scan of the windows for 250 ms
+--   Presence.refresh(body)       the next mapOpen scans the windows again at once (Escape, a new queue head: a map
+--                                opened a moment ago must count for the key that closes it)
 --   Presence.mine(body, ms)      aiming and attacking for the next `ms` are the survivor's own, not the player's
 --   Presence.paused(body)        called while the game is paused: whoever unpauses it is present
 --   Presence.config              the two thresholds with a settings source, both functions the Settings service
@@ -175,6 +179,10 @@ local function quietMs(body)
     return last and now() - last or 0
 end
 
+function Presence.aloneMs(body) return body and aloneMs(body) or 0 end
+
+function Presence.quietMs(body) return body and quietMs(body) or 0 end
+
 function Presence.level(body)
     if not body then return "away" end
     local alone = aloneMs(body)
@@ -226,6 +234,11 @@ local function modalDialog(panel)
         class = getmetatable(class)
     end
     return false
+end
+
+function Presence.refresh(body)
+    local e = body and body.presence
+    if e then e.windowChecked = nil end
 end
 
 -- A map or a dialog of this player's is open, whoever is at the controls.

@@ -805,12 +805,12 @@ end
 print("PASS an automatic rejoin asks LuaBuddy to go past Click to Start, and nothing else does")
 
 do
-    local Log = require "SecondNature/Autopilot/Log"
-    Log.flush()
-    Log.event(nil, "fixture.preDisconnect")
-    assert(not (files[Log.fileName()] or ""):find("fixture.preDisconnect", 1, true))
+    local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
+    log:flush()
+    log:event("fixture.preDisconnect")
+    assert(not (files[log:path()] or ""):find("fixture.preDisconnect", 1, true))
     rejoinOn = false
     Rejoin.disconnectScreen({}, "Connection lost")
-    assert((files[Log.fileName()] or ""):find("fixture.preDisconnect", 1, true), "disconnect persists buffered diagnostics even with rejoin disabled")
+    assert((files[log:path()] or ""):find("fixture.preDisconnect", 1, true), "disconnect persists buffered diagnostics even with rejoin disabled")
 end
 print("Rejoin PASS")

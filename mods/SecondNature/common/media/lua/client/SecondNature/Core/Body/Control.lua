@@ -5,8 +5,10 @@
 --   Control.external(body)            -> the name of another automation mod driving the survivor, or nil
 --   Control.status(body)              -> { owner, reason, priority, since, external } for SecondNature.status
 --   Control.move(body, module, how)   how = { dx, dy }: auto-walk that way; nil or false: stop walking
---   Control.gait(body, module, gait)  "walk", "run", "sprint", "sneak" or "aim"; call it every frame, the engine
---                                     clears the flags it sets
+--   Control.gait(body, module, gait[, keepSneak])  "walk", "run", "sprint", "sneak" or "aim"; call it every frame,
+--                                     the engine clears the flags it sets. Sneaking is written as asked (walk stands a
+--                                     sneaking survivor up), unless keepSneak: then a gait other than "sneak" leaves it
+--                                     as the survivor has it (a player who crouched stays crouched)
 --   Control.stop(body, module)        auto-walk and gait off
 --   Control.renew(body, module)       keep the claim alive (a move, a gait or a claim renews it too)
 -- Priorities, high to low: input (the player's own), defense, care (Autopilot's care), jobs. A name or a number. A
@@ -182,15 +184,17 @@ function Control.move(body, module, how)
 end
 
 -- The flags the engine rebuilds from its input state every frame are written again each call: run and sprint
--- as asked (on or off), sneaking as asked, forced aim when it is asked for or was.
-function Control.gait(body, module, gait)
+-- as asked (on or off), sneaking as asked (or, with keepSneak and a gait other than "sneak", left alone), forced aim
+-- when it is asked for or was.
+function Control.gait(body, module, gait, keepSneak)
     local ok, held = owns(body, module)
     if not ok then return false, held end
     local d = drive(body)
     set(body, "setForceRun", gait == "run")
     set(body, "setForceSprint", gait == "sprint")
     if gait == "aim" or d.aim then set(body, "setForceAim", gait == "aim") end
-    if (Safe.call(body.character, "isSneaking") == true) ~= (gait == "sneak") then
+    if (keepSneak ~= true or gait == "sneak")
+            and (Safe.call(body.character, "isSneaking") == true) ~= (gait == "sneak") then
         set(body, "setSneaking", gait == "sneak")
     end
     d.gait = gait ~= "walk" and gait or nil

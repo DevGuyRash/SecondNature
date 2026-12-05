@@ -3,13 +3,15 @@
 local State = require "SecondNature/Core/Data/State"
 require "SecondNature/Autopilot/Keys"
 local Clock = require "SecondNature/Autopilot/Clock"
-local Danger = require "SecondNature/Autopilot/Danger"
+local Danger = require "SecondNature/Core/Safety/Danger"
+local Body = require "SecondNature/Core/Body/Body"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
 local Nearby = require "SecondNature/Autopilot/Nearby"
 local Options = require "SecondNature/Autopilot/Options"
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local Fluids = require "SecondNature/Autopilot/Fluids"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Outlook = {}
 local endlessLiters = 9999
@@ -177,9 +179,9 @@ function Outlook.read(player, range, state)
         unknown=held.unknown, issues={}, mindfulHours=mind and mind.minutes > 0 and food - hoursLeft(player, "food", held.food) or nil,
         cookHours=held.cookFood and held.cookFood > 0 and held.cookFood / Outlook.rate(player, "food") or nil}
     local function issue(id, severity, text) result.issues[#result.issues + 1] = {id=id, severity=severity, text=text} end
-    local danger, reason = Danger.read(player)
+    local danger, reason = Danger.read(Body.of(player))
     if danger ~= "clear" then issue("danger", 3, "Not safe here: " .. reason .. ".") end
-    if Danger.bleeding(player) then
+    if Danger.bleeding(Body.of(player)) then
         issue("bleeding", 3, FirstAid.bandagesWithin(player, range == "walk" and Options.searchRadius() or range ~= "carried" and 2 or 0) and "Bleeding. It will be bandaged."
             or "Bleeding, and there is no bandage within reach.")
     end
@@ -230,7 +232,7 @@ function Outlook.read(player, range, state)
     result.food, result.carriedFood = Outlook.duration(food), Outlook.duration(result.carriedFoodHours)
     result.cook = result.cookHours and Outlook.duration(result.cookHours) or nil
     result.water, result.carriedWater = Outlook.duration(water), Outlook.duration(result.carriedWaterHours)
-    table.sort(result.issues, function(a, b) return a.severity > b.severity end)
+    Sort.sort(result.issues, function(a, b) return a.severity > b.severity end)
     return result
 end
 

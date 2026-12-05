@@ -5,16 +5,17 @@ require "ISUI/ISContextMenu"
 local Controller = require "SecondNature/Autopilot/Controller"
 local Jobs = require "SecondNature/Autopilot/Jobs"
 local Registry = require "SecondNature/Autopilot/Registry"
-local Log = require "SecondNature/Autopilot/Log"
-local Theme = require "SecondNature/Autopilot/Theme"
-local Icons = require "SecondNature/Autopilot/MenuIcons"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
+local Menu = require "SecondNature/Core/UI/Menu"
 
 local Handles = require "SecondNature/Autopilot/Handles"
 local ItemMenu = Handles.ItemMenu or {}
 Handles.ItemMenu = ItemMenu
 
 local function choose(player, id, offer)
-    Log.event(player, "ui.choose", "job", id, "source", "item", "item", offer.item and offer.item:getFullType())
+    log:event("ui.choose", {"job", id, "source", "item", "item", offer.item and offer.item:getFullType()}, player)
     Jobs.launch(player, id, nil, {pin = offer.pin})
 end
 
@@ -37,10 +38,10 @@ function ItemMenu.fill(playerIndex, context, items)
                 local allowed, reason = Controller.check(player, entry.id)
                 local option = context:addOption(offer.title, player, choose, entry.id, offer)
                 if option then
-                    Icons.give(context, option, Theme.icon(entry.icon))
+                    Menu.give(context, option, Theme.icon(entry.icon))
                     option.notAvailable = not allowed
                     Jobs.tip(context, option, offer.title, allowed and "Autopilot looks after the survivor meanwhile, and the item goes back as it was."
-                        or Theme.plain(reason), not allowed)
+                        or Look.plain(reason), not allowed)
                 end
             end
         end

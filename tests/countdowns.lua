@@ -172,7 +172,7 @@ end
 print("PASS the moodle says when it drops a tier and when all of it is gone")
 
 do
-    local Theme = require "SecondNature/Autopilot/Theme"
+    local Theme = require "SecondNature/Core/UI/Theme"
     local full, empty, half = Theme.timeLeft(1), Theme.timeLeft(0), Theme.timeLeft(0.5)
     assert(full.g > full.r and full.g > 0.7, "strong green when fresh")
     assert(empty.r > empty.g * 3 and empty.r < 0.7, "dark red when nearly gone")

@@ -10,11 +10,13 @@
 local Diet = require "SecondNature/Autopilot/Diet"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Grid = require "SecondNature/Autopilot/Grid"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local State = require "SecondNature/Core/Data/State"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Sort = require "SecondNature/Core/Lang/Sort"
 local Keys = require "SecondNature/Autopilot/Keys"
-local Snap = require "SecondNature/Autopilot/Snapshot"
+local Describe = require("SecondNature/Core/Runtime/Log").describe
 
 -- ingredients: real ones per dish, at most; spices: on top. rottenLevel: the
 -- Cooking level from which the game takes rotten food, at a fraction of its value.
@@ -37,12 +39,6 @@ local function fullType(name)
     return name:find("%.") and name or ("Base." .. name)
 end
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
-
 -- Hot drinks: coffee, tea and the like in a mug of water, made when thirsty.
 local function drink(name) return name:find("^HotDrink") ~= nil end
 
@@ -51,8 +47,8 @@ local function drink(name) return name:find("^HotDrink") ~= nil end
 local function excluded(name, base, result)
     if base == "Base.Bucket" or base == "Base.BucketEmpty" then return true end
     if drink(name) then return false end
-    local script = result and read(function() return getScriptManager():FindItem(result) end)
-    local hunger = script and read(function() return script:getHungerChange() end)
+    local script = result and Safe.read(function() return getScriptManager():FindItem(result) end)
+    local hunger = script and Safe.read(function() return script:getHungerChange() end)
     return type(hunger) == "number" and hunger >= 0
 end
 
@@ -64,26 +60,26 @@ local catalog
 function Dish.catalog()
     if catalog then return catalog end
     local built = {byBase = {}, ingredients = {}, results = {}, count = 0}
-    local all = read(function() return getEvolvedRecipes() end)
+    local all = Safe.read(function() return getEvolvedRecipes() end)
     for index = 0, all and all:size() - 1 or -1 do
         local recipe = all:get(index)
-        local name = read(function() return recipe:getUntranslatedName() end)
-        local base = fullType(read(function() return recipe:getBaseItem() end))
-        local result = fullType(read(function() return recipe:getFullResultItem() end) or read(function() return recipe:getResultItem() end))
-        if name and base and not read(function() return recipe:isHidden() end, false) and not excluded(name, base, result) then
+        local name = Safe.read(function() return recipe:getUntranslatedName() end)
+        local base = fullType(Safe.read(function() return recipe:getBaseItem() end))
+        local result = fullType(Safe.read(function() return recipe:getFullResultItem() end) or Safe.read(function() return recipe:getResultItem() end))
+        if name and base and not Safe.read(function() return recipe:isHidden() end, false) and not excluded(name, base, result) then
             local def = {recipe = recipe, name = name, base = base, result = result,
-                cookable = read(function() return recipe:isCookable() end, false) == true and not cold[name],
-                water = read(function() return recipe:getMinimumWater() end, 0) or 0,
-                max = read(function() return recipe:getMaxItems() end, Dish.policy.ingredients), drink = drink(name)}
+                cookable = Safe.read(function() return recipe:isCookable() end, false) == true and not cold[name],
+                water = Safe.read(function() return recipe:getMinimumWater() end, 0) or 0,
+                max = Safe.read(function() return recipe:getMaxItems() end, Dish.policy.ingredients), drink = drink(name)}
             -- A hot drink left over is not a meal waiting to be eaten.
             if result and not def.drink then built.results[result] = true end
             if result and def.drink then built.drinks = built.drinks or {}; built.drinks[result] = true end
             built.byBase[base] = built.byBase[base] or {}
             table.insert(built.byBase[base], def)
             built.count = built.count + 1
-            local possible = read(function() return recipe:getPossibleItems() end)
+            local possible = Safe.read(function() return recipe:getPossibleItems() end)
             for k = 0, possible and possible:size() - 1 or -1 do
-                local kind = fullType(read(function() return possible:get(k):getFullType() end))
+                local kind = fullType(Safe.read(function() return possible:get(k):getFullType() end))
                 if kind then built.ingredients[kind] = true end
             end
         end
@@ -103,7 +99,7 @@ end
 -- What the player would call it: Soup, Salad, Stir Fry.
 function Dish.title(def)
     local key = "ContextMenu_EvolvedRecipe_" .. def.name
-    local text = getText and read(function() return getText(key) end)
+    local text = getText and Safe.read(function() return getText(key) end)
     return (text and text ~= key) and text or def.name
 end
 
@@ -115,7 +111,7 @@ local water
 -- a pot a measure. Falls back to litres when the game cannot say.
 local function wet(def, item)
     if not def or (def.water or 0) <= 0 then return true end
-    local answer = read(function() return def.recipe:hasMinimumWater(item) end)
+    local answer = Safe.read(function() return def.recipe:hasMinimumWater(item) end)
     if type(answer) == "boolean" then return answer end
     return water(item) >= def.water
 end
@@ -141,14 +137,14 @@ end
 
 -- In the survivor's hands or on their belt: a frying pan is a weapon too.
 local function inUse(item)
-    if read(function() return item:isEquipped() end, false) then return true end
-    local slot = read(function() return item:getAttachedSlot() end, -1)
+    if Safe.read(function() return item:isEquipped() end, false) then return true end
+    local slot = Safe.read(function() return item:getAttachedSlot() end, -1)
     return type(slot) == "number" and slot >= 0
 end
 
 -- Already holding all the ingredients its recipe takes.
 local function full(item, def)
-    local extra = read(function() return item:haveExtraItems() and item:getExtraItems():size() end, 0)
+    local extra = Safe.read(function() return item:haveExtraItems() and item:getExtraItems():size() end, 0)
     return type(extra) == "number" and extra >= (def.max or Dish.policy.ingredients)
 end
 
@@ -209,13 +205,13 @@ end
 function Dish.usable(def, item, level, base, cook)
     if cook == nil then cook = def.cookable end
     if item == base or not instanceof(item, "Food") or Grid.favorite(item) or inUse(item) then return false end
-    if not read(function() return def.recipe:getItemRecipe(item) end) then return false end
-    if item:isBurnt() or (item:isFrozen() and not read(function() return def.recipe:isAllowFrozenItem() end, false)) then return false end
+    if not Safe.read(function() return def.recipe:getItemRecipe(item) end) then return false end
+    if item:isBurnt() or (item:isFrozen() and not Safe.read(function() return def.recipe:isAllowFrozenItem() end, false)) then return false end
     -- Dangerous raw: only into a dish that will be cooked.
     if item:isbDangerousUncooked() and not item:isCooked() and not cook then return false end
     -- What the recipe wants cooked first (bacon, eggs, a fillet in a sandwich) goes in cooked.
     -- The game's name reads backwards: false means "not like this, cook it first".
-    if read(function() return def.recipe:needToBeCooked(item) end, true) == false then return false end
+    if Safe.read(function() return def.recipe:needToBeCooked(item) end, true) == false then return false end
     -- Sealed food is opened by hand first.
     local opening = item.getOpeningRecipe and item:getOpeningRecipe()
     if opening and opening ~= "" then return false end
@@ -228,7 +224,7 @@ end
 -- share, and only a sliver of anything rotten.
 local function share(def, item, level)
     local whole = math.abs(item:getHungerChange() * 100)
-    local use = read(function() return def.recipe:getItemRecipe(item):getUse() end)
+    local use = Safe.read(function() return def.recipe:getItemRecipe(item):getUse() end)
     local value = type(use) == "number" and use > 0 and math.min(use, whole) or whole
     if rotten(item) then value = math.abs(item:getBaseHunger() * 100) * (level >= 9 and 0.1 or 0.05) end
     return value
@@ -242,7 +238,7 @@ local function held(skipped, item, now)
 end
 
 local function cookingLevel(player)
-    return read(function() return player:getPerkLevel(Perks.Cooking) end, 0)
+    return Safe.read(function() return player:getPerkLevel(Perks.Cooking) end, 0)
 end
 
 -- The ingredients for this recipe and base: what spoils first, then what fills
@@ -262,7 +258,7 @@ local function pick(player, def, base, pool, reason, level, skipped, now, cook)
             end
         end
     end
-    table.sort(candidates, function(a, b)
+    Sort.sort(candidates, function(a, b)
         if a.day ~= b.day then return a.day < b.day end
         return a.value > b.value
     end)
@@ -357,7 +353,7 @@ end
 function Dish.recipe(player, base, name)
     local containers = ArrayList.new()
     containers:add(player:getInventory())
-    local recipes = read(function() return RecipeManager.getEvolvedRecipe(base, player, containers, true) end)
+    local recipes = Safe.read(function() return RecipeManager.getEvolvedRecipe(base, player, containers, true) end)
     for index = 0, recipes and recipes:size() - 1 or -1 do
         local recipe = recipes:get(index)
         if recipe:getUntranslatedName() == name then return recipe, containers end
@@ -408,7 +404,7 @@ end
 
 -- Gives up: nothing stays held back, and the kitchen leaves those ingredients alone for a while.
 local function fail(player, state, now, entry, why)
-    Log.event(player, "dish.giveup", "why", why, "stage", entry.stage, "recipe", entry.recipe)
+    log:event("dish.giveup", {"why", why, "stage", entry.stage, "recipe", entry.recipe}, player)
     putAway(player, entry)
     giveBack(player, state)
     release(state, entry)
@@ -472,8 +468,7 @@ function Dish.start(player, state, now, plan, reason)
     end
     Dish.sources[player] = {base = base, ingredients = plan.items, lent = lent}
     K.write(player, entry)
-    Log.event(player, "dish.start", "recipe", def.name, "reason", reason, "count", #ids, "base", Snap.item(base.item),
-        "heat", entry.heat, "cooked", plan.cook, "score", math.floor(plan.score))
+    log:event("dish.start", {"recipe", def.name, "reason", reason, "count", #ids, "base", Describe.item(base.item), "heat", entry.heat, "cooked", plan.cook, "score", math.floor(plan.score)}, player)
     if Dish.step(player, state, now, entry, heat) then return true end
     -- The first step could not even be queued: nothing stays held back.
     release(state, entry)
@@ -498,7 +493,7 @@ local function finished(player, state, entry, dish)
         if not seen then list[#list + 1] = dish:getID() end
         State.set(player, "Leftovers", list)
     end
-    Log.event(player, "dish.made", "dish", Snap.item(dish), "reason", entry.reason)
+    log:event("dish.made", {"dish", Describe.item(dish), "reason", entry.reason}, player)
     return false
 end
 
@@ -586,7 +581,7 @@ function Dish.step(player, state, now, entry, stove)
             entry.stage, entry.item, entry.items, entry.lit = "ready", entry.base, {entry.base}, nil
             entry.fetched = {[tostring(entry.base)] = true}
             K.write(player, entry)
-            Log.event(player, "dish.ready", "dish", Snap.item(base))
+            log:event("dish.ready", {"dish", Describe.item(base)}, player)
             return K.place(player, state, now, entry, stove)
         end
         entry.adding, entry.addingHunger = nextItem:getID(), nextItem:getHungerChange()

@@ -14,7 +14,7 @@ S.fresh "SecondNature/Core/Runtime/Hooks"
 -- The runtime's boot wires Work.tick to the frame tick: the lazy submenus below finish through it, as in the game.
 S.fresh("SecondNature/Core/Runtime/Features").boot({})
 local function frame() clock.ms = clock.ms + 16; events.fire("OnTickEvenPaused"); events.fire("OnPostUIDraw") end
-S.fresh "SecondNature/Core/UI/Theme"
+local Theme = S.fresh "SecondNature/Core/UI/Theme"
 local Menu = S.fresh "SecondNature/Core/UI/Menu"
 Log.module("core"):setLevel("detailed")
 
@@ -568,6 +568,25 @@ do
     eq(Menu.fill(menu, list, { playerIndex = 0, target = { name = "Barrel" } }), 3, "with a target all three apply")
     eq(table.concat(asked, ","), "w,p", "and each label is asked for once")
     eq(D.optionNames(menu)[1], "Barrel", "the label is read from the target")
+end
+
+-- One picture in several tints is several icons (the tiers of a moodle); the same picture in the same tint is taken -------
+do
+    D.reset_all()
+    menu = open(0)
+    local mat = Theme.game("Mood_Bored")
+    local red, blue = { r = 1, g = 0, b = 0 }, { r = 0, g = 0, b = 1 }
+    Menu.fill(menu, {
+        { id = "a", label = "Tier I", icon = mat, tint = red, run = function() end },
+        { id = "b", label = "Tier II", icon = mat, tint = blue, run = function() end },
+        { id = "c", label = "Tier II again", icon = mat, tint = function() return { r = 0, g = 0, b = 1 } end, run = function() end },
+        { id = "d", label = "Plain", icon = mat, run = function() end },
+    }, { playerIndex = 0 })
+    local o = menu.options
+    eq(textureName(o[1]), "Mood_Bored", "the picture") check(o[1].color == red, "in its tint")
+    eq(textureName(o[2]), "Mood_Bored", "the same picture in another tint is another icon") check(o[2].color == blue, "drawn in that tint")
+    check(textureName(o[3]) ~= "Mood_Bored" and o[3].color == nil, "the same picture in the same tint takes a ladder step, drawn as it is")
+    eq(textureName(o[4]), "Mood_Bored", "untinted, the picture is not yet taken") check(o[4].color == nil, "and has no tint")
 end
 
 S.pass("menu: own context per fill, greyed entries, overflow, controller, hidden menu, per-module sites")

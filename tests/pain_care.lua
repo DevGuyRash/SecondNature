@@ -48,7 +48,7 @@ local function fixture(pain)
     end
     function f:queue(now)
         local ok,reason=P.queue(p,self.state,item,now)
-        if ok then self.q.current.secondNatureOwner=self.state end -- Controller.ownBatch
+        if ok then self.q.current.secondNatureOwner={module="autopilot"} end -- Controller.ownBatch (Core/Body/Actions stamps it)
         return ok,reason
     end
     function f:finish(stopped)

@@ -15,6 +15,9 @@ local Wants = require "SecondNature/Autopilot/Wants"
 local Handles = require "SecondNature/Autopilot/Handles"
 local Supplies = {}
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local Tables = require "SecondNature/Core/Lang/Tables"
 Handles.Supplies = Supplies
 local refreshes = {}
 
@@ -117,8 +120,7 @@ local volumeSlots = {[1] = "maxMultiplier1", [3] = "maxMultiplier2", [5] = "maxM
 
 -- The multiplier the survivor has for the perk now (the game's own, 1 when none).
 function Supplies.multiplierOf(player, perk)
-    local ok, value = pcall(function() return player:getXp():getMultiplier(perk) end)
-    value = ok and tonumber(tostring(value)) or 1
+    local value = Num.of(Safe.read(function() return player:getXp():getMultiplier(perk) end), 1)
     -- The game applies a book's multiplier only above 1 (a few pages read are x0.15): below that there is none.
     return value > 1 and value or 1
 end
@@ -1015,18 +1017,13 @@ function Supplies.watchLoan(player, loan, item)
     if not known then loan.items[#loan.items + 1] = item end
 end
 
-local function expectsReplacement(types)
-    for _ in pairs(types) do return true end
-    return false
-end
-
 function Supplies.finishLoan(player, loan, now)
     if not loan or not loan.usedItem then return true end
     if not Supplies.inventoryItem(player, loan.usedItem) and not loan.interference then
         local replacements = Supplies.newOutputs(player, loan.before, loan.expected)
         if #replacements == 1 then loan.items[#loan.items + 1] = replacements[1]
         elseif #replacements > 1 then loan.notice = "An empty container could not be identified safely; it stays in your inventory."
-        elseif now and expectsReplacement(loan.expected) then
+        elseif now and not Tables.isEmpty(loan.expected) then
             loan.awaitResultUntil = loan.awaitResultUntil or now + 3000
             if now < loan.awaitResultUntil then return false end
             loan.notice = "The game did not confirm an empty container; any delayed result stays in your inventory."
@@ -1087,8 +1084,7 @@ local function returnStock(player, loan)
     Supplies.pollStock(player, loan)
     if loan.sent then
         -- The batch is over: how many of it got there, counted by the poll as each left.
-        local gone = 0
-        for _ in pairs(loan.sentGone or {}) do gone = gone + 1 end
+        local gone = Tables.count(loan.sentGone or {})
         loan.tries = gone > 0 and 0 or (loan.tries or 0) + 1
         loan.sent, loan.sentGone = nil, nil
     end
@@ -1266,8 +1262,7 @@ function Supplies.place(area)
             end
         end
     end
-    local others = 0
-    for _ in pairs(buildings) do others = others + 1 end
+    local others = Tables.count(buildings)
     -- The heading is short (the column is narrow): the place, and a "+" when more than it is counted. The summary says what.
     local short, phrase
     if scope.mode == "room" then

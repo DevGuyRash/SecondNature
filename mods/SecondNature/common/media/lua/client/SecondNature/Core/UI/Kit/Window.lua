@@ -18,6 +18,9 @@
 --       closeOnDeath = true, collapsible = true, resizable = false, escape = false, focusOnShow = false,
 --   })
 --   window:show()
+--   require("SecondNature/Core/UI/Kit/Window").viewport(player) -> left, top, width, height: that player's part of a split
+--                                                         screen (the whole screen without one)
+--   window:keyboardMine() -> whether the keyboard is this window's player's (Body.fromInput), for a module's own key handling
 --
 -- Geometry: the design size (`width`, `height`, `minWidth`, `minHeight`) is for the normal text size and grows with the font;
 -- a saved size wins over it. `load(id)` is asked once when the window is made, `save(id, g)` when the player has moved or
@@ -56,7 +59,7 @@ local function guard(self, what, fn, ...)
 end
 
 -- The owning player's viewport (split screen), else the whole screen: left, top, width, height.
-local function viewport(player)
+function Shell.viewport(player)
     if player ~= nil and getPlayerScreenWidth then
         return getPlayerScreenLeft(player), getPlayerScreenTop(player), getPlayerScreenWidth(player), getPlayerScreenHeight(player)
     end
@@ -73,7 +76,7 @@ end
 function Shell.new(opts)
     opts = opts or {}
     local m = Theme.metrics()
-    local vl, vt, vw, vh = viewport(opts.player)
+    local vl, vt, vw, vh = Shell.viewport(opts.player)
     local scale = math.max(1, m.smallH / 18)
     local saved = {}
     if opts.geometry and opts.geometry.load then
@@ -114,7 +117,7 @@ function Window:createChildren()
     end
     local window = self
     local function resize(target, width, height)
-        local vl, vt, vw, vh = viewport(target.player)
+        local vl, vt, vw, vh = Shell.viewport(target.player)
         target:setWidth(clamp(width, target.minimumWidth, vw))
         target:setHeight(clamp(height, target.minimumHeight, vh))
         target.userSized = true
@@ -249,7 +252,7 @@ function Window:setList(list) self.list = list end
 -- line of status appearing does not make the window jump about (`reset` lets it shrink again, as a new view does).
 function Window:fit(contentHeight, reset)
     if self.userSized or self.mini then return false end
-    local _, _, _, vh = viewport(self.player)
+    local _, _, _, vh = Shell.viewport(self.player)
     local top = self:titleBarHeight() + ((self.tabs and not self.tabs.vertical) and self.tabs.height or 0)
     local wanted = top + contentHeight + (self.resizable and self:resizeWidgetHeight() or 0)
     if reset then self.grown = 0 end
@@ -340,7 +343,7 @@ end
 
 -- The keyboard belongs to one local player (Body.fromInput): a window of another player, and one of a player on a controller, never
 -- takes a key from it, so one player's Return cannot press a button in another player's window.
-local function keyboardMine(self)
+function Window:keyboardMine()
     if self.player == nil then return true end
     local owner = Body.fromInput()
     return owner == nil or owner.num == self.player
@@ -348,7 +351,7 @@ end
 
 -- Whether something in the window has asked for the keyboard: a list in it has it, or the pointer is over the window.
 function Window:attended()
-    if not keyboardMine(self) then return false end
+    if not self:keyboardMine() then return false end
     if Rows.focused and mine(self, Rows.focused) then return true end
     return self.opts.escape ~= false and self:isMouseOver()
 end
@@ -358,7 +361,7 @@ function Window:onKeyPress(key)
     if not self:getIsVisible() then return end
     self.afterRelease = nil
     local take = false
-    if not keyboardMine(self) then self.armed[key] = nil; return end
+    if not self:keyboardMine() then self.armed[key] = nil; return end
     if Rows.focused and mine(self, Rows.focused) and Rows.takes(key) then take = true
     elseif key == Keyboard.KEY_ESCAPE and self:attended() then take = true end
     self.armed[key] = take or nil
@@ -433,11 +436,11 @@ function Window:show()
     self:bringToTop()
     local slot = slotOf(self)
     if slot then
-        self.prevFocus = slot.focus
+        if slot.focus ~= self then self.prevFocus = slot.focus end
         setJoypadFocus(self.player, self)
     end
     -- The list takes the keyboard only for the player who has it; a controller player works in it through the controller.
-    if self.list and self.opts.focusOnShow ~= false and keyboardMine(self)
+    if self.list and self.opts.focusOnShow ~= false and self:keyboardMine()
         and not (self.player ~= nil and Body.onPad(getSpecificPlayer and getSpecificPlayer(self.player) or nil, self.player)) then self.list:focus() end
     return self
 end

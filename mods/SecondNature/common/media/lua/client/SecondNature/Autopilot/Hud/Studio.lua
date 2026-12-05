@@ -14,25 +14,21 @@ require "ISUI/ISPanel"
 require "ISUI/ISToolTip"
 local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
 local Metrics = require "SecondNature/Autopilot/Hud/Metrics"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Style = require "SecondNature/Autopilot/Hud/Style"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local Studio = ISPanel:derive("SecondNatureHudStudio")
 Studio.windows = {}
 Studio.holdMs = 220
 Studio.valuesMs = 500
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
 local function now() return getTimestampMs and getTimestampMs() or 0 end
 
 local textures = {}
 local function texture(path)
     if not path then return nil end
-    if textures[path] == nil then textures[path] = (getTexture and read(function() return getTexture(path) end, false)) or false end
+    if textures[path] == nil then textures[path] = (getTexture and Safe.read(function() return getTexture(path) end, false)) or false end
     return textures[path] or nil
 end
 
@@ -42,8 +38,7 @@ function Studio:new(player)
     local width = math.floor(500 * math.max(1, line / 16) + 0.5)
     local height = math.floor(640 * math.max(1, line / 16) + 0.5)
     -- On the survivor's part of the screen (split-screen too).
-    local Panel = require "SecondNature/Autopilot/Hud/Panel"
-    local left, top, sw, sh = Panel.screen(num)
+    local left, top, sw, sh = require("SecondNature/Core/UI/Hud").screen(num)
     height = math.min(height, sh - 40)
     local x = tonumber(HudSettings.get(num, "studio.x")) or (left + math.floor((sw - width) / 2))
     local y = tonumber(HudSettings.get(num, "studio.y")) or (top + math.floor((sh - height) / 2))
@@ -207,7 +202,7 @@ end
 function Studio:track()
     local press = self.press
     if not press then return end
-    if isMouseButtonDown and not read(function() return isMouseButtonDown(0) end, true) then return self:release(nil, nil) end
+    if isMouseButtonDown and not Safe.read(function() return isMouseButtonDown(0) end, true) then return self:release(nil, nil) end
     local mx, my = getMouseX(), getMouseY()
     if press.kind == "window" then
         self:setX(press.x + mx - press.mx); self:setY(press.y + my - press.my)
@@ -613,7 +608,7 @@ function Studio:drawWarning(item, y, look)
     if words then
     elseif metric.ideal then
         -- Degrees as the game's option shows them.
-        local celsius = metric.id ~= "TEMPERATURE" or read(function() return getCore():getOptionDisplayAsCelsius() end, true)
+        local celsius = metric.id ~= "TEMPERATURE" or Safe.read(function() return getCore():getOptionDisplayAsCelsius() end, true)
         local degrees = celsius and warn or warn * 9 / 5
         words = "more than " .. string.format("%g", math.floor(degrees * 10 + 0.5) / 10) .. (metric.id == "TEMPERATURE" and (celsius and " C" or " F") or "") .. " off"
     elseif metric.level then words = "from tier " .. math.floor(warn + 1)
@@ -965,12 +960,12 @@ function Studio:tipText(item)
     local lines
     if item.entry then
         local entry = item.entry
-        lines = {{{entry.label, c.text}}, {{entry.tip or "", c.muted}}}
+        lines = {{{entry.label, c.text}}, {{entry.tip or "", c.dim}}}
         if entry.kind == "choice" then
             local mx, my = self:getMouseX(), self:getMouseY()
             for _, b in ipairs(item.buttons or {}) do
                 if b.y and inside({b.x, b.y, b.w, self.line + 6}, mx, my) and b.choice[3] then
-                    lines[#lines + 1] = {{b.choice[2] .. ": ", c.text}, {b.choice[3], c.muted}}
+                    lines[#lines + 1] = {{b.choice[2] .. ": ", c.text}, {b.choice[3], c.dim}}
                 end
             end
         end
@@ -979,13 +974,13 @@ function Studio:tipText(item)
         local metric = item.metric
         local flipped = HudSettings.flipped(num, metric)
         lines = {{{Metrics.labelFor(metric, flipped), c.text}}}
-        lines[#lines + 1] = {{metric.about or "", c.muted}}
+        lines[#lines + 1] = {{metric.about or "", c.dim}}
         local value = self:valueOf(metric)
-        if value then lines[#lines + 1] = {{"Now ", c.muted}, {Metrics.text(metric, value, flipped, self.player), c.text}} end
+        if value then lines[#lines + 1] = {{"Now ", c.dim}, {Metrics.text(metric, value, flipped, self.player), c.text}} end
         if item.kind == "stat" then
             local mode = HudSettings.mode(num, metric)
             for _, m in ipairs(HudSettings.modes) do
-                if m[1] == mode then lines[#lines + 1] = {{m[2] .. ": ", c.text}, {m[3], c.muted}} end
+                if m[1] == mode then lines[#lines + 1] = {{m[2] .. ": ", c.text}, {m[3], c.dim}} end
             end
             lines[#lines + 1] = {{"Drag it by its handle to reorder; right-click to put it back.", c.faint}}
         else
@@ -993,7 +988,7 @@ function Studio:tipText(item)
         end
     elseif item.kind == "group" then
         lines = {{{item.label or item.group, c.text}},
-            {{Metrics.groupAbout[item.group] or ("The skills in " .. (item.label or item.group) .. ", from the game's own list."), c.muted}},
+            {{Metrics.groupAbout[item.group] or ("The skills in " .. (item.label or item.group) .. ", from the game's own list."), c.dim}},
             {{"Shown or Hidden: the whole group on the panel. All or None: tick every stat in it, or none.", c.faint}}}
         if self.tab == "stats" then lines[#lines + 1] = {{"Drag it by its handle to put it in order; right-click to show it again.", c.faint}} end
     else

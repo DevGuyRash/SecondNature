@@ -2,7 +2,7 @@
 -- mouse, files, the stat registry, moodles and one survivor. Shared by
 -- tests/hud.lua and tests/hud_studio.lua; returns the state they steer.
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
-package.loaded["ISUI/ISPanel"], package.loaded["ISUI/ISToolTip"] = true, true
+package.loaded["ISUI/ISPanel"], package.loaded["ISUI/ISToolTip"], package.loaded["ISUI/ISContextMenu"] = true, true, true
 -- The figure's wound and treatment rules have their own tests; stand-ins here.
 package.loaded["SecondNature/Autopilot/Wounds"] = {read = function() return {} end}
 package.loaded["SecondNature/Autopilot/FirstAid"] = {partName = function(part) return part.name end, danger = function() return 0 end}
@@ -19,7 +19,13 @@ function getTextManager() return textManager end
 local core = {getOptionDisplayAsCelsius = function() return true end, isDoingTextEntry = function() return false end,
     getScreenWidth = function() return 1920 end, getScreenHeight = function() return 1080 end}
 function getCore() return core end
-function getTexture() return nil end
+-- The game's own textures by name (a menu's icons); no art by path (the HUD's pictures), unless a test says so.
+local textures = {}
+function getTexture(name)
+    if type(name) ~= "string" or name:find("/", 1, true) then return nil end
+    textures[name] = textures[name] or {getName = function() return name end}
+    return textures[name]
+end
 -- The game's own stat names, from its EN translation (Translate/EN/IG_UI.json,
 -- the IGUI_StatsAndBody_* the HUD names stats by).
 local gameText = {
@@ -81,6 +87,7 @@ function ISPanel:addToUIManager() self.added = true end
 function ISPanel:removeFromUIManager() self.added = false end
 function ISPanel:setVisible(v) self.visible = v end
 function ISPanel:getIsVisible() return self.visible end
+ISPanel.isVisible = ISPanel.getIsVisible
 function ISPanel:getMouseX() return self.mouseX or 0 end
 function ISPanel:getMouseY() return self.mouseY or 0 end
 function ISPanel:isMouseOver() return self.mouseOver == true end
@@ -102,13 +109,24 @@ function ISPanel:drawText(text, x, y) record(text, x, y) end
 function ISPanel:drawTextRight(text, x, y) record(text, x, y) end
 function ISPanel:drawTextCentre(text, x, y) record(text, x, y) end
 ISToolTip = {new = function() return {initialise = function() end, addToUIManager = function() end, removeFromUIManager = function() end,
-    setOwner = function() end, setAlwaysOnTop = function() end, setVisible = function(t, v) t.shown = v end, setDesiredPosition = function() end} end}
+    setOwner = function() end, setAlwaysOnTop = function() end, setVisible = function(t, v) t.shown = v end, setDesiredPosition = function() end,
+    setName = function(t, name) t.name = name end} end}
+-- A context menu as the game's: an option keeps its target and parameters, and choosing it (o.fn()) calls its function with
+-- them, as the game's onSelect does.
 function D.newMenu()
     local m = {options = {}}
-    function m:addOption(name, target, fn) local o = {name = name, fn = fn}; self.options[#self.options + 1] = o; return o end
-    function m:setOptionChecked(o) o.checked = true end
+    function m:addOption(name, target, fn, ...)
+        local args = {...}
+        local o = {name = name, target = target, fn = function() if fn then return fn(target, unpack(args)) end end}
+        self.options[#self.options + 1] = o
+        return o
+    end
+    function m:setOptionChecked(o, on) o.checked = on ~= false end
     function m:addSubMenu(o, sub) o.sub = sub end
     function m:getIsVisible() return self.shown == true end
+    function m:hideAndChildren() self.shown = false end
+    function m:bringToTop() end
+    function m:getHeight() return 0 end
     D.menus[#D.menus + 1] = m
     return m
 end

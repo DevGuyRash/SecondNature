@@ -17,6 +17,9 @@ package.loaded["SecondNature/Autopilot/Nearby"]=stub
 local Options=require "SecondNature/Autopilot/Options"
 local Recovery=require "SecondNature/Autopilot/Recovery"
 local Outdoors=require "SecondNature/Autopilot/Outdoors"
+local Danger,Body=require "SecondNature/Core/Safety/Danger",require "SecondNature/Core/Body/Body"
+-- Autopilot's rungs of the safety ladder, registered as its install does in the game.
+require("SecondNature/Autopilot/Shelter").install()
 Options.searchNearby=function() return true end
 Options.searchRadius=function() return 10 end
 local setting={trips="quiet",quietly=true}
@@ -169,7 +172,7 @@ local function quiet(p,seconds)
     local left=seconds
     while left>0 do
         local step=math.min(left,10)
-        T.now=T.now+step*1000; Outdoors.observe(p,T.now); left=left-step
+        T.now=T.now+step*1000; Danger.quietFor(Body.of(p),T.now); left=left-step
     end
 end
 local function outside(p) return p:getSquare():getX()>=10 end
@@ -184,7 +187,7 @@ do
     p.available={crate}
     Outdoors.forget(p); doorLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now)
+    Danger.quietFor(Body.of(p),T.now)
     -- Not known to be quiet yet: this survivor has just been watched. Two minutes and a bit.
     for _=1,12 do T.tick(p) end
     assert(not outside(p) and count(p,"ISWalkToTimedAction")==0,"a fresh load is not known to be quiet: it stays in")
@@ -218,10 +221,10 @@ do
     p.available={crate}
     Outdoors.forget(p)
     begin(p,true)
-    Outdoors.observe(p,T.now)
+    Danger.quietFor(Body.of(p),T.now)
     quiet(p,125)
     zombie(20,7)   -- heard, not seen: within 15 tiles of the survivor at (7,7)
-    Outdoors.observe(p,T.now)
+    Danger.quietFor(Body.of(p),T.now)
     zombie(20,7).x=40
     for _=1,25 do T.tick(p); assert(not outside(p),"a zombie heard nearby this minute keeps it in") end
     assert(count(p,"ISWalkToTimedAction")==0)
@@ -247,7 +250,7 @@ do
     Outdoors.forget(p)
     setting.trips="never"
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,600)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,600)
     for _=1,25 do T.tick(p); assert(not outside(p),"never stays in however quiet it is") end
     C.stop(p)
     setting.trips="always"
@@ -273,7 +276,7 @@ for _,where in ipairs({"outside","inside"}) do
         p.available={crate}
         Outdoors.forget(p); doorLog={}
         begin(p,away)
-        Outdoors.observe(p,T.now); quiet(p,125)
+        Danger.quietFor(Body.of(p),T.now); quiet(p,125)
         local state=C.stateFor(p)
         local went,followed,walks0,doors0=false,false,0,0
         for _=1,120 do
@@ -327,7 +330,7 @@ for _,mode in ipairs({"gone","stays","comes"}) do
     p.available={crate}
     Outdoors.forget(p); doorLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,125)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,125)
     local state=C.stateFor(p)
     local quits=0
     function getCore() return {quit=function() quits=quits+1 end} end
@@ -481,7 +484,7 @@ local function carTrip(p,c,quietSeconds,key,ticks)
     p.inventory.haveThisKeyId=function(_,id) return key==id and {} or nil end
     Outdoors.forget(p); doorLog={}; carLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,quietSeconds)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,quietSeconds)
     local origin,went=p:getSquare(),false
     for _=1,ticks or 80 do
         T.tick(p)
@@ -567,7 +570,7 @@ do
         Options.searchBuildings=function() return searchNext end
         Outdoors.forget(p); doorLog={}
         begin(p,true)
-        Outdoors.observe(p,T.now); quiet(p,200)
+        Danger.quietFor(Body.of(p),T.now); quiet(p,200)
         local went=false
         for _=1,100 do
             T.tick(p)
@@ -598,14 +601,14 @@ do
     T.add(crate,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
     p.available={crate}
     Outdoors.forget(p)
-    local Log=require "SecondNature/Autopilot/Log"
-    local event,rejections,rejection=Log.event,0,nil
-    Log.event=function(pl,name,...)
-        if name=="trip.reject" then rejections=rejections+1; for i=1,select("#",...),2 do if select(i,...)=="reason" then rejection=select(i+1,...) end end end
-        return event(pl,name,...)
+    local logger=require("SecondNature/Core/Runtime/Log").module("autopilot")
+    local rejections,rejection=0,nil
+    logger.event=function(self,name,fields,pl)
+        if name=="trip.reject" then rejections=rejections+1; for i=1,#fields,2 do if fields[i]=="reason" then rejection=fields[i+1] end end end
+        return getmetatable(self).__index.event(self,name,fields,pl)
     end
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local state=C.stateFor(p)
     -- The crate is 5 tiles away by the line and the path winds on: a tile a tick, down the yard and away. The
     -- walk never completes by itself; the survivor is carried along it.
@@ -621,7 +624,7 @@ do
             end
         elseif steps>0 then break end   -- no longer on its way out
     end
-    Log.event=event
+    logger.event=nil
     Options.searchRadius=function() return 10 end
     assert(steps>=8 and y<40,"it set out and was walking away from the crate: "..steps)
     assert(count(p,"eat")==0,"the crate was 5 tiles away by the line and far more by the way: out of reach")
@@ -656,7 +659,7 @@ for _,mode in ipairs({"never","always"}) do
     function instanceof(item,kind) if kind=="IsoObject" then return item~=nil and item.kind=="IsoObject" end return instance(item,kind) end
     local seeded=ScoutMemory.remember(state.scoutMemory,{kind="food",object=object,square=crate.square,container=crate},T.now)
     assert(seeded,"seeded")
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local went=false
     for _=1,60 do T.tick(p); if p:getSquare():getX()>=10 then went=true end end
     if mode=="never" then
@@ -680,7 +683,7 @@ do
     p.inventory.haveThisKeyId=function() return nil end
     Outdoors.forget(p); doorLog={}; carLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local went=false
     for _=1,100 do
         T.tick(p)
@@ -712,7 +715,7 @@ do
     Options.searchBuildings=function() return true end
     Outdoors.forget(p); doorLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local went=false
     for _=1,120 do
         T.tick(p)
@@ -751,7 +754,7 @@ do
     p.inventory.haveThisKeyId=function() return nil end
     Outdoors.forget(p); doorLog={}; carLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local state=C.stateFor(p)
     local went,seen=false,false
     for _=1,120 do
@@ -798,7 +801,7 @@ do
     end
     Outdoors.forget(p,true); doorLog={}; carLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     for _=1,60 do T.tick(p); if carLog[1]=="open" then break end end
     assert(leaf.open,"the trunk is open")
     local at=p:getSquare()
@@ -858,7 +861,7 @@ do
     Options.searchBuildings=function() return true end
     Outdoors.forget(p,true); doorLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local door=doorBetween(14,7,15,7)
     p.haltAtDoor=14
     for _=1,60 do T.tick(p); if door:IsOpen() then break end end
@@ -884,7 +887,7 @@ do
     local door=doorBetween(9,7,10,7); door.open=true
     Outdoors.forget(p,true); doorLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local went=false
     for _=1,100 do
         T.tick(p)
@@ -909,7 +912,7 @@ do
     p.available={crate}
     Outdoors.forget(p); doorLog={}
     begin(p,false)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local state=C.stateFor(p)
     local went,placed=false,false
     for _=1,120 do
@@ -942,7 +945,7 @@ do
     p.onDoorShut=function() held=nil end            -- it drops out of the pack as the building's door shuts behind
     Outdoors.forget(p); doorLog={}; carLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local went=false
     for _=1,80 do
         T.tick(p)
@@ -1004,7 +1007,7 @@ do
     function instanceof(item,kind) if kind=="IsoObject" then return item~=nil and item.kind=="IsoObject" end return instance(item,kind) end
     local object=crate.square.objects[#crate.square.objects]
     assert(ScoutMemory.remember(state.scoutMemory,{kind="food",object=object,square=crate.square,container=crate},T.now))
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local first
     for _=1,40 do
         T.tick(p)
@@ -1026,7 +1029,7 @@ do
     p.inventory.haveThisKeyId=function() return nil end
     Outdoors.forget(p,true); doorLog={}; carLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local state=C.stateFor(p)
     local went,chased=false,false
     for _=1,160 do
@@ -1051,7 +1054,7 @@ do
     p.available={crate}
     Outdoors.forget(p,true); doorLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local state=C.stateFor(p)
     local went,placed=false,false
     for _=1,120 do
@@ -1075,7 +1078,7 @@ do
     p.available={crate}
     Outdoors.forget(p,true); doorLog={}
     begin(p,false)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local state=C.stateFor(p)
     local went,placed=false,false
     for _=1,120 do
@@ -1151,7 +1154,7 @@ do
     Options.searchBuildings=function() return true end
     Outdoors.forget(p,true); doorLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local state=C.stateFor(p)
     local chased=false
     p.pauseAt=15                                   -- one look at the world from the first tile inside the shop
@@ -1312,7 +1315,7 @@ do
     Outdoors.noteDoor(p,{x=14,y=7,z=0},{x=15,y=7,z=0},{x=7,y=7,z=0},"an earlier trip")
     Outdoors.forget(p,true); doorLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local farthest,went=0,false
     for _=1,100 do
         T.tick(p)
@@ -1336,7 +1339,7 @@ do
     p.available={crate}
     Outdoors.forget(p,true)
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local state=C.stateFor(p)
     local exposed=false
     for _=1,40 do
@@ -1362,7 +1365,7 @@ do
     p.available={crate}
     Outdoors.forget(p,true)
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     for _=1,60 do T.tick(p); if p:getSquare():getX()>=10 then break end end
     assert(p:getSquare():getX()>=10 and p.sneaking,"outside, crouched")
     C.stop(p); Q.clear(p)
@@ -1408,7 +1411,7 @@ do
     for _=1,80 do T.tick(p); if count(p,"eat")>=1 then break end end
     assert(count(p,"ISWalkToTimedAction")>=1 and count(p,"eat")>=1,"it walked to the pantry and ate, with a zombie in view outside")
     assert(Recovery.readGuard(p,state)=="wary" and state.guard.window==true,"a zombie in the street is a guard that scouting and the forecast look past")
-    zombies[1].x=6; zombies[1].y=6                      -- in the house with it
+    zombies[1].x=6; zombies[1].y=6; T.frame()           -- in the house with it, a frame later
     assert(Recovery.readGuard(p,state)=="wary" and not state.guard.window,"one in the building is a guard for everything")
     C.stop(p)
 end
@@ -1432,7 +1435,7 @@ do
     local instance=instanceof
     function instanceof(item,kind) if kind=="IsoObject" then return item~=nil and item.kind=="IsoObject" end return instance(item,kind) end
     assert(ScoutMemory.remember(state.scoutMemory,{kind="food",object=shopShelf.square.objects[#shopShelf.square.objects],square=shopShelf.square,container=shopShelf},T.now))
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local trip
     for _=1,40 do T.tick(p); trip=state.excursion; if trip and trip.target then break end end
     instanceof=instance
@@ -1460,7 +1463,7 @@ do
     Options.searchBuildings=function() return true end
     Outdoors.forget(p,true); doorLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local state=C.stateFor(p)
     local chased=false
     p.pauseAt=15
@@ -1488,7 +1491,7 @@ do
     p.available={crate}
     Outdoors.forget(p,true); doorLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local state=C.stateFor(p)
     local went,shutAtEnd=false,nil
     for _=1,120 do
@@ -1518,7 +1521,7 @@ do
     function front:ToggleDoor(...) if self.stuck and self.open then return end return toggle(self,...) end
     Outdoors.forget(p,true); doorLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local state=C.stateFor(p)
     local went=false
     for _=1,120 do
@@ -1546,7 +1549,7 @@ do
     p.available={crate}
     Outdoors.forget(p,true); doorLog={}
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local went=false
     for _=1,100 do
         T.tick(p)
@@ -1569,7 +1572,7 @@ do
     Outdoors.forget(p,true); doorLog={}; carLog={}
     begin(p,false)
     local state=C.stateFor(p)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local chased,parked,stood=false,false,false
     for _=1,120 do
         T.tick(p)
@@ -1595,7 +1598,7 @@ do
     Outdoors.forget(p,true)
     begin(p,true)
     p.zombies=1; zombie(18,7)
-    local Presence=require "SecondNature/Autopilot/Presence"
+    local Presence=SecondNatureTest.presence
     local state=C.stateFor(p)
     T.tick(p)
     local Recov=require "SecondNature/Autopilot/Recovery"
@@ -1625,7 +1628,7 @@ do
     local instance=instanceof
     function instanceof(item,kind) if kind=="IsoObject" then return item~=nil and item.kind=="IsoObject" end return instance(item,kind) end
     assert(ScoutMemory.remember(state.scoutMemory,{kind="food",object=shopShelf.square.objects[#shopShelf.square.objects],square=shopShelf.square,container=shopShelf},T.now))
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local farthest=0
     for _=1,40 do T.tick(p); farthest=math.max(farthest,p:getSquare():getX()) end
     instanceof=instance
@@ -1647,7 +1650,7 @@ do
     Outdoors.forget(p,true); doorLog={}; carLog={}
     Outdoors.noteCar(p,vehicle,vehicle.doorPart)
     begin(p,true)
-    Outdoors.observe(p,T.now); quiet(p,200)
+    Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local went=false
     for _=1,100 do
         T.tick(p)

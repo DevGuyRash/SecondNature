@@ -11,12 +11,13 @@
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Fire = require "SecondNature/Autopilot/Fire"
 local Grid = require "SecondNature/Autopilot/Grid"
-local Log = require "SecondNature/Autopilot/Log"
-local Snap = require "SecondNature/Autopilot/Snapshot"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
+local Describe = require("SecondNature/Core/Runtime/Log").describe
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local Dressings = require "SecondNature/Autopilot/Dressings"
 local Alerts = require "SecondNature/Autopilot/Alerts"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
+local Safe = require "SecondNature/Core/Lang/Safe"
 
 -- hot: the game's own threshold; heatMs: how long water may take to heat;
 -- tries: steps that change nothing before it gives up; steps and cuts bound a
@@ -48,15 +49,9 @@ function Boil.isHot(pot, player)
     return pot:getItemHeat() > Boil.policy.hot
 end
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
-
 local function fluidOf(item)
-    local world = read(function() return item:getWorldItem() end)
-    return world and world:getFluidContainer() or read(function() return item:getFluidContainer() end)
+    local world = Safe.read(function() return item:getWorldItem() end)
+    return world and world:getFluidContainer() or Safe.read(function() return item:getFluidContainer() end)
 end
 
 -- A pot for water: cookware holding nothing but water, with room for one
@@ -65,7 +60,7 @@ end
 Boil.roles = {pot = {anywhere = true, match = function(item)
     if instanceof(item, "Food") then return false end
     local fluid = fluidOf(item)
-    return fluid ~= nil and read(function()
+    return fluid ~= nil and Safe.read(function()
         -- Not a petrol can or a paint bucket, whatever the game lets go on a heat.
         return item:hasTag(ItemTag.COOKABLE) and not item:hasTag(ItemTag.PETROL) and not string.find(item:getType(), "Paint", 1, true)
             and fluid:getCapacity() >= Boil.liters()
@@ -104,7 +99,7 @@ local function homeward(player)
 end
 
 local function close(player, state, now, entry, why)
-    Log.event(player, why == "done" and "boil.done" or "boil.ended", "why", why, "made", entry.made or 0, "count", entry.count)
+    log:event(why == "done" and "boil.done" or "boil.ended", {"why", why, "made", entry.made or 0, "count", entry.count}, player)
     if why ~= "done" and state then
         state.kitchenSkip = state.kitchenSkip or {}
         state.kitchenSkip["boil"] = now + Boil.policy.retryMs
@@ -172,7 +167,7 @@ function Boil.start(player, state, now, count, pots)
     if not heat or not ((fluid and enough(fluid:getAmount())) or tap) then
         state.kitchenSkip = state.kitchenSkip or {}
         state.kitchenSkip["boil"] = now + Boil.policy.retryMs
-        Log.event(player, "boil.cannot", "heat", heat ~= nil, "tap", tap ~= nil, "pots", #pots)
+        log:event("boil.cannot", {"heat", heat ~= nil, "tap", tap ~= nil, "pots", #pots}, player)
         return false
     end
     local square = heat.object:getSquare()
@@ -188,8 +183,7 @@ function Boil.start(player, state, now, count, pots)
     sources[player] = {fetch = fetch, loan = not pot.carried or nil, pot = pot.item, spares = spares,
         taps = taps}
     K.write(player, entry)
-    Log.event(player, "boil.start", "pot", Snap.item(pot.item), "heat", Snap.object(heat.object), "taps", #taps,
-        "count", count, "fire", plan ~= nil)
+    log:event("boil.start", {"pot", Describe.item(pot.item), "heat", Describe.object(heat.object), "taps", #taps, "count", count, "fire", plan ~= nil}, player)
     return true
 end
 

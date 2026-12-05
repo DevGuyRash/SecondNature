@@ -4,30 +4,29 @@
 -- Groups have headings that fold on a click and still count their problems;
 -- the title bar says how things stand at a glance. Hover a row for what it
 -- means and when it next changes, right-click for options, hold to move,
--- drag the corner grip to resize.
-local Panel = require "SecondNature/Autopilot/Hud/Panel"
+-- drag the corner grip to resize. A piece of the core's HUD (Vitals.piece):
+-- the frame (moving, the grip, docking, the title bar, the hover tip) is the
+-- core's; this works out the rows from the survivor's state (one per local
+-- survivor, Vitals.stateOf) and draws them in the frame.
+local CoreHud = require "SecondNature/Core/UI/Hud"
 local Metrics = require "SecondNature/Autopilot/Hud/Metrics"
 local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
 local Style = require "SecondNature/Autopilot/Hud/Style"
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Clock = require "SecondNature/Autopilot/Clock"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
 
-local Vitals = Panel:derive("SecondNatureVitals")
+local Vitals = {}
+Vitals.__index = Vitals
 Vitals.metricsMs = 10000
-Vitals.sizeKey, Vitals.sizeAxis = "width", "x"
-
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
 
 local textures = {}
 Vitals.textures = textures
 local function texture(path)
     if not path then return nil end
-    if textures[path] == nil then textures[path] = (getTexture and read(function() return getTexture(path) end, false)) or false end
+    if textures[path] == nil then textures[path] = (getTexture and Safe.read(function() return getTexture(path) end, false)) or false end
     return textures[path] or nil
 end
 
@@ -36,11 +35,18 @@ function Vitals.widthFor(num, line)
     return math.floor((tonumber(HudSettings.get(num, "width")) or 230) * math.max(1, (line or Theme.line()) / 16) + 0.5)
 end
 
-function Vitals:new(player)
+-- What the panel shows for a survivor, kept per local player (a new survivor in the slot starts afresh). `ui` is the
+-- frame it is drawn in; w and h the content's size, title bar included.
+local states = {}
+function Vitals.stateOf(player)
     local num = player:getPlayerNum()
-    local o = Panel.new(self, player, "vitals", 70, 120, Vitals.widthFor(num), 40)
-    o.rows, o.nextRefresh, o.nextMetrics, o.more = {}, 0, 0, 0
-    return o
+    local state = states[num]
+    if not state or state.player ~= player then
+        state = setmetatable({player = player, playerNum = num, rows = {}, nextRefresh = 0, nextMetrics = 0, more = 0,
+            w = Vitals.widthFor(num), h = 40}, Vitals)
+        states[num] = state
+    end
+    return state
 end
 
 -- A stat's colour now: along the ramp as it worsens; while it is fine and
@@ -76,7 +82,7 @@ function Vitals:collect(now)
     -- The strip draws no headings, so nothing in it can be folded away.
     local strip = HudSettings.get(num, "columns") == "strip"
     local trend = HudSettings.get(num, "trend") == true
-    local look = self.look
+    local look = self.skin
     -- A group heading is {heading = its label, group = its key (the group's
     -- name, or "Skills/<category>" for a skill category: one level in, depth 1)}.
     -- A skill's row sits under its group's heading and its category's; folding
@@ -149,10 +155,11 @@ end
 -- last line instead of running off the edge.
 function Vitals:layout()
     local num, line, font = self.playerNum, self.line, self.font
-    local left, top, width, height = Panel.screen(num)
+    local _, _, width, height = CoreHud.screen(num)
+    local titleH = self.ui.titleH
     local compact = HudSettings.get(num, "compact") == true
     local stacked = HudSettings.get(num, "rowStyle") == "stacked"
-    local bar = self.look.bar
+    local bar = self.skin.bar
     local values = HudSettings.get(num, "values")
     local style = {line = line, font = font, pad = compact and 6 or 8, icons = HudSettings.get(num, "icons") == true,
         names = HudSettings.get(num, "names"), values = values, ticks = HudSettings.get(num, "ticks") == true, bar = bar,
@@ -164,10 +171,9 @@ function Vitals:layout()
     self.style = style
     local rows = self.rows
     local function h(row) return row.heading and style.headH or style.rowH end
-    self.opacity = tonumber(HudSettings.get(num, "opacity")) or 0.72
     self.emptyText = HudSettings.get(num, "onlyProblems") and "All well" or "No stats chosen"
     style.strip = HudSettings.get(num, "columns") == "strip"
-    if style.strip then return self:layoutStrip(style, left, top, width, height) end
+    if style.strip then return self:layoutStrip(style, width, height) end
     -- Two columns only where both fit side by side, with a docked figure beside them.
     local colW = math.min(Vitals.widthFor(num, line), width)
     local figure = self:figureRoom()
@@ -188,19 +194,16 @@ function Vitals:layout()
     -- Nothing for a second column (one group, one row): one column.
     if split > #rows then columns = 1 end
     style.colW = colW
-    self:setWidth(colW * columns)
-    local wantX, wantY = self:wantedPlace()
-    self:setX(math.max(left, math.min(wantX, left + width - self.width)))
+    self.w = colW * columns
     local tall = {0, 0}
     for index, row in ipairs(rows) do
         local column = index < split and 1 or 2
         tall[column] = tall[column] + h(row)
     end
-    local top0, bottomPad = self.titleH + (self.titleH > 0 and 2 or style.pad - 2), style.pad - 2
-    -- Moved up as far as it needs to fit, never above the top; only then are rows cut.
-    local full = top0 + math.max(line, tall[1], tall[2]) + bottomPad
-    self:setY(math.max(top, math.min(wantY, top + height - full)))
-    local room = top + height - self:getY() - top0 - bottomPad
+    local top0, bottomPad = titleH + (titleH > 0 and 2 or style.pad - 2), style.pad - 2
+    -- The frame moves up as far as it needs to fit (never above the top), so rows are cut only where the whole screen's
+    -- height is too little.
+    local room = height - top0 - bottomPad
     local limit = (tall[1] > room or tall[2] > room) and (room - line - 2) or room
     -- Each column in order until a row does not fit; the rest of it is counted.
     -- A heading left with none of its stats under it goes too.
@@ -226,7 +229,7 @@ function Vitals:layout()
     if split <= #rows then fill(split, #rows, colW) end
     self.more, self.moreY = more, top0 + used
     self.moreText = more > 0 and ("+" .. more .. " more (screen edge)") or nil
-    self:setHeight(math.max(top0 + line + bottomPad, top0 + used + bottomPad + (more > 0 and line + 2 or 0)))
+    self.h = math.max(top0 + line + bottomPad, top0 + used + bottomPad + (more > 0 and line + 2 or 0))
     self:placeRows(style, rows, colW)
 end
 
@@ -330,7 +333,7 @@ end
 -- below; a little gap between groups; wrapping at the screen's edge, short of
 -- a docked figure. Lines that do not fit are counted.
 Vitals.stripCell = 74
-function Vitals:layoutStrip(style, left, top, width, height)
+function Vitals:layoutStrip(style, width, height)
     local line, font, rows = style.line, style.font, self.rows
     local pad = 4
     local scale = math.max(1, line / 16)
@@ -338,7 +341,8 @@ function Vitals:layoutStrip(style, left, top, width, height)
     local values = style.values ~= "off"
     local arrow = 9
     local avail = math.max(cellW + 8, width - self:figureRoom())
-    local top0 = self.titleH + (self.titleH > 0 and 2 or 4)
+    local titleH = self.ui.titleH
+    local top0 = titleH + (titleH > 0 and 2 or 4)
     -- Each cell's width from what it holds, never wider than a line.
     local x, y, widest, started = 6, top0, 0, false
     for _, row in ipairs(rows) do
@@ -357,10 +361,9 @@ function Vitals:layoutStrip(style, left, top, width, height)
             widest = math.max(widest, x)
         end
     end
-    local wantX, wantY = self:wantedPlace()
     local full = y + cellH + 6
-    self:setY(math.max(top, math.min(wantY, top + height - full)))
-    local room = top + height - self:getY()
+    -- (The frame moves up as far as it needs to fit: lines are cut only where the screen's height is too little.)
+    local room = height
     local limit = full > room and (room - line - 6) or room
     local used, more, any = top0, 0, false
     for _, row in ipairs(rows) do
@@ -376,10 +379,9 @@ function Vitals:layoutStrip(style, left, top, width, height)
     if self.moreText and Theme.width(self.moreText, font) + 8 > avail then self.moreText = "+" .. more .. " more" end
     -- Wide enough for its cells, its title, and the "+N more" line or the empty note.
     local textWidth = (self.moreText and Theme.width(self.moreText, font)) or ((not any) and Theme.width(self.emptyText, font)) or 0
-    local titleWidth = self.titleH > 0 and (Theme.width("VITALS  " .. (self.summary or ""), font) + 24) or 0
-    self:setWidth(math.min(math.max(widest + 6, textWidth + 12, cellW, titleWidth), avail))
-    self:setX(math.max(left, math.min(wantX, left + width - self.width)))
-    self:setHeight(math.max(top0 + line + 8, used + 6 + (more > 0 and line + 2 or 0)))
+    local titleWidth = titleH > 0 and (Theme.width("VITALS  " .. (self.summary or ""), font) + 24) or 0
+    self.w = math.min(math.max(widest + 6, textWidth + 12, cellW, titleWidth), avail)
+    self.h = math.max(top0 + line + 8, used + 6 + (more > 0 and line + 2 or 0))
     -- A strip cell's bar is a pill or segments, never slim; one table for all of them.
     local marks = {ticks = style.ticks, bar = style.bar == "segments" and "segments" or "pill"}
     for _, row in ipairs(rows) do
@@ -399,37 +401,32 @@ function Vitals:layoutStrip(style, left, top, width, height)
     end
 end
 
-function Vitals:update()
-    if not Panel.update(self) then return end
+-- Every frame, from the frame's size: the stats read again at the update rate (or when a setting changed), laid out
+-- again while the grip is dragged.
+function Vitals:refresh(ui)
+    self.ui, self.line, self.font, self.skin = ui, ui.line, ui.font, HudSettings.look(self.playerNum)
     local now = getTimestampMs()
     local rate = tonumber(HudSettings.get(self.playerNum, "rate")) or 250
     if now < self.nextRefresh and self.revision == HudSettings.revision then
         -- Being resized: lay out again from the new size, the stats not read again.
-        if self.sizeDirty then
-            self.sizeDirty = nil
-            self.tipKey = nil
+        if self.sizeDirty or self.titleH ~= ui.titleH then
+            self.sizeDirty, self.titleH = nil, ui.titleH
+            self.tipRow = nil
             self:layout()
-            self:arrangeDock()
         end
         return
     end
-    self.sizeDirty = nil
+    self.sizeDirty, self.titleH = nil, ui.titleH
     self.nextRefresh, self.revision = now + rate, HudSettings.revision
     self.rows = self:collect(now)
-    self.tipKey = nil
+    self.tipRow = nil
     self:layout()
-    self:arrangeDock()
-end
-
-function Vitals:prerender()
-    if not self.look then return end
-    self:drawFrame(self.opacity or 0.72)
 end
 
 -- A bar: the empty track, the filled part, the notches cut where the moodle's
 -- tiers start; or segments; or a slim line.
 function Vitals:drawBar(row, color, alpha)
-    local theme, style = self.look.theme, self.style
+    local theme, style, ui = self.skin.theme, self.style, self.ui
     local x, y, w, h = row.barX, row.barY, row.barW, row.barH
     if w <= 0 then return end
     local track = theme.track
@@ -437,40 +434,38 @@ function Vitals:drawBar(row, color, alpha)
         for _, seg in ipairs(row.segments) do
             local sx = x + math.floor(w * seg[1] + 0.5) + (seg[1] > 0 and 1 or 0)
             local sw = math.floor(w * seg[2] + 0.5) - math.floor(w * seg[1] + 0.5) - (seg[1] > 0 and 1 or 0) - (seg[2] < 1 and 1 or 0)
-            Style.box(self, sx, y, sw, h, 2, track.a, track)
+            Style.box(ui, sx, y, sw, h, 2, track.a, track)
             local filled = math.max(0, math.min(1, (row.fraction - seg[1]) / (seg[2] - seg[1])))
-            if filled > 0 then Style.box(self, sx, y, sw * filled, h, 2, alpha, color) end
+            if filled > 0 then Style.box(ui, sx, y, sw * filled, h, 2, alpha, color) end
         end
         return
     end
     if style.bar == "slim" then
-        self:drawRect(x, y, w, h, track.a, track.r, track.g, track.b)
-        self:drawRect(x, y, w * row.fraction, h, alpha, color.r, color.g, color.b)
+        ui:drawRect(x, y, w, h, track.a, track.r, track.g, track.b)
+        ui:drawRect(x, y, w * row.fraction, h, alpha, color.r, color.g, color.b)
         return
     end
-    Style.pill(self, x, y, w, h, track.a, track)
-    Style.pill(self, x, y, w * row.fraction, h, alpha, color)
+    Style.pill(ui, x, y, w, h, track.a, track)
+    Style.pill(ui, x, y, w * row.fraction, h, alpha, color)
     if row.ticks then
         local bg = theme.bg
         for _, tx in ipairs(row.ticks) do
-            if tx > x + 2 and tx < x + w - 2 then self:drawRect(tx, y, 1, h, 0.45, bg.r, bg.g, bg.b) end
+            if tx > x + 2 and tx < x + w - 2 then ui:drawRect(tx, y, 1, h, 0.45, bg.r, bg.g, bg.b) end
         end
     end
 end
 
--- The rows as laid out. With only problems on and nothing wrong, it says so.
+-- The rows as laid out, in the frame (the title bar, its status, the grip and the hint are the frame's). With only
+-- problems on and nothing wrong, it says so.
 function Vitals:render()
-    local style, look = self.style, self.look
-    if not style or not look then return end
-    local theme, font, line, shadow = look.theme, self.font, self.line, look.shadow
-    self:drawTitle("VITALS", self.summary, self.problems and self.problems > 0 and self.summaryColor or theme.muted)
+    local style, look, ui = self.style, self.skin, self.ui
+    if not style or not look or not ui then return end
+    local theme, font, shadow = look.theme, self.font, look.shadow
     if #self.rows == 0 then
-        self:hideTip()
-        Style.text(self, self.emptyText or "", style.pad, self.titleH + (self.titleH > 0 and 2 or 4), theme.faint, 1, font, nil, shadow)
-        self:drawGrip(); self:drawHintBelow()
+        Style.text(ui, self.emptyText or "", style.pad, ui.titleH + (ui.titleH > 0 and 2 or 4), theme.faint, 1, font, nil, shadow)
         return
     end
-    local hovered = (self:isMouseOver() and not self.press and not self.passing) and self:rowAt(self:getMouseX(), self:getMouseY()) or nil
+    local hovered = (ui:isMouseOver() and not ui.press and not ui.passing) and self:rowAt(ui:getMouseX(), ui:getMouseY()) or nil
     if style.strip then
         self:renderStrip(style, hovered)
     else
@@ -482,55 +477,52 @@ function Vitals:render()
             end
         end
     end
-    if self.moreText then Style.text(self, self.moreText, style.pad, self.moreY, theme.faint, 1, font, nil, shadow) end
-    self:drawGrip()
-    self:drawHintBelow()
-    self:showTip(hovered and hovered.metric and hovered or nil)
+    if self.moreText then Style.text(ui, self.moreText, style.pad, self.moreY, theme.faint, 1, font, nil, shadow) end
 end
 
 function Vitals:drawHeading(row, style, hovered)
-    local look, font = self.look, self.font
+    local look, font, ui = self.skin, self.font, self.ui
     local theme = look.theme
     -- A skill category sits a step in from its group's heading.
     local x, y = row.x0 + style.pad + row.depth * 8, row.y + math.floor((style.headH - self.line) / 2)
     local foldable = HudSettings.get(self.playerNum, "foldClick") == true
-    if hovered and foldable then Style.box(self, row.x0 + 3, row.y, style.colW - 6, style.headH, 4, theme.hover.a, theme.hover) end
+    if hovered and foldable then Style.box(ui, row.x0 + 3, row.y, style.colW - 6, style.headH, 4, theme.hover.a, theme.hover) end
     local cs = math.max(5, math.floor(self.line * 0.36))
     local cy = y + math.floor((self.line - cs) / 2)
-    if foldable then Style.chevron(self, x, cy, cs, not row.folded, 0.7, theme.muted) end
+    if foldable then Style.chevron(ui, x, cy, cs, not row.folded, 0.7, theme.muted) end
     local tx = x + (foldable and cs + 6 or 0)
-    Style.text(self, row.labelText, tx, y, look.accent, 0.8, font, nil, look.shadow)
+    Style.text(ui, row.labelText, tx, y, look.accent, 0.8, font, nil, look.shadow)
     local lineX = tx + row.labelW + 8
     local right = row.x0 + style.colW - style.pad
     if row.countText then
         local warn = row.problems > 0
         local cw = row.countW
-        Style.box(self, right - cw, y + 1, cw, self.line - 1, math.floor((self.line - 1) / 2), warn and 0.9 or 0.35, warn and row.color or theme.muted)
-        Style.text(self, row.countText, right - cw / 2, y, warn and theme.bg or theme.text, 1, font, "centre")
+        Style.box(ui, right - cw, y + 1, cw, self.line - 1, math.floor((self.line - 1) / 2), warn and 0.9 or 0.35, warn and row.color or theme.muted)
+        Style.text(ui, row.countText, right - cw / 2, y, warn and theme.bg or theme.text, 1, font, "centre")
         right = right - cw - 6
     end
-    if right > lineX then self:drawRect(lineX, y + math.floor(self.line / 2), right - lineX, 1, 0.08, 1, 1, 1) end
+    if right > lineX then ui:drawRect(lineX, y + math.floor(self.line / 2), right - lineX, 1, 0.08, 1, 1, 1) end
 end
 
 function Vitals:drawRow(row, style, hovered)
-    local look, font = self.look, self.font
+    local look, font, ui = self.skin, self.font, self.ui
     local theme, shadow = look.theme, look.shadow
     local color, fine = row.color, row.severity < 0.25
-    if hovered then Style.box(self, row.x0 + 3, row.y, style.colW - 6, style.rowH, 4, theme.hover.a, theme.hover) end
+    if hovered then Style.box(ui, row.x0 + 3, row.y, style.colW - 6, style.rowH, 4, theme.hover.a, theme.hover) end
     if row.iconTex then
         local size = self.line
-        self:drawTextureScaledAspect(row.iconTex, row.iconX, row.iconY, size, size, fine and 0.85 or 1, 1, 1, 1)
+        ui:drawTextureScaledAspect(row.iconTex, row.iconX, row.iconY, size, size, fine and 0.85 or 1, 1, 1, 1)
     end
-    if row.name then Style.text(self, row.name, row.nameX, row.textY, fine and theme.text or theme.text, fine and 0.85 or 1, font, nil, shadow) end
+    if row.name then Style.text(ui, row.name, row.nameX, row.textY, fine and theme.text or theme.text, fine and 0.85 or 1, font, nil, shadow) end
     self:drawBar(row, color, fine and 0.9 or 1)
     local valueColor = fine and theme.text or color
     if row.valueInBar then
         -- A dark edge keeps the value readable on any fill.
         local vy = row.barY + math.floor((row.barH - self.line) / 2)
-        self:drawTextCentre(row.text, row.valueX + 1, vy + 1, 0, 0, 0, 0.85, font)
-        self:drawTextCentre(row.text, row.valueX, vy, 1, 1, 1, 1, font)
+        ui:drawTextCentre(row.text, row.valueX + 1, vy + 1, 0, 0, 0, 0.85, font)
+        ui:drawTextCentre(row.text, row.valueX, vy, 1, 1, 1, 1, font)
     elseif row.valueBeside then
-        Style.text(self, row.text, row.valueRight, row.textY, valueColor, fine and 0.85 or 1, font, "right", shadow)
+        Style.text(ui, row.text, row.valueRight, row.textY, valueColor, fine and 0.85 or 1, font, "right", shadow)
     end
     self:drawTrend(row, row.arrowX, row.textY + math.floor((self.line - 5) / 2))
 end
@@ -539,25 +531,25 @@ end
 local good = {}
 function Vitals:drawTrend(row, x, y)
     if row.trend == 0 then return end
-    local theme = self.look.theme
-    local color = row.worsening and (row.severity >= 0.25 and row.color or theme.muted) or Style.rampInto(good, self.look.ramp, 0)
-    Style.arrow(self, x, y, 7, row.trend > 0, 0.9, color)
+    local theme = self.skin.theme
+    local color = row.worsening and (row.severity >= 0.25 and row.color or theme.muted) or Style.rampInto(good, self.skin.ramp, 0)
+    Style.arrow(self.ui, x, y, 7, row.trend > 0, 0.9, color)
 end
 
 function Vitals:renderStrip(style, hovered)
-    local look, font, line = self.look, self.font, self.line
+    local look, font, line, ui = self.skin, self.font, self.line, self.ui
     local theme, shadow = look.theme, look.shadow
     for _, row in ipairs(self.rows) do
         if row.shown then
             local fine = row.severity < 0.25
-            if hovered == row then Style.box(self, row.left + 1, row.top, row.right - row.left - 2, row.bottom - row.top, 4, theme.hover.a, theme.hover) end
+            if hovered == row then Style.box(ui, row.left + 1, row.top, row.right - row.left - 2, row.bottom - row.top, 4, theme.hover.a, theme.hover) end
             if row.iconTex then
-                self:drawTextureScaledAspect(row.iconTex, row.iconX, row.iconY, line, line, fine and 0.85 or 1, 1, 1, 1)
+                ui:drawTextureScaledAspect(row.iconTex, row.iconX, row.iconY, line, line, fine and 0.85 or 1, 1, 1, 1)
             elseif row.name then
-                Style.text(self, row.name, row.nameX, row.textY, theme.text, 0.9, font, nil, shadow)
+                Style.text(ui, row.name, row.nameX, row.textY, theme.text, 0.9, font, nil, shadow)
             end
             if row.valueWidth > 0 then
-                Style.text(self, row.text, row.valueRight, row.textY, fine and theme.text or row.color, fine and 0.85 or 1, font, "right", shadow)
+                Style.text(ui, row.text, row.valueRight, row.textY, fine and theme.text or row.color, fine and 0.85 or 1, font, "right", shadow)
             end
             self:drawTrend(row, row.arrowX, row.textY + math.floor((line - 5) / 2))
             self:drawBar(row, row.color, fine and 0.9 or 1)
@@ -574,51 +566,70 @@ end
 
 -- A grip drag is scaled back by the font and split across the columns.
 function Vitals:sizeScale()
-    local columns = (self.style and self.style.colW and self.width > self.style.colW + 1) and 2 or 1
+    local columns = (self.style and self.style.colW and self.w > self.style.colW + 1) and 2 or 1
     return math.max(1, self.line / 16) * columns
+end
+
+-- Room left for the body figure docked beside the panel: its width whether it shows or not (When hurt), so the stats
+-- do not re-wrap with every wound.
+function Vitals:figureRoom()
+    local num = self.playerNum
+    if HudSettings.get(num, "body") == "off" then return 0 end
+    local function linked(key, other)
+        local link = CoreHud.get(num, key .. ".dock")
+        return type(link) == "string" and link:sub(1, #other + 1) == other .. "|"
+    end
+    -- The figure docks to the panel unless the player separated them.
+    local body, vitals = "autopilot.body", "autopilot.vitals"
+    if not (CoreHud.get(num, body .. ".dock") == nil or linked(body, vitals) or linked(vitals, body)) then return 0 end
+    return require("SecondNature/Autopilot/Hud/Body").widthOf(self.player, self.line) + 4
+end
+
+-- What a grip drag starts from: the width setting, the arrangement and the scale it is drawn at.
+function Vitals:beginResize(ui)
+    local num = self.playerNum
+    return {size = tonumber(HudSettings.get(num, "width")) or HudSettings.byKey.width.default, height = ui.height, scale = self:sizeScale(),
+        columns = tonumber(HudSettings.get(num, "columns")) or 1, dx0 = 0}
 end
 
 -- A grip drag: sideways sets the width; up or down, the panel's height can
 -- only change with its arrangement, so dragging it well up splits the stats
 -- into two columns (where they fit) and well down puts them back in one.
-function Vitals:beginResize(press)
-    press.columns = tonumber(HudSettings.get(self.playerNum, "columns")) or 1
-end
-
-function Vitals:resizeTo(press, dx, dy)
-    Panel.resizeTo(self, press, dx, dy)
-    local from = press.columns
+-- Live, and saved when let go.
+function Vitals:resizeTo(start, dx, dy)
+    local num = self.playerNum
+    local entry = HudSettings.byKey.width
+    local value = HudSettings.clampSlider(entry, start.size + (dx - start.dx0) / start.scale)
+    if value ~= (tonumber(HudSettings.get(num, "width")) or entry.default) then
+        HudSettings.live(num, "width", value ~= entry.default and value or nil)
+        self.sizeDirty = true
+    end
+    local from = start.columns
     if from ~= 1 and from ~= 2 then return end
     local want = from
-    if from == 1 and dy < -press.height / 3 then want = 2 elseif from == 2 and dy > press.height / 2 then want = 1 end
-    local now = tonumber(HudSettings.get(self.playerNum, "columns")) or 1
+    if from == 1 and dy < -start.height / 3 then want = 2 elseif from == 2 and dy > start.height / 2 then want = 1 end
+    local now = tonumber(HudSettings.get(num, "columns")) or 1
     -- Switched to two only where the layout would show them side by side; once
     -- two (chosen before, or by this drag), they stay, whatever fits now.
     local fits = true
     if want == 2 and want ~= now then
-        local _, _, screenWidth = Panel.screen(self.playerNum)
-        local colW = math.min(Vitals.widthFor(self.playerNum, self.line), screenWidth)
+        local _, _, screenWidth = CoreHud.screen(num)
+        local colW = math.min(Vitals.widthFor(num, self.line), screenWidth)
         fits = colW * 2 + self:figureRoom() <= screenWidth
     end
     if from == 1 and want == 2 and now ~= 2 and not fits then want = 1 end
     if want ~= now then
-        local entry = HudSettings.byKey.columns
-        -- The default is kept as nothing, as every setting is.
         -- The drag goes on from here at the new arrangement's scale, so the edge
-        -- keeps to the pointer.
-        press.size, press.mx = self:sizeValue(), getMouseX()
-        -- (At the scale of what is drawn: one column where two do not fit.)
-        press.scale = math.max(1, self.line / 16) * ((want == 2 and fits) and 2 or 1)
-        if entry and want == entry.default then want = nil end
-        HudSettings.store(self.playerNum).columns = want
-        self:resized()
+        -- keeps to the pointer (at the scale of what is drawn: one column where
+        -- two do not fit).
+        start.size, start.dx0 = tonumber(HudSettings.get(num, "width")) or entry.default, dx
+        start.scale = math.max(1, self.line / 16) * ((want == 2 and fits) and 2 or 1)
+        -- The default is kept as nothing, as every setting is.
+        local columns = HudSettings.byKey.columns
+        if columns and want == columns.default then want = nil end
+        HudSettings.live(num, "columns", want)
+        self.sizeDirty = true
     end
-end
-
--- The strip sizes itself to its cells: no grip to resize it.
-function Vitals:inGrip(x, y)
-    if self.style and self.style.strip then return false end
-    return Panel.inGrip(self, x, y)
 end
 
 -- A click on a heading folds or opens its group.
@@ -636,22 +647,22 @@ function Vitals:tipFor(row)
     local c = Theme.colors
     local valueColor = row.severity >= 0.25 and row.color or c.text
     local lines = {{{row.label, c.text}, {"  " .. row.text, valueColor}}}
-    if metric.about then lines[#lines + 1] = {{metric.about, c.muted}} end
+    if metric.about then lines[#lines + 1] = {{metric.about, c.dim}} end
     if metric.moodle then
-        local moodles = read(function() return player:getMoodles() end, nil)
+        local moodles = Safe.read(function() return player:getMoodles() end, nil)
         local kind = MoodleType and MoodleType[metric.moodle]
-        local level = moodles and kind and read(function() return moodles:getMoodleLevel(kind) end, 0) or 0
+        local level = moodles and kind and Safe.read(function() return moodles:getMoodleLevel(kind) end, 0) or 0
         if level > 0 then
-            local name = read(function() return moodles:getMoodleDisplayString(kind) end, nil)
-            local about = read(function() return moodles:getMoodleDescriptionString(kind) end, nil)
+            local name = Safe.read(function() return moodles:getMoodleDisplayString(kind) end, nil)
+            local about = Safe.read(function() return moodles:getMoodleDescriptionString(kind) end, nil)
             if name then lines[#lines + 1] = {{name .. ", tier " .. level .. " of 4", valueColor}} end
-            if about and about ~= "" then lines[#lines + 1] = {{Theme.plain(about) or about, c.muted}} end
+            if about and about ~= "" then lines[#lines + 1] = {{Look.plain(about) or about, c.dim}} end
         end
         if metric.lines and not metric.level then
             local timing = MoodleClock.when(level, row.value, MoodleClock.rate(player, metric.moodle), metric.lines, metric.falling)
             local function at(minutes, words)
                 local game, real = Clock.parts(minutes)
-                lines[#lines + 1] = {{words, c.muted}, {game, c.text}, {" (" .. real .. " real)", c.faint}}
+                lines[#lines + 1] = {{words, c.dim}, {game, c.text}, {" (" .. real .. " real)", c.faint}}
             end
             if timing.worse then at(timing.worse, level == 0 and "Moodle shows in " or "Worse in ")
             elseif timing.gone then at(timing.gone, "Gone in ") end
@@ -666,6 +677,60 @@ function Vitals:tipFor(row)
     end
     lines[#lines + 1] = {{"Right-click for options. Hold to move.", c.faint}}
     return Theme.rich(lines)
+end
+
+-- The hover tip for the stat under a point of the content: made again only when the row under the pointer changes (or
+-- the rows are read again).
+function Vitals:tipAt(x, y)
+    local row = self:rowAt(x, y)
+    if not (row and row.metric) then return nil end
+    if self.tipRow ~= row then self.tipRow, self.tipText = row, self:tipFor(row) end
+    return self.tipText
+end
+
+local function hud() return require "SecondNature/Autopilot/Hud/Hud" end
+local function stateOf(character) return Vitals.stateOf(character) end
+
+-- The piece, for Core/UI/Hud: shown while the Vitals setting is on, docking, its size its own (the width setting and the
+-- arrangement, which the grip changes), its look the HUD's theme. Its click and tip take the content's coordinates, the
+-- rows the frame's (title bar included).
+function Vitals.piece()
+    return {
+        title = "VITALS", home = {70, 120}, dock = true,
+        wanted = function(character) return HudSettings.get(character:getPlayerNum(), "vitals") == true end,
+        look = function(character) return hud().look(character:getPlayerNum()) end,
+        size = function(frame, character)
+            local state = stateOf(character)
+            state:refresh(frame)
+            return state.w, math.max(1, state.h - frame.titleH)
+        end,
+        status = function(frame, character)
+            local state = stateOf(character)
+            local muted = state.skin and state.skin.theme.muted
+            return state.summary, (state.problems and state.problems > 0) and state.summaryColor or muted
+        end,
+        draw = function(frame, character)
+            local state = stateOf(character)
+            state.ui = frame
+            state:render()
+        end,
+        click = function(frame, character, x, y) stateOf(character):clicked(x, y + frame.titleH) end,
+        tip = function(frame, character, x, y) return stateOf(character):tipAt(x, y + frame.titleH) end,
+        menu = function(character, frame) return hud().entries(character, "vitals", frame) end,
+        hide = function(character) hud().set(character, "vitals", false) end,
+        resize = {
+            begin = function(frame, character) return stateOf(character):beginResize(frame) end,
+            drag = function(frame, character, start, dx, dy) stateOf(character):resizeTo(start, dx, dy) end,
+            done = function(frame, character) HudSettings.setMany(character:getPlayerNum(), {}) end,
+            reset = function(frame, character) HudSettings.set(character:getPlayerNum(), "width", nil) end,
+            changed = function(frame, character) return not HudSettings.isDefault(character:getPlayerNum(), "width") end,
+            -- The strip sizes itself to its cells: no grip to resize it.
+            grip = function(frame, character)
+                local style = stateOf(character).style
+                return not (style and style.strip)
+            end,
+        },
+    }
 end
 
 return Vitals

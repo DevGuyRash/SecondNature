@@ -36,6 +36,7 @@ end
 S.same(Tables.list(javaList("a", "b", "c")), {"a", "b", "c"}, "list of a Java list")
 S.same(Tables.list(javaList()), {}, "list of an empty Java list")
 S.same(Tables.list(nil), {}, "list of nil")
+S.same(Tables.list(false), {}, "list of false")
 S.same(Tables.list({"x", "y"}), {"x", "y"}, "list of a Lua array")
 local source = {"x"}
 S.check(Tables.list(source) ~= source, "list of a Lua array is a copy")

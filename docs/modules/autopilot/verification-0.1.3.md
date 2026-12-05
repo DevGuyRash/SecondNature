@@ -31,17 +31,17 @@ Those native actions used the final controller and fluid implementation. Later r
 
 ## Native multiplayer checks
 
-An ordinary `access=user` client joined an owned loopback server that advertised Lifestyle, AutoMindful, and the client-only development fixture. Lua checksum enforcement was disabled. The server granted real inventory item IDs before the fixture arranged fluid contents and starting needs. No AutoMindful server implementation supplied the action effects.
+An ordinary `access=user` client joined an owned loopback server that advertised Lifestyle, Second Nature, and the client-only development fixture. Lua checksum enforcement was disabled. The server granted real inventory item IDs before the fixture arranged fluid contents and starting needs. No Second Nature server implementation supplied the action effects.
 
 With owned source and vessel, native server transfers moved about 0.02523 L milk for the small remaining thirst, then about 0.39966 L for hunger. The 5 L source retained about 4.57511 L, the drinking vessel emptied, meditation resumed, and native Meditation XP increased. This follows the common policy of satisfying the first need before reassessing the remaining one. It was not a repeated failed-pour loop.
 
 Native `ISFluidTransferAction:update` does not change fluid amounts on a client. The observed source and target changes followed the server's reconstructed native action and synchronization, establishing the server round trip. Fixture attempts with client-created, server-unknown item IDs produced setup errors before this successful path; those earlier errors are retained and distinguished in the evidence.
 
-A fresh ordinary-client session used the exact final runtime package and an empty vessel inside a carried schoolbag. The fixture placed server-granted items into the bag through a native inventory transfer. AutoMindful collected the vessel, requested 0.50856 L milk, drank it, and returned the same empty vessel ID to the same bag ID. The source retained about 4.49144 L. Pending returns reached zero, meditation resumed, and native Meditation XP increased. Starter food was consumed before this pour, so the requested amount matched the remaining hunger of about 0.25428.
+A fresh ordinary-client session used the exact final runtime package and an empty vessel inside a carried schoolbag. The fixture placed server-granted items into the bag through a native inventory transfer. Second Nature collected the vessel, requested 0.50856 L milk, drank it, and returned the same empty vessel ID to the same bag ID. The source retained about 4.49144 L. Pending returns reached zero, meditation resumed, and native Meditation XP increased. Starter food was consumed before this pour, so the requested amount matched the remaining hunger of about 0.25428.
 
 ## Evidence and limits
 
-Evidence is retained outside Git under `${XDG_STATE_HOME:-$HOME/.local/state}/app-verification/automindful/fluid-transfers/`. The complete check report is `final-checks-r2/report.json`; the CI-equivalent report is `final-portable/report.json`. Native single-player evidence is under `sp-native-r2/`; multiplayer paths are under `mp-client-r2/` and `mp-client-r3/`.
+Evidence is retained outside Git under `${XDG_STATE_HOME:-$HOME/.local/state}/app-verification/secondnature/fluid-transfers/`. The complete check report is `final-checks-r2/report.json`; the CI-equivalent report is `final-portable/report.json`. Native single-player evidence is under `sp-native-r2/`; multiplayer paths are under `mp-client-r2/` and `mp-client-r3/`.
 
 `workshop-publication.json` records the confirmed desktop upload and Steam's public item metadata. The released archive SHA-256 is `ee63f7edb5cef6001a3912cd8eb8150ba40d6b348d9ec8bf4a33972ca7b9fee5`, matching the native multiplayer candidate and both local installations. Steam confirmed the existing item remained public, with its update time advanced and content size changed to 120004 bytes.
 

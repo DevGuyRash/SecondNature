@@ -2,7 +2,7 @@
 -- FirstAid are doubles; what is checked is which entries appear, in what
 -- words, and that the game's own Health menu is opened at the mouse.
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
-package.loaded["ISUI/ISToolTip"] = true
+package.loaded["ISUI/ISToolTip"], package.loaded["ISUI/ISContextMenu"] = true, true
 ISToolTip = {new = function() return {initialise = function() end, setVisible = function() end} end}
 
 local function menu()
@@ -32,7 +32,6 @@ package.loaded["SecondNature/Autopilot/FirstAid"] = {
     partName = function() return "Left Forearm" end,
     danger = function(_, part) return part.danger or 0 end,
 }
-package.loaded["SecondNature/Autopilot/Theme"] = {brand = "Second Nature", game = function() end}
 
 local CareMenu = require "SecondNature/Autopilot/CareMenu"
 

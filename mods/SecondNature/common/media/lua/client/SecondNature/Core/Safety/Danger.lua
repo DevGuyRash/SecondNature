@@ -7,7 +7,14 @@
 --                                watched (Autopilot's outdoor quiet memory)
 --   Danger.near(body[, value]) -> whether a zombie was in sight or within Danger.NEAR_TILES when quietFor last looked;
 --                                with `value`, sets it (Autopilot's Outdoors.gate says so when it finds one itself)
---   Danger.within(body, tiles) -> awake zombies the game has loaded within `tiles` on this floor or next to it
+--   Danger.within(body, tiles[, x1, y1, x2, y2 ...]) -> whether an awake zombie the game has loaded is within `tiles` of
+--                                the survivor (or of any of the points: the way to a room it would walk) on the
+--                                survivor's floor or next to it (deliberately: one two floors off must find stairs first).
+--                                One walk that stops at the first such zombie, once per frame for the same question
+--   Danger.first(body, key, hit) -> the first awake loaded zombie for which hit(x, y, z, zombie) is true, or nil, and
+--                                whether any awake zombie was listed: every loaded zombie, no list cap, stopped at the
+--                                first hit, asked once per frame under `key` (the key must name whatever the test
+--                                depends on). The one zombie walk every module's question goes through
 --   Danger.forget(body)       -> drop the quiet memory
 -- Always the game's own three live counts, exactly as Autopilot's Danger read them, whatever else is known (Stats from
 -- IsoPlayer.updateLOS and IsoZombie.postUpdateInternal): fire is engaged; so is any loaded zombie that targets the
@@ -17,6 +24,7 @@
 local Num = require "SecondNature/Core/Lang/Num"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Clock = require "SecondNature/Core/Runtime/Clock"
+local Work = require "SecondNature/Core/Runtime/Work"
 
 local Danger = {}
 
@@ -47,39 +55,72 @@ function Danger.bleeding(body)
     return count(Safe.call(damage, "getNumPartsBleeding")) > 0
 end
 
--- The loaded zombies, once: awake ones on this floor or next to it (the nearest a survivor could hear), counted within
--- each of `radii` tiles; with `first`, stops as soon as every radius has one. Returns the counts.
-local function scan(body, radii, first)
-    local counts = {}
-    for i = 1, #radii do counts[i] = 0 end
-    local c = body.character
+-- The one walk over the loaded zombies: each awake one whose place the game gives is shown to `hit(x, y, z, zombie)`,
+-- and the walk stops at the first for which it says true. Every loaded zombie is looked at (no list cap: the one that
+-- matters can be the 601st). Returns that zombie or nil, and whether any awake zombie with a place was listed.
+local function walk(hit)
     local cell = type(getCell) == "function" and Safe.try(getCell)
     local list = Safe.call(cell, "getZombieList")
     local size = list and count(Safe.call(list, "size")) or 0
-    local px, py, pz = Num.of(Safe.call(c, "getX"), nil), Num.of(Safe.call(c, "getY"), nil), Num.of(Safe.call(c, "getZ"), nil)
-    if not px or not py then return counts end
+    local listed = false
     for index = 0, size - 1 do
         local zombie = Safe.call(list, "get", index)
         if zombie and Safe.call(zombie, "isDead") ~= true then
-            local x, y, z = Num.of(Safe.call(zombie, "getX"), nil), Num.of(Safe.call(zombie, "getY"), nil),
-                Num.of(Safe.call(zombie, "getZ"), nil)
-            if x and y and (not pz or not z or math.abs(z - pz) <= 1) then
-                local d2 = (x - px) ^ 2 + (y - py) ^ 2
-                local all = true
-                for i, tiles in ipairs(radii) do
-                    if d2 <= tiles * tiles then counts[i] = counts[i] + 1 end
-                    if counts[i] == 0 then all = false end
-                end
-                if first and all then break end
+            local x, y = Num.of(Safe.call(zombie, "getX"), nil), Num.of(Safe.call(zombie, "getY"), nil)
+            if x and y then
+                listed = true
+                if hit(x, y, Num.of(Safe.call(zombie, "getZ"), nil), zombie) then return zombie, true end
             end
         end
     end
-    return counts
+    return nil, listed
 end
 
-function Danger.within(body, tiles)
-    if not body then return 0 end
-    return scan(body, { tiles })[1]
+-- A question about the loaded zombies, asked under `key`, is answered by one walk per frame: the answer is kept on the
+-- body until the frame (Runtime/Work) or the clock (Runtime/Clock) moves on, so callers that ask it several times in
+-- one update pay for one walk.
+function Danger.first(body, key, hit)
+    if not body then return nil, false end
+    local frame, at = Work.frame, Clock.now()
+    local kept = body.dangerScan
+    if not kept or kept.frame ~= frame or kept.at ~= at then
+        kept = { frame = frame, at = at, found = {}, listed = {} }
+        body.dangerScan = kept
+    end
+    local found = kept.found[key]
+    if found == nil then
+        local zombie, listed = walk(hit)
+        found = zombie or false
+        kept.found[key], kept.listed[key] = found, listed
+    end
+    return found or nil, kept.listed[key]
+end
+
+-- Zombies two floors or more away do not count: that is deliberate (Autopilot's Outdoors counted only the survivor's
+-- floor and the next one, the nearest a survivor could hear): one two floors off must find stairs before it is near.
+function Danger.within(body, tiles, ...)
+    if not body then return false end
+    local points = { ... }
+    local c = body.character
+    local px, py, pz = Num.of(Safe.call(c, "getX"), nil), Num.of(Safe.call(c, "getY"), nil), Num.of(Safe.call(c, "getZ"), nil)
+    if #points == 0 then
+        if not px or not py then return false end
+        points = { px, py }
+    end
+    for i = 1, #points do
+        points[i] = Num.of(points[i], nil)
+        if points[i] == nil then return false end
+    end
+    local reach = Num.of(tiles, 0) ^ 2
+    local key = "within " .. tostring(tiles) .. " " .. table.concat(points, " ") .. " " .. tostring(pz)
+    local zombie = Danger.first(body, key, function(x, y, z)
+        if pz and z and math.abs(z - pz) > 1 then return false end
+        for i = 1, #points - 1, 2 do
+            if (x - points[i]) ^ 2 + (y - points[i + 1]) ^ 2 <= reach then return true end
+        end
+        return false
+    end)
+    return zombie ~= nil
 end
 
 local function memory(body)
@@ -104,12 +145,23 @@ local function observe(body, now)
     if not m.since or now < m.since then m.since = now end
     local level = Danger.read(body)
     if level ~= "clear" then m.seenAt = now end
-    -- (One pass over the zombies, stopped once one is heard and one is near.)
-    -- (Not looking for a near one when the counts already say there is one.)
-    local radii = level == "clear" and { Danger.HEARD_TILES, Danger.NEAR_TILES } or { Danger.HEARD_TILES }
-    local counts = scan(body, radii, true)
-    if counts[1] > 0 then m.heardAt = now end
-    m.near = level ~= "clear" or (counts[2] or 0) > 0
+    -- (One pass over the zombies, stopped once one is near: near is heard too. Not looking for a near one when the
+    -- counts already say there is one: the pass stops at the first one heard.)
+    local px, py, pz = Num.of(Safe.call(body.character, "getX"), nil), Num.of(Safe.call(body.character, "getY"), nil),
+        Num.of(Safe.call(body.character, "getZ"), nil)
+    local heard, near = false, level ~= "clear"
+    if px and py then
+        local hearD2, nearD2 = Danger.HEARD_TILES ^ 2, Danger.NEAR_TILES ^ 2
+        walk(function(x, y, z)
+            if pz and z and math.abs(z - pz) > 1 then return false end
+            local d2 = (x - px) ^ 2 + (y - py) ^ 2
+            if d2 <= hearD2 then heard = true end
+            if d2 <= nearD2 then near = true end
+            return heard and near
+        end)
+    end
+    if heard then m.heardAt = now end
+    m.near = near
     return m
 end
 

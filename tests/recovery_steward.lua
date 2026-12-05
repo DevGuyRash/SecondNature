@@ -5,7 +5,7 @@ SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
 SecondNatureContractHarnessOnly=nil
 local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
-local N,O,Presence=require "SecondNature/Autopilot/Nearby",require "SecondNature/Autopilot/Options",require "SecondNature/Autopilot/Presence"
+local N,O,Presence=require "SecondNature/Autopilot/Nearby",require "SecondNature/Autopilot/Options",SecondNatureTest.presence
 local Facts=require "SecondNature/Autopilot/WellnessFacts"
 for key,value in pairs(T.presencePolicy) do Presence.policy[key]=value end
 function getModInfoByID() return {getModVersion=function() return Facts.version end} end
@@ -909,7 +909,9 @@ passed("stopped Autopilot hands a parked trainer back after manual work")
 do
     local okShelter,Shelter=pcall(require,"SecondNature/Autopilot/Shelter")
     if okShelter then Shelter.install() end
-    local okBanner,Banner=pcall(require,"SecondNature/Autopilot/ShelterBanner")
+    -- The core banner, recorded: what the countdown shows (its drawing is tests/core/ui/banner.lua).
+    local okBanner,Banner=true,{}
+    package.loaded["SecondNature/Core/UI/Banner"]=Banner
     local Recovery=require "SecondNature/Autopilot/Recovery"
     local files,quits,who={},0,nil
     function getFileWriter(name)
@@ -929,7 +931,9 @@ do
     function getPlayer() return who end
     local banner={}
     if okBanner then
-        Banner.countdown=function(_,left,fraction) banner[#banner+1]={left=left,fraction=fraction} end
+        Banner.show=function(spec)
+            if spec.kind=="countdown" then banner[#banner+1]={left=tonumber(spec.text:match("within (%d+) second")),fraction=spec.fraction} end
+        end
         Banner.hide=function() banner.hidden=(banner.hidden or 0)+1 end
     end
     local function fresh(client)
@@ -1003,7 +1007,10 @@ do
         assert(okBanner and #banner>=1 and banner[1].left==15 and banner[#banner].left<15,"and its banner counts down from 15")
         seconds(p,5)
         assert(quits==0)
+        -- (The game has one player at the keyboard: getNumActivePlayers says so, and Body.fromInput finds it.)
+        function getNumActivePlayers() return 1 end
         if okShelter and Events.OnKeyPressed.callback then Events.OnKeyPressed.callback(30) end
+        getNumActivePlayers=nil
         seconds(p,1)
         assert(not C.status(p).away and (banner.hidden or 0)>=1,"a key: someone is here, the banner goes")
         seconds(p,8)
@@ -1067,11 +1074,12 @@ do
     do
         local p=fresh(false)
         ISChat={focused=true}
+        function getNumActivePlayers() return 1 end
         begin(p); seconds(p,30)
         p.chasing=1
         seconds(p,60)
         assert(quits==0 and not C.status(p).away,"typing: never away")
-        ISChat=nil
+        ISChat=nil; getNumActivePlayers=nil
     end
     -- Split screen: the game's exit is for everyone, so nobody leaves while another local player is there.
     do

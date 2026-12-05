@@ -3,10 +3,10 @@
 -- OnInitWorld during loading; GameLoadingState.exit fires OnCreatePlayer; IngameState.enter fires OnGameStart).
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
 S.game()
-S.load("core/ui/doubles.lua")  -- the game's ISUI classes: Hud (configured by Boot) is made of them
+local UI = S.load("core/ui/doubles.lua")  -- the game's ISUI classes: Hud (configured by Boot) is made of them; Banner too
 local eq, check = S.eq, S.check
 local EVENTS = { "OnGameBoot", "OnInitWorld", "OnGameStart", "OnCreatePlayer", "OnSave", "OnDisconnect", "OnMainMenuEnter",
-    "OnInitGlobalModData", "EveryOneMinute", "OnTickEvenPaused", "OnPostUIDraw", "OnPlayerUpdate" }
+    "OnInitGlobalModData", "EveryOneMinute", "OnTickEvenPaused", "OnPostUIDraw", "OnPlayerUpdate", "OnPlayerDeath" }
 
 -- A fresh runtime, an optional world already running, and the declarations the test offers by path.
 local function runtime(offered, world)
@@ -50,7 +50,7 @@ end
 local game, Log, calls = runtime({ Autopilot = feature("autopilot") })
 require "SecondNature"
 local once = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
-    EveryOneMinute = 1 }
+    EveryOneMinute = 1, OnPlayerDeath = 1 }
 for _, name in ipairs(EVENTS) do eq(game.count(name), once[name] or 0, "the entry file subscribes " .. name) end
 eq(package.loaded["SecondNature/Autopilot/Feature"], nil, "no module is loaded at load")
 eq(booted + installed, 0, "and none started")
@@ -120,6 +120,67 @@ game.fire("OnSave")
 game.fire("OnDisconnect")
 game.fire("OnMainMenuEnter")
 eq(calls.flush - before, 3, "flushed on save, disconnect and the main menu")
+-- A character that died is forgotten by the body adapter; leaving the world forgets them all.
+do
+    local Body = require "SecondNature/Core/Body/Body"
+    local function character(num) return { getPlayerNum = function() return num end, isLocalPlayer = function() return true end } end
+    local one, two = character(0), character(1)
+    local first, second = Body.of(one), Body.of(two)
+    eq(Body.of(one), first, "a character keeps its body record")
+    game.fire("OnPlayerDeath", one)
+    check(Body.of(one) ~= first, "a death drops that character's record")
+    eq(Body.of(two), second, "and no other")
+    game.fire("OnMainMenuEnter")
+    check(Body.of(two) ~= second, "going back to the main menu drops them all")
+    local third = Body.of(two)
+    game.fire("OnDisconnect")
+    check(Body.of(two) ~= third, "so does a disconnect")
+end
+-- Before a record goes, its safety ladder is let go: the countdown's banner (the real UI/Banner) leaves the UI manager, and
+-- a rung holding the survivor is told (release "forget"), on a death, on going back to the main menu and on a disconnect.
+do
+    local Body = require "SecondNature/Core/Body/Body"
+    local Ladder = S.fresh "SecondNature/Core/Safety/Ladder"
+    local Banner = S.fresh "SecondNature/Core/UI/Banner"
+    local told = {}
+    Ladder.rung({ id = "test.logoff", owner = "test", order = 400, ask = true, words = "log off",
+        applies = function(r) return r.level ~= "clear" end, act = function() return true end,
+        release = function(_, why) told[#told + 1] = why end })
+    -- A survivor a zombie is after (getNumChasingZombies 1: engaged).
+    local function chased(num)
+        local stats = { getNumChasingZombies = function() return 1 end, getNumVeryCloseZombies = function() return 0 end,
+            getNumVisibleZombies = function() return 0 end }
+        return { getPlayerNum = function() return num end, isLocalPlayer = function() return true end,
+            isOnFire = function() return false end, getStats = function() return stats end }
+    end
+    local function onShow(panel)
+        for _, element in ipairs(UI.ui) do if element == panel then return true end end
+        return false
+    end
+    for _, case in ipairs({ { "OnPlayerDeath", "a death" }, { "OnMainMenuEnter", "the main menu" }, { "OnDisconnect", "a disconnect" } }) do
+        local character = chased(0)
+        local body = Body.of(character)
+        local helper = Body.of(chased(1))
+        Ladder.tick(helper, getTimestampMs(), { presence = "away", pinned = true })
+        eq(Ladder.current(helper), "test.logoff", "the other survivor's rung holds it")
+        Ladder.tick(body, getTimestampMs(), { presence = "unsure" })
+        eq(Banner.kind(), "countdown", "a countdown on the banner before " .. case[2])
+        local panel = UI.ui[#UI.ui]
+        check(onShow(panel), "in the UI manager")
+        told = {}
+        game.fire(case[1], character)
+        eq(Banner.kind(), nil, case[2] .. " takes the countdown down")
+        check(not onShow(panel), "and out of the UI manager after " .. case[2])
+        if case[1] == "OnPlayerDeath" then
+            eq(#told, 0, "a death lets go of that survivor's ladder only")
+            eq(Ladder.current(helper), "test.logoff", "the other survivor's rung still holds it")
+            game.fire("OnMainMenuEnter")
+        end
+        eq(table.concat(told, " "), "forget", "the rung holding the other survivor is told, once")
+        eq(Ladder.current(helper), nil, "and lets go")
+    end
+    Ladder.unrung("test.logoff")
+end
 game.fire("EveryOneMinute")
 eq(calls.due, 1, "what is due is written every minute")
 eq(kept.tick, 1, "and the survivors' files are looked after")
@@ -292,5 +353,42 @@ do
     again = require "SecondNature/Core/UI/Hud"
     require("SecondNature/Core/Runtime/Boot").hud()
     eq(again.get(0, "lock"), false, "nothing of it was written to the core's file")
+end
+
+-- A mod loaded into a running world: the modules install at once, and Autopilot's HUD pieces read its settings then. What an
+-- older version kept with them for the frames (a width of 350, a locked panel) moves to the core's file, which Boot has
+-- configured by then; it stays in the old file until the core's save of it has ended.
+do
+    local function settle(game, clock)
+        for _ = 1, 40 do
+            clock.ms = clock.ms + 50
+            game.fire("OnTickEvenPaused")
+        end
+    end
+    local settings = "SecondNature/Autopilot/Hud/HudSettings"
+    game = runtime({ Autopilot = function()
+        return { id = "autopilot", title = "autopilot", install = function() require(settings).store(0) end }
+    end }, true)
+    local clock = S.clock(5000)
+    local Store = require "SecondNature/Core/Data/Store"
+    Store.save("autopilot/hud-0", { settings = 2, width = 350, lock = true, theme = "ember" })
+    package.loaded[settings] = nil
+    require "SecondNature"
+    local HudSettings = require(settings)
+    eq(HudSettings.get(0, "width"), 350, "late load: the saved width is read")
+    eq(HudSettings.get(0, "lock"), true, "and the lock")
+    eq(Store.load("autopilot/hud-0").width, 350, "the old file keeps it while the core's save is under way")
+    settle(game, clock)
+    local old = Store.load("autopilot/hud-0")
+    eq(old.width, nil, "once the core's file has it, the old one lets it go")
+    eq(old.lock, nil, "the lock too")
+    eq(old.theme, "ember", "what is Autopilot's own stays")
+    -- The next session: a fresh core HUD and fresh settings read the core's file.
+    package.loaded["SecondNature/Core/UI/Hud"], package.loaded[settings] = nil, nil
+    require("SecondNature/Core/Runtime/Boot").hud()
+    HudSettings = require(settings)
+    eq(HudSettings.get(0, "width"), 350, "the width of 350 survives")
+    eq(HudSettings.get(0, "lock"), true, "and the panel stays locked")
+    getSpecificPlayer = nil
 end
 S.pass("runtime/boot")

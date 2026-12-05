@@ -67,7 +67,7 @@ local function plainVitamins(item)
 end
 
 local function witnessed(r, state)
-    return r.action.secondNatureOwner == state and r.action.secondNatureFinished == true
+    return require("SecondNature/Core/Body/Actions").mine(r.action, "autopilot") and r.action.secondNatureFinished == true
         and not r.action.secondNatureStopped
 end
 
@@ -176,7 +176,7 @@ function PainCare.observeForeign(player, state, queue, _now)
     for _, action in ipairs(queue or {}) do
         if action.Type == "ISTakePillAction" then
             o.pillInQueue = true
-            if action.secondNatureOwner ~= state and not plainVitamins(action.item) then o.foreignPill = true end
+            if not require("SecondNature/Core/Body/Actions").mine(action, "autopilot") and not plainVitamins(action.item) then o.foreignPill = true end
         end
     end
     if o.pillInQueue then o.clearAt, o.cleanAt = nil, nil end

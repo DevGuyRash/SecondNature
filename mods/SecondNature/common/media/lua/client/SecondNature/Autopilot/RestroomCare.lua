@@ -4,6 +4,7 @@ local Storage = require "SecondNature/Autopilot/Storage"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Restroom = {}
 local Handles = require "SecondNature/Autopilot/Handles"
+local Safe = require "SecondNature/Core/Lang/Safe"
 Handles.RestroomCare = Restroom
 
 local function enabled()
@@ -21,16 +22,12 @@ local function read(player)
     if not m or not finite(m.Value) or not finite(d.bathroomNeed) or not finite(d.hygieneNeed) then return end
     return m.Value, d.bathroomNeed, d.IsDoingToilet
 end
-local function protected(fn, ...)
-    local ok, result = pcall(fn, ...)
-    if ok then return result end
-end
 local function need(player)
     local value, raw = read(player)
     -- Native menu gates on Value, while raw may hit zero before the next moodle update.
     return value and value >= 0.2 and raw > 0 and value or 0
 end
-function Restroom.need(player) return protected(need, player) or 0 end
+function Restroom.need(player) return Safe.try(need, player) or 0 end
 
 local function permitted(player, square)
     return square and (not isClient() or SafeHouse.isSafehouseAllowInteract(square, player))
@@ -51,7 +48,7 @@ end
 local function groundAllowed(player)
     return need(player) >= 0.4 and safeHere(player, 4)
 end
-function Restroom.groundAllowed(player) return protected(groundAllowed, player) == true end
+function Restroom.groundAllowed(player) return Safe.try(groundAllowed, player) == true end
 
 local kinds = {Fancy=true, Low=true, Hanging=true, Chemical=true, Wooden=true}
 local function occupied(square, fixture, player)
@@ -106,7 +103,7 @@ local function inspect(player, obj)
             and LSHygiene.TF.isInOuthouseArea(square:getX(), square:getY()) then return end
     return {object=obj, square=square, front=front, sprite=name, group=group, plungerId=tool and tool:getID()}
 end
-function Restroom.inspect(player, obj) return protected(inspect, player, obj) end
+function Restroom.inspect(player, obj) return Safe.try(inspect, player, obj) end
 
 local function accessible(player, entry)
     local c = entry and (entry.care or entry)
@@ -115,7 +112,7 @@ local function accessible(player, entry)
         and exact.square == c.square and exact.front == c.front and exact.sprite == c.sprite and exact.group == c.group
         and player:getSquare() == c.front and safeHere(player, 8) or false
 end
-function Restroom.accessible(player, entry) return protected(accessible, player, entry) == true end
+function Restroom.accessible(player, entry) return Safe.try(accessible, player, entry) == true end
 
 local function idle(player)
     local queue = ISTimedActionQueue.getTimedActionQueue(player).queue
@@ -177,7 +174,7 @@ local function snapshot(player)
     pending[player] = before
     return before
 end
-function Restroom.snapshot(player) return protected(snapshot, player) end
+function Restroom.snapshot(player) return Safe.try(snapshot, player) end
 -- Observe just this already selected action; original callbacks run once, with
 -- their native arguments and return values. A panic accident or another action
 -- can also zero bathroomNeed: only the transition INSIDE this update counts.
@@ -218,7 +215,7 @@ local function watchRepair(before, action, tool)
 end
 function Restroom.prepared(player,before)
     return before and before.player==player and before.preparation=="unclog" and before.repaired==true
-        and protected(idle,player)==true
+        and Safe.try(idle,player)==true
 end
 local function dispatch(player, opt, kind, fixture)
     local before = pending[player]
@@ -274,7 +271,7 @@ local function queueToilet(player, entry, before, useOnly, triedTool)
     return false
 end
 function Restroom.queueToilet(player, entry, before, useOnly, triedTool)
-    return protected(queueToilet,player,entry,before or pending[player],useOnly,triedTool)==true
+    return Safe.try(queueToilet,player,entry,before or pending[player],useOnly,triedTool)==true
 end
 
 local function queueGround(player)
@@ -290,7 +287,7 @@ local function queueGround(player)
     end
     return false
 end
-function Restroom.queueGround(player) return protected(queueGround, player) == true end
+function Restroom.queueGround(player) return Safe.try(queueGround, player) == true end
 
 local function receipt(player, before)
     if not before or before.preparation or before.player ~= player or not before.action or before.action.wasDisturbedBy then return false end
@@ -300,5 +297,5 @@ local function receipt(player, before)
     return before.drained == true and before.finished == true and raw and raw < before.raw
         and not doing and idle(player)
 end
-function Restroom.receipt(player, before) return protected(receipt, player, before) == true end
+function Restroom.receipt(player, before) return Safe.try(receipt, player, before) == true end
 return Restroom

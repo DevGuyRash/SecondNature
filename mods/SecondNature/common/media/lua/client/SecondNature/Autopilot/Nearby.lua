@@ -17,6 +17,7 @@ local Outdoors = require "SecondNature/Autopilot/Outdoors"
 local Wants = require "SecondNature/Autopilot/Wants"
 local Nearby = {}
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
+local Geom = require "SecondNature/Core/Lang/Geom"
 local snapshots, offFloor, neighbourCache = {}, {}, {}
 
 local key = Grid.key
@@ -252,7 +253,7 @@ local function offFloorPart(player, scope, z, force, from, filter, wants, wantKe
     -- cleared on another floor must lift a rejection of what lies behind it.
     local layout = {}
     local tiles, truncated, done = Places.eachTile(scope, floors, MAX_OFF_FLOOR_TILES, function(x, y, level)
-        if filter and (x - filter.x) ^ 2 + (y - filter.y) ^ 2 > filter.reach then return end
+        if filter and Geom.dist2(filter.x, filter.y, x, y) > filter.reach then return end
         local square = cell:getGridSquare(x, y, level)
         if not square then part.unloadedSquares = part.unloadedSquares + 1; layout[#layout+1] = "?"
         else layout[#layout+1] = visit(square) end
@@ -288,7 +289,7 @@ local function neighbourPart(player, scope, origin, force, wants, wantKey)
             local door, away = Places.nearestDoor(scope.place, x, y)
             return door ~= nil and away <= reach
         end
-        return (x - origin:getX()) ^ 2 + (y - origin:getY()) ^ 2 <= reach * reach
+        return Geom.dist2(origin:getX(), origin:getY(), x, y) <= reach * reach
     end
     local part = emptyResult(wants)
     part.scopes = {}
@@ -390,8 +391,7 @@ local function scanNearby(player, originSquare, radius, force, wanted)
     local touched, touchedAny = {}, false
     for x = ox - radius, ox + radius do
         for y = oy - radius, oy + radius do
-            local dx, dy = x - ox, y - oy
-            if dx * dx + dy * dy <= reach then
+            if Geom.dist2(ox, oy, x, y) <= reach then
                 local square = cell:getGridSquare(x, y, z)
                 if not square then
                     result.unloadedSquares = result.unloadedSquares + 1
@@ -431,7 +431,7 @@ local function scanNearby(player, originSquare, radius, force, wanted)
     local filter = exact and {x = ox, y = oy, reach = reach} or nil
     if scope and scope.floorSet[z] then
         local tiles, truncated, done = Places.eachTile(scope, {[z]=true}, MAX_TILES, function(x, y, level)
-            if filter and (x - ox) ^ 2 + (y - oy) ^ 2 > reach then return end
+            if filter and Geom.dist2(ox, oy, x, y) > reach then return end
             local square = cell:getGridSquare(x, y, level)
             if not square then result.unloadedSquares = result.unloadedSquares + 1; layout[#layout+1]="?"
             else layout[#layout+1]=visit(square) end
@@ -620,7 +620,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
                 if not snapshot.exact then return true end
                 local x, y = square:getX(), square:getY()
                 if outsideTag then return not snapshot.neighbourInside or snapshot.neighbourInside(x, y) end
-                return (x - ox) ^ 2 + (y - oy) ^ 2 <= reach * reach
+                return Geom.dist2(ox, oy, x, y) <= reach * reach
             end,
             skip = function(exploreKey)
                 local id = "unknown:" .. exploreKey

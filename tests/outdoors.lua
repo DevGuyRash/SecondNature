@@ -12,7 +12,7 @@ package.loaded["SecondNature/Autopilot/Supplies"] = {scoutProbe = function()
 end, literatureInfo = function() return false end}
 package.loaded["SecondNature/Autopilot/Fluids"] = {inspect = function() return {} end}
 local away = true
-package.loaded["SecondNature/Autopilot/Presence"] = {away = function() return away end}
+package.loaded["SecondNature/Core/Body/Presence"] = {level = function() return away and "away" or "present" end}
 local setting = {trips = "quiet", quietly = true, vehicles = 10, buildings = false, distance = 15, area = "rooms",
     scope = "building", up = nil, down = nil}
 package.loaded["SecondNature/Autopilot/Options"] = {
@@ -35,6 +35,7 @@ Fluid = {Water = "water"}
 local W = loadTest and loadTest("place_world.lua") or assert(loadfile("tests/place_world.lua"))()
 local Nearby, Places, Outdoors = require "SecondNature/Autopilot/Nearby", require "SecondNature/Autopilot/Places", require "SecondNature/Autopilot/Outdoors"
 local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
+local Danger, Body = require "SecondNature/Core/Safety/Danger", require "SecondNature/Core/Body/Body"
 
 local zombies, daylight = {}, 0.9
 local function world()
@@ -62,7 +63,10 @@ local function world()
     Outdoors.forget(W)
     return h
 end
+-- The next frame: what the core keeps for one frame (Danger.first's zombie walk) is asked afresh.
+local function frame() require("SecondNature/Core/Runtime/Work").endFrame() end
 local function zombie(x, y)
+    frame()
     local z = {x = x, y = y, z = 0}
     function z:getX() return self.x end
     function z:getY() return self.y end
@@ -92,7 +96,7 @@ local function person(x, y, z)
             getNumVisibleZombies = function() return me.zombiesSeen end}
     end
     function p:getInventory() return {haveThisKeyId = function() return nil end} end
-    Outdoors.observe(p, now)     -- watched from here on
+    Danger.quietFor(Body.of(p),now)     -- watched from here on
     return p
 end
 local function find(p, kind, radius, memory)
@@ -103,7 +107,7 @@ local function quiet(p, seconds)
     local left = seconds
     while left > 0 do
         local step = math.min(left, 10)
-        now = now + step * 1000; Outdoors.observe(p, now); left = left - step
+        now = now + step * 1000; Danger.quietFor(Body.of(p),now); left = left - step
     end
 end
 
@@ -112,7 +116,7 @@ do
     world()
     local p = person(7, 7)
     -- This survivor was only just watched: a fresh load is not known to be quiet.
-    Outdoors.observe(p, now)
+    Danger.quietFor(Body.of(p),now)
     local ok, why = Outdoors.gate(p, now, "yard")
     assert(not ok and why:find("seen or heard", 1, true), "a fresh load is not known to be quiet: " .. tostring(why))
     quiet(p, 119); assert(not Outdoors.gate(p, now, "yard"), "119 quiet seconds are not two minutes")
@@ -157,7 +161,7 @@ do
     assert(not Outdoors.gate(p, now, "yard") and Outdoors.paused(p, now + 1199000) and not Outdoors.paused(p, now + 1201000))
     -- The present player's quiet is thirty seconds.
     Outdoors.forget(p, true); away = false
-    Outdoors.observe(p, now); assert(not Outdoors.gate(p, now, "yard")); quiet(p, 31); assert(Outdoors.gate(p, now, "yard"))
+    Danger.quietFor(Body.of(p),now); assert(not Outdoors.gate(p, now, "yard")); quiet(p, 31); assert(Outdoors.gate(p, now, "yard"))
 end
 print("PASS quiet means nothing seen or heard for two minutes (three for a car or another building); light, chase and the setting are respected")
 
@@ -425,10 +429,10 @@ do
     world()
     local p = person(7, 7)
     p.zombiesSeen = 1
-    Outdoors.observe(p, now + 1000)
+    Danger.quietFor(Body.of(p),now + 1000)
     p.zombiesSeen = 0
     now = now + 201000                 -- no job running, nothing watched
-    Outdoors.observe(p, now)
+    Danger.quietFor(Body.of(p),now)
     assert(not Outdoors.gate(p, now, "vehicle") and not Outdoors.gate(p, now, "yard"), "nothing is credited for time nobody was watching")
     quiet(p, 125)
     assert(Outdoors.gate(p, now, "yard"), "two watched quiet minutes are")
@@ -709,9 +713,9 @@ do
     assert(t and not t.vehicle, "the crate, not the car")
     Outdoors.pause(p, now, nil, "test")
     assert(not find(p, "food"), "the pause after a follower holds even for a dying survivor: it is a zombie just behind the door")
-    Outdoors.forget(p, true); Outdoors.observe(p, now)
+    Outdoors.forget(p, true); Danger.quietFor(Body.of(p),now)
     Nearby.invalidate(p)
-    zombie(13, 7); Outdoors.observe(p, now + 1000)
+    zombie(13, 7); Danger.quietFor(Body.of(p),now + 1000)
     assert(not find(p, "food"), "and a zombie close by that is not in view keeps even a dying survivor in")
 end
 print("PASS a survivor dying of hunger may step into the yard when nothing is in view, and only the yard")
@@ -968,15 +972,19 @@ do
     assert(not Outdoors.sightedFromInside(p), "none listed: nothing says where the one in view is")
     zombie(20, 7)
     assert(Outdoors.sightedFromInside(p), "one in the street, 13 tiles off: seen from inside")
-    zombies[1].x = 60
+    zombies[1].x = 60; frame()
     assert(Outdoors.sightedFromInside(p), "a far one is no more reason to stop than a near one")
-    zombies[1].x = 11
+    zombies[1].x = 11; frame()
     assert(not Outdoors.sightedFromInside(p), "four tiles from the survivor, at the door: close")
-    zombies[1].x, zombies[1].y = 6, 7
+    zombies[1].x, zombies[1].y = 6, 7; frame()
     assert(not Outdoors.sightedFromInside(p), "in the house with it: not a window")
-    zombies[1].x = 20
+    zombies[1].x = 20; frame()
     local q = person(12, 7)
     assert(not Outdoors.sightedFromInside(q), "a survivor outside is not looking out of a window")
+    -- Every loaded zombie counts: 700 far off in the street, and the 650th is in the house with the survivor.
+    zombies = {}
+    for i = 1, 700 do zombie(i == 650 and 6 or 100 + i, 7) end
+    assert(not Outdoors.sightedFromInside(p), "the 650th loaded zombie, in the house: not a window")
 end
 print("PASS a zombie in the street is told from one in the building")
 

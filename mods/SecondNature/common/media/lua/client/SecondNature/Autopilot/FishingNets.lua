@@ -15,6 +15,11 @@ local Chores = require "SecondNature/Autopilot/Chores"
 local Roam = require "SecondNature/Autopilot/Roam"
 local Wants = require "SecondNature/Autopilot/Wants"
 local VehicleWork = require "SecondNature/Autopilot/VehicleWork"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local Tables = require "SecondNature/Core/Lang/Tables"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local FishingNets = {}
 FishingNets.net, FishingNets.chum = "Base.FishingNet", "Base.Chum"
@@ -22,55 +27,47 @@ FishingNets.sprite = "constructedobjects_01_15"
 -- The stock menu's walk looks for shore up to this many tiles from the net; a look at the water is kept this long (ms).
 FishingNets.shore, FishingNets.lookMs = 5, 3000
 
-local number, try = Chores.number, Chores.try
-
-Wants.define{id = "chum", label = "chum", stock = true, bulk = true, match = function(_, item) return try(item, "getFullType") == FishingNets.chum end}
-Wants.define{id = "fishing-net", label = "a fishing net", stock = true, bulk = true, match = function(_, item) return try(item, "getFullType") == FishingNets.net end}
-
-local function list(value)
-    local out = {}
-    for index = 0, value and number(try(value, "size")) - 1 or -1 do out[#out + 1] = value:get(index) end
-    return out
-end
+Wants.define{id = "chum", label = "chum", stock = true, bulk = true, match = function(_, item) return Safe.call(item, "getFullType") == FishingNets.chum end}
+Wants.define{id = "fishing-net", label = "a fishing net", stock = true, bulk = true, match = function(_, item) return Safe.call(item, "getFullType") == FishingNets.net end}
 
 local function waterFloor(square)
-    local floor = square and try(square, "getFloor")
-    return floor ~= nil and IsoFlagType ~= nil and try(floor, "hasProperty", IsoFlagType.water) == true
+    local floor = square and Safe.call(square, "getFloor")
+    return floor ~= nil and IsoFlagType ~= nil and Safe.call(floor, "hasProperty", IsoFlagType.water) == true
 end
 
 -- A square to stand on and reach the water from, as the stock menu has it: not solid, a floor that is not water, water beside it.
 local function shore(square)
-    if not square or try(square, "isSolid") == true or try(square, "isSolidTrans") == true then return false end
-    local floor = try(square, "getFloor")
+    if not square or Safe.call(square, "isSolid") == true or Safe.call(square, "isSolidTrans") == true then return false end
+    local floor = Safe.call(square, "getFloor")
     if not floor or waterFloor(square) then return false end
     for index = 0, 7 do
-        local beside = IsoDirections and try(square, "getAdjacentSquare", IsoDirections.fromIndex(index))
+        local beside = IsoDirections and Safe.call(square, "getAdjacentSquare", IsoDirections.fromIndex(index))
         if waterFloor(beside) then return true end
     end
     return false
 end
 
 local function netOn(square)
-    for _, object in ipairs(list(try(square, "getObjects"))) do
-        if try(object, "getName") == "FishingNet" then return object end
+    for _, object in ipairs(Tables.list(Safe.call(square, "getObjects"))) do
+        if Safe.call(object, "getName") == "FishingNet" then return object end
     end
 end
 
 local function nowMs()
     local ok, value = pcall(function() return getGameTime():getCalender():getTimeInMillis() end)
-    return ok and number(value) or 0
+    return ok and Num.of(value, 0) or 0
 end
 
 -- Whole hours since the net was last checked (the stock menu's own sum).
 function FishingNets.hours(net)
-    local data = try(try(net, "getSquare"), "getModData")
-    local stamp = data and tonumber(tostring(data.fishingNetTS))
+    local data = Safe.call(Safe.call(net, "getSquare"), "getModData")
+    local stamp = data and Num.of(data.fishingNetTS)
     if not stamp then return 0 end
     return math.floor((nowMs() - stamp) / 60000 / 60)
 end
 
 local function baited(net)
-    local data = try(try(net, "getSquare"), "getModData")
+    local data = Safe.call(Safe.call(net, "getSquare"), "getModData")
     return data ~= nil and data.fishingNetBait ~= nil
 end
 
@@ -85,7 +82,7 @@ local function shoreFor(cell, origin, x, y, z, range)
             end
         end
     end
-    table.sort(found, function(a, b) return a.away < b.away end)
+    Sort.sort(found, function(a, b) return a.away < b.away end)
     return found
 end
 
@@ -129,7 +126,7 @@ function FishingNets.scan(player, origin)
                 if not noFish then result.water[#result.water + 1] = {square = square, x = x, y = y, shores = shores, key = key} end
             end
         end, Roam.distance() + FishingNets.shore)
-        table.sort(result.water, function(a, b) return (a.x - origin.x) ^ 2 + (a.y - origin.y) ^ 2 < (b.x - origin.x) ^ 2 + (b.y - origin.y) ^ 2 end)
+        Sort.sort(result.water, function(a, b) return Geom.dist2(origin.x, origin.y, a.x, a.y) < Geom.dist2(origin.x, origin.y, b.x, b.y) end)
         return result
     end)
 end
@@ -146,7 +143,7 @@ end
 local function carried(player)
     local chum, nets = {}, {}
     for _, entry in ipairs(Chores.carried(player).items) do
-        local kind = try(entry.item, "getFullType")
+        local kind = Safe.call(entry.item, "getFullType")
         if not Chores.inUse(entry.item) then
             if kind == FishingNets.chum then chum[#chum + 1] = entry
             elseif kind == FishingNets.net then nets[#nets + 1] = entry end
@@ -202,12 +199,12 @@ function FishingNets.choose(ctx)
     if not origin then return nil, "No roaming origin" end
     local found = FishingNets.scan(player, origin)
     local chum, spare = carried(player)
-    local px, py = number(player:getX()), number(player:getY())
+    local px, py = Num.of(player:getX(), 0), Num.of(player:getY(), 0)
     local best, bestAway
     for _, row in ipairs(open(ctx.plan, found.nets)) do
         local check, bait, hours = work(row, chum)
         if check or bait then
-            local away = (row.x - px) ^ 2 + (row.y - py) ^ 2
+            local away = Geom.dist2(px, py, row.x, row.y)
             if not bestAway or away < bestAway then
                 best, bestAway = {kind = "net", net = row.net, square = row.square, shores = row.shores, hours = check and hours or nil,
                     chum = bait and chum[1] or nil, x = row.x, y = row.y, key = row.key}, away
@@ -272,7 +269,7 @@ function FishingNets.step(ctx, setup)
             end}
     end
     local net = setup.net
-    local function data() return try(setup.square, "getModData") or {} end
+    local function data() return Safe.call(setup.square, "getModData") or {} end
     local stamp = data().fishingNetTS
     local function checked() return setup.hours ~= nil and (data().fishingNetTS ~= stamp or netOn(setup.square) == nil or ran("check")) end
     local function fed() return setup.chum ~= nil and (data().fishingNetBait ~= nil or ran("bait")) end

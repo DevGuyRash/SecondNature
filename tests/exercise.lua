@@ -9,12 +9,12 @@ SecondNatureContractHarnessOnly = nil
 local G = loadTest and loadTest("exercise_game.lua") or assert(loadfile("tests/exercise_game.lua"))()
 local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
 local Options = require "SecondNature/Autopilot/Options"
-local Presence = require "SecondNature/Autopilot/Presence"
+local Presence = SecondNatureTest.presence
 local Recovery = require "SecondNature/Autopilot/Recovery"
 local Receipt = require "SecondNature/Autopilot/Receipt"
 local Registry = require "SecondNature/Autopilot/Registry"
 local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end

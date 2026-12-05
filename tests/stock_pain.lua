@@ -215,7 +215,7 @@ test("an exact stock MP pill can confirm after a foreign successor, then only re
     local p,_,bottle=medFixture()
     local state={}
     assert(tickPain(p,state,0) and PainCare.queue(p,state,bottle,0))
-    local a=p.queue[1]; native(a); a.secondNatureOwner=state; a:start()
+    local a=p.queue[1]; native(a); a.secondNatureOwner={module="autopilot"}; a:start()
     local successor={Type="NativePlayerAction"}
     ISTimedActionQueue.add(successor)
     a:perform(); a.secondNatureFinished=true

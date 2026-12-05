@@ -3,9 +3,9 @@
 -- never leaves a burner it lit unattended: the stove and the dish are written
 -- down in the survivor's modData until both are dealt with.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
-local Snap = require "SecondNature/Autopilot/Snapshot"
+local Describe = require("SecondNature/Core/Runtime/Log").describe
 local Grid = require "SecondNature/Autopilot/Grid"
 local Storage = require "SecondNature/Autopilot/Storage"
 local State = require "SecondNature/Core/Data/State"
@@ -18,6 +18,8 @@ local Dish = require "SecondNature/Autopilot/Dish"
 local Craft = require "SecondNature/Autopilot/Craft"
 local Boil = require "SecondNature/Autopilot/Boil"
 local Fetch = require "SecondNature/Autopilot/Fetch"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 local Fire = require "SecondNature/Autopilot/Fire"
 local Alerts = require "SecondNature/Autopilot/Alerts"
 
@@ -345,15 +347,15 @@ function Kitchen.scan(player, rejected, now, fridgesOnly)
     end
     result.stoves = usable
     -- A stove indoors before a grill outside, then the nearest.
-    table.sort(result.stoves, function(a, b)
+    Sort.sort(result.stoves, function(a, b)
         if a.rank ~= b.rank then return a.rank < b.rank end
         return a.distance < b.distance
     end)
-    table.sort(result.fridges, function(a, b) return a.distance < b.distance end)
-    table.sort(result.freezers, function(a, b) return a.distance < b.distance end)
-    table.sort(result.taps, function(a, b) return a.distance < b.distance end)
+    Sort.sort(result.fridges, function(a, b) return a.distance < b.distance end)
+    Sort.sort(result.freezers, function(a, b) return a.distance < b.distance end)
+    Sort.sort(result.taps, function(a, b) return a.distance < b.distance end)
     -- A base already carried first.
-    table.sort(result.bases, function(a, b) return (a.carried and 1 or 0) > (b.carried and 1 or 0) end)
+    Sort.sort(result.bases, function(a, b) return (a.carried and 1 or 0) > (b.carried and 1 or 0) end)
     return result
 end
 
@@ -489,7 +491,7 @@ end
 
 local function giveUp(player, state, entry, now, why)
     skip(state)["stove:" .. entry.x .. ":" .. entry.y .. ":" .. entry.z] = now + Kitchen.policy.retryMs
-    Log.event(player, "kitchen.giveup", "why", why, "stove", entry.x .. ":" .. entry.y)
+    log:event("kitchen.giveup", {"why", why, "stove", entry.x .. ":" .. entry.y}, player)
 end
 
 -- Take the dish out and switch off, from beside the stove.
@@ -564,7 +566,7 @@ function Kitchen.duty(player, state, now, walk)
         -- Lit by someone else: theirs, not ours.
         write(player, nil)
         Alerts.clear(player, "stove")
-        Log.event(player, "kitchen.released", "stove", entry.x .. ":" .. entry.y, "lit", entry.lit)
+        log:event("kitchen.released", {"stove", entry.x .. ":" .. entry.y, "lit", entry.lit}, player)
         return false
     end
     if not dish and not on then
@@ -581,7 +583,7 @@ function Kitchen.duty(player, state, now, walk)
         if state and state.rejected then for _, id in ipairs(ids(entry)) do state.rejected[id] = nil end end
         write(player, nil)
         if state then state.kitchenNotice = nil end
-        Log.event(player, "kitchen.done", "stove", entry.x .. ":" .. entry.y)
+        log:event("kitchen.done", {"stove", entry.x .. ":" .. entry.y}, player)
         return false
     end
     if not state or not state.active then return false end
@@ -634,8 +636,7 @@ function Kitchen.duty(player, state, now, walk)
             or unpowered and ((heatName == "grill" and "The propane ran out. Taking " or "The power went off. Taking ") .. name .. " out.")
             or ("The " .. heatName .. " went off. Taking " .. name .. " out.")
         if (unpowered or not on) and not cooked then giveUp(player, state, entry, now, "stove-off") end
-        Log.event(player, "kitchen.finish", "dish", first and Snap.item(first), "count", #take, "cooked", cooked, "burning", burning,
-            "unpowered", unpowered, "on", on)
+        log:event("kitchen.finish", {"dish", first and Describe.item(first), "count", #take, "cooked", cooked, "burning", burning, "unpowered", unpowered, "on", on}, player)
         return finish(player, state, entry, stove, take, all, message)
     end
     entry.stage, entry.tries = "cooking", 0
@@ -738,7 +739,7 @@ function Kitchen.makeRoom(player, state, weight, found, keep)
             candidates[#candidates + 1] = item
         end
     end
-    table.sort(candidates, function(a, b) return a:getActualWeight() > b:getActualWeight() end)
+    Sort.sort(candidates, function(a, b) return a:getActualWeight() > b:getActualWeight() end)
     -- The nearest cupboard or counter (not a fridge or freezer) that is not carried.
     local here = player:getSquare()
     local target, targetSquare, best
@@ -749,8 +750,7 @@ function Kitchen.makeRoom(player, state, weight, found, keep)
         -- A cupboard, counter or shelf: never a fridge, a freezer, the floor, or anything that heats.
         if square and kind ~= "fridge" and kind ~= "freezer" and kind ~= "floor" and not heatOf(owner)
                 and container:getOutermostContainer() ~= inventory and Storage.permitted(player, square) then
-            local dx, dy = square:getX() - here:getX(), square:getY() - here:getY()
-            local distance = dx * dx + dy * dy
+            local distance = Geom.dist2(here:getX(), here:getY(), square:getX(), square:getY())
             if not best or distance < best then target, targetSquare, best = container, square, distance end
         end
     end
@@ -769,7 +769,7 @@ function Kitchen.makeRoom(player, state, weight, found, keep)
     for _, item in ipairs(chosen) do
         list[#list + 1] = {id = item:getID(), x = targetSquare:getX(), y = targetSquare:getY(), z = targetSquare:getZ(), type = item:getFullType()}
     end
-    Log.event(player, "kitchen.setaside", "count", #chosen, "weight", freed, "to", Grid.key(targetSquare))
+    log:event("kitchen.setaside", {"count", #chosen, "weight", freed, "to", Grid.key(targetSquare)}, player)
     if held(player, state, targetSquare) then return false end
     local queued = P.ownBatch(player, state, "kitchen", "Setting a few things down to make room for cooking.", function()
         if not adjacent(player, targetSquare) and not luautils.walkAdj(player, targetSquare, true) then return end
@@ -812,7 +812,7 @@ function Kitchen.reclaim(player, state, now)
                 left[#left + 1] = record
             elseif sq then
                 -- Someone took it, or it moved: not ours to chase.
-                Log.event(player, "kitchen.setaside-lost", "type", record.type)
+                log:event("kitchen.setaside-lost", {"type", record.type}, player)
             end
         end
     end
@@ -845,7 +845,7 @@ function Kitchen.drink(player, state, now)
     end
     local found = Kitchen.scan(player, skip(state), now)
     local plan = Dish.plan(player, found, "drink", dishHeat(found), skip(state), now)
-    Log.event(player, "kitchen.drink", "plan", plan and plan.def.name, "with", plan and #plan.items)
+    log:event("kitchen.drink", {"plan", plan and plan.def.name, "with", plan and #plan.items}, player)
     return plan ~= nil and Dish.start(player, state, now, plan, "drink")
 end
 
@@ -865,18 +865,16 @@ function Kitchen.meal(player, state, now, preferring)
     if Options.makeSoup() then plan, why = Dish.plan(player, found, "meal", dishHeat(found), skip(state), now) end
     -- Why no dish: bases and ingredients seen, recipes ruled out for no water, no heat, a cooked base or too little.
     if why and not plan then
-        Log.event(player, "dish.none", "reason", "meal", "bases", why.bases, "ingredients", why.ingredients,
-            "noWater", why.dry, "noHeat", why.cold, "cooked", why.cooked, "tooFew", why.few)
+        log:event("dish.none", {"reason", "meal", "bases", why.bases, "ingredients", why.ingredients, "noWater", why.dry, "noHeat", why.cold, "cooked", why.cooked, "tooFew", why.few}, player)
     end
     -- A craft first when what it makes leads to a better meal: a pie crust, a pot
     -- of pasta, an opened can, a hot dog.
     local prep, look
     if Options.makeSoup() then prep, look = Craft.best(player, found, plan, dishHeat(found), skip(state), now) end
     if look and look.options > 0 then
-        Log.event(player, "craft.look", "options", look.options, "best", look.top, "score", look.score, "toBeat", look.bar,
-            "chosen", prep and prep.option.def.name)
+        log:event("craft.look", {"options", look.options, "best", look.top, "score", look.score, "toBeat", look.bar, "chosen", prep and prep.option.def.name}, player)
     elseif look then
-        Log.event(player, "craft.look", "options", 0, "surface", look.surface)
+        log:event("craft.look", {"options", 0, "surface", look.surface}, player)
     end
     if prep then
         local started, why, weight = Craft.start(player, state, now, prep)
@@ -898,8 +896,7 @@ function Kitchen.meal(player, state, now, preferring)
     local entry = Kitchen.choose(found.food, player)
     -- Never a heat that refuses the dish (a microwave and a metal tin).
     local stove = entry and Kitchen.heatFor(found.stoves, entry.item) or nil
-    Log.event(player, "kitchen.look", "raw", #found.food, "stoves", #found.stoves, "diet", Diet.goal(player),
-        "chosen", entry and Snap.item(entry.item))
+    log:event("kitchen.look", {"raw", #found.food, "stoves", #found.stoves, "diet", Diet.goal(player), "chosen", entry and Describe.item(entry.item)}, player)
     if not entry then
         state.kitchenNotice = nil
         return false
@@ -948,8 +945,7 @@ function Kitchen.practice(player, state, now, forced)
     local plan, why
     if Options.makeSoup() and coldRoom(found, player, 1) then plan, why = Dish.plan(player, found, "practice", dishHeat(found), skip(state), now) end
     if why and not plan then
-        Log.event(player, "dish.none", "reason", "practice", "bases", why.bases, "ingredients", why.ingredients,
-            "noWater", why.dry, "noHeat", why.cold, "cooked", why.cooked, "tooFew", why.few)
+        log:event("dish.none", {"reason", "practice", "bases", why.bases, "ingredients", why.ingredients, "noWater", why.dry, "noHeat", why.cold, "cooked", why.cooked, "tooFew", why.few}, player)
     end
     if plan and Dish.start(player, state, now, plan, "practice") then return true end
     local pool = {}
@@ -960,8 +956,7 @@ function Kitchen.practice(player, state, now, forced)
     local stove = entry and Kitchen.heatFor(found.stoves, entry.item) or nil
     -- The cooked food needs somewhere cold to go back to.
     local cold = entry and coldRoom(found, player, entry.item)
-    Log.event(player, "kitchen.practice", "mode", mode, "raw", #pool, "stoves", #found.stoves, "fridge", cold == true,
-        "chosen", entry and Snap.item(entry.item))
+    log:event("kitchen.practice", {"mode", mode, "raw", #pool, "stoves", #found.stoves, "fridge", cold == true, "chosen", entry and Describe.item(entry.item)}, player)
     if not entry or not stove or not cold then
         if forced then
             state.cookingEnd = not entry and (mode == "all" and "No spare raw food is left to cook."
@@ -1033,8 +1028,7 @@ function Kitchen.cook(player, state, now, entry, stove, pool, reason, found)
     record.need = {}
     for _, found in ipairs(fetch) do record.need[#record.need + 1] = found.item:getID() end
     write(player, record)
-    Log.event(player, "kitchen.start", "reason", reason, "dish", Snap.item(item), "count", #list, "stove", stoveKey(object),
-        "heat", heat.kind, "fetch", #fetch, "borrowed", record.borrowed)
+    log:event("kitchen.start", {"reason", reason, "dish", Describe.item(item), "count", #list, "stove", stoveKey(object), "heat", heat.kind, "fetch", #fetch, "borrowed", record.borrowed}, player)
     if #fetch == 0 then
         record.stage = "ready"
         write(player, record)
@@ -1063,7 +1057,7 @@ function Kitchen.fetchStep(player, state, now, entry)
         if found.item:getContainer() ~= inventory then
             if not Fetch.present(found) then
                 -- Someone took it: this plan is over.
-                Log.event(player, "kitchen.lost", "item", Snap.item(found.item))
+                log:event("kitchen.lost", {"item", Describe.item(found.item)}, player)
                 skip(state)[found.item:getID()] = now + Kitchen.policy.retryMs
                 sources[player] = nil
                 write(player, nil)
@@ -1115,7 +1109,7 @@ function Kitchen.place(player, state, now, entry, object)
         write(player, nil)
         if item then skip(state)[item:getID()] = now + Kitchen.policy.retryMs end
         skip(state)["stove:" .. entry.x .. ":" .. entry.y .. ":" .. entry.z] = now + Kitchen.policy.lookMs
-        Log.event(player, "kitchen.unplaced", "carried", item ~= nil, "stove", entry.x .. ":" .. entry.y)
+        log:event("kitchen.unplaced", {"carried", item ~= nil, "stove", entry.x .. ":" .. entry.y}, player)
         return false
     end
     if held(player, state, object:getSquare()) then return false end
@@ -1254,7 +1248,7 @@ function Kitchen.thaw(player, state, now)
     -- While the bags are being put back on the next look comes soon, not after ten
     -- minutes; a walk that could not be queued keeps the full wait.
     if held(player, state, Fetch.square(take[1])) then state.thawNext = previous; return false end
-    Log.event(player, "kitchen.thaw", "count", #take, "first", Snap.item(take[1].item))
+    log:event("kitchen.thaw", {"count", #take, "first", Describe.item(take[1].item)}, player)
     local queued = P.ownBatch(player, state, "kitchen", "Taking " .. take[1].item:getDisplayName() .. " out of the freezer to thaw.", function()
         local square = Fetch.square(take[1])
         if square and not adjacent(player, square) and not luautils.walkAdj(player, square, true) then return end
@@ -1291,7 +1285,7 @@ function Kitchen.store(player, state, now)
     end
     if not fridge then return false end
     local square = fridge.square
-    Log.event(player, "kitchen.store", "count", #items, "fridge", square:getX() .. ":" .. square:getY())
+    log:event("kitchen.store", {"count", #items, "fridge", square:getX() .. ":" .. square:getY()}, player)
     if held(player, state, square) then return false end
     local queued = P.ownBatch(player, state, "kitchen", "Putting the leftovers in the fridge.", function()
         if not adjacent(player, square) and not luautils.walkAdj(player, square, true) then return end
@@ -1340,7 +1334,7 @@ function Kitchen.watchdog(player, now)
     local detail = dish and nearBurning(dish) and (dish:getDisplayName() .. " is about to burn on the " .. heatName .. ".")
         or ("The " .. heatName .. " is on" .. (entry.name and (" with " .. entry.name .. " inside") or "") .. " and nothing is watching it.")
     warned[player] = now
-    Log.headline(player, "kitchen.unwatched", "detail", detail)
+    log:headline("kitchen.unwatched", {"detail", detail}, player)
     Alerts.notice(player, "Kitchen", detail)
 end
 
@@ -1419,7 +1413,7 @@ function Kitchen.summary(player, now)
         result.heats[#result.heats + 1] = {name = Kitchen.heatName(object), state = state, tone = tone,
             fueled = heat.fueled == true, tiles = math.floor(math.sqrt(seen.distance) + 0.5)}
     end
-    table.sort(result.heats, function(a, b) return a.tiles < b.tiles end)
+    Sort.sort(result.heats, function(a, b) return a.tiles < b.tiles end)
     for _, item in ipairs(found.food) do
         if rotHours(item.item) <= Kitchen.policy.soonHours then result.soon = result.soon + 1 end
     end
@@ -1469,7 +1463,7 @@ function Kitchen.summary(player, now)
             could[player] = list
             result.dishes, result.more, result.reason, result.crafts, result.moreCrafts = list.dishes, list.more, list.reason, list.crafts, list.moreCrafts
         else
-            Log.detail(player, "kitchen.could", "error", tostring(list))
+            log:detail("kitchen.could", {"error", tostring(list)}, player)
         end
     end
     return result

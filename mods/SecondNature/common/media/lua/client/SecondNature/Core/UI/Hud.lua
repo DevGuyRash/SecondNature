@@ -5,16 +5,20 @@
 --
 --   Hud.piece(module, id, def)      registers a piece (key "module.id"); frames appear for local players it is wanted for
 --   Hud.unpiece(module, id)         takes it away (its frames are removed)
---   Hud.configure(opts)             the caller's persistence and look: load(num) -> table | nil, save(num, table) (the core writes
---                                   no file; the table holds numbers, strings and booleans), look(num) -> a look (below); `Hud.configured`
---                                   is true once a caller has given them
+--   Hud.configure(opts)             the caller's persistence and look: load(num) -> table | nil, save(num, table, done) (the core writes
+--                                   no file; the table holds numbers, strings and booleans; `done(ok)`, when given, once the write
+--                                   has ended), look(num) -> a look (below); `Hud.configured` is true once a caller has given them
 --   Hud.sync(character) / Hud.syncAll() / Hud.remove(num)   frames match the pieces, the settings and who is playing
---   Hud.toggle(character)           hides or shows every piece of this survivor (the HUD key's job; the key is the caller's)
+--   Hud.toggle(character)           hides or shows every piece of this survivor (the HUD key's job; the key is the caller's); a
+--                                   piece hidden from its own menu stays hidden
 --   Hud.get(num, key) / Hud.set(num, key, value)   one survivor's frame settings, saved through the caller (defaults below)
+--   Hud.setMany(num, list, done)    several {key, value} at once, saved once; `done()` once a save holding them has ended well
 --   Hud.frame(num, key)             a piece's live frame, or nil; Hud.frames(num) lists them
 --   Hud.screen(num)                 left, top, width, height of the survivor's part of the screen
 --   Hud.install()                   puts in the events that make and remove frames (through Hooks, module "core"); again is harmless
 --   Hud.show(character, key)        brings a hidden piece back (and the HUD key's hiding): what a module's own switch for the piece calls
+--   Hud.entries(frame)              the entries of a frame's right-click menu (UI/Menu), for a piece that opens a menu of its own
+--                                   and puts them in it (as a submenu)
 --
 -- A piece `def`:
 --   title       text or fn(character): the name on the title bar (no title, no bar)
@@ -23,26 +27,40 @@
 --   home        { dx, dy } offsets from the top left of the survivor's screen (a negative one counts from the right or bottom
 --               edge), or fn(num, screen, width, height) -> x, y with screen = { left, top, width, height }: where the piece
 --               sits until the player moves it (a function is asked again each frame, for a piece that follows other UI)
---   wanted      fn(character) -> bool: whether it shows (default yes). Asked about four times a second and when settings change
+--   wanted      fn(character, frame) -> bool: whether it shows (default yes); frame is the live one, or nil. Asked about four times a
+--               second and when settings change
 --   draw        fn(frame, character, x, y, width, height): draws the content with the frame's own draw methods, in the frame's
 --               coordinates, in the box below the title bar; guarded, so a failing piece is logged once and left blank
 --   click       fn(frame, character, x, y): a click that was not a drag
 --   menu        fn(character, frame) -> entries (UI/Menu): added to the right-click menu
 --   hide        fn(character, frame): what "Hide this panel" does (default: hides it through the frame settings)
---   resize      true, or { min = { w, h }, max = { w, h } }: a grip in the bottom right corner (double-click for the default size)
+--   resize      true, or { min = { w, h }, max = { w, h } }: a grip in the bottom right corner (double-click for the default size).
+--               A piece that keeps its size in a setting of its own (a size in its own units, an arrangement a drag switches) gives
+--               { drag = fn(frame, character, start, dx, dy), begin = fn(frame, character) -> start, done = fn(frame, character, start),
+--               reset = fn(frame, character), changed = fn(frame, character) -> bool, grip = fn(frame, character) -> bool }: begin is
+--               asked when the grip is pressed (what the drag starts from), drag as the pointer moves dx, dy from the press, done
+--               when it is let go, reset on a double-click and by "Reset size" (offered while changed says so); grip false hides
+--               the grip for now. The frame stores no size for it: `size` reads the piece's setting
 --   dock        true: may dock beside another piece that has it, so the two move as one until separated; or "<other key>|right"
 --               (or "|left"): docked there from the start, and again after "Reset position" (the player's own separation is kept
 --               as "none" until then). Each side of a piece takes one docked piece
 --   tip         fn(frame, character, x, y) -> text | nil: a hover tip for what is under the pointer (x, y in the content's coordinates),
 --               shown by the frame and kept away while it is pressed, moving, passing clicks or a menu is open
 --   close       fn(frame, character): the frame is going (death, not wanted, hidden): let go of what the piece made
+--   status      fn(frame, character) -> text[, colour]: how things stand, on the right of the title bar (where the hint goes while
+--               the frame is pointed at)
+--   look        fn(character, frame) -> a look: the piece's own, over the caller's (a module whose HUD has themes of its own)
+--   rightClick  fn(frame, character, x, y) -> true: a right-click the piece answers with a menu of its own (x, y in the content's
+--               coordinates); anything else opens the frame's menu
 --   background  false: no background of the frame's own (default yes)
 --   passive     true: never takes the mouse (a status line): no hit box, no menu, no move
--- A look: { bg, border, accent, text, muted, faint (colours), font, veil }, by default from UI/Theme.
+-- A look: { bg, border, accent, text, muted, faint (colours), font, veil, shadow }, by default from UI/Theme; shadow true puts a
+-- dark shadow under the title, the status and the hint (a see-through background over a bright scene).
 --
 -- Settings (`Hud.defaults`): lock false, hold 400 (ms to hold before a drag), clickThrough true, opacity 0.72, title true, hint true,
 -- hidden false. Per piece: `<key>.x`, `<key>.y` (where it was left, as a share of the survivor's screen, six decimals), `<key>.w`, `<key>.h` (the
--- size from the grip), `<key>.dock` ("<other key>|right" or "|left": docked to it), `<key>.hidden`.
+-- size from the grip), `<key>.dock` ("<other key>|right" or "|left": docked to it), `<key>.hidden`, `<key>.opacity` (its own background,
+-- else `opacity`). The hint goes on the title bar, or just under a titled piece whose bar is turned off.
 -- Built from the former HUD panel (hold to move, grip, dock, click-through, remembered place), the trip strip (a click that opens
 -- the map, a place that follows the hotbar) and the status line (a piece that never takes the mouse).
 require "ISUI/ISPanel"
@@ -72,6 +90,7 @@ local pieces, order = {}, {}      -- key -> piece, and the keys in the order reg
 local sets = {}                   -- player number -> { player, frames = { key -> frame } }
 local stores = {}                 -- player number -> the frame settings
 local persist = {}                -- load, save, look: the caller's
+local waiting = {}                -- player number -> what waits for a save of that player's settings to end well
 local installed = false
 
 local FALLBACK = { hudLock = "Lock in place", hudHide = "Hide this panel", hudSeparate = "Separate the panels",
@@ -91,7 +110,7 @@ function Hud.configure(opts)
     opts = opts or {}
     persist.load, persist.save, persist.look = opts.load, opts.save, opts.look
     Hud.configured = true
-    stores = {}
+    stores, waiting = {}, {}
     Hud.revision = Hud.revision + 1
 end
 
@@ -113,8 +132,19 @@ local function store(num)
     return values
 end
 
-local function save(num)
-    if persist.save then Log.guard("hud.save." .. num, persist.save, num, store(num)) end
+-- A save the caller replaces with a newer one holds the same values, so what waits is told by whichever ends well.
+local function save(num, done)
+    if not persist.save then return end
+    if done then
+        waiting[num] = waiting[num] or {}
+        table.insert(waiting[num], done)
+    end
+    local list = waiting[num]
+    Log.guard("hud.save." .. num, persist.save, num, store(num), list and function(ok)
+        if ok ~= true or waiting[num] ~= list then return end
+        waiting[num] = nil
+        for _, fn in ipairs(list) do Log.guard("hud.saved." .. num, fn) end
+    end)
 end
 
 function Hud.get(num, key)
@@ -131,14 +161,32 @@ function Hud.set(num, key, value)
     save(num)
 end
 
--- The look the frames draw with: the caller's, else the palette.
-local function lookOf(num)
+function Hud.setMany(num, list, done)
+    local values = store(num)
+    for _, pair in ipairs(list) do
+        local value = pair[2]
+        if value == Hud.defaults[pair[1]] then value = nil end
+        values[pair[1]] = value
+    end
+    Hud.revision = Hud.revision + 1
+    save(num, done)
+end
+
+-- The look a frame draws with: the piece's own, else the caller's, else the palette.
+local function lookOf(num, frame)
     local look = persist.look and Log.guard("hud.look." .. num, persist.look, num)
+    local own = frame and frame.piece.look and Log.guard("hud." .. frame.key .. ".look", frame.piece.look, frame.player, frame)
     local colors = Theme.colors
     look = type(look) == "table" and look or {}
-    return { bg = look.bg or colors.window, border = look.border or colors.line, accent = look.accent or colors.accent,
-        text = look.text or colors.text, muted = look.muted or colors.dim, faint = look.faint or colors.faint,
-        font = look.font or Theme.metrics().small, veil = look.veil or 1 }
+    own = type(own) == "table" and own or {}
+    local function pick(name, default)
+        if own[name] ~= nil then return own[name] end
+        if look[name] ~= nil then return look[name] end
+        return default
+    end
+    return { bg = pick("bg", colors.window), border = pick("border", colors.line), accent = pick("accent", colors.accent),
+        text = pick("text", colors.text), muted = pick("muted", colors.dim), faint = pick("faint", colors.faint),
+        font = pick("font", Theme.metrics().small), veil = pick("veil", 1), shadow = pick("shadow", false) == true }
 end
 
 -- The survivor's part of the screen (all of it, or their split-screen share).
@@ -154,7 +202,16 @@ end
 -- Rounded corners are cut from two textures, a disc and a ring (media/ui/SecondNature/hud/ui), so any size stays smooth; where
 -- they are not mounted the corners are square.
 
-local function shape(name) return Theme.file("media/ui/SecondNature/hud/ui/" .. name .. ".png") end
+-- (Kept once found: a frame draws them every frame, and asking the file system again would make garbage each time.)
+local shapes = {}
+local function shape(name)
+    local texture = shapes[name]
+    if not texture then
+        texture = Theme.file("media/ui/SecondNature/hud/ui/" .. name .. ".png")
+        shapes[name] = texture
+    end
+    return texture
+end
 
 local function box(ui, x, y, w, h, radius, alpha, c)
     x, y, w, h = math.floor(x + 0.5), math.floor(y + 0.5), math.floor(w + 0.5), math.floor(h + 0.5)
@@ -214,16 +271,22 @@ function Frame:instantiate()
     if self.piece.passive and self.javaObject then self.javaObject:setConsumeMouseEvents(false) end
 end
 
+-- A piece that keeps its size in a setting of its own (resize.drag).
+local function ownSize(piece) return type(piece.resize) == "table" and type(piece.resize.drag) == "function" end
+
 local function setting(self, name) return Hud.get(self.num, name) end
 local function pieceSetting(self, name) return store(self.num)[self.key .. "." .. name] end
 
-function Frame:opacityNow() return Num.of(Hud.get(self.num, "opacity"), 0.72) end
+function Frame:opacityNow()
+    local own = pieceSetting(self, "opacity")
+    return Num.of(own ~= nil and own or Hud.get(self.num, "opacity"), 0.72)
+end
 
 -- The look, the line height, the title bar: read again when a setting or the text size changes.
 function Frame:refreshLook()
     if self.look and self.lookRevision == Hud.revision and self.lookVersion == Theme.version then return end
     self.lookRevision, self.lookVersion = Hud.revision, Theme.version
-    self.look = lookOf(self.num)
+    self.look = lookOf(self.num, self)
     self.font = self.look.font
     self.line = Theme.line(self.font)
     local titled = self.piece.title ~= nil and setting(self, "title") ~= false and not self.piece.passive
@@ -246,7 +309,7 @@ end
 function Frame:measure()
     local piece = self.piece
     local userW, userH = Num.of(pieceSetting(self, "w"), nil), Num.of(pieceSetting(self, "h"), nil)
-    if not piece.resize then userW, userH = nil, nil end
+    if not piece.resize or ownSize(piece) then userW, userH = nil, nil end
     local w, h
     if type(piece.size) == "function" then
         w, h = Log.guard("hud." .. self.key .. ".size", piece.size, self, self.player, userW, userH)
@@ -358,7 +421,7 @@ function Frame:place()
     if not anchor then self:clamp() end
 end
 
--- Every frame: the size, the place, and a hold, move or resize under way.
+-- Every frame: a hold, move or resize under way, the size and the place.
 function Frame:update()
     if ISPanel.update then ISPanel.update(self) end
     -- A survivor who left the slot (split screen, a respawn) takes the frames with them.
@@ -367,6 +430,9 @@ function Frame:update()
         return
     end
     self:refreshLook()
+    -- A hold, move or resize under way first, so a resize shows in the same frame.
+    self:passClicks()
+    self:track()
     local w, h = self:measure()
     self.cw, self.ch = w, h
     local width, height = w, h + self.titleH
@@ -376,8 +442,6 @@ function Frame:update()
     -- Content size matters to the place of a passive piece, which has no size of its own.
     self.placeW, self.placeH = w, h + self.titleH
     self:place()
-    self:passClicks()
-    self:track()
     self:updateTip()
 end
 
@@ -394,8 +458,17 @@ end
 
 function Frame:locked() return setting(self, "lock") == true end
 
+function Frame:hasGrip()
+    local resize = self.piece.resize
+    if not resize or self.piece.passive or self:locked() then return false end
+    if type(resize) == "table" and type(resize.grip) == "function" then
+        return Log.guard("hud." .. self.key .. ".grip", resize.grip, self, self.player) ~= false
+    end
+    return true
+end
+
 function Frame:inGrip(x, y)
-    return self.piece.resize and not self:locked() and x >= self.width - Hud.GRIP and y >= self.height - Hud.GRIP
+    return self:hasGrip() and x >= self.width - Hud.GRIP and y >= self.height - Hud.GRIP
 end
 
 -- How far the hold has got, 0..1, while it is held (for the line along the top).
@@ -428,6 +501,10 @@ function Frame:track()
     if not mouseDown() then return self:release(nil, nil, false) end
     local dx, dy = getMouseX() - press.mx, getMouseY() - press.my
     if self.resizing then
+        if ownSize(self.piece) then
+            Log.guard("hud." .. self.key .. ".resize", self.piece.resize.drag, self, self.player, press.start, dx, dy)
+            return
+        end
         local minW, minH, maxW, maxH = resizeBounds(self.piece)
         local w = Num.clamp(press.w + dx, minW, maxW)
         local h = Num.clamp(press.h + dy, minH, maxH)
@@ -501,6 +578,10 @@ function Frame:release(x, y, inside)
     if not press then return end
     if self.resizing then
         self.resizing = nil
+        if ownSize(self.piece) then
+            if self.piece.resize.done then Log.guard("hud." .. self.key .. ".resize", self.piece.resize.done, self, self.player, press.start) end
+            return
+        end
         save(self.num)
         return
     end
@@ -542,6 +623,10 @@ function Frame:onMouseDown(x, y)
             values[self.key .. ".y"] = math.floor(((self:getY() - top) / height) * 1000000 + 0.5) / 1000000
         end
         self.press = { at = t, mx = getMouseX(), my = getMouseY(), x = self:getX(), y = self:getY(), w = self.cw, h = self.ch }
+        local resize = self.piece.resize
+        if ownSize(self.piece) and resize.begin then
+            self.press.start = Log.guard("hud." .. self.key .. ".resize", resize.begin, self, self.player)
+        end
         return true
     end
     self.press = { at = t, mx = getMouseX(), my = getMouseY(), x = self:getX(), y = self:getY(), title = y < self.titleH }
@@ -569,6 +654,9 @@ function Frame:onRightMouseUpOutside() self.rightDown = nil end
 function Frame:onRightMouseUp(x, y)
     if self.passing or not self.rightDown then self.rightDown = nil; return nil end
     self.rightDown = nil
+    if self.tip then self.tip:setVisible(false) end
+    local own = self.piece.rightClick
+    if own and Log.guard("hud." .. self.key .. ".rightClick", own, self, self.player, x, y - self.titleH) == true then return true end
     openMenu(self)
     return true
 end
@@ -591,12 +679,23 @@ function Frame:resetPosition()
 end
 
 function Frame:resetSize()
+    if ownSize(self.piece) then
+        if self.piece.resize.reset then Log.guard("hud." .. self.key .. ".resize", self.piece.resize.reset, self, self.player) end
+        return
+    end
     local values = store(self.num)
     values[self.key .. ".w"], values[self.key .. ".h"] = nil, nil
     save(self.num)
 end
 
 -- Drawing --------------------------------------------------------------------------------------------------------------------------
+
+-- Text in the frame's font, right-aligned at x when `right`, with a dark shadow under it when `shadow`.
+local function write(self, value, x, y, c, a, shadow, right)
+    local draw = right and self.drawTextRight or self.drawText
+    if shadow then draw(self, value, x + 1, y + 1, 0, 0, 0, 0.75 * a, self.font) end
+    draw(self, value, x, y, c.r, c.g, c.b, a, self.font)
+end
 
 function Frame:prerender()
     if not self.look or self.piece.passive then return end
@@ -612,18 +711,35 @@ function Frame:prerender()
     if self.titleH > 0 then
         local title = text(self, self.piece.title)
         if title and title ~= "" then
-            self:drawText(tostring(title), 8, 3, look.accent.r, look.accent.g, look.accent.b, 0.95, self.font)
-            if self:isMouseOver() and not self.press and setting(self, "hint") ~= false then
-                local hint = say("hudHint")
-                local room = self.width - 26 - Theme.width(title, self.font)
-                if Theme.width(hint, self.font) > room then hint = say("hudHintShort") end
-                if Theme.width(hint, self.font) <= room then
-                    self:drawTextRight(hint, self.width - 8, 3, look.faint.r, look.faint.g, look.faint.b, 0.75, self.font)
-                end
+            title = tostring(title)
+            write(self, title, 8, 3, look.accent, 0.95, look.shadow)
+            local hint = self:isMouseOver() and not self.press and self:hint(self.width - 26 - Theme.width(title, self.font))
+            if hint then
+                write(self, hint, self.width - 8, 3, look.faint, 0.75, look.shadow, true)
+            elseif self.piece.status then
+                local status, color = Log.guard("hud." .. self.key .. ".status", self.piece.status, self, self.player)
+                if status ~= nil and status ~= "" then write(self, tostring(status), self.width - 8, 3, color or look.muted, 0.95, look.shadow, true) end
             end
             self:drawRect(8, self.titleH - 2, self.width - 16, 1, 0.07, 1, 1, 1)
         end
     end
+end
+
+-- The right-click hint that fits in `room` pixels, the longer wording first, or nil (or turned off).
+local HINTS = { "hudHint", "hudHintShort" }
+function Frame:hint(room)
+    if setting(self, "hint") == false then return nil end
+    for _, id in ipairs(HINTS) do
+        local hint = say(id)
+        if Theme.width(hint, self.font) <= room then return hint end
+    end
+end
+
+-- Without its title bar a titled piece keeps the hint, just under the frame while it is pointed at.
+function Frame:hintBelow()
+    if self.titleH > 0 or self.piece.title == nil or self.piece.passive or not self:isMouseOver() or self.press then return end
+    local hint = self:hint(self.width - 4)
+    if hint then write(self, hint, self.width - 4, self.height + 2, self.look.faint, 0.8, true, true) end
 end
 
 function Frame:render()
@@ -632,7 +748,7 @@ function Frame:render()
     if piece.draw then
         Log.guard("hud." .. self.key .. ".draw", piece.draw, self, self.player, 0, self.titleH, self.cw, self.ch)
     end
-    if piece.resize and not self.piece.passive and not self:locked() and (self:isMouseOver() or self.resizing) then
+    if self:hasGrip() and (self:isMouseOver() or self.resizing) then
         local over = self:inGrip(self:getMouseX(), self:getMouseY()) or self.resizing
         local c = over and self.look.accent or self.look.muted
         local a = over and 0.9 or 0.45
@@ -641,6 +757,7 @@ function Frame:render()
             for col = 0, 2 - row do self:drawRect(x - 4 - col * 4, y - 4 - row * 4, 2, 2, a, c.r, c.g, c.b) end
         end
     end
+    self:hintBelow()
 end
 
 -- A hover tip for what is under the pointer, by the piece's `tip`: made when there is something to say, kept out of the way while the
@@ -683,7 +800,7 @@ end
 
 -- The right-click menu ------------------------------------------------------------------------------------------------------------
 
-openMenu = function(frame)
+function Hud.entries(frame)
     local num, character = frame.num, frame.player
     local piece = frame.piece
     local entries = {
@@ -709,9 +826,17 @@ openMenu = function(frame)
         end }
     entries[#entries + 1] = { id = "position", label = say("hudReset"), icon = "position", run = function() frame:resetPosition() end }
     entries[#entries + 1] = { id = "size", label = say("hudResetSize"), icon = "fit",
-        when = function() return piece.resize and (store(num)[frame.key .. ".w"] ~= nil or store(num)[frame.key .. ".h"] ~= nil) end,
+        when = function()
+            if ownSize(piece) then return piece.resize.changed ~= nil and piece.resize.changed(frame, character) == true end
+            return piece.resize and (store(num)[frame.key .. ".w"] ~= nil or store(num)[frame.key .. ".h"] ~= nil)
+        end,
         run = function() frame:resetSize() end }
-    return Menu.open(num, entries, { module = "core", playerIndex = num, frame = frame }, getMouseX(), getMouseY())
+    return entries
+end
+
+openMenu = function(frame)
+    local num = frame.num
+    return Menu.open(num, Hud.entries(frame), { module = "core", playerIndex = num, frame = frame }, getMouseX(), getMouseY())
 end
 
 -- Pieces and frames -------------------------------------------------------------------------------------------------------------------
@@ -745,13 +870,13 @@ function Hud.unpiece(module, id)
     return true
 end
 
-local function shown(piece, character, num)
+local function shown(piece, character, num, frame)
     -- A switched-off module draws nothing.
     if Hooks.isOff(piece.module) then return false end
     local values = store(num)
     if values.hidden == true or values[piece.key .. ".hidden"] == true then return false end
     if piece.wanted == nil then return true end
-    return Log.guard("hud." .. piece.key .. ".wanted", piece.wanted, character) == true
+    return Log.guard("hud." .. piece.key .. ".wanted", piece.wanted, character, frame) == true
 end
 
 function Hud.remove(num)
@@ -776,8 +901,8 @@ function Hud.sync(character)
     local alive = Safe.read(function() return not character:isDead() end, false)
     for _, key in ipairs(order) do
         local piece = pieces[key]
-        local want = alive and shown(piece, character, num)
         local frame = set.frames[key]
+        local want = alive and shown(piece, character, num, frame)
         if want and not frame then
             frame = Frame:new(character, num, piece)
             frame:initialise()
@@ -820,11 +945,11 @@ function Hud.show(character, key)
     Hud.sync(character)
 end
 
--- The HUD key's job: every piece of this survivor hidden, or back (including the pieces hidden from their menus).
+-- The HUD key's job: every piece of this survivor hidden, or back (a piece hidden from its own menu stays hidden).
 function Hud.toggle(character)
     local body = Body.of(character)
     if not body or body.num == nil then return end
-    if Hud.get(body.num, "hidden") == true then unhide(body.num) else Hud.set(body.num, "hidden", true) end
+    Hud.set(body.num, "hidden", Hud.get(body.num, "hidden") ~= true)
     Hud.sync(character)
 end
 

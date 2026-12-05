@@ -1,5 +1,5 @@
 -- What Autopilot does when nothing needs doing: every need met, no danger,
--- and nobody at the controls for a while (Presence.policy.idle, or away).
+-- and nobody at the controls for a while (Recovery.waitMs.idle, or away).
 -- Quick and timely first, long last: eat and drink before night; build
 -- Mindfulness before stress, panic, pain or hunger come; keep carried bottles
 -- full; read skill books (for the plan's skills, then those trained by hand lately, then any in reach; a read
@@ -9,7 +9,7 @@
 -- its own. Every choice and every skip is logged with its reason.
 local Clock = require "SecondNature/Autopilot/Clock"
 local Fluids = require "SecondNature/Autopilot/Fluids"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
 local Options = require "SecondNature/Autopilot/Options"
 local Books = require "SecondNature/Autopilot/Books"
@@ -111,7 +111,7 @@ activities[#activities + 1] = {id = "bottles", run = function(player, state, now
     if room < Idle.bottleRoom and room < capacity * 0.5 then return false, "nearly-full" end
     state.idleFetchNext = now + Idle.fetchRestMs
     local started = P.fetchWater(player, state)
-    Log.event(player, "idle.bottles", "item", item:getFullType(), "room", room, "started", started)
+    log:event("idle.bottles", {"item", item:getFullType(), "room", room, "started", started}, player)
     return started, not started and "no-known-water" or nil
 end}
 
@@ -163,7 +163,7 @@ activities[#activities + 1] = {id = "train", run = function(player, state, now)
         return false, "nothing-ready"
     end
     state.plan = Runner.new(ids, "alternate", {explicit = false, goals = goals})
-    Log.event(player, "idle.train", "entries", table.concat(ids, ","))
+    log:event("idle.train", {"entries", table.concat(ids, ",")}, player)
     return Runner.advance(player, state, now)
 end}
 
@@ -174,7 +174,7 @@ Idle.activities = activities
 function Idle.advance(player, state, now, before)
     local blocked = Idle.blocked(player, state, now)
     if blocked then
-        if not before then Log.change(player, "idle.skip", blocked, "reason", blocked) end
+        if not before then log:change("idle.skip", blocked, {"reason", blocked}, player) end
         return false
     end
     local skipped = {}
@@ -182,14 +182,14 @@ function Idle.advance(player, state, now, before)
         if activity.id == before then return false end
         local started, why = activity.run(player, state, now)
         if started then
-            Log.change(player, "idle.skip", "chose:" .. activity.id, "reason", "chose", "activity", activity.id)
-            Log.event(player, "idle.choice", "activity", activity.id, "passed", table.concat(skipped, " "))
+            log:change("idle.skip", "chose:" .. activity.id, {"reason", "chose", "activity", activity.id}, player)
+            log:event("idle.choice", {"activity", activity.id, "passed", table.concat(skipped, " ")}, player)
             return true
         end
         skipped[#skipped + 1] = activity.id .. "=" .. tostring(why or "no")
     end
     local summary = table.concat(skipped, " ")
-    Log.change(player, "idle.skip", summary, "reason", "nothing-to-do", "activities", summary)
+    log:change("idle.skip", summary, {"reason", "nothing-to-do", "activities", summary}, player)
     return false
 end
 

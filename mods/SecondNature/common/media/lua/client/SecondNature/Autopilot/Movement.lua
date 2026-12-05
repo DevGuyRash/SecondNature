@@ -1,7 +1,7 @@
 -- Movement training: running (Sprinting) and walking while aiming (Nimble). Each is a walk back and forth along one straight,
 -- open line of squares indoors, run by an auto-walk action of ours (see "the walk" below for why). Nothing is tuned: the numbers
--- are read from the game. (This file requires only Endurance at load: the Registry loads it with every activity, in suites that
--- have no settings.)
+-- are read from the game. (This file requires only Endurance and the core's Body at load: the Registry loads it with every
+-- activity, in suites that have no settings.)
 --   * Sprinting, Fitness (while running or sprinting with Endurance above the warning) and Nimble (while aiming and having moved)
 --     come from XpUpdate.onPlayerMove, which the game fires from IsoPlayer's update only where there is no network (single player);
 --     a loopback client earned no Sprinting XP in 4.5 minutes of sprinting, and a single player survivor earned Sprinting XP
@@ -10,6 +10,10 @@
 --   * Sneaking and Lightfooted are not trained here: see docs/research/plan.md (the spotting check reaches only zombies in the
 --     player's line of sight).
 local Endurance = require "SecondNature/Autopilot/Endurance"
+local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local Body = require "SecondNature/Core/Body/Body"
+local Control = require "SecondNature/Core/Body/Control"
 
 local Movement = {}
 
@@ -25,8 +29,6 @@ Movement.clientEarns = false
 -- A batch is about this long (real seconds): then the plan's scheduler chooses again.
 Movement.batchSeconds = 60
 
-local function number(value) return tonumber(tostring(value)) or 0 end
-
 local function networked()
     return (isClient and isClient() == true) or (isServer and isServer() == true)
 end
@@ -40,7 +42,7 @@ end
 
 local function moodle(player, kind)
     local ok, value = pcall(function() return player:getMoodles():getMoodleLevel(kind) end)
-    return ok and number(value) or 0
+    return ok and Num.of(value, 0) or 0
 end
 
 -- What stops any of the walks: the game's own limits on moving about.
@@ -134,10 +136,9 @@ end
 -- How close to the end of a leg the survivor turns: a run cannot stop on a point (it carries on about 1.4 tiles past the turn).
 Movement.turn = {run = 1.5, aim = 0.7}
 
--- Survivors whose aim our own walk is forcing: Presence does not take that for the player at the controls.
-Movement.forcedAim = {}
-
--- The auto-walk action: `legs` legs between the two squares of the line, then done. `want` is "run" or "aim".
+-- The auto-walk action: `legs` legs between the two squares of the line, then done. `want` is "run" or "aim". The walk and
+-- the gait are written through Core/Body/Control, as the owner of the survivor only; its forced aim is the survivor's own,
+-- not the player at the controls (Presence reads Control's aim gait).
 local function moveClass()
     if Movement.Action then return Movement.Action end
     if not (ISBaseTimedAction and ISBaseTimedAction.derive and Vector2 and Vector2.new) then return nil end
@@ -151,15 +152,7 @@ local function moveClass()
         return o
     end
     function class:isValid() return true end
-    function class:clear()
-        local player = self.character
-        Movement.forcedAim[player] = nil
-        pcall(function() player:setAutoWalk(false) end)
-        pcall(function() player:setForceRun(false) end)
-        -- (0.25.0 sprinted: a flag it left set is cleared here too.)
-        pcall(function() player:setForceSprint(false) end)
-        pcall(function() player:setForceAim(false) end)
-    end
+    function class:clear() Control.stop(Body.of(self.character), "autopilot") end
     function class:update()
         local player, line = self.character, self.line
         -- As the stock path action does: the player at the controls ends it.
@@ -180,13 +173,12 @@ local function moveClass()
             local nextGoal = self.leg % 2 == 1 and line.b or line.a
             if not safe(nextGoal) then self:forceComplete() return end
         end
-        if distance > 0 then player:setAutoWalkDirection(Vector2.new(dx / distance, dy / distance)) end
-        player:setAutoWalk(true)
-        -- Walking home is a plain walk, so that it stops on the square.
-        if homing then
-            player:setForceRun(false); player:setForceAim(false); Movement.forcedAim[player] = nil
-        elseif self.want == "run" then player:setForceRun(true)
-        else player:setForceAim(true); Movement.forcedAim[player] = true end
+        local body = Body.of(player)
+        -- A write refused (Auto All took the survivor over) ends the walk where it stands.
+        if not Control.move(body, "autopilot", {dx = dx, dy = dy}) then self:forceStop() return end
+        -- Walking home is a plain walk, so that it stops on the square. A survivor the player left crouched stays
+        -- crouched (keepSneak): the walk never touches sneaking.
+        Control.gait(body, "autopilot", homing and "walk" or self.want, true)
     end
     function class:stop() self:clear(); ISBaseTimedAction.stop(self) end
     function class:perform() self:clear(); ISBaseTimedAction.perform(self) end
@@ -200,7 +192,7 @@ function Movement.step(ctx, setup, spec)
     local walked, last = 0, nil
     local function tiles()
         local x, y = player:getX(), player:getY()
-        if last then walked = walked + math.sqrt((x - last.x) ^ 2 + (y - last.y) ^ 2) end
+        if last then walked = walked + Geom.dist(last.x, last.y, x, y) end
         last = {x = x, y = y}
         return walked
     end

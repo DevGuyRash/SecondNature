@@ -10,15 +10,15 @@
 --                outAt = {x, y, z} (where the last roaming batch left the survivor), walk = <doors seen on the way out>}
 --   plan.out  = the roaming entry whose round is under way: the survivor goes on from where it stands, not home first.
 local State = require "SecondNature/Core/Data/State"
+local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
 local Keys = require "SecondNature/Autopilot/Keys"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 
 local Roam = {}
 Roam.key = Keys.Roam
 -- A walk home that left the survivor where it stood is not tried again from the same square for this long.
 Roam.retryMs = 30000
-
-local function number(value) return tonumber(tostring(value)) or 0 end
 
 -- The wander distance in tiles (the setting; 30 when the setting is not there).
 function Roam.distance()
@@ -50,8 +50,7 @@ end
 
 -- Tiles from the origin's square to a square, horizontally, and whether that is inside the circle.
 function Roam.reach(origin, x, y)
-    local dx, dy = number(x) - origin.x, number(y) - origin.y
-    local tiles = math.sqrt(dx * dx + dy * dy)
+    local tiles = Geom.dist(origin.x, origin.y, Num.of(x, 0), Num.of(y, 0))
     return tiles <= Roam.distance(), math.floor(tiles + 0.5)
 end
 
@@ -77,8 +76,7 @@ function Roam.squares(origin, visit, tiles)
     for _, z in ipairs(Roam.floors(origin)) do
         for x = origin.x - limit, origin.x + limit do
             for y = origin.y - limit, origin.y + limit do
-                local dx, dy = x - origin.x, y - origin.y
-                local far = dx * dx + dy * dy
+                local far = Geom.dist2(origin.x, origin.y, x, y)
                 if far <= limit * limit then
                     local square = cell:getGridSquare(x, y, z)
                     if square then visit(square, x, y, z, far <= radius * radius) end
@@ -91,7 +89,7 @@ end
 -- Where the survivor stands, to half a tile, as a number: a batch that walks a long way is still making progress (the plan's
 -- stall watch reads a step's progress).
 function Roam.motion(player)
-    return math.floor(number(player:getX()) * 2) * 100000 + math.floor(number(player:getY()) * 2)
+    return math.floor(Num.of(player:getX(), 0) * 2) * 100000 + math.floor(Num.of(player:getY(), 0) * 2)
 end
 
 -- Looks at the circle, kept a few seconds by what was looked for and the origin (not where the survivor stands), so the
@@ -173,7 +171,7 @@ function Roam.begin(player, plan, here, resuming)
     local origin, set = mine or start, mine and "player" or "start"
     plan.roam = {origin = origin, start = start, set = set}
     save(player, saved and saved.chosen, start, set)
-    Log.event(player, "roam.begin", "x", origin.x, "y", origin.y, "z", origin.z, "set", set, "tiles", Roam.distance())
+    log:event("roam.begin", {"x", origin.x, "y", origin.y, "z", origin.z, "set", set, "tiles", Roam.distance()}, player)
 end
 
 -- A square a survivor can stand on: ground that is not water, nothing solid, no furniture taking it up.
@@ -216,7 +214,7 @@ function Roam.set(player, state, square)
     local saved = record(player)
     if roam then roam.origin, roam.set, roam.homeFrom = origin, "player", nil end
     save(player, origin, roam and roam.start or saved and saved.start, roam and "player" or saved and saved.using)
-    Log.event(player, "roam.set", "x", origin.x, "y", origin.y, "z", origin.z, "running", roam ~= nil)
+    log:event("roam.set", {"x", origin.x, "y", origin.y, "z", origin.z, "running", roam ~= nil}, player)
 end
 
 -- "Roam from where the plan starts": the choice is forgotten; the running plan goes back to its start.
@@ -225,7 +223,7 @@ function Roam.reset(player, state)
     local saved = record(player)
     if roam then roam.origin, roam.set, roam.homeFrom = copy(roam.start), "start", nil end
     save(player, nil, roam and roam.start or saved and saved.start, "start")
-    Log.event(player, "roam.reset", "running", roam ~= nil)
+    log:event("roam.reset", {"running", roam ~= nil}, player)
 end
 
 -- Whether the player chose the origin (the menu offers to put it back then).

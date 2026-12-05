@@ -45,7 +45,7 @@ This native snapshot preceded the final controller bookkeeping adjustment that m
 
 ## Low-stamina meditation regression
 
-The user's running eight-module candidate entered the generic resting phase when meditation was requested at roughly 10% stamina. Source review confirmed that AutoMindful waited for 95% endurance before any training and interrupted running meditation below 20%, even though Lifestyle's meditation gate and action do not impose an endurance requirement.
+The user's running eight-module candidate entered the generic resting phase when meditation was requested at roughly 10% stamina. Source review confirmed that Second Nature waited for 95% endurance before any training and interrupted running meditation below 20%, even though Lifestyle's meditation gate and action do not impose an endurance requirement.
 
 The corrected controller reserves that recovery policy for yoga. A disposable native client started meditation through the actual button at seeded endurance `0.10`. Lowering endurance to `0.05` while it was running left `LSMeditateAction` queued and produced actual Meditation XP of `2.5 / 75`. Stamina rose naturally between samples; the product adds no stamina-restoration effect. Both mode also ran meditation while yoga was unavailable at low endurance. With boredom above 30 and no eligible reading, Both waited for yoga recovery and then stood and started yoga once endurance was raised above the recovery target. Yoga-only remained resting near 90% and resumed above 95%, without substituting meditation.
 
@@ -53,7 +53,7 @@ Three controller integration regressions cover low-stamina start and continuatio
 
 ## Native multiplayer checks
 
-An owned loopback server advertised Lifestyle, AutoMindful, and the client-only test fixture. The survivor had ordinary `access=user`; Lua checksum enforcement was disabled in this test environment.
+An owned loopback server advertised Lifestyle, Second Nature, and the client-only test fixture. The survivor had ordinary `access=user`; Lua checksum enforcement was disabled in this test environment.
 
 Native meditation progressed from level 0 to 2 across the sample, survived window hiding, and retained progress across reconnection without automatically restarting. A nearby book was collected, read, returned to its original floor square, and meditation resumed while the window stayed hidden. Checking supplies and collection toggles did not cancel training. Manual inventory transfers paused and resumed it; walking cancelled with the visible overhead reason.
 
@@ -63,7 +63,7 @@ This MP snapshot preceded the final carried-bag completion, hunger-only food pol
 
 ## Evidence and limits
 
-Evidence is retained outside Git under `${XDG_STATE_HOME:-$HOME/.local/state}/app-verification/automindful/ui-loop-update/`. The single-player observations are in `live-1/sp-observations.json`; multiplayer observations are in `mp-client-1/report.json` and `native-journey.log`. Named screenshots, logs, package manifests, and the final verification report identify the tested candidates.
+Evidence is retained outside Git under `${XDG_STATE_HOME:-$HOME/.local/state}/app-verification/secondnature/ui-loop-update/`. The single-player observations are in `live-1/sp-observations.json`; multiplayer observations are in `mp-client-1/report.json` and `native-journey.log`. Named screenshots, logs, package manifests, and the final verification report identify the tested candidates.
 
 The XP and supply follow-up artifacts are under `xp-supplies-native/`; the current full check report is `xp-supplies-final-passed-checks/report.json`. `docs/supplies.md` records the shared ranking rule and independently calculated example outcomes.
 

@@ -11,8 +11,8 @@ SecondNatureContractHarnessOnly=nil
 local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
 local Options=require "SecondNature/Autopilot/Options"
 local Facts=require "SecondNature/Autopilot/WellnessFacts"
-local Log=require "SecondNature/Autopilot/Log"
-local Presence=require "SecondNature/Autopilot/Presence"
+local log=require("SecondNature/Core/Runtime/Log").module("autopilot")
+local Presence = SecondNatureTest.presence
 local SurvivalRoute=require "SecondNature/Autopilot/SurvivalRoute"
 local enabled=true
 Options.practiceCare=function() return enabled end
@@ -36,7 +36,7 @@ local function count(p,kind)
     return n
 end
 local function logged(p,pattern)
-    for _,line in ipairs(Log.recent(p,400)) do if line:find(pattern) then return line end end
+    for _,line in ipairs(log:recent(400,nil,p)) do if line:find(pattern) then return line end end
 end
 
 -- ------------------------------------------------------------ a body with bags
@@ -1445,12 +1445,15 @@ test("unpausing is presence, and a clock set back does not hold the veto for the
     -- The game paused; the click on Play is released before the next player update samples it.
     Presence.paused(p)
     Presence.observe(p,T.now)
-    assert(C.takeOverBlocked(p,state,T.now) and not C.takeOverBlocked(p,state,T.now+6000),"unpausing counts as input for a few seconds")
-    -- The wall clock goes back an hour (getTimestampMs follows the system clock).
+    -- (Presence reads the wall clock, which is T.now here.)
+    assert(C.takeOverBlocked(p,state,T.now),"unpausing counts as input for a few seconds")
     T.now=T.now+6000
-    local back=T.now-3600000
-    assert(C.takeOverBlocked(p,state,back),"the moment of the jump")
-    assert(not C.takeOverBlocked(p,state,back+6000),"a few seconds later, not an hour: quiet counts from the jump")
+    assert(not C.takeOverBlocked(p,state,T.now),"unpausing counts as input for a few seconds")
+    -- The wall clock goes back an hour (getTimestampMs follows the system clock).
+    T.now=T.now-3600000
+    assert(C.takeOverBlocked(p,state,T.now),"the moment of the jump")
+    T.now=T.now+6000
+    assert(not C.takeOverBlocked(p,state,T.now),"a few seconds later, not an hour: quiet counts from the jump")
     C.stop(p)
 end)
 test("the hold ends when the care it cleared for is no longer possible",function()
@@ -1557,22 +1560,21 @@ end)
 -- What "at the controls" means for maps, dialogs and menus: input in the last 15 seconds; after I am
 -- going AFK only deliberate input (a key, a click, a step), so a mouse nudge or jiggler does not count.
 test("attending: 15 seconds of input, and after I am going AFK only deliberate input",function()
-    local ActionYield=require "SecondNature/Autopilot/ActionYield"
     local p=T.playerNew()
     local oldX,oldY,oldDown=getMouseX,getMouseY,isMouseButtonDown
     local mx=0
     getMouseX=function() return mx end; getMouseY=function() return 0 end; isMouseButtonDown=function() return false end
     Presence.touch(p,T.now); Presence.observe(p,T.now)
-    assert(ActionYield.attending(p,T.now+14000) and not ActionYield.attending(p,T.now+15000),"input within 15 seconds")
+    assert(Presence.attending(p,T.now+14000) and not Presence.attending(p,T.now+15000),"input within 15 seconds")
     T.now=T.now+20000
     mx=5; Presence.observe(p,T.now)
-    assert(ActionYield.attending(p,T.now),"not pinned: the pointer is input")
+    assert(Presence.attending(p,T.now),"not pinned: the pointer is input")
     Presence.pin(p,true)
     T.now=T.now+20000
     mx=9; Presence.observe(p,T.now)
-    assert(not ActionYield.attending(p,T.now),"after I am going AFK the pointer alone is not")
+    assert(not Presence.attending(p,T.now),"after I am going AFK the pointer alone is not")
     Presence.touch(p,T.now)   -- what a key press does for this survivor (Presence.key)
-    assert(ActionYield.attending(p,T.now),"a key is")
+    assert(Presence.attending(p,T.now),"a key is")
     getMouseX,getMouseY,isMouseButtonDown=oldX,oldY,oldDown
 end)
 -- Mood alone interrupts other work only from its second moodle (boredom 50, unhappiness 45): a little

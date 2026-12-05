@@ -7,7 +7,7 @@ if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts
 SecondNatureContractHarnessOnly = nil
 local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
 local Options = require "SecondNature/Autopilot/Options"
-local Presence = require "SecondNature/Autopilot/Presence"
+local Presence = SecondNatureTest.presence
 local Recovery = require "SecondNature/Autopilot/Recovery"
 local Receipt = require "SecondNature/Autopilot/Receipt"
 local Runner = require "SecondNature/Autopilot/Runner"

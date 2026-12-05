@@ -193,7 +193,7 @@ check(logisticsFiles >= 40, "the module's files were loaded")
 require "SecondNature"
 -- The runtime's own events, subscribed by the entry file (Boot.install), are all there is.
 local runtime = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1, OnSave = 1, OnDisconnect = 1,
-    OnMainMenuEnter = 1, EveryOneMinute = 1 }
+    OnMainMenuEnter = 1, EveryOneMinute = 1, OnPlayerDeath = 1 }
 local c = counts()
 for _, name in ipairs(EVENTS) do eq(c[name], runtime[name] or 0, "after loading every file: " .. name) end
 unchanged("after loading every file")
@@ -213,7 +213,7 @@ boot()
 check(not Features.on("logistics"), "switched off")
 c = counts()
 local started = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1, OnSave = 1, OnDisconnect = 1,
-    OnMainMenuEnter = 1, EveryOneMinute = 1, OnTickEvenPaused = 2, OnPostUIDraw = 1 }
+    OnMainMenuEnter = 1, EveryOneMinute = 1, OnTickEvenPaused = 2, OnPostUIDraw = 1, OnPlayerDeath = 1 }
 for _, name in ipairs(EVENTS) do eq(c[name], started[name] or 0, "Logistics off: " .. name) end
 check(next(mine()) == nil, "Logistics off: nothing is registered under the module")
 unchanged("Logistics off")
@@ -287,6 +287,41 @@ eq(#ISInventoryWindowContainerControls_HandlerList, 3 + 4, "a second boot does n
 eq(#made, 1, "or make its event again")
 S.pass("a second boot does not register or wrap anything twice")
 
+-- What the core's lasting services would do for Logistics, watched: its storage section asked about an item, its cards
+-- drawn, its item card's choice. With the module on they act (so the watch sees them); once it
+-- is off they must not.
+local D = assert(loadfile("tests/core/body/double.lua"))()
+local survivor = D.player()
+local View = require "SecondNature/Logistics/StorageView"
+local watched = { section = 0, drawn = 0 }
+do
+    local lines = View.lines
+    View.lines = function(...) watched.section = watched.section + 1 return lines(...) end
+end
+UIFont = UIFont or { Small = "small", Medium = "medium", Large = "large" }
+function getRenderer()
+    local function count() watched.drawn = watched.drawn + 1 end
+    return { renderRect = count, renderline = count }
+end
+function getTextManager() return { DrawString = function() watched.drawn = watched.drawn + 1 end, MeasureStringX = function() return 10 end,
+    getFontHeight = function() return 12 end } end
+function getPlayerScreenLeft() return 0 end
+function getPlayerScreenTop() return 0 end
+function getPlayerScreenWidth() return 1280 end
+function getPlayerScreenHeight() return 900 end
+local item = { kind = "InventoryItem" }
+local Sections = require "SecondNature/Core/UI/Tooltip/Sections"
+local Card = require "SecondNature/Core/UI/Tooltip/Card"
+local Toast = require "SecondNature/Core/UI/Toast"
+getSpecificPlayer = function(num) return num == 0 and survivor or nil end
+Sections.groups(item, survivor, {})
+check(watched.section > 0, "with Logistics on, its storage section is asked about an item")
+Toast.show(0, { brand = "LOGISTICS", title = "Moved 3 items" })
+fire("OnPostUIDraw")
+check(watched.drawn > 0, "with Logistics on, its card is drawn")
+check(Card.options.enabled and Card.options.enabled(survivor), "with Logistics on, its item card shows (on by default)")
+getSpecificPlayer = function() return nil end
+
 -- Turned off between two worlds: its handlers go and its wrappers pass straight through --------------------------------
 Boot.switch = function() return false end
 boot()
@@ -295,8 +330,25 @@ c = counts()
 -- Every handler the module had is gone. What stays belongs to the core and is idle: the services it started for the
 -- module (the item card's links and hook, the completion card, the markers) remain, as they do for any module.
 local idle = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1 + 4, OnSave = 1, OnDisconnect = 1 + 1,
-    OnMainMenuEnter = 1, EveryOneMinute = 1, OnTickEvenPaused = 2, OnTick = 2, OnPostUIDraw = 2, OnPlayerDeath = 1 }
+    OnMainMenuEnter = 1, EveryOneMinute = 1, OnTickEvenPaused = 2, OnTick = 2, OnPostUIDraw = 2, OnPlayerDeath = 2 }
 for _, name in ipairs(EVENTS) do eq(c[name], idle[name] or 0, "turned off again: " .. name) end
+-- Those that stay act for nobody that is off: a world started, ticks and frames, the survivor dying and the connection
+-- ending draw no card of Logistics', and the item tooltip neither asks its storage section nor shows its item card.
+do
+    watched.section, watched.drawn = 0, 0
+    getSpecificPlayer = function(num) return num == 0 and survivor or nil end
+    fire("OnGameStart")
+    for _ = 1, 3 do fire("OnTick"); fire("OnPostUIDraw") end
+    eq(watched.drawn, 0, "switched off: no card is drawn")
+    eq(#Toast.queue(0), 0, "switched off: no card waits")
+    eq(#Sections.groups(item, survivor, {}), 0, "switched off: the item tooltip has nothing of Logistics'")
+    eq(watched.section, 0, "switched off: its storage section is not asked")
+    check(not (Card.options.enabled and Card.options.enabled(survivor)), "switched off: its item card does not show")
+    fire("OnPlayerDeath", survivor)
+    fire("OnDisconnect")
+    eq(watched.section + watched.drawn, 0, "switched off: death and disconnect do nothing of Logistics'")
+    getSpecificPlayer = function() return nil end
+end
 check(next(mine()) ~= nil, "(the record of what it registered is kept, the handlers are not)")
 for _, t in ipairs(targets) do
     eq(t.original(), "game", t.label .. " (the game's own)")

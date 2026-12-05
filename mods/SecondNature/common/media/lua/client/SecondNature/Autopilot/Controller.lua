@@ -5,7 +5,7 @@ require "TimedActions/ISWaitWhileGettingUp"
 require "ISUI/ISWorldObjectContextMenu"
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local Grid = require "SecondNature/Autopilot/Grid"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 local Consumables = require "SecondNature/Autopilot/Consumables"
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
 local WaterSources = require "SecondNature/Autopilot/WaterSources"
@@ -15,7 +15,6 @@ local TrainingCycle = require "SecondNature/Autopilot/TrainingCycle"
 local Decisions = require "SecondNature/Autopilot/DecisionHistory"
 local PracticeCare = require "SecondNature/Autopilot/PracticeCare"
 local WellnessInfo = require "SecondNature/Autopilot/WellnessInfo"
-require "SecondNature/Autopilot/CompletionHUD"
 local Fluids = require "SecondNature/Autopilot/Fluids"
 local Nearby = require "SecondNature/Autopilot/Nearby"
 local Places = require "SecondNature/Autopilot/Places"
@@ -23,7 +22,7 @@ local Storage = require "SecondNature/Autopilot/Storage"
 require "Vehicles/TimedActions/ISPathFindAction"
 local Options = require "SecondNature/Autopilot/Options"
 local Tiers = require "SecondNature/Autopilot/TierTargets"
-local ActionYield = require "SecondNature/Autopilot/ActionYield"
+local Actions = require "SecondNature/Core/Body/Actions"
 local MaskRestore = require "SecondNature/Autopilot/MaskRestore"
 local Wants = require "SecondNature/Autopilot/Wants"
 local Receipt = require "SecondNature/Autopilot/Receipt"
@@ -39,14 +38,13 @@ local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
 local RouteOutcome = require "SecondNature/Autopilot/RouteOutcome"
 local SurvivalRoute = require "SecondNature/Autopilot/SurvivalRoute"
 local ScoutEgress = require "SecondNature/Autopilot/ScoutEgress"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Alerts = require "SecondNature/Autopilot/Alerts"
-local Snap = require "SecondNature/Autopilot/Snapshot"
+local Describe = require("SecondNature/Core/Runtime/Log").describe
 local Recovery = require "SecondNature/Autopilot/Recovery"
 local Clock = require "SecondNature/Autopilot/Clock"
-local Coexist = require "SecondNature/Autopilot/Coexist"
-local Presence = require "SecondNature/Autopilot/Presence"
-local Danger = require "SecondNature/Autopilot/Danger"
+local Body = require "SecondNature/Core/Body/Body"
+local Presence = require "SecondNature/Core/Body/Presence"
 local Interject = require "SecondNature/Autopilot/Interject"
 local Outdoors = require "SecondNature/Autopilot/Outdoors"
 require "TimedActions/WalkToTimedAction"
@@ -54,6 +52,7 @@ require "TimedActions/WalkToTimedAction"
 local Handles = require "SecondNature/Autopilot/Handles"
 local Controller = {}
 Handles.Controller = Controller
+Controller.cooperativeWindowMs = 1250 -- the opening left for other actions between Autopilot's own
 -- Bounds of the care added for starvation, in one table (the file is near Lua's limit of locals).
 local Tune = {careBagsQuietMs=15000, bridgeSessions=6, bridgeProgress=1, severeLevel=3, severeWaitMs=60000, asideMs=300000,
     takeOverRetryMs=4000, takeOverLimitMs=600000, biteStallMs=5000, takeOverHoldMs=10000, takeOverHoldClears=4, takeOverQuietMs=5000}
@@ -82,7 +81,7 @@ local recoveryPolicy={supplyAt=0.10,remainder=0.02,readAt=15,sitBelow=0.95,quiet
 
 local function stateFor(player)
     if not states[player] then
-        states[player] = {player = player, active = false, loans = {}, phase = "idle", message = "Choose a training mode to begin."}
+        states[player] = {player = player, body = Body.of(player), active = false, loans = {}, phase = "idle", message = "Choose a training mode to begin."}
     end
     return states[player]
 end
@@ -95,20 +94,21 @@ end
 -- Escape in the world is a stop; Escape dismissing an inspection is not.
 local function sampleInspection(player, state, queue, now)
     -- Every job needs to know how long the player has been idle: a map or menu left open by
-    -- somebody who walked away is no reason to wait (ActionYield.attending).
-    Presence.observe(player,now)
+    -- somebody who walked away is no reason to wait (Presence.attending).
+    local body = Body.of(player)
+    Presence.sample(body)
     if state.pausedReload and not (state.active and state.recovery) then
-        state.contextVisible=ActionYield.contextOpen(player)
+        state.contextVisible=Presence.attending(body) and Presence.menuOpen(body)
     end
-    if state.uiQueueHead ~= queue[1] or (state.paperMapOpen and player:pressedCancelAction()) then
-        state.windowChecked = nil
-    end
+    -- A new head (a map being read) or Escape looks at the windows again at once: a map opened a moment ago counts
+    -- for the key that closes it.
+    if state.uiQueueHead ~= queue[1] or player:pressedCancelAction() then Presence.refresh(body) end
     state.uiQueueHead = queue[1]
     local wasInspecting = state.inspectingUI
-    state.inspectingUI = ActionYield.inspecting(player, state, now)
+    state.inspectingUI = Presence.attending(body) and Presence.mapOpen(body)
     -- Escape with a map, a dialog or a menu open closes it, however long it was left open:
     -- never a stop (the game closes a map on the key's release, after Second Nature sees it).
-    local shown = state.inspectingUI or ActionYield.uiOpen(player, state, now) or ActionYield.contextShown(player)
+    local shown = state.inspectingUI or Presence.mapOpen(body) or Presence.menuOpen(body)
     if not player:pressedCancelAction() then state.uiCancelHeld = nil
     elseif shown or wasInspecting then state.uiCancelHeld = true end
 end
@@ -189,11 +189,8 @@ local function noteCycle(state, reason, preferred, selected)
     local gate=cycle.gates.yoga
     local med=cycle.gates.meditation
     local yogaGate,medGate=gate and gate.kind or "unknown",med and med.kind or "unknown"
-    Log.change(state.player,"schedule",table.concat({state.mode,cycle.policy,reason,cycle.owed or "none",preferred or "none",
-        selected or "none",yogaGate,medGate,tostring(cycle.bridge==true)},"|"),
-        "mode",state.mode,"policy",cycle.policy,"reason",reason,"due",cycle.owed or "none","preferred",preferred or "none",
-        "next",selected or "none","lastCompleted",cycle.lastCompleted,"yogaGate",yogaGate,"yogaBlock",gate and gate.reason,
-        "meditationGate",medGate,"meditationBlock",med and med.reason,"bridge",cycle.bridge==true)
+    log:change("schedule", table.concat({state.mode,cycle.policy,reason,cycle.owed or "none",preferred or "none",
+        selected or "none",yogaGate,medGate,tostring(cycle.bridge==true)},"|"), {"mode", state.mode, "policy", cycle.policy, "reason", reason, "due", cycle.owed or "none", "preferred", preferred or "none", "next", selected or "none", "lastCompleted", cycle.lastCompleted, "yogaGate", yogaGate, "yogaBlock", gate and gate.reason, "meditationGate", medGate, "meditationBlock", med and med.reason, "bridge", cycle.bridge==true}, state.player)
 end
 
 -- Only a matching owned practice (not its preparation or any foreign action)
@@ -202,7 +199,7 @@ local function observePractice(player, state, queue, now, final)
     local cycle, work = state.cycle, state.practiceWork
     if not cycle or not work then return end
     local head=queue[1]
-    local running=head and head.secondNatureOwner==state and isPractice(head,work.kind)
+    local running=head and Actions.mine(head,"autopilot") and isPractice(head,work.kind)
         and head:isStarted() and not head.secondNatureStopped
     if running and not work.started then
         work.started, work.bridgeStartedAt = true, work.bridge and now or nil
@@ -316,7 +313,7 @@ end
 
 local function setPhase(state, phase, message, cause, nativeReason)
     if state.phase ~= phase or state.message ~= message then
-        Log.event(state.player,"phase","from",state.phase,"to",phase,"cause",cause,"native",nativeReason,"message",message)
+        log:event("phase", {"from", state.phase, "to", phase, "cause", cause, "native", nativeReason, "message", message}, state.player)
     end
     state.phase, state.message = phase, message
     Decisions.transition(state, phase, cause, nativeReason)
@@ -324,7 +321,7 @@ end
 
 local function clearOwned(player, state)
     state.pending = nil
-    local done = ActionYield.release(player, state)
+    local done = Actions.clearOwn(Body.of(player), "autopilot")
     state.releasePending = not done or nil
     return done
 end
@@ -332,16 +329,14 @@ end
 local function noteCareWait(state, message)
     if state.careWait ~= message then
         state.careWait = message
-        Log.event(state.player,"care.wait","reason",message)
+        log:event("care.wait", {"reason", message}, state.player)
         Decisions.note(state, message==careMenuWait and "care-menu" or message==careWindowWait and "care-window" or "care-settle")
     end
 end
 
 local function breakForCare(player, state, message, reason)
     local course=state.practiceCare
-    Log.event(player,"care.interrupt","trigger",reason or "unspecified","intent",message,"mode",state.mode,"phase",state.phase,
-        "practice",course and course.kind or state.trainingKind,"practiceMs",state.actionStarted and getTimestampMs()-state.actionStarted,
-        "action",Snap.action(queueFor(player)[1]))
+    log:event("care.interrupt", {"trigger", reason or "unspecified", "intent", message, "mode", state.mode, "phase", state.phase, "practice", course and course.kind or state.trainingKind, "practiceMs", state.actionStarted and getTimestampMs()-state.actionStarted, "action", Describe.action(queueFor(player)[1])}, player)
     yieldPractice(player,state,true)
     state.careHandoff = true
     clearOwned(player, state)
@@ -350,15 +345,14 @@ end
 
 local function showSessionEnd(player, state)
     if state.endPhase == "complete" then
-        Log.headline(player,"job.complete","mode",state.mode,"message",state.endMessage,"tally",Controller.tally(state))
-        if not state.active then Log.endJob(player) end
-        Log.flush()
+        log:headline("job.complete", {"mode", state.mode, "message", state.endMessage, "tally", Controller.tally(state)}, player)
+        if not state.active then Controller.endJobTrace(state, "complete") end
+        log:flush()
     end
     local session = state.session
     if not session then return end
     state.session = nil
-    local hud = PZActionCompletionHUD
-    local detail = {hud.duration((getTimestampMs() - session.startedAt) / 1000)}
+    local detail = {require("SecondNature/Core/UI/Toast").duration((getTimestampMs() - session.startedAt) / 1000)}
     if state.tierGoal and state.endPhase=="complete" then
         detail[#detail+1]=Tiers.label(state.tierGoal.kind,state.tierGoal.target) or "Requested tier"
     end
@@ -391,8 +385,7 @@ local function showSessionEnd(player, state)
         for _, id in ipairs(Runner.ids(plan)) do names[#names + 1] = modeTitle(id) end
         planTitle = table.concat(names, " and ")
     end
-    hud.show(player:getPlayerNum(), {
-        brand=Theme.brandMark, theme="mindful",
+    Alerts.card(player, {
         title=(planTitle or modeTitle(state.mode)) .. (stopped and " session stopped" or " session complete"),
         detail=table.concat(detail, " | "),
         status=state.endPhase, note=stopped and state.endMessage or nil,
@@ -445,13 +438,12 @@ function Controller.stop(player, reason, cause, nativeReason)
     Controller.noteDoors(player)
     local state = stateFor(player)
     state.switchTo = nil
-    if player:isDead() then Coexist.finishReload(player,state,false) end
+    if player:isDead() then require("SecondNature/Autopilot/Coexist").finishReload(player,state,false) end
     if state.active then
-        Log.headline(player,"job.stop","mode",state.mode,"reason",reason,"cause",cause,"native",nativeReason,"phase",state.phase,
-            "trip",state.excursion and state.excursion.stage,"supply",state.supplyKind,"loans",#state.loans,"tally",Controller.tally(state))
-        Log.endJob(player)
+        log:headline("job.stop", {"mode", state.mode, "reason", reason, "cause", cause, "native", nativeReason, "phase", state.phase, "trip", state.excursion and state.excursion.stage, "supply", state.supplyKind, "loans", #state.loans, "tally", Controller.tally(state)}, player)
+        Controller.endJobTrace(state, reason or "stopped")
         -- A job's end (a death included) is written at once, not with the next batch.
-        Log.flush()
+        log:flush()
     end
     MaskRestore.observe(player,state.maskRestore,queueFor(player))
     if cause ~= "switch" and state.mode ~= "treat" then Recovery.remember(player, false) end
@@ -466,7 +458,7 @@ function Controller.stop(player, reason, cause, nativeReason)
     state.excursion, state.lifestyleCourse, state.lifestylePickup, state.practiceCare, state.mindfulnessWatch = nil, nil, nil, nil, nil
     state.yielding, state.idleSince, state.cycleUntil = nil, nil, nil
     state.careHandoff, state.careWait, state.careReleaseSince = nil, nil, nil
-    if ActionYield.hasForeign(queueFor(player), state) then
+    if Actions.foreign(Body.of(player), "autopilot") then
         for _, loan in ipairs(state.loans) do loan.interference = true end
     end
     Controller.closeStudy(player,state,getTimestampMs(),"stop")
@@ -534,9 +526,7 @@ local function recordHomeStop(player, state, action)
         end
         -- Count and log here, including the final failure, before the stock
         -- stop clears the queue or the next tick disarms this session.
-        Log.event(player,"trip.home-walk-failed","action",tostring(action.Type),"attempt",trip.homeFailures,"limit",homeAttemptLimit,
-            "aim",action.secondNatureHomeAim or "stock-tile","displacementTiles",moved,
-            "to",trip.origin.x..":"..trip.origin.y..":"..trip.origin.z,"homeTile",Snap.square(getCell():getGridSquare(trip.origin.x,trip.origin.y,trip.origin.z)))
+        log:event("trip.home-walk-failed", {"action", tostring(action.Type), "attempt", trip.homeFailures, "limit", homeAttemptLimit, "aim", action.secondNatureHomeAim or "stock-tile", "displacementTiles", moved, "to", trip.origin.x..":"..trip.origin.y..":"..trip.origin.z, "homeTile", Describe.square(getCell():getGridSquare(trip.origin.x,trip.origin.y,trip.origin.z))}, player)
     elseif not state.inspectingUI and not state.contextVisible and (isClient() or getGameSpeed() <= 2) then
         -- Ordinary yielding clears pending before doing its own stop. A
         -- different, unexplained native stop does not authorize another walk.
@@ -567,7 +557,7 @@ local function timeScoutLeg(player,state,action)
         local now=getTimestampMs()
         if state.excursion~=trip or trip.stage~=leg or queueFor(player)[1]~=a
                 or state.contextVisible or state.inspectingUI or getGameSpeed()~=1
-                or ActionYield.hasForeign(queueFor(player),state)
+                or Actions.foreign(Body.of(player),"autopilot")
                 or player:pressedMovement(false) or player:pressedCancelAction()
                 or (record.last and (now<record.last or now-record.last>2000)) then
             trip.walkTiming.invalid=true
@@ -638,49 +628,40 @@ function Controller.restroomBoundary(player,state,action)
             or (course and course.before.preparation=="unclog")) or queueFor(player)[1] then return end
     state.lastUpdate=nil
     local native=player:getCharacterActions()
-    if native:isEmpty() and not ActionYield.nativeBusy(player) then
+    if native:isEmpty() and not Actions.nativeBusy(Body.of(player)) then
         Controller.update(player) -- normal need, safety, input, access and posture gates
     elseif native:isEmpty() or (native:size()==1 and action.action and native:contains(action.action)) then
         state.restroomDrain={handle=action.action,batch=state.pending,at=getTimestampMs()}
     end
 end
 
--- Outermost wrapper: record the evidence before our own handling changes it
--- and the outcome after the native callback has applied its effects.
-function Controller.traceAction(player,state,action,method)
-    if not Log.enabled() then return end
+-- The trace of each action of ours (Actions.watch handlers, run as the game's method begins).
+function Controller.traceAction(player,state,action)
+    if not log:enabled() then return end
     -- Adding to an empty queue starts an action before we can observe it.
     if not action.secondNatureTrace and action.isStarted and action:isStarted() then
-        action.secondNatureTrace={at=getTimestampMs(),needs=Snap.needs(player)}
+        action.secondNatureTrace={at=getTimestampMs(),needs=Describe.needs(player)}
     end
-    local inner=action[method]
-    action[method]=function(self,...)
+    Actions.watch(action,{name="autopilot",start=function(self)
+        self.secondNatureTrace={at=getTimestampMs(),needs=Describe.needs(player)}
+        log:detail("action.start", {"action", Describe.action(self), "phase", state.phase, "intent", state.message}, player)
+    end,stop=function(self)
         local trace=self.secondNatureTrace
-        if method=="start" then
-            trace={at=getTimestampMs(),needs=Snap.needs(player)}
-            self.secondNatureTrace=trace
-        elseif method=="stop" then
-            Controller.count(state,"stopped")
-            Log.event(player,"action.stopped","action",Snap.action(self),"phase",state.phase,
-                "by",state.pending==nil and "secondnature-release" or player:pressedMovement(false) and "movement-input"
-                    or player:pressedCancelAction() and "cancel-input" or player:isAiming() and "aim" or "game",
-                "ranMs",trace and getTimestampMs()-trace.at,"needsAtStart",trace and trace.needs)
-        end
-        local result=inner(self,...)
-        if method=="start" then
-            Log.detail(player,"action.start","action",Snap.action(self),"phase",state.phase,"intent",state.message)
-        elseif method=="perform" then
-            Controller.count(state,"done")
-            Log.detail(player,"action.done","action",Snap.action(self),"phase",state.phase,"ranMs",trace and getTimestampMs()-trace.at,
-                "needsAtStart",trace and trace.needs,"needsNow",Snap.needs(player))
-        end
-        return result
-    end
+        Controller.count(state,"stopped")
+        log:event("action.stopped", {"action", Describe.action(self), "phase", state.phase, "by", state.pending==nil and "secondnature-release" or player:pressedMovement(false) and "movement-input"
+                or player:pressedCancelAction() and "cancel-input" or player:isAiming() and "aim" or "game", "ranMs", trace and getTimestampMs()-trace.at, "needsAtStart", trace and trace.needs}, player)
+    end,perform=function(self)
+        local trace=self.secondNatureTrace
+        Controller.count(state,"done")
+        log:detail("action.done", {"action", Describe.action(self), "phase", state.phase, "ranMs", trace and getTimestampMs()-trace.at, "needsAtStart", trace and trace.needs, "needsNow", Describe.needs(player)}, player)
+    end})
 end
 
+-- Stamped as Autopilot's (Core/Body/Actions), counted in the batch and handled by this session, once per session.
 local function ownAction(player, state, action)
-    if action.secondNatureOwner == state then return end
-    action.secondNatureOwner = state
+    if action.secondNatureSession == state then return end
+    action.secondNatureSession = state
+    Actions.claim(action, "autopilot", state.phase)
     state.pending[#state.pending + 1] = action
     if state.excursion and state.excursion.stage == "outbound" then RouteOutcome.observe(action) end
     local finishTiming=timeScoutLeg(player,state,action)
@@ -727,7 +708,7 @@ local function ownAction(player, state, action)
                         self.secondNaturePostureBounced=true
                         state.yogaPostureBounces=1+(state.yogaPostureBounces or 0)
                         state.standStableSince=nil
-                        Log.event(player,"posture.bounce","practice","yoga","count",state.yogaPostureBounces,"afterMs",getTimestampMs()-yogaStarted)
+                        log:event("posture.bounce", {"practice", "yoga", "count", state.yogaPostureBounces, "afterMs", getTimestampMs()-yogaStarted}, player)
                     end
                     if pending and state.active and state.recovery and queue[1]==self then
                         return Controller.recoveryNativeStop(player,state,queue,self,original,...)
@@ -743,19 +724,19 @@ local function ownAction(player, state, action)
                         local stoppedAt = getTimestampMs()
                         self.secondNatureNativeStoppedAt = stoppedAt
                         if self.Type == Registry.practiceClass("yoga") and state.actionStarted and stoppedAt-state.actionStarted < 1000 then
-                            Log.event(player,"practice.startup-stop","practice","yoga","afterMs",stoppedAt-state.actionStarted,"started",self:isStarted())
+                            log:event("practice.startup-stop", {"practice", "yoga", "afterMs", stoppedAt-state.actionStarted, "started", self:isStarted()}, player)
                         end
                         sampleInspection(player, state, queue, stoppedAt)
                         if player:pressedMovement(false) then state.walkTakenOver=true end
                         state.trainingStopReason = state.trainingStopReason or unsafeReason(player, state)
-                        return ActionYield.nativeStop(player, state, self, original, ...)
+                        return Actions.nativeStop(Body.of(player), "autopilot", self, original, ...)
                     end
                     -- The stock walk invokes the base stop/reset on a native
                     -- failure. Reuse the deferred handoff only for a real
                     -- foreign successor, never start it over a draining Java head.
-                    if recordHomeStop(player, state, self) and ActionYield.hasForeign(queue, state) then
+                    if recordHomeStop(player, state, self) and Actions.foreign(Body.of(player), "autopilot") then
                         self.secondNatureHandoffTimeout = homeSettleTimeout
-                        return ActionYield.nativeStop(player, state, self, original, ...)
+                        return Actions.nativeStop(Body.of(player), "autopilot", self, original, ...)
                     end
                     -- Outbound pathing and masked care can stop between polls
                     -- too. A stock base stop resets its entire Lua queue.
@@ -777,15 +758,17 @@ local function ownAction(player, state, action)
                             if player:pressedMovement(false) then state.walkTakenOver=true end
                             state.trainingStopReason = state.trainingStopReason or unsafeReason(player,state)
                         end
-                        return ActionYield.nativeStop(player,state,self,original,...)
+                        return Actions.nativeStop(Body.of(player),"autopilot",self,original,...)
                     end
                 end
                 -- A foreign successor may begin and append its own children
                 -- inside stock perform(). Those children are never ours.
-                if not pending or ActionYield.hasForeign(queue, state) then return original(self, ...) end
+                if not pending or Actions.foreign(Body.of(player), "autopilot") then return original(self, ...) end
                 local before = {}
                 for _, queued in ipairs(queue) do before[queued] = true end
-                local result = original(self, ...)
+                local result, args = nil, {n = select("#", ...), ...}
+                local ok, err = Actions.own(Body.of(player), "autopilot", function() result = original(self, unpack(args, 1, args.n)) end, state.phase)
+                if not ok then error(err, 0) end
                 if state.pending == pending and method=="perform" and self.secondNatureYogaStand then
                     local now=getTimestampMs()
                     state.yogaStandCompletedAt=now
@@ -800,9 +783,9 @@ local function ownAction(player, state, action)
                 end
                 return result
             end
-            Controller.traceAction(player,state,action,method)
         end
     end
+    Controller.traceAction(player,state,action)
 end
 
 function Controller.canShareMindfulnessWatch(state,phase)
@@ -816,7 +799,6 @@ end
 -- followed by another batch of ours. The claim is short-lived: it lapses by itself when the batches stop.
 Controller.CLAIM_MS = 20000
 function Controller.holdsBody(player, phase)
-    local Body = require "SecondNature/Core/Body/Body"
     local Control = require "SecondNature/Core/Body/Control"
     local ok, holder = Control.claim(Body.of(player), "autopilot", "care", phase, { ttlMs = Controller.CLAIM_MS })
     -- (Another automation mod driving the survivor is Autopilot's own Coexist rules to weigh, urgent needs included: only a
@@ -828,13 +810,13 @@ end
 local function ownBatch(player, state, phase, message, addActions)
     local held, holder = Controller.holdsBody(player, phase)
     if not held then
-        Log.event(player, "queue.refused", "phase", phase, "intent", message, "why", "the survivor is held by " .. tostring(holder and holder.module or "another"))
+        log:event("queue.refused", {"phase", phase, "intent", message, "why", "the survivor is held by " .. tostring(holder and holder.module or "another")}, player)
         return false
     end
     -- What a receipt covers is on the disk before the action that changes it is queued (Receipt.durable): when the write
     -- failed, nothing is queued and the next try writes it again.
     if not Receipt.durable(player) then
-        Log.event(player, "queue.refused", "phase", phase, "intent", message, "why", "the receipt could not be written")
+        log:event("queue.refused", {"phase", phase, "intent", message, "why", "the receipt could not be written"}, player)
         return false
     end
     local before = {}
@@ -846,7 +828,9 @@ local function ownBatch(player, state, phase, message, addActions)
         if state.mindfulnessWatch and state.mindfulnessWatch.target=="hunger" then state.hungerAid=nil end
         state.mindfulnessWatch=nil
     end
-    addActions()
+    -- Each action is Autopilot's as the game gets it (Core/Body/Actions.own): no transfer of ours merges into anyone else's.
+    local ok, err = Actions.own(Body.of(player), "autopilot", addActions, phase)
+    if not ok then error(err, 0) end
     -- A synchronous callback may already have stopped or yielded this
     -- session. Never claim a replacement queue or reinstate its old phase.
     if state.pending ~= batch then return false end
@@ -860,10 +844,10 @@ local function ownBatch(player, state, phase, message, addActions)
     state.actionStarted = getTimestampMs()
     local queued=#state.pending>0
     if queued then Controller.count(state,"queued") end
-    if Log.enabled() then
+    if log:enabled() then
         local names={}
-        for _,action in ipairs(state.pending) do names[#names+1]=Snap.action(action) end
-        Log.event(player,queued and "queue" or "queue.refused","phase",phase,"intent",message,"actions",table.concat(names," > "))
+        for _,action in ipairs(state.pending) do names[#names+1]=Describe.action(action) end
+        log:event(queued and "queue" or "queue.refused", {"phase", phase, "intent", message, "actions", table.concat(names," > ")}, player)
     end
     setPhase(state, phase, message, not queued and trainingPhase(phase) and "admission-retry" or nil)
     -- Autopilot's own actions are not the player coming back: Presence still
@@ -878,7 +862,7 @@ end
 
 function Controller.restoreMask(player, state, now)
     if not state.maskRestore then return false end
-    if player:pressedMovement(false) or #queueFor(player)>0 or ActionYield.nativeBusy(player) then return true end
+    if player:pressedMovement(false) or #queueFor(player)>0 or Actions.nativeBusy(Body.of(player)) then return true end
     local status, action = MaskRestore.next(player,state.maskRestore,now)
     if status=="wait" then return true end
     if status=="wear" then
@@ -938,8 +922,8 @@ function Controller.restoreBags(player, state, now)
     if receipt.carry and (Receipt.owed(player) or (state.active and now - (receipt.parkedAt or 0) < 15000)) then return false end
     if state.active then
         if not receipt.carry and not careBagsDue(state, receipt, now) then return false end
-        if player:pressedMovement(false) or #queueFor(player)>0 or ActionYield.nativeBusy(player) then return false end
-    elseif player:pressedMovement(false) or #queueFor(player)>0 or ActionYield.nativeBusy(player) then return true end
+        if player:pressedMovement(false) or #queueFor(player)>0 or Actions.nativeBusy(Body.of(player)) then return false end
+    elseif player:pressedMovement(false) or #queueFor(player)>0 or Actions.nativeBusy(Body.of(player)) then return true end
     if not receipt.restoring then BagPark.restart(receipt); receipt.restoring = true end
     local kind, queue = BagPark.next(player, receipt)
     if kind ~= "done" then
@@ -957,7 +941,7 @@ function Controller.restoreBags(player, state, now)
     end
     state.bagPark, state.bagNotice = nil, receipt.notice
     BagPark.close(player, receipt)
-    Log.event(player,"bags.restored","notice",receipt.notice)
+    log:event("bags.restored", {"notice", receipt.notice}, player)
     return false
 end
 
@@ -968,7 +952,7 @@ local function loanFor(player, state, item)
     local loan = Supplies.loan(player, item)
     if loan then
         state.loans[#state.loans + 1] = loan
-        Log.event(player,"loan.borrow","item",Snap.item(item),"from",Snap.container(loan.origin),"floor",loan.floor and Snap.square(loan.floor.square),"open",#state.loans)
+        log:event("loan.borrow", {"item", Describe.item(item), "from", Describe.container(loan.origin), "floor", loan.floor and Describe.square(loan.floor.square), "open", #state.loans}, player)
     end
     return loan
 end
@@ -976,7 +960,7 @@ end
 local function returnBorrowed(player, state)
     state.returnNotice = nil
     -- What a plan borrowed goes back after Auto All's job, not during it (it holds the survivor between its own batches).
-    local paused = Coexist.owner(player)
+    local paused = Recovery.otherAutomation(player)
     for index = #state.loans, 1, -1 do
         local loan = state.loans[index]
         local action, notice, complete, more
@@ -994,7 +978,7 @@ local function returnBorrowed(player, state)
                     state.planStays[fullType] = (state.planStays[fullType] or 0) + loan.count
                 end
             end
-            Log.event(player,"loan.settled","item",Snap.item(loan.original),"notice",loan.notice,"left",#state.loans-1)
+            log:event("loan.settled", {"item", Describe.item(loan.original), "notice", loan.notice, "left", #state.loans-1}, player)
             state.returnNotice = state.returnNotice or loan.notice
             table.remove(state.loans, index)
         elseif action then
@@ -1007,7 +991,7 @@ local function returnBorrowed(player, state)
         else
             if notice and loan.loggedNotice~=notice then
                 loan.loggedNotice=notice
-                Log.event(player,"loan.blocked","item",Snap.item(loan.original),"to",Snap.container(loan.origin),"reason",notice)
+                log:event("loan.blocked", {"item", Describe.item(loan.original), "to", Describe.container(loan.origin), "reason", notice}, player)
             end
             state.returnNotice = state.returnNotice or notice
         end
@@ -1057,13 +1041,13 @@ local function excursionMotion(player, state)
     if player:pressedMovement(false) or player:pressedCancelAction() then return false end
     local current = queueFor(player)[1]
     -- Our own care action moving the survivor is not the player walking off.
-    if current and current.secondNatureOwner == state and (fixtureCare[state.phase] or Runner.ownWalk(state)) then return true end
+    if current and Actions.mine(current,"autopilot") and (fixtureCare[state.phase] or Runner.ownWalk(state)) then return true end
     -- The kitchen walks to the stove and back without a trip of its own, and
     -- first aid to a first aid kit and back to its shelf.
     if not (state.excursion or state.phase == "kitchen" or state.phase == "firstaid" or state.closing or state.shelter and state.shelter.walked) then return false end
     -- A stop on the way out is part of the walk: the door shut behind the survivor, a car's door opened
     -- or put back. The survivor may still be moving for a frame as it arrives.
-    if current then return current.secondNatureOwner == state and (routeAction(current) or Outdoors.stopAction(current)) end
+    if current then return Actions.mine(current,"autopilot") and (routeAction(current) or Outdoors.stopAction(current)) end
     -- Native motion can outlive the queued walk by a frame at completion or path failure.
     if state.phase == "travelling" or state.phase == "bed" or state.phase == "kitchen" or state.phase == "firstaid" then
         for _, action in ipairs(state.pending or {}) do
@@ -1105,10 +1089,11 @@ unsafeReason = function(player, state)
     if player:pressedCancelAction() and not (state and state.uiCancelHeld) then return "Cancelled by your input." end
     if player:isAttacking() then return "Stopped because you started attacking." end
     if state and state.active then
+        local Yield=require "SecondNature/Autopilot/ActionYield"
         local walked=state.walkTakenOver or player:pressedMovement(false)
-        local foreignMove=ActionYield.foreignMoving(player,queueFor(player),state)
+        local foreignMove=Yield.foreignMoving(player,queueFor(player))
         if walked or foreignMove then
-            ActionYield.rememberPosition(state,player)
+            Yield.rememberPosition(state,player)
             state.parkedTrip=nil
             if state.excursion then
                 -- The player or a real foreign job took over movement. Do
@@ -1116,15 +1101,15 @@ unsafeReason = function(player, state)
                 state.excursion=nil
                 state.walkTakenOver=true
             end
-        elseif ActionYield.leftArea(state, player, excursionMotion(player, state)) then
+        elseif Yield.leftArea(state, player, excursionMotion(player, state)) then
             return "Cancelled because you moved unexpectedly or changed floor."
         end
-    elseif player:isPlayerMoving() and (player:pressedMovement(false) or not ActionYield.nativeBusy(player)) then
+    elseif player:isPlayerMoving() and (player:pressedMovement(false) or not Actions.nativeBusy(Body.of(player))) then
         return "Stop moving before training."
     end
     -- The right button both aims and opens every menu. A click is not combat,
     -- whichever of the two the game reports first; holding it is.
-    local inspecting = ActionYield.contextOpen(player)
+    local inspecting = Presence.attending(Body.of(player)) and Presence.menuOpen(Body.of(player))
     if state then state.contextVisible = inspecting end
     if (player:isAiming() and not Runner.ownWalk(state)) or (player:pressedAim() and not inspecting and not (state and state.inspectingUI)) then
         if not state then return "Stop aiming before starting training." end
@@ -1143,7 +1128,7 @@ function Controller.threatYields(player,state,now)
     local level,reason=Recovery.readGuard(player,state)
     if level~="clear" then
         state.threatAt=level~="bleeding" and now or nil
-        if level=="engaged" or Recovery.optionalWork(player,state) or ActionYield.hasForeign(queueFor(player),state) then
+        if level=="engaged" or Recovery.optionalWork(player,state) or Actions.foreign(Body.of(player),"autopilot") then
             Controller.pauseRecovery(player,state,"Paused: "..reason..". Continues when it is safe.","recovery-danger")
             return true
         end
@@ -1162,15 +1147,15 @@ function Controller.recoveryInterruption(player,state,queue)
     if state.trainingStopReason then return state.trainingStopReason,"stop" end
     if player:isDead() then return "Stopped because the survivor died.","stop" end
     local priorContext=state.contextVisible
-    state.contextVisible=ActionYield.contextOpen(player)
+    state.contextVisible=Presence.attending(Body.of(player)) and Presence.menuOpen(Body.of(player))
     local now=getTimestampMs()
-    local unattended=state.mode=="recovery" and Presence.away(player,now) and Presence.quietMs(player,now)>=Tune.takeOverQuietMs
-    if unattended or (state.mode=="treat" and (state.contextVisible or state.inspectingUI) and Presence.away(player,now)
+    local unattended=state.mode=="recovery" and Recovery.away(player) and Presence.quietMs(Body.of(player))>=Tune.takeOverQuietMs
+    if unattended or (state.mode=="treat" and (state.contextVisible or state.inspectingUI) and Recovery.away(player)
             and (Needs.level(player,"water")>=3 or Needs.level(player,"food")>=3 or state.guard and state.guard.level=="bleeding")) then
         state.contextVisible,state.inspectingUI=false,nil
     end
     if player:pressedCancelAction() then
-        if priorContext or state.contextVisible or ActionYield.contextShown(player) then state.uiCancelHeld=true end
+        if priorContext or state.contextVisible or Presence.menuOpen(Body.of(player)) then state.uiCancelHeld=true end
         -- Escape also opens the game's own menu. It means "not now", never
         -- "stop looking after this survivor".
         if not state.uiCancelHeld then return "Cancelled by your input. Autopilot stays on.","manual-input" end
@@ -1179,12 +1164,13 @@ function Controller.recoveryInterruption(player,state,queue)
     local square=player:getSquare()
     local walking
     if square then
+        local Yield=require "SecondNature/Autopilot/ActionYield"
         local ownWalk=excursionMotion(player,state)
-        local queuedWalk=unattended and ActionYield.foreignMoving(player,queue,state)
+        local queuedWalk=unattended and Yield.foreignMoving(player,queue)
         walking=player:pressedMovement(true) or state.walkTakenOver or (player:isPlayerMoving() and not ownWalk and not queuedWalk)
-            or ActionYield.leftArea(state,player,ownWalk or queuedWalk)
+            or Yield.leftArea(state,player,ownWalk or queuedWalk)
         if walking then
-            ActionYield.rememberPosition(state,player)
+            Yield.rememberPosition(state,player)
             state.excursion,state.walkTakenOver,state.parkedTrip,state.closing=nil,nil,nil,nil
         end
     else
@@ -1200,7 +1186,7 @@ function Controller.recoveryInterruption(player,state,queue)
     -- is the best the survivor has). Not on fire, and not while the player is here to take over.
     local trip=state.excursion or state.parkedTrip
     local fleeing=level=="engaged" and trip and trip.outdoor and (trip.stage=="homebound" or trip.stage=="resume-home")
-        and Presence.away(player,getTimestampMs()) and not player:isOnFire()
+        and Recovery.away(player) and not player:isOnFire()
     local windowTrip=state.guard and state.guard.window and state.excursion and not state.excursion.outdoor
     if (level=="engaged" and not fleeing) or state.guard and not windowTrip and Recovery.optionalWork(player,state) then
         Recovery.parkTrip(state)
@@ -1244,7 +1230,7 @@ function Controller.recoveryNativeStop(player,state,queue,action,original,...)
     end
     -- Diet, paperwork, and posture actions can also receive native stops.
     -- Preserve other work, including a successor appended inside stock stop.
-    return ActionYield.nativeStop(player,state,action,original,...)
+    return Actions.nativeStop(Body.of(player),"autopilot",action,original,...)
 end
 
 local wellnessDisabled = "Lifestyle Wellness is disabled in this world."
@@ -1330,7 +1316,7 @@ end
 -- its own. Recovery has none: it keeps watching and tries again later.
 function Controller.postureFailed(player,state,message)
     if not state.recovery then Controller.stop(player,message); return end
-    Log.event(player,"posture.failed","reason",message)
+    log:event("posture.failed", {"reason", message}, player)
     local now=getTimestampMs()
     state.practiceCare,state.practiceCareNext,state.postureRetryAt=nil,now+120000,now+60000
     local goal=state.recoveryTier
@@ -1429,8 +1415,7 @@ local function yieldToPlayer(player, state, unexplained, walking, settling, paus
         Controller.count(state,"yields")
         state.yieldedAt=getTimestampMs()
         if cause=="walking" or cause=="manual-input" then Controller.noteTakeover(state,state.yieldedAt) end
-        Log.event(player,"yield","cause",cause,"reason",pauseReason,"phase",state.phase,"unexplained",unexplained or nil,
-            "walking",walking or nil,"trip",state.excursion and state.excursion.stage,"practice",state.trainingKind,"lostCount",state.unknownPauses)
+        log:event("yield", {"cause", cause, "reason", pauseReason, "phase", state.phase, "unexplained", unexplained or nil, "walking", walking or nil, "trip", state.excursion and state.excursion.stage, "practice", state.trainingKind, "lostCount", state.unknownPauses, "queue", Describe.queue(player)}, player)
         local tier=state.tierGoal or state.turnTier
         if tier then tier.head,tier.sampleAt,tier.waitAt=nil,nil,nil end
         local strict=state.recoveryTier
@@ -1729,20 +1714,16 @@ end
 function Controller.scoutIntakeTrace(player,state,event,reason,detail)
     local trip=state.excursion
     local intake=trip and trip.intake
-    Log.event(player,"supply."..event,"kind",state.supplyKind or intake and intake.kind,"reason",reason,"leg",trip and trip.traceId,
-        "item",Snap.item(state.supplyItem or intake and intake.item),"detail",detail)
+    log:event("supply."..event, {"kind", state.supplyKind or intake and intake.kind, "reason", reason, "leg", trip and trip.traceId, "item", Describe.item(state.supplyItem or intake and intake.item), "detail", detail}, player)
 end
 
 -- The candidates that were weighed, the winner, and why the rest lost.
 function Controller.traceChoice(player,state,kind,entry,explain,collect)
     if not explain then return end
     local item=entry and (entry.item or entry.transfer and entry.transfer.source.item)
-    local chosen=entry and (item and Snap.item(item) or entry.source and Snap.object(entry.source.object)) or "none"
+    local chosen=entry and (item and Describe.item(item) or entry.source and Describe.object(entry.source.object)) or "none"
     local considered=table.concat(explain,"; ")
-    Log.change(player,"supply.choice."..kind,chosen..considered,"kind",kind,"collect",collect,"trip",state.excursion and state.excursion.stage,
-        "chosen",chosen,"via",entry and (entry.source and "drink-in-place" or entry.transfer and "pour-into-vessel" or "carry-and-use"),
-        "utility",entry and entry.plan and entry.plan.utility,"portion",entry and entry.plan and entry.plan.fraction,
-        "candidates",#explain,"considered",considered~="" and considered or nil)
+    log:change("supply.choice."..kind, chosen..considered, {"kind", kind, "collect", collect, "trip", state.excursion and state.excursion.stage, "chosen", chosen, "via", entry and (entry.source and "drink-in-place" or entry.transfer and "pour-into-vessel" or "carry-and-use"), "utility", entry and entry.plan and entry.plan.utility, "portion", entry and entry.plan and entry.plan.fraction, "candidates", #explain, "considered", considered~="" and considered or nil}, player)
 end
 
 function Controller.scoutOwnsIntake(state,item)
@@ -1872,12 +1853,7 @@ function Controller.scoutTrace(player,state,trip,event,reason)
         or target.item and "ground" or "world") or trip.traceSource or "none"
     trip.traceSource,trip.traceStock,trip.traceKey=source,stock,target and target.key or trip.traceKey
     local x,y=player:getX(),player:getY()
-    Log.event(player,"trip."..event,"leg",trip.traceId,"stage",trip.stage,"mode",state.mode,"need",trip.kind or trip.traceKind,
-        "needLevel",(trip.kind=="water" or trip.kind=="food") and Needs.level(player,trip.kind) or nil,
-        "source",source,"stock",stock,"key",trip.traceKey,"reason",reason,"elapsedMs",trip.traceAt and now-trip.traceAt,
-        "home",origin and origin.x..":"..origin.y..":"..origin.z or "unknown",
-        "homeTiles",origin and x and y and string.format("%.1f",math.sqrt((x-origin.x-.5)^2+(y-origin.y-.5)^2)) or nil,
-        "target",target and Snap.target(target) or nil)
+    log:event("trip."..event, {"leg", trip.traceId, "stage", trip.stage, "mode", state.mode, "need", trip.kind or trip.traceKind, "needLevel", (trip.kind=="water" or trip.kind=="food") and Needs.level(player,trip.kind) or nil, "source", source, "stock", stock, "key", trip.traceKey, "reason", reason, "elapsedMs", trip.traceAt and now-trip.traceAt, "home", origin and origin.x..":"..origin.y..":"..origin.z or "unknown", "homeTiles", origin and x and y and string.format("%.1f",math.sqrt((x-origin.x-.5)^2+(y-origin.y-.5)^2)) or nil, "target", target and Describe.target(target) or nil}, player)
 end
 
 local function vehicleTargetAvailable(player, target)
@@ -1924,8 +1900,7 @@ function Controller.rejectScoutPath(state,trip,now,reason)
     local policy=SurvivalRoute.reject(state.travelRejected,trip.target,trip.kind,now)
     local room=(not reason or reason:find("path-failed",1,true) or reason:find("native-failed",1,true))
         and SurvivalRoute.rejectRoom(state.travelRejected,trip.target,resolveOrigin(trip.origin),now)
-    Log.event(state.player,"trip.reject","need",trip.kind,"source",trip.target.key,"reason",reason or "native-path-failed",
-        "retry",policy,"wholeRoom",room or nil)
+    log:event("trip.reject", {"need", trip.kind, "source", trip.target.key, "reason", reason or "native-path-failed", "retry", policy, "wholeRoom", room or nil}, state.player)
 end
 
 -- Reached, but no use. For an unknown container that is all there is to learn
@@ -2029,8 +2004,8 @@ end
 -- watch a radius-bound walk against its limit. Stands up again (only a crouch it set) when the trip ends.
 function Controller.outdoorTick(player,state)
     local now=getTimestampMs()
-    -- Watching starts and stops with the job: what is not watched is not known to be quiet (Outdoors.observe).
-    if state.active then Outdoors.observe(player,now) end
+    -- Watching starts and stops with the job: what is not watched is not known to be quiet (Safety/Danger.quietFor).
+    if state.active then require("SecondNature/Core/Safety/Danger").quietFor(require("SecondNature/Core/Body/Body").of(player),now) end
     Outdoors.quietly(player,state,now)
     local trip=state.active and state.excursion
     -- A round out in the roaming area notes the doors it opens as a trip does, so the walk home shuts them.
@@ -2073,7 +2048,7 @@ function Controller.shelter(player,state,now)
         Alerts.clear(player,"followed")
         return false
     end
-    if state.pending or #queueFor(player)>0 or ActionYield.nativeBusy(player) then return false end
+    if state.pending or #queueFor(player)>0 or Actions.nativeBusy(Body.of(player)) then return false end
     local here=player:getSquare()
     -- Only from inside: a survivor still outside gets in first (the way home is not held for danger), and is checked
     -- where it comes in. The door of the room is shut only when it is open this moment and the survivor stands beside it.
@@ -2084,7 +2059,7 @@ function Controller.shelter(player,state,now)
         local actions=plan and Outdoors.shelterActions(player,plan)
         if actions and #actions>0 then
             shelter.plan=plan
-            Log.event(player,"outdoors.shelter","room",plan.room and plan.room.name,"crossing",plan.crosses)
+            log:event("outdoors.shelter", {"room", plan.room and plan.room.name, "crossing", plan.crosses}, player)
             if ownBatch(player,state,"travelling","Shutting itself in a room with a door: something followed the survivor in.",function()
                 for _,action in ipairs(actions) do ISTimedActionQueue.add(action) end
             end) then return true end
@@ -2109,7 +2084,7 @@ function Controller.hide(player,state,origin)
     local actions=plan and Outdoors.shelterActions(player,plan)
     if not actions or #actions==0 then return false end
     state.shelter={at=getTimestampMs(),present=false,hide=true,origin=origin,walked=true,plan=plan}
-    Log.event(player,"outdoors.shelter","room",plan.room and plan.room.name,"crossing",plan.crosses,"hide",true)
+    log:event("outdoors.shelter", {"room", plan.room and plan.room.name, "crossing", plan.crosses, "hide", true}, player)
     local queued=ownBatch(player,state,"travelling","Hiding in a room with a door: zombies are in view.",function()
         for _,action in ipairs(actions) do ISTimedActionQueue.add(action) end
     end)
@@ -2141,7 +2116,7 @@ end
 -- controls) a chase: the way in is not optional work.
 function Controller.mayUnpark(player,state,now)
     if not state.guard then return true end
-    return state.parkedTrip.outdoor and (state.guard.level=="wary" or Presence.away(player,now)) or false
+    return state.parkedTrip.outdoor and (state.guard.level=="wary" or Recovery.away(player)) or false
 end
 
 function Controller.doorStep(player,state,trip,now)
@@ -2250,7 +2225,7 @@ function Controller.closeLeftOpen(player,state,now)
     end
     if state.closing then return true end
     if not state.recovery or state.pending or state.excursion or state.shelter or state.guard or #queueFor(player)>0
-            or player:isAsleep() or Danger.read(player)~="clear" or not Recovery.permit(player,state,"explore",now) then return false end
+            or player:isAsleep() or Recovery.danger(player)~="clear" or not Recovery.permit(player,state,"explore",now) then return false end
     if state.leftOpenAt and now<state.leftOpenAt then return false end
     state.leftOpenAt=now+30000
     if Outdoors.settle(player)==0 then return false end
@@ -2384,7 +2359,7 @@ function Controller.yieldUnknownScout(player,state,target,kind)
     end
     if state.practiceCare then return true end
     local head=queueFor(player)[1]
-    if head and head.secondNatureOwner==state and not head.secondNatureStopped
+    if head and Actions.mine(head,"autopilot") and not head.secondNatureStopped
             and (isPractice(head,"meditation") or isPractice(head,"yoga")) then return true end
     if state.tierGoal then
         return (state.tierGoal.kind=="meditation" and meditationGate(player) or yogaAdmission(player)).ready
@@ -2487,7 +2462,7 @@ function Controller.noteBlindTrip(player,state,trip,now)
         state.travelRejected=state.travelRejected or {}
         SurvivalRoute.aside(state.travelRejected,trip.target,now,Tune.asideMs)
         record.at=now
-        Log.event(player,"trip.aside","need",trip.kind,"key",key,"inARow",record.streak,"waitS",Tune.asideMs/1000)
+        log:event("trip.aside", {"need", trip.kind, "key", key, "inARow", record.streak, "waitS", Tune.asideMs/1000}, player)
         return
     end
     if repeated then return end
@@ -2497,7 +2472,7 @@ function Controller.noteBlindTrip(player,state,trip,now)
         local wait=math.min(blindWaitLimitMs,blindWaitMs*2^(record.count-blindTrips))
         if (trip.kind=="food" or trip.kind=="water") and Needs.level(player,trip.kind)>=Tune.severeLevel then wait=math.min(wait,Tune.severeWaitMs) end
         record.nextAt=now+wait
-        Log.event(player,"trip.backoff","need",trip.kind,"failedTrips",record.count,"waitS",wait/1000)
+        log:event("trip.backoff", {"need", trip.kind, "failedTrips", record.count, "waitS", wait/1000}, player)
     end
 end
 
@@ -2682,7 +2657,7 @@ local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target
             route and "no-native-action-queued" or "no-legal-approach")
         state.pending,state.excursion,state.travelScan=nil,prior,nil
         if target.remembered then ScoutMemory.forget(state.scoutMemory,target) end
-        if state.releasePending or #queueFor(player)>0 or ActionYield.nativeBusy(player) then return true end
+        if state.releasePending or #queueFor(player)>0 or Actions.nativeBusy(Body.of(player)) then return true end
     end
     return queued
 end
@@ -2829,7 +2804,7 @@ function Controller.roamHome(player,state,now)
     walk=walk or {}
     state.excursion={origin={x=origin.x,y=origin.y,z=origin.z,pointX=origin.pointX,pointY=origin.pointY},stage="resume-home",kind="roam",roaming=true,
         outdoor=(ok and outside==true) or walk.wasOut or nil,tag=walk.tag,path=walk.path,wasOut=walk.wasOut,doorSeen=walk.doorSeen}
-    Log.event(player,"roam.home","need",need,"x",origin.x,"y",origin.y,"z",origin.z)
+    log:event("roam.home", {"need", need, "x", origin.x, "y", origin.y, "z", origin.z}, player)
     return returnToOrigin(player,state,now)
 end
 
@@ -2858,7 +2833,7 @@ local function checkHomeRecovery(player, state, queue, now)
         Controller.giveUp(player, trip.homeCancelled)
         return true
     end
-    if trip.homeStopRecorded and trip.homeStopRecorded.secondNatureNativeHandoffExpired then
+    if trip.homeStopRecorded and trip.homeStopRecorded.secondNatureHandoffExpired then
         Controller.giveUp(player, "The return walk did not settle. Stopped without forcing movement.")
         return true
     end
@@ -2882,7 +2857,7 @@ local function checkHomeRecovery(player, state, queue, now)
     local staleOwned = (not queue[1] or queue[1] == failed) and failed and failed.action
         and native:size() == 1 and native:contains(failed.action)
     local staleFlag = (not queue[1] or queue[1] == failed) and native:isEmpty()
-        and (queue[1] ~= nil or ActionYield.nativeBusy(player) or state.releasePending)
+        and (queue[1] ~= nil or Actions.nativeBusy(Body.of(player)) or state.releasePending)
     if staleOwned or staleFlag then
         Controller.giveUp(player, "The return walk did not settle. Stopped without forcing movement.")
         return true
@@ -2910,7 +2885,7 @@ local function supply(player, state, kind, onlyWorldWater, waterObject, exactCon
         if not source then return false end
         entry = {source=source}
     else
-        local explain = Log.enabled() and {} or nil
+        local explain = log:enabled() and {} or nil
         entry = Supplies.choose(player, kind, collect, state.rejected, onlyWorldWater, exactContainer, explain)
         Controller.traceChoice(player,state,kind,entry,explain,collect)
     end
@@ -3014,7 +2989,7 @@ local function train(player, state, kind, bridge, course)
     if not Tiers.wellnessEnabled() then return false end
     if state.cycleUntil then
         local remaining = state.cycleUntil - getTimestampMs()
-        if remaining > 0 and remaining <= ActionYield.cooperativeWindowMs then
+        if remaining > 0 and remaining <= Controller.cooperativeWindowMs then
             setPhase(state, "between", "Waiting briefly before the next training action.")
             return
         end
@@ -3065,7 +3040,7 @@ local function train(player, state, kind, bridge, course)
     local option = kind == "meditation" and ZenWellnessContextMenu.Options.Meditation or ZenWellnessContextMenu.Options.Yoga
     -- Lifestyle's onAction clears the stock queue. Check at admission too,
     -- not just at the beginning of the controller tick.
-    if #queueFor(player) > 0 or ActionYield.nativeBusy(player) then yieldToPlayer(player, state); return end
+    if #queueFor(player) > 0 or Actions.nativeBusy(Body.of(player)) then yieldToPlayer(player, state); return end
     -- Lifestyle is about to take the worn bags off. Too heavy to carry off the
     -- body, they are set down first, in a batch of their own: Lifestyle's
     -- onAction clears the queue. The session starts at the next boundary.
@@ -3076,7 +3051,7 @@ local function train(player, state, kind, bridge, course)
     for _, placed in ipairs(state.bagPark and state.bagPark.placed or {}) do
         local floor = Controller.floorText(placed.z)
         Decisions.note(state, "bags-placed", "Your " .. placed.name .. " is placed on the floor at " .. placed.at .. floor .. ".")
-        Log.event(player, "bags.settled", "item", placed.name, "at", placed.at, "z", placed.z)
+        log:event("bags.settled", {"item", placed.name, "at", placed.at, "z", placed.z}, player)
     end
     if state.bagPark then state.bagPark.placed = nil end
     if fix then return ownBatch(player, state, "parking-bags", "Placing the bag the game dropped, so it is not cleaned up.", fix) end
@@ -3097,7 +3072,7 @@ local function train(player, state, kind, bridge, course)
             function() receipt = BagPark.queuePlace(player, bags, state.bagPark) end)
         if receipt then
             state.bagPark = receipt
-            Log.event(player,"bags.placed","count",#bags.bags,"why",bags.why,"weight",bags.after,"limit",bags.limit)
+            log:event("bags.placed", {"count", #bags.bags, "why", bags.why, "weight", bags.after, "limit", bags.limit}, player)
             Controller.markCareBags(state)
             return queued
         end
@@ -3243,8 +3218,7 @@ local function queueLifestyle(player, state, target, now, useOnly)
     local queued=ownBatch(player,state,target.kind,name,function()
         course=LifestyleCare.begin(player,target,state,useOnly)
     end)
-    Log.event(player,"lifestyle.begin","kind",target.kind,"queued",queued,"accepted",course~=nil,"key",target.key,
-        "object",target.object and Snap.object(target.object),"item",target.item and Snap.item(target.item),"ground",target.ground)
+    log:event("lifestyle.begin", {"kind", target.kind, "queued", queued, "accepted", course~=nil, "key", target.key, "object", target.object and Describe.object(target.object), "item", target.item and Describe.item(target.item), "ground", target.ground}, player)
     if queued and course then
         state.lifestyleCourse=course
         if target.kind=="restroom" then
@@ -3560,7 +3534,7 @@ local function chooseCare(player, state)
     if sleepAdmitted(bedtime) and Recovery.permit(player,state,"sleep",getTimestampMs()) then
         -- Both native entry points clear the queue, even with a non-player
         -- successor. Never pass a queued or draining action to either.
-        if #queueFor(player)>0 or ActionYield.nativeBusy(player) then yieldToPlayer(player,state); return true end
+        if #queueFor(player)>0 or Actions.nativeBusy(Body.of(player)) then yieldToPlayer(player,state); return true end
         if Recovery.beforeSleep(player,state,getTimestampMs()) then return true end
         if bedtime=="confirm" then
             ISWorldObjectContextMenu.onConfirmSleep(nil,{internal="YES"},player:getPlayerNum(),nil)
@@ -3589,14 +3563,11 @@ end
 local function care(player,state)
     Recovery.prepareCare(player,state,getTimestampMs())
     local acted=chooseCare(player,state)
-    if Log.enabled() then
+    if log:enabled() then
         local water,food=Needs.level(player,"water"),Needs.level(player,"food")
         local outcome=acted and state.phase or "nothing-to-do"
-        Log.change(player,"care",table.concat({water,food,outcome,tostring(state.sleepBlock),tostring(state.noConfirmedFood),
-            tostring(state.supplyMissingReason),tostring(state.careNotice)},"|"),
-            "outcome",outcome,"waterDue",Needs.due(player,"water"),"waterLevel",water,"foodDue",Needs.due(player,"food"),"foodLevel",food,
-            "lowHealth",state.lowHealth,"sleepBlock",state.sleepBlock,"noConfirmedFood",state.noConfirmedFood,
-            "missing",state.supplyMissingReason,"notice",state.careNotice)
+        log:change("care", table.concat({water,food,outcome,tostring(state.sleepBlock),tostring(state.noConfirmedFood),
+            tostring(state.supplyMissingReason),tostring(state.careNotice)},"|"), {"outcome", outcome, "waterDue", Needs.due(player,"water"), "waterLevel", water, "foodDue", Needs.due(player,"food"), "foodLevel", food, "lowHealth", state.lowHealth, "sleepBlock", state.sleepBlock, "noConfirmedFood", state.noConfirmedFood, "missing", state.supplyMissingReason, "notice", state.careNotice}, player)
     end
     return acted
 end
@@ -3710,7 +3681,7 @@ function Controller.observeMindfulness(player,state,head,now)
         return
     end
     -- Ordinary training may coexist only with no direct matching benefit.
-    if head and (head.secondNatureOwner~=state or not Controller.canShareMindfulnessWatch(state,state.phase)) then
+    if head and (not Actions.mine(head,"autopilot") or not Controller.canShareMindfulnessWatch(state,state.phase)) then
         state.mindfulnessWatch=nil
         return
     end
@@ -3724,7 +3695,7 @@ function Controller.observeMindfulness(player,state,head,now)
             if criticalNeed(player,"food") then state.hungerAid.best=readings.HUNGER end
         end
         state.mindfulnessWatch=nil
-        Log.event(player,"relief.observed","target",watch.target,"before",watch.before,"tier",readings.mindTier)
+        log:event("relief.observed", {"target", watch.target, "before", watch.before, "tier", readings.mindTier}, player)
         state.practiceCareNotice="Observed " .. (watch.target=="health" and "health improve" or watch.target .. " ease")
             .. " after native Mindfulness became active."
         state.practiceCareNoticeUntil=now+5000
@@ -3807,11 +3778,8 @@ local function practiceCare(player,state,now,m,y,meditation,yoga,training,readin
     if preview then return course end
     -- What chooses is the combined readiness: Lifestyle's own gate and the gear
     -- (hands, bags) the practice needs; the raw gates are kept beside it.
-    Log.change(player,"relief",(course and course.kind.."|"..course.need or "none")..(passive and "|passive" or "")
-            ..tostring(m.ready)..tostring(y.ready)..tostring(meditationReady)..tostring(yogaReady)..tostring(reading)..tostring(pain),
-        "chosen",course and course.kind or "none","need",course and course.need,"effect",course and course.target,"passive",passive and passive.target,
-        "meditationReady",meditationReady,"yogaReady",yogaReady,"meditationNative",m.ready,"yogaNative",y.ready,"reading",reading,"painkillers",pain,"hungerOnly",hungerOnly,"healthOnly",healthOnly,
-        "mindTier",readings.mindTier,"withdrawal",readings.withdrawal,"stiffness",readings.stiffness)
+    log:change("relief", (course and course.kind.."|"..course.need or "none")..(passive and "|passive" or "")
+            ..tostring(m.ready)..tostring(y.ready)..tostring(meditationReady)..tostring(yogaReady)..tostring(reading)..tostring(pain), {"chosen", course and course.kind or "none", "need", course and course.need, "effect", course and course.target, "passive", passive and passive.target, "meditationReady", meditationReady, "yogaReady", yogaReady, "meditationNative", m.ready, "yogaNative", y.ready, "reading", reading, "painkillers", pain, "hungerOnly", hungerOnly, "healthOnly", healthOnly, "mindTier", readings.mindTier, "withdrawal", readings.withdrawal, "stiffness", readings.stiffness}, player)
     if passive then Controller.armMindfulnessWatch(player,state,now,passive,readings,
         hungerOnly and not (state.mindfulnessWatch and state.mindfulnessWatch.target=="hunger")) end
     if not course then
@@ -3977,9 +3945,7 @@ function Nearby.onScan(info,player)
     if (info.scanMs or 0)<20 and (info.tiles or 0)<1500 then return end
     if Controller.scanLogAt and now>=Controller.scanLogAt and now-Controller.scanLogAt<20000 then return end
     Controller.scanLogAt=now
-    Log.event(player,"scout.scan","ms",info.scanMs,"tiles",info.tiles,"rooms",info.scope and #info.scope.rooms,
-        "floors",info.scope and #info.scope.floors,"unloaded",info.unloadedSquares,"containers",info.containerCount,
-        "truncated",info.truncated or nil)
+    log:event("scout.scan", {"ms", info.scanMs, "tiles", info.tiles, "rooms", info.scope and #info.scope.rooms, "floors", info.scope and #info.scope.floors, "unloaded", info.unloadedSquares, "containers", info.containerCount, "truncated", info.truncated or nil}, player)
 end
 
 -- Looked into a container that was not explored, waited the bounded time, and it is explored
@@ -4004,8 +3970,7 @@ function Controller.noteLookedEmpty(player,state,trip,now)
     local key=target.key:gsub("^unknown:","")
     if ScoutMemory.lookedEmpty(state.scoutMemory,key,container,now) then
         local _,record=ScoutMemory.verdict(state.scoutMemory,key,container,now)
-        Log.event(player,"trip.looked-empty","need",trip.kind,"key",key,"looks",record and record.looks,
-            "recheckInS",record and record.recheckAt and math.floor((record.recheckAt-now)/1000) or nil)
+        log:event("trip.looked-empty", {"need", trip.kind, "key", key, "looks", record and record.looks, "recheckInS", record and record.recheckAt and math.floor((record.recheckAt-now)/1000) or nil}, player)
         return true
     end
 end
@@ -4035,7 +4000,7 @@ function Controller.exploreSettle(player,state,trip,now)
     outing.exploreLegs=(outing.exploreLegs or 0)+1
     local why
     if not scope then why="the-place-could-not-be-read"
-    elseif Danger.read(player)~="clear" then why="danger"
+    elseif Recovery.danger(player)~="clear" then why="danger"
     elseif outing.exploreLegs>=exploreLegLimit then why="leg-limit"
     else
         trip.stage="errands"
@@ -4054,9 +4019,7 @@ function Controller.exploreSettle(player,state,trip,now)
             if index>6 then list[#list+1]="..."; break end
             list[#list+1]=tostring(room.name~="" and room.name or room.id).."@"..room.z..": "..room.reason
         end
-        Log.event(player,"explore.done","need",trip.kind,"why",why,"rooms",summary.rooms,"floors",summary.floors,
-            "sections",summary.sections,"visited",summary.visited,"legs",summary.legs,"unreached",#summary.unreached,
-            "reasons",#list>0 and table.concat(list," | ") or nil)
+        log:event("explore.done", {"need", trip.kind, "why", why, "rooms", summary.rooms, "floors", summary.floors, "sections", summary.sections, "visited", summary.visited, "legs", summary.legs, "unreached", #summary.unreached, "reasons", #list>0 and table.concat(list," | ") or nil}, player)
     end
     if why=="nothing-left-to-look-at" then
         trip.stage,trip.openedWindow="errands",true
@@ -4105,7 +4068,7 @@ function Controller.continueErrands(player,state,now)
     if urgentWater or urgentFood then
         if intake(urgentWater,urgentFood,true) then return true end
         -- Only continue a blind search already admitted for the critical need.
-        if trip.stage=="errands" and trip.target and trip.target.unknown and Danger.read(player)=="clear" and not trip.outdoor
+        if trip.stage=="errands" and trip.target and trip.target.unknown and Recovery.danger(player)=="clear" and not trip.outdoor
                 and ((trip.kind=="food" and urgentFood and not full) or (trip.kind=="water" and urgentWater)) then
             return beginExcursion(player,state,trip.kind,trip.kind=="water" and full)
         end
@@ -4146,7 +4109,7 @@ function Controller.continueErrands(player,state,now)
     local boredom=(state.recovery or meditation or bedtime) and not served.literature and not player:tooDarkToRead()
         and stat(player,"BOREDOM") or 0
     if boredom>=(state.recovery and recoveryPolicy.readAt or 20) and stock("literature") then return true end
-    return Danger.read(player)=="clear" and Controller.lookInside(player,state,boredom)
+    return Recovery.danger(player)=="clear" and Controller.lookInside(player,state,boredom)
 end
 
 -- Use an unopened container or an unvisited room only for an outstanding need.
@@ -4206,9 +4169,7 @@ function Controller.readBook(player,state,now,book,opts)
         if item:getContainer()~=player:getInventory() then ISInventoryPaneContextMenu.transferIfNeeded(player,item) end
         ISTimedActionQueue.add(ISReadABook:new(player,item))
     end)
-    Log.event(player,"idle.study","book",Snap.item(item),"skill",book.skill,"level",book.level,"levels",book.from.."-"..book.to,
-        "pagesRead",book.read,"pages",book.pages,"multiplier",book.current,"sets",book.multiplier,"for",state.study.source,
-        "borrowed",loan~=nil,"queued",queued)
+    log:event("idle.study", {"book", Describe.item(item), "skill", book.skill, "level", book.level, "levels", book.from.."-"..book.to, "pagesRead", book.read, "pages", book.pages, "multiplier", book.current, "sets", book.multiplier, "for", state.study.source, "borrowed", loan~=nil, "queued", queued}, player)
     if not queued then
         if loan then loan.defer,loan.held=nil,nil end
         state.study=nil
@@ -4225,9 +4186,7 @@ function Controller.closeStudy(player,state,now,cause)
     if study.loan then study.loan.defer,study.loan.held=nil,nil end
     local Books=require "SecondNature/Autopilot/Books"
     local result=Books.receipt(player,study)
-    Log.event(player,"idle.study.end","book",Snap.item(study.item),"skill",study.skill,"cause",cause,
-        "pagesBefore",study.read,"pagesAfter",result.pagesAfter,"pages",study.pages,"multBefore",result.multBefore,
-        "multAfter",result.multAfter,"finished",result.finished,"progressed",result.progressed,"ranMs",now-study.startedAt)
+    log:event("idle.study.end", {"book", Describe.item(study.item), "skill", study.skill, "cause", cause, "pagesBefore", study.read, "pagesAfter", result.pagesAfter, "pages", study.pages, "multBefore", result.multBefore, "multAfter", result.multAfter, "finished", result.finished, "progressed", result.progressed, "ranMs", now-study.startedAt}, player)
     state.idleStudyEnd={at=now,cause=cause,progressed=result.progressed}
     Books.noted(player,state,study,result,cause,now)
 end
@@ -4238,7 +4197,7 @@ end
 function Controller.studyBreak(player,state,now,urgent,bedtime)
     if state.study and state.study.source=="plan" then
         if state.contextVisible then return urgent and "critical-food-or-water" or nil end
-        return Controller.planNeed(player,state,now,urgent,bedtime) or Coexist.owner(player) and "other-automation" or nil
+        return Controller.planNeed(player,state,now,urgent,bedtime) or Recovery.otherAutomation(player) and "other-automation" or nil
     end
     local held=Controller.idleHeld(player,state,now)
     return urgent and "critical-food-or-water"
@@ -4246,7 +4205,7 @@ function Controller.studyBreak(player,state,now,urgent,bedtime)
         or not state.contextVisible and painAvailable(player,state,now) and "painkillers-available"
         or not state.contextVisible and lifestyleReady(player,state,now) and "lifestyle-care"
         or stat(player,"BOREDOM")>=interruptBoredom and Controller.polled(player,state,"literature",true) and "boredom-reading"
-        or Coexist.owner(player) and "other-automation"
+        or Recovery.otherAutomation(player) and "other-automation"
         or (not Options.idleStudy or not Options.idleStudy()) and "turned-off"
         -- Mindfulness lapsed while reading: renewing it comes first, by the
         -- very test that starts it, so the book is picked up again after.
@@ -4307,7 +4266,7 @@ function Controller.endRecoveryTier(state,goal,now,result,reason)
         -- rests a while; refused, much longer. A cancel needs no rest: the idle
         -- permit and Lifestyle's gate already keep it from starting again.
         state.idlePrepareNext=result=="failed" and now+1800000 or result=="met" and now+300000 or nil
-        Log.event(state.player,"idle.prepare.end","result",result,"reason",reason,"target",goal.target,"best",goal.best)
+        log:event("idle.prepare.end", {"result", result, "reason", reason, "target", goal.target, "best", goal.best}, state.player)
     elseif result=="failed" then
         -- Don't immediately reseed the same failed minimum from the same
         -- lingering symptom. Ordinary Recovery keeps looking after needs.
@@ -4325,7 +4284,7 @@ function Controller.missRecoveryTier(state,goal,now,finished)
             and "Lifestyle did not reach the Autopilot tier after four completed practices."
             or "Lifestyle repeatedly could not start or finish the Autopilot practice.")
     else
-        goal.nextAt=now+ActionYield.cooperativeWindowMs
+        goal.nextAt=now+Controller.cooperativeWindowMs
     end
 end
 
@@ -4435,7 +4394,7 @@ function Controller.prepareTier(player,state,now)
     local current=goal.best
     local target=goal.target
     state.recoveryTier=goal
-    Log.event(player,"idle.prepare","target",target,"current",current,"rank",med)
+    log:event("idle.prepare", {"target", target, "current", current, "rank", med}, player)
     if Controller.resumeRecoveryTier(player,state,now,med,yoga) then return true end
     if state.recoveryTier==goal then Controller.endRecoveryTier(state,goal,now,"failed","Meditation did not start.") end
     return false,"not-started"
@@ -4483,7 +4442,7 @@ function Controller.observeRecoveryTier(player,state,queue,now,paused)
     end
     local course,head=state.practiceCare,queue[1]
     local ownCourse=course and course.strictTier==goal
-    local running=ownCourse and head and head.secondNatureOwner==state and isPractice(head,goal.kind)
+    local running=ownCourse and head and Actions.mine(head,"autopilot") and isPractice(head,goal.kind)
         and not head.secondNatureFinished and not head.secondNatureStopped
     local held=goal.prepare and Controller.idleHeld(player,state,now)
     if held then
@@ -4502,10 +4461,10 @@ function Controller.observeRecoveryTier(player,state,queue,now,paused)
         return
     end
     if paused or not running then goal.sampleAt,goal.launchAt=nil,nil end
-    if not ownCourse or not state.pending or course.strictReceipt or (head and head.secondNatureOwner==state) then return end
+    if not ownCourse or not state.pending or course.strictReceipt or (head and Actions.mine(head,"autopilot")) then return end
     local finished, found=false,false
     for _,action in ipairs(state.pending) do
-        if action.secondNatureOwner==state and isPractice(action,goal.kind) then
+        if Actions.mine(action,"autopilot") and isPractice(action,goal.kind) then
             found=true
             if action.secondNatureFinished and not action.secondNatureStopped then finished=true end
         end
@@ -4891,8 +4850,7 @@ local function finishPending(player, state, now)
         local acquired=not failed and realPractice and course.need=="mindfulness" and PracticeCare.acquired(course,readings)
         if acquired then Controller.armMindfulnessWatch(player,state,now,course,readings,true) end
         local improved=not failed and realPractice and course.need~="mindfulness" and PracticeCare.improved(course,readings)
-        Log.change(player,"relief.result",tostring(course.startedAt)..tostring(improved)..tostring(acquired),"practice",course.kind,"need",course.need,
-            "improved",improved,"tierAcquired",acquired,"nativeCompleted",not failed,"realPractice",realPractice,"ranMs",now-course.startedAt)
+        log:change("relief.result", tostring(course.startedAt)..tostring(improved)..tostring(acquired), {"practice", course.kind, "need", course.need, "improved", improved, "tierAcquired", acquired, "nativeCompleted", not failed, "realPractice", realPractice, "ranMs", now-course.startedAt}, player)
         if course.need~="mindfulness" and not improved and not failed and realPractice and isClient()
                 and not criticalNeed(player,"water") and (course.hungerPrerequisite or not criticalNeed(player,"food"))
                 and not sleepAdmitted(sleepReadiness(player,state)) then
@@ -4959,8 +4917,7 @@ local function finishPending(player, state, now)
         state.lifestyleNotice=repair and (prepared and "Toilet cleared, but using it is no longer available. Rechecking needs."
             or "Unclogging was not confirmed. Skipping this toilet.") or
             (not received and "The care action was not confirmed. Continuing without repeating it immediately." or nil)
-        Log.event(player,"lifestyle.result","kind",course.target.kind,"received",received or false,"prepared",prepared or false,
-            "nativeCompleted",not failed,"key",course.target.key)
+        log:event("lifestyle.result", {"kind", course.target.kind, "received", received or false, "prepared", prepared or false, "nativeCompleted", not failed, "key", course.target.key}, player)
         if received then
             if state.lifestyleMisses then state.lifestyleMisses[course.target.key]=nil end
             if course.target.kind=="restroom" then state.restroomToolsTried=nil end
@@ -4993,7 +4950,7 @@ local function finishPending(player, state, now)
     elseif state.supplyKind == "pain" then
         -- A completed client animation is not an authoritative medicine receipt.
         local status, note = PainCare.receipt(player, state, now)
-        Log.change(player,"pain.receipt",tostring(status),"status",status,"note",note)
+        log:change("pain.receipt", tostring(status), {"status", status, "note", note}, player)
         state.painNotice, state.painNoticeUntil = note, now + 8000
         if status == "pending" then
             setPhase(state, "paincare", "Waiting for the game to confirm pain relief.")
@@ -5155,7 +5112,7 @@ end
 
 function Controller.observeTierHead(player,state,head,now)
     local goal=state.tierGoal or state.turnTier
-    if not goal or not head or state.phase~=goal.kind or head.secondNatureOwner~=state
+    if not goal or not head or state.phase~=goal.kind or not Actions.mine(head,"autopilot")
             or not isPractice(head,goal.kind) or head.secondNatureStopped
             or (state.practiceWork and state.practiceWork.bridge) then return false end
     if state.turnTier and recheckTurnTier(state,levels(player))~=goal then return false end
@@ -5214,7 +5171,7 @@ end
 local function observeTrainingBatch(player, state, queue, now)
     local batch = state.pending
     if not state.active or not state.trainingKind or not trainingPhase(state.phase) or not batch then return false end
-    if queue[1] and queue[1].secondNatureOwner == state then return false end
+    if queue[1] and Actions.mine(queue[1],"autopilot") then return false end
     -- The upstream menu may enqueue gear preparation before deciding not
     -- to enqueue practice. Its bag action alone is not a training receipt.
     local practiced = false
@@ -5268,10 +5225,10 @@ end
 -- Stock owns the Java handle. Never interrupt an unrelated native action,
 -- start a successor over a draining head or replace the player's queue tick.
 -- If our *own stopped* handle alone refuses to drain, disarm this session
--- once; ActionYield still preserves waiting foreign work until stock drains.
+-- once; Actions still preserves waiting foreign work until stock drains.
 local function nativeDrainStuck(player, state, queue, now)
     local head = queue[1]
-    if not head or head.secondNatureOwner ~= state or not head.secondNatureNativeStoppedAt then return false end
+    if not head or not Actions.mine(head,"autopilot") or not head.secondNatureNativeStoppedAt then return false end
     local hold = ISTimedActionQueue.getTimedActionQueue(player).secondNatureHandoff
     if not hold or hold.inStop or hold.head ~= head then return false end
     local native = player:getCharacterActions()
@@ -5290,7 +5247,7 @@ function Controller.offerRecoveryHandoff(player,state,head,now)
     if recovery and recovery <= 0.75 then state.recoveryHandoffArmed = true end
     if not state.recoveryHandoffArmed or not recovery or recovery < 0.95
             or now-state.actionStarted < minRecoveryPracticeMs
-            or not state.pending or not head or head.secondNatureOwner~=state or not isPractice(head,"meditation")
+            or not state.pending or not head or not Actions.mine(head,"autopilot") or not isPractice(head,"meditation")
             or not head:isStarted() or head.secondNatureStopped then return end
     state.recoveryHandoffArmed=nil
     -- Keep the actual started opportunity until someone claims this opening.
@@ -5312,7 +5269,7 @@ function Controller.waitCooperativeWindow(player,state,now)
         return false
     end
     if not pending.started or now<pending.started then pending.started=now end
-    if now-pending.started<ActionYield.cooperativeWindowMs then
+    if now-pending.started<Controller.cooperativeWindowMs then
         setPhase(state,"between",(state.recovery or state.backgroundPractice) and "Leaving a short opening for other actions."
             or "Endurance recovered. Leaving a short opening for other actions.")
         return true
@@ -5346,7 +5303,7 @@ function Controller.updateStrictRecoveryPractice(player,state,course,head,now,pr
     local goal=course.strictTier
     local reading=goal.current
     local pause=state.contextVisible or state.inspectingUI or (getGameSpeed and getGameSpeed()==0)
-    local matching=head and head.secondNatureOwner==state and isPractice(head,goal.kind)
+    local matching=head and Actions.mine(head,"autopilot") and isPractice(head,goal.kind)
         and not head.secondNatureFinished and not head.secondNatureStopped
     if not priority and not goal.result and not pause and matching then
         if goal.head~=head then goal.head,goal.sampleAt,goal.launchAt,goal.launchMs=head,nil,nil,nil end
@@ -5426,7 +5383,7 @@ function Controller.updateCarePractice(player,state,head,now,urgent,bedtime)
     local priority=(urgent and (not hungerCare or criticalNeed(player,"water") and (not state.noEmergencyDrink
             or comfortSupplyAvailable(player,state,"water",true)))) and "critical-food-or-water"
         -- Another automation took the survivor: a relief practice gives way, or its queue never empties.
-        or (state.recovery and not urgent and not hungerCare and Coexist.owner(player)
+        or (state.recovery and not urgent and not hungerCare and Recovery.otherAutomation(player)
             and not Recovery.awayMoodCare(player,now)) and "other-automation"
         or (not urgent and (sleepAdmitted(bedtime) and (not state.recovery or Recovery.permit(player,state,"sleep",now)))) and "sleep"
         or (not hungerCare and Controller.firstHungerCourse(player,state)) and "hunger-care"
@@ -5439,7 +5396,7 @@ function Controller.updateCarePractice(player,state,head,now,urgent,bedtime)
         -- Idle training gives way to whatever keeps idle work from starting, the player's input first.
         or (course.idle and Controller.idleHeld(player,state,now))
     local relief, drawback, acquired, readings, waitingForTier, careResolved
-    if course.kind=="meditation" and head.secondNatureOwner==state and isPractice(head,course.kind)
+    if course.kind=="meditation" and Actions.mine(head,"autopilot") and isPractice(head,course.kind)
             and head:isStarted() and not head.secondNatureStopped then
         readings=practiceReadings(player,nil,true)
         if minimumActive then
@@ -5472,7 +5429,7 @@ function Controller.updateCarePractice(player,state,head,now,urgent,bedtime)
             end
         end
     end
-    if careResolved==nil and head and head.secondNatureOwner==state and isPractice(head,course.kind)
+    if careResolved==nil and head and Actions.mine(head,"autopilot") and isPractice(head,course.kind)
             and head:isStarted() and not head.secondNatureStopped
             -- Lifestyle's early stop costs Yoga XP below level 10, once the session has gained some.
             and PracticeCare.endsWhenMet(course,
@@ -5544,10 +5501,10 @@ function Controller.watchPlan(player,state,queue,now,urgent,bedtime)
     if not work then return nil end
     local head=queue[1]
     Runner.sample(player,state,head,now)
-    local ms=head and head.secondNatureOwner==state and Controller.stallTime(player,state,work,head,now,false) or 0
+    local ms=head and Actions.mine(head,"autopilot") and Controller.stallTime(player,state,work,head,now,false) or 0
     if ms>=Runner.stallBudget(work) then
         work.stalled=true
-        Log.event(player,"plan.stalled","method",work.method,"stillMs",ms,"budgetMs",Runner.stallBudget(work),"progress",work.last)
+        log:event("plan.stalled", {"method", work.method, "stillMs", ms, "budgetMs", Runner.stallBudget(work), "progress", work.last}, player)
         clearOwned(player,state)
         return nil
     end
@@ -5581,7 +5538,7 @@ function Controller.stallTime(player,state,operation,head,now,walking)
         operation.stallWatch=w
     end
     local native=player:getCharacterActions()
-    if not head or head.secondNatureOwner~=state or head.secondNatureStopped or head.secondNatureFinished
+    if not head or not Actions.mine(head,"autopilot") or head.secondNatureStopped or head.secondNatureFinished
             or not state.pending or ISTimedActionQueue.getTimedActionQueue(player).current~=head
             or not head.action or native:size()~=1 or not native:contains(head.action) or not head:isStarted()
             or state.contextVisible or state.inspectingUI or state.aimStarted
@@ -5606,31 +5563,34 @@ function Controller.stallTime(player,state,operation,head,now,walking)
 end
 
 function Controller.abandonCare(player,state,course,now)
-    Log.event(player,"lifestyle.stalled","kind",course.target.kind,"key",course.target.key)
+    log:event("lifestyle.stalled", {"kind", course.target.kind, "key", course.target.key}, player)
     LifestyleCare.reject(state,course.target,now)
     state.lifestyleCourse=nil
     state.lifestyleNotice="A care action stopped making progress. Carrying on without it."
     clearOwned(player,state)
 end
 
+-- A job is one trace in the log: begun at its start, finished with how it ended.
+function Controller.endJobTrace(state, outcome)
+    local trace = state.jobTrace
+    if trace then
+        state.jobTrace = nil
+        trace:finish(tostring(outcome))
+    end
+end
+
 function Controller.traceBeat(player,state)
-    if Log.heartbeatDue and not Log.heartbeatDue(player) then return end
+    if not log:heartbeatDue("heartbeat", player) then return end
     local trip,course=state.excursion,state.practiceCare
-    Log.heartbeat(player,"mode",state.mode,"phase",state.phase,"practice",state.trainingKind,"relief",course and course.need,
-        "trip",trip and (tostring(trip.traceId)..":"..tostring(trip.stage)),"supply",state.supplyKind,"loans",#state.loans,
-        "tally",Controller.tally(state))
+    log:heartbeat("heartbeat", {"mode", state.mode, "phase", state.phase, "practice", state.trainingKind, "relief", course and course.need, "trip", trip and (tostring(trip.traceId)..":"..tostring(trip.stage)), "supply", state.supplyKind, "loans", #state.loans, "tally", Controller.tally(state), "me", Describe.player(player)}, player)
 end
 
 function Controller.traceResume(player,state,now,quietMs)
-    Log.event(player,"resume","waitedMs",state.yieldedAt and now-state.yieldedAt,"quietMs",quietMs,
-        "trip",state.excursion and state.excursion.stage)
+    log:event("resume", {"waitedMs", state.yieldedAt and now-state.yieldedAt, "quietMs", quietMs, "trip", state.excursion and state.excursion.stage}, player)
 end
 
 function Controller.traceWalkStop(player,trip,action,nativeFailure)
-    Log.event(player,"trip.walk-stopped","leg",trip.traceId,"stage",trip.stage,"action",tostring(action.Type),
-        "path",nativeFailure and "Failed" or tostring(action.result),"need",trip.kind,
-        "from",trip.origin.x..":"..trip.origin.y..":"..trip.origin.z,
-        "to",trip.target and Snap.square(trip.target.square) or nil,"approaches",action.secondNatureApproaches or "stock")
+    log:event("trip.walk-stopped", {"leg", trip.traceId, "stage", trip.stage, "action", tostring(action.Type), "path", nativeFailure and "Failed" or tostring(action.result), "need", trip.kind, "from", trip.origin.x..":"..trip.origin.y..":"..trip.origin.z, "to", trip.target and Describe.square(trip.target.square) or nil, "approaches", action.secondNatureApproaches or "stock"}, player)
 end
 
 local function takeOverPlan(player,state,now)
@@ -5659,10 +5619,10 @@ local function takeOverPlan(player,state,now)
 end
 
 function Controller.takeOverBlocked(player,state,now)
-    return player:isAsleep() or Presence.quietMs(player,now)<Tune.takeOverQuietMs or player:pressedMovement(true)
-        or (player:isPlayerMoving() and not ActionYield.foreignMoving(player,queueFor(player),state)) or state.walkTakenOver
+    return player:isAsleep() or Presence.quietMs(Body.of(player))<Tune.takeOverQuietMs or player:pressedMovement(true)
+        or (player:isPlayerMoving() and not require("SecondNature/Autopilot/ActionYield").foreignMoving(player,queueFor(player))) or state.walkTakenOver
         or state.aimStarted or player:isAiming() or player:pressedAim() or player:isAttacking() or player:isDraggingCorpse()
-        or Danger.read(player)=="engaged"
+        or Recovery.danger(player)=="engaged"
 end
 
 -- After a takeover that freed the queue: a mod that queues its next action whenever the
@@ -5677,23 +5637,24 @@ function Controller.holdQueue(player,state,queue,now)
     if not hold then return false end
     local head=queue[1]
     -- Over once our action is at the head, or on any deliberate input since it began.
-    if (head and head.secondNatureOwner==state) or Presence.quietMs(player,now)<now-hold.at
+    if (head and Actions.mine(head,"autopilot")) or Presence.quietMs(Body.of(player))<now-hold.at
             or now<hold.at or now-hold.at>=Tune.takeOverHoldMs
             or hold.clears>=Tune.takeOverHoldClears or state.guard or not state.takeOver
-            or not Presence.away(player,now) or Controller.takeOverBlocked(player,state,now)
+            or not Recovery.away(player) or Controller.takeOverBlocked(player,state,now)
             or not takeOverPlan(player,state,now) then
         state.takeOverHold=nil
         return false
     end
     -- Intake, whoever queued it, is never cleared; nor a handoff still draining.
-    if not head or ActionYield.caring(player,head)
-            or not ActionYield.canClearHead(player,head) or not ActionYield.hasForeign(queue,state) or ActionYield.firstIntake(queue)
+    local Yield=require "SecondNature/Autopilot/ActionYield"
+    if not head or Yield.caring(player,head)
+            or not Actions.canClear(Body.of(player),head) or not Actions.foreign(Body.of(player),"autopilot") or Yield.firstIntake(queue)
             or ISTimedActionQueue.getTimedActionQueue(player).secondNatureHandoff then return false end
     hold.clears=hold.clears+1
     local cleared=#queue
     ISTimedActionQueue.clear(player)
     state.pending=nil
-    Log.event(player,"takeover.hold","cleared",cleared,"head",Snap.action(head),"clears",hold.clears)
+    log:event("takeover.hold", {"cleared", cleared, "head", Describe.action(head), "clears", hold.clears}, player)
     return true
 end
 
@@ -5704,7 +5665,7 @@ end
 function Controller.betweenActions(player,state,queue,now)
     state.takeOver=Options.takeOver and Options.takeOver() or false
     if Controller.holdQueue(player,state,queue,now) then return true end
-    if state.takeOver and Coexist.reloading(player,queue) and Controller.takeOver(player,state,queue,now) then return true end
+    if state.takeOver and require("SecondNature/Autopilot/Coexist").reloading(player,queue) and Controller.takeOver(player,state,queue,now) then return true end
     local between=Options.careBetween()
     local severe=Interject.severe(player,state)
     local placed=(between or severe) and Recovery.between(player,state,queue,now,not between and 3 or nil)
@@ -5718,15 +5679,16 @@ function Controller.takeOver(player,state,queue,now,placed)
     if watch and now>=watch.at and now<watch.at+watch.waitMs then return false end
     if Controller.takeOverBlocked(player,state,now) then return false end
     local head=queue[1]
+    local Yield,Coexist=require "SecondNature/Autopilot/ActionYield",require "SecondNature/Autopilot/Coexist"
     -- Only somebody else's work: never our own bite or sip.
-    if not head or head.secondNatureOwner==state or ActionYield.caring(player,head)
+    if not head or Actions.mine(head,"autopilot") or Yield.caring(player,head)
             or ISTimedActionQueue.getTimedActionQueue(player).secondNatureHandoff then return false end
     -- A bite or sip placed this very tick is on its way.
     if placed then return false end
-    if not Presence.away(player,now) then state.takeOverStall=nil; return false end
+    if not Recovery.away(player) then state.takeOverStall=nil; return false end
     if not bleeding and not Needs.due(player,"food") and not Needs.due(player,"water") and not Recovery.moodSevere(player) then return false end
     local food,water=Needs.level(player,"food"),Needs.level(player,"water")
-    local intake,at=ActionYield.firstIntake(queue)
+    local intake,at=Yield.firstIntake(queue)
     -- Being eaten or drunk right now: left to finish.
     if intake and (at==1 or intake:isStarted()) then state.takeOverStall=nil; return false end
     for _,action in ipairs(state.interject and state.interject.actions or {}) do
@@ -5746,7 +5708,7 @@ function Controller.takeOver(player,state,queue,now,placed)
     -- Only with something to do instead.
     if state.takeOverPlanAt and now>=state.takeOverPlanAt and now-state.takeOverPlanAt<1000 then return false end
     state.takeOverPlanAt=now
-    if not ActionYield.canClearHead(player,head) then return false end
+    if not Actions.canClear(Body.of(player),head) then return false end
     local plan=bleeding and "firstaid" or takeOverPlan(player,state,now)
     if not plan then return false end
     local cleared=0
@@ -5769,7 +5731,7 @@ function Controller.takeOver(player,state,queue,now,placed)
         end
     end
     if cleared==0 and intake and intake.secondNatureInterject and at==2 and not Coexist.reloading(player,queue) then
-        cleared=ActionYield.stopHeadForBite(player,state)
+        cleared=Yield.stopHeadForBite(player)
     end
     if cleared==0 then
         clearWork()
@@ -5784,17 +5746,17 @@ function Controller.takeOver(player,state,queue,now,placed)
     state.takeOverWatch={at=now,waitMs=waitMs,queued=queued}
     Controller.count(state,"takeovers")
     local reason=plan=="firstaid" and "away-bleeding" or (food>=4 or water>=4) and "away-critical" or (food>=3 or water>=3) and "away-severe" or "away-need"
-    Log.event(player,"takeover","reason",reason,"plan",plan,"food",food,"water",water,"head",Snap.action(head),"cleared",cleared,
-        "intakeCleared",intake~=nil and not intake.secondNatureInterject,"nextWaitS",waitMs/1000)
+    log:event("takeover", {"reason", reason, "plan", plan, "food", food, "water", water, "head", Describe.action(head), "cleared", cleared, "intakeCleared", intake~=nil and not intake.secondNatureInterject, "nextWaitS", waitMs/1000}, player)
     Decisions.note(state,"takeover","Autopilot interrupted work to address a need while you are away.")
     return true
 end
 
 function Controller.finishAwayCare(player,state,queue,now)
     local head=queue[1]
-    if state.mode~="recovery" or not queue[2] or head.secondNatureOwner~=state or not Presence.away(player,now) then return false end
-    if ActionYield.caring(player,head) then return true end
-    if not (Options.takeOver and Options.takeOver()) or Presence.quietMs(player,now)<Tune.takeOverQuietMs then return false end
+    if state.mode~="recovery" or not queue[2] or not Actions.mine(head,"autopilot") or not Recovery.away(player) then return false end
+    local Yield=require "SecondNature/Autopilot/ActionYield"
+    if Yield.caring(player,head) then return true end
+    if not (Options.takeOver and Options.takeOver()) or Presence.quietMs(Body.of(player))<Tune.takeOverQuietMs then return false end
     local trip=state.excursion
     local need=(state.pending and state.pending.reliefNeed) or state.supplyKind or (trip and trip.stage=="outbound" and trip.kind)
     if need=="hunger" then need="food" elseif need=="literature" then need="boredom" end
@@ -5802,7 +5764,7 @@ function Controller.finishAwayCare(player,state,queue,now)
             or (need=="boredom" or need=="unhappiness") and Recovery.moodDue(player,need)) then return false end
     for index=2,#queue do
         local waiter=queue[index]
-        if waiter.secondNatureOwner~=state and ActionYield.caring(player,waiter) then return false end
+        if not Actions.mine(waiter,"autopilot") and Yield.caring(player,waiter) then return false end
     end
     return true
 end
@@ -5818,11 +5780,11 @@ end
 function Controller.handBackReload(player,state,now,attempted)
     if state.pending or state.excursion or state.interject or state.practiceCare or state.guard
             or state.inspectingUI or state.contextVisible or player:isAsleep() or queueFor(player)[1]
-            or ActionYield.nativeBusy(player) or Controller.takeOverBlocked(player,state,now) then return false end
+            or Actions.nativeBusy(Body.of(player)) or Controller.takeOverBlocked(player,state,now) then return false end
     if state.active and (state.aidLoans or state.aidTry or Controller.owesAidReturn(state)) then return false end
     if state.active and state.mode=="recovery" and Options.takeOver() and takeOverPlan(player,state,now)
             and not (attempted and now-state.pausedReload.at>=Tune.takeOverHoldMs) then return false end
-    return Coexist.finishReload(player,state,true)
+    return require("SecondNature/Autopilot/Coexist").finishReload(player,state,true)
 end
 
 -- Only the optional diet meal plans portions for calories (Consumables.dietFor).
@@ -5835,7 +5797,7 @@ function Controller.update(player)
     Controller.syncDiet(player,state)
     if not state or not player:isLocalPlayer() then return end
     Controller.outdoorTick(player,state)
-    ActionYield.finishHandoff(player)
+    Actions.handoff(state.body)
     if state.switchTo and Controller.continueSwitch(player,state) then return end
     if not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore and not state.bagPark and not state.pausedReload
             and not Controller.planOwes(player, state) then return end
@@ -5888,13 +5850,13 @@ function Controller.update(player)
         if state.pending==drain.batch and not queue[1] and not state.contextVisible and not state.inspectingUI
                 and not state.aimStarted and not state.walkTakenOver and not player:pressedMovement(false)
                 and now>=drain.at and now-drain.at<750 and ((native:size()==1 and native:contains(drain.handle))
-                    or (native:isEmpty() and ActionYield.nativeBusy(player))) then
+                    or (native:isEmpty() and Actions.nativeBusy(state.body))) then
             return -- a trailing handle/animation flag, never a different action
         end
         state.restroomDrain=nil
     end
     local finishCare=Controller.finishAwayCare(player,state,queue,now)
-    local occupied = ActionYield.occupied(player, queue, state, finishCare) or state.inspectingUI
+    local occupied = Actions.occupied(state.body, "autopilot", finishCare) or state.inspectingUI
     local lost = observeTrainingBatch(player, state, queue, now)
     if state.stalledSkill then
         Controller.giveUp(player,stalledMessage(state.stalledSkill))
@@ -5945,7 +5907,7 @@ function Controller.update(player)
         end
         state.quietMs = 750 * 2 ^ (state.unknownPauses - 1)
     end
-    local quietMs = math.max(state.recovery and ActionYield.cooperativeWindowMs or state.quietMs or 750,
+    local quietMs = math.max(state.recovery and Controller.cooperativeWindowMs or state.quietMs or 750,
         Controller.takeoverQuietMs(state,now))
     if state.active then
         local ready, reason = available(player, state.mode)
@@ -5966,7 +5928,7 @@ function Controller.update(player)
             -- when the release is stuck with no evidence of actual player work.
             local orphaned = not careUIWait and not moving and not state.aimStarted and not player:isAsleep()
                 and player:getCharacterActions():isEmpty() and not ISTimedActionQueue.isPlayerDoingAction(player)
-                and not ActionYield.hasForeign(queueFor(player), state)
+                and not Actions.foreign(state.body, "autopilot")
             if orphaned then
                 if not state.careReleaseSince or now < state.careReleaseSince then state.careReleaseSince = now end
                 if now - state.careReleaseSince >= unconfirmedSettleTimeout then
@@ -5989,7 +5951,7 @@ function Controller.update(player)
         local took=state.recovery and state.mode~="treat" and state.active and occupied and not moving
             and Controller.betweenActions(player,state,queue,now)
         if took then queue=queueFor(player) end
-        freed=took and #queue==0 and not ActionYield.nativeBusy(player)
+        freed=took and #queue==0 and not Actions.nativeBusy(state.body)
         if not freed then
             if took then return end
             yieldToPlayer(player, state, lost and not occupied and not state.contextVisible and not moving, moving, unconfirmed)
@@ -6134,7 +6096,7 @@ function Controller.update(player)
             elseif not state.contextVisible or enduranceOnly then
                 local head=queue[1]
                 if Controller.observeTierHead(player,state,head,now) then return end
-                if cycle and work and work.bridge and head.secondNatureOwner==state and isPractice(head,"meditation")
+                if cycle and work and work.bridge and Actions.mine(head,"autopilot") and isPractice(head,"meditation")
                         and not head.secondNatureStopped and (enduranceOnly or work.bridgeStartedAt and head:isStarted()) then
                     local gate=yogaAdmission(player)
                     cycle.gates.yoga=gate
@@ -6364,7 +6326,7 @@ function Controller.update(player)
         if Controller.waitCooperativeWindow(player,state,now) then return end
     end
     if endedTraining and state.active and not state.backgroundPractice and not atSkillGoal(player, state) then
-        state.cycleUntil = now + ActionYield.cooperativeWindowMs
+        state.cycleUntil = now + Controller.cooperativeWindowMs
     end
     -- Out in the open with a zombie only in view, the way home goes on at once (the way back in is not optional work);
     -- any other trip waits until it is safe. Before the shelter hold: a trip still on its way in is finished first.
@@ -6482,6 +6444,7 @@ local function begin(player, mode, collectNearby, tier, switching, options)
     local planIds, planPolicy, planPin, planGoals = plannedIds(mode, tier, player)
     if not planIds and not Registry.isMode(mode) then return false, Registry.get(mode) and "This activity cannot be started yet." or "Unknown training mode." end
     local old = stateFor(player)
+    if not old.active then Controller.endJobTrace(old, "replaced") end
     if old.active and old.trainingStopReason then Controller.stop(player, old.trainingStopReason) end
     if old.active then return false, "Training is already active. Stop before changing the mode." end
     if old.releasePending and not clearOwned(player, old) then return false, "Waiting for the previous action to settle." end
@@ -6500,9 +6463,9 @@ local function begin(player, mode, collectNearby, tier, switching, options)
     local tierKind=Registry.tierKind(mode)
     local recovery=mode=="recovery" or mode=="treat"
     local medLevel, yogaLevel = levels(player)
-    local state = {player = player, active = true, startedAt = getTimestampMs(), mode = mode, collectNearby = collectNearby == true, phase = "starting",
+    local state = {player = player, body = Body.of(player), active = true, startedAt = getTimestampMs(), mode = mode, collectNearby = collectNearby == true, phase = "starting",
         message = "Checking supplies and training requirements.", rejected = {}, careNeeds = {}, failures = 0}
-    if player:getSquare() then ActionYield.rememberPosition(state, player) end
+    if player:getSquare() then require("SecondNature/Autopilot/ActionYield").rememberPosition(state, player) end
     -- Work that roams does so around where the plan starts (or the origin the player chose).
     if plan and player:getSquare() then Roam.begin(player, plan, rememberOrigin(player, player:getSquare()), Controller.resuming) end
     -- A one-off First aid job leaves a remembered Autopilot to resume.
@@ -6555,13 +6518,9 @@ local function begin(player, mode, collectNearby, tier, switching, options)
     state.startProgress=Progress.snapshot(player)
     local med,yogaRank=levels(player)
     state.shelter,state.leftOpenAt=nil,nil -- a new job is not held in a room by the last one's follower
-    Log.beginJob(player)
-    Log.headline(player,"job.start","mode",mode,"tier",tier,"collect",collectNearby==true,"scout",Options.searchNearby(),
-        "radius",Options.searchRadius(),"outdoor",Outdoors.settings().trips,"quietly",Outdoors.settings().quietly,
-        "vehicles",Outdoors.settings().vehicles,"buildings",Outdoors.settings().buildings,"area",Outdoors.settings().area,"practiceCare",not Options.practiceCare or Options.practiceCare(),"policy",currentCyclePolicy(player),
-        "strictTier",Options.strictRecoveryTier and Options.strictRecoveryTier() or false,"meditation",med,"yoga",yogaRank,
-        "background",state.backgroundPractice==true,"loans",#state.loans,"training",Snap.square(player:getSquare()))
-    if #queueFor(player) > 0 or ActionYield.nativeBusy(player) then yieldToPlayer(player, state) end
+    state.jobTrace = log:begin("job", nil, player)
+    log:headline("job.start", {"mode", mode, "tier", tier, "collect", collectNearby==true, "scout", Options.searchNearby(), "radius", Options.searchRadius(), "outdoor", Outdoors.settings().trips, "quietly", Outdoors.settings().quietly, "vehicles", Outdoors.settings().vehicles, "buildings", Outdoors.settings().buildings, "area", Outdoors.settings().area, "practiceCare", not Options.practiceCare or Options.practiceCare(), "policy", currentCyclePolicy(player), "strictTier", Options.strictRecoveryTier and Options.strictRecoveryTier() or false, "meditation", med, "yoga", yogaRank, "background", state.backgroundPractice==true, "loans", #state.loans, "training", Describe.square(player:getSquare()), "me", Describe.player(player)}, player)
+    if #queueFor(player) > 0 or Actions.nativeBusy(Body.of(player)) then yieldToPlayer(player, state) end
     return true, state.message
 end
 
@@ -6595,7 +6554,7 @@ function Controller.launch(player, mode, collectNearby, tier, options)
     if not ids and state.mode==mode and not tier and not (mode=="recovery" and (state.plan or state.cooking)) then return false, "That is already running." end
     local ready,reason=admission(player,mode,tier,true)
     if not ready then
-        Log.headline(player,"job.refused","mode",mode,"tier",tier,"reason",reason,"running",state.mode)
+        log:headline("job.refused", {"mode", mode, "tier", tier, "reason", reason, "running", state.mode}, player)
         return false,reason
     end
     state.session=nil -- one continuous sitting, not a completed session card
@@ -6618,7 +6577,7 @@ function Controller.continueSwitch(player,state)
     if getTimestampMs()<want.expires then return nil,"Finishing the current action before switching." end
     state.switchTo=nil
     Recovery.remember(player,false)
-    Log.headline(player,"job.refused","mode",want.mode,"tier",want.tier,"reason",message,"during","switch")
+    log:headline("job.refused", {"mode", want.mode, "tier", want.tier, "reason", message, "during", "switch"}, player)
     setPhase(state,"stopped",message)
     return false,message
 end
@@ -6626,7 +6585,7 @@ end
 function Controller.start(player, mode, collectNearby, tier, options)
     stateFor(player).switchTo=nil
     local started,message=begin(player,mode,collectNearby,tier,nil,options)
-    if not started then Log.headline(player,"job.refused","mode",mode,"tier",tier,"reason",message) end
+    if not started then log:headline("job.refused", {"mode", mode, "tier", tier, "reason", message}, player) end
     return started,message
 end
 
@@ -6655,7 +6614,7 @@ end
 -- minute of waiting on danger.
 function Controller.advanceTreat(player,state,now)
     state.treatHeld=nil
-    if Coexist.owner(player) then Controller.stop(player,"First aid stopped: Auto All is looking after the survivor.","coexist"); return end
+    if Recovery.otherAutomation(player) then Controller.stop(player,"First aid stopped: Auto All is looking after the survivor.","coexist"); return end
     if Recovery.firstAid(player,state,now) then state.treatQuiet,state.treatGuard=nil,nil; return end
     if state.guard and state.aidFocus then
         state.treatGuard=state.treatGuard or now
@@ -6690,13 +6649,13 @@ function Controller.treat(player, part, choice)
     if state.active then
         if state.aidHeld then if part then state.aidHeld[part]=nil else state.aidHeld=nil end end
         state.aidFocus,state.aidNext,state.aidFinished=focus,nil,nil
-        Log.event(player,"firstaid.asked","part",part and Recovery.partName(part) or "all","running",state.mode)
+        log:event("firstaid.asked", {"part", part and Recovery.partName(part) or "all", "running", state.mode}, player)
         return true,"First aid is next."
     end
     local started,message=Controller.start(player,"treat",Recovery.collectNearby(player))
     if started then
         states[player].aidFocus=focus
-        Log.event(player,"firstaid.asked","part",part and Recovery.partName(part) or "all","running","treat")
+        log:event("firstaid.asked", {"part", part and Recovery.partName(part) or "all", "running", "treat"}, player)
     end
     return started,message
 end
@@ -6825,7 +6784,7 @@ function Controller.resumeAfterLoad(player)
     local ok,started,message=pcall(Controller.start,player,at.mode,Recovery.collectNearby(player),at.tier)
     Controller.resuming, Controller.keepJob = nil, nil
     if not ok then started,message=false,tostring(started) end
-    Log.headline(player,"job.resumed","mode",at.mode,"tier",at.tier,"why",at.why,"started",started,"message",message,"try",at.tries+1,"from",at.from)
+    log:headline("job.resumed", {"mode", at.mode, "tier", at.tier, "why", at.why, "started", started, "message", message, "try", at.tries+1, "from", at.from}, player)
     if started then
         resumed[player]=true
         if at.from then
@@ -6877,7 +6836,7 @@ function Controller.handBack(player,state,now)
     Controller.resuming=true
     local ok,started,message=pcall(Controller.launch,player,back.mode,Recovery.collectNearby(player),back.tier)
     Controller.resuming=nil
-    Log.headline(player,"job.handback","mode",back.mode,"tier",back.tier,"started",ok and started,"message",ok and message or tostring(started))
+    log:headline("job.handback", {"mode", back.mode, "tier", back.tier, "started", ok and started, "message", ok and message or tostring(started)}, player)
 end
 
 local bagsLoaded, receiptsLoaded = {}, {}
@@ -6910,7 +6869,7 @@ local function onPlayerUpdate(player)
     if state.errorUntil and state.active and state.recovery and getTimestampMs()<state.errorUntil then return end
     local ok, message, trace = pcall(Controller.update, player)
     if not ok then
-        Log.error(player,"Controller.update",message,trace)
+        log:error("error", {"where", "Controller.update", "message", message, "trace", trace, "me", Describe.player(player)}, player)
         local now=getTimestampMs()
         if not state.recovery or state.mode=="treat" or player:isDead() then
             Controller.stop(player,"Second Nature stopped after an error. Use Copy report in the Log tab, or see console.txt.","error")
@@ -6931,7 +6890,7 @@ end
 
 local function releasePausedReloads()
     for player,state in pairs(states) do
-        if state.pausedReload then Coexist.finishReload(player,state,false) end
+        if state.pausedReload then require("SecondNature/Autopilot/Coexist").finishReload(player,state,false) end
     end
 end
 
@@ -6946,7 +6905,7 @@ function Controller.install()
         for player,state in pairs(states) do
             if state.active and player:isLocalPlayer() then
                 sampleInspection(player,state,queueFor(player),now)
-                Presence.paused(player)
+                Presence.paused(Body.of(player))
                 if state.excursion and state.excursion.stallWatch then state.excursion.stallWatch.at=nil end
                 if state.lifestyleCourse and state.lifestyleCourse.stallWatch then state.lifestyleCourse.stallWatch.at=nil end
                 local strict=state.recoveryTier

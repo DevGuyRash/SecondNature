@@ -7,7 +7,7 @@ require "ISUI/ISToolTip"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Nutrition = require "SecondNature/Autopilot/Nutrition"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 local CareMenu = require "SecondNature/Autopilot/CareMenu"
 local Treat = require "SecondNature/Autopilot/Treat"
 local colors = Theme.colors
@@ -45,7 +45,7 @@ function Panel.measureSummary(player)
     if not s then return nil end
     local weight = string.format("%.1f kg", s.weight)
     local band = Nutrition.name(s.band):lower()
-    local short = {weight .. ", " .. band, {{weight, colors.text}, {", ", colors.muted}, {band, colors[s.band.tone] or colors.muted}}}
+    local short = {weight .. ", " .. band, {{weight, colors.text}, {", ", colors.dim}, {band, colors[s.band.tone] or colors.dim}}}
     local candidates = {}
     if s.perDay ~= 0 then
         local trend = string.format("%s%.2f kg/day", s.perDay > 0 and "+" or "-", math.abs(s.perDay))
@@ -54,7 +54,7 @@ function Panel.measureSummary(player)
             s.goal = require("SecondNature/Autopilot/Diet").goal(player)
             return require("SecondNature/Autopilot/Cards/Nutrition").trendTone(s)
         end)
-        local spans = {short[2][1], short[2][2], short[2][3], {", ", colors.muted}, {trend, ok and tone or colors[s.band.tone] or colors.muted}}
+        local spans = {short[2][1], short[2][2], short[2][3], {", ", colors.dim}, {trend, ok and tone or colors[s.band.tone] or colors.dim}}
         candidates[#candidates + 1] = {short[1] .. ", " .. trend, spans}
     end
     candidates[#candidates + 1] = short

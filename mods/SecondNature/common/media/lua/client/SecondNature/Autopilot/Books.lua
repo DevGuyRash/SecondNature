@@ -24,10 +24,13 @@ local Supplies = setmetatable({}, {__index = function(_, key) return require("Se
 local Registry = require "SecondNature/Autopilot/Registry"
 local Options = require "SecondNature/Autopilot/Options"
 local Clock = require "SecondNature/Autopilot/Clock"
-local Log = require "SecondNature/Autopilot/Log"
-local Theme = require "SecondNature/Autopilot/Theme"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
 
 local Handles = require "SecondNature/Autopilot/Handles"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 local Books = {}
 Handles.Books = Books
 local P -- the Controller's parts, bound once it has loaded
@@ -42,17 +45,11 @@ Books.restMs = 600000
 Books.scanMs = 30000
 local pollMs, rowMs = 30000, 5000
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
-
 -- ------------------------------------------------------------------ perks and volumes
 
 -- The id the game's perk list knows a perk by ("Woodwork" for Carpentry, "Doctor" for First Aid).
 local function perkId(perk)
-    return tostring(read(function() return perk:getId() end, nil) or read(function() return perk:getName() end, perk))
+    return tostring(Safe.read(function() return perk:getId() end, nil) or Safe.read(function() return perk:getName() end, perk))
 end
 Books.perkId = perkId
 
@@ -96,7 +93,7 @@ function Books.reset() volumes = nil end
 -- The volume the perk's next level is in, by the game's own rule: {info = what it teaches or nil,
 -- why = what ruled it out, volume = its number}. The lowest first volume when several fit.
 function Books.volumeFor(player, perk)
-    local level = read(function() return player:getPerkLevel(perk) end, nil)
+    local level = Safe.read(function() return player:getPerkLevel(perk) end, nil)
     if not level or level >= 10 then return nil end
     local best
     for _, skill in ipairs(skillsOf(perk)) do
@@ -120,7 +117,7 @@ Wants.family("book", function(param)
     local id = param:match("^([^:]+)")
     local perk = id and Perks and Perks[id]
     if not perk then return nil end
-    local name = read(function() return perk:getName() end, id)
+    local name = Safe.read(function() return perk:getName() end, id)
     return {label = "a " .. tostring(name) .. " skill book",
         match = function(player, item)
             local info = Supplies.skillBookInfo(player, item)
@@ -135,8 +132,8 @@ end)
 function Books.blocked(player)
     if player:hasTrait(CharacterTrait.ILLITERATE) then return "illiterate" end
     if player:tooDarkToRead() then return "too-dark" end
-    local vehicle = read(function() return player:getVehicle() end, nil)
-    if vehicle and read(function() return vehicle:isDriver(player) and vehicle:isEngineRunning() and vehicle:getSpeed2D() ~= 0 end, false) then
+    local vehicle = Safe.read(function() return player:getVehicle() end, nil)
+    if vehicle and Safe.read(function() return vehicle:isDriver(player) and vehicle:isEngineRunning() and vehicle:getSpeed2D() ~= 0 end, false) then
         return "driving"
     end
     return nil
@@ -147,17 +144,17 @@ Books.blockedText = {illiterate = "Can't read", ["too-dark"] = "Too dark to read
 -- Game minutes to read what is left of a volume, as ISReadABook:getDuration has it: pages left
 -- times the sandbox's minutes per page (2 when unset or negative), then the trait, glasses and posture factors.
 function Books.readMinutes(player, info)
-    local per = read(function() return getSandboxOptions():getOptionByName("MinutesPerPage"):getValue() end, 2.0)
+    local per = Safe.read(function() return getSandboxOptions():getOptionByName("MinutesPerPage"):getValue() end, 2.0)
     if type(per) ~= "number" or per < 0 then per = 2.0 end
     local minutes = math.max(0, info.pages - info.read) * per
     if CharacterTrait.FAST_READER and player:hasTrait(CharacterTrait.FAST_READER) then minutes = minutes * 0.7 end
     if CharacterTrait.SLOW_READER and player:hasTrait(CharacterTrait.SLOW_READER) then minutes = minutes * 1.3 end
-    local glasses = read(function()
+    local glasses = Safe.read(function()
         local worn = player:getWornItems():getItem(ItemBodyLocation.EYES)
         return worn and worn:getType() == "Glasses_Reading"
     end, false)
     if glasses then minutes = minutes * 0.9 end
-    if read(function() return player:isSitting() end, false) then minutes = minutes * 0.9 end
+    if Safe.read(function() return player:isSitting() end, false) then minutes = minutes * 0.9 end
     return minutes
 end
 
@@ -173,7 +170,7 @@ function Books.worth(player, info, rate, limit)
     if not info.multiplier or not info.bandXp or not rate or rate <= 0 then return false, 0, cost, "unknown-gain" end
     local band = info.bandXp
     if limit and limit < info.to then
-        local stop = read(function() return info.perk:getTotalXpForLevel(limit) - player:getXp():getXP(info.perk) end, nil)
+        local stop = Safe.read(function() return info.perk:getTotalXpForLevel(limit) - player:getXp():getXP(info.perk) end, nil)
         if stop then band = math.max(0, math.min(band, stop)) end
     end
     local saved = band / rate * (1 - info.current / info.multiplier)
@@ -184,7 +181,7 @@ end
 -- (IsoGameCharacter.XP.AddXP: none x0.25, one x1, two x1.33, three or more x1.66). For a rate that is
 -- only the game's own timings, not yet measured; a measured rate already has it.
 function Books.seedFactor(player, perk)
-    local boost = read(function() return tonumber(tostring(player:getXp():getPerkBoost(perk))) end, nil)
+    local boost = Num.of(Safe.read(function() return player:getXp():getPerkBoost(perk) end))
     return boost == nil and 1 or boost <= 0 and 0.25 or boost == 1 and 1 or boost == 2 and 1.33 or 1.66
 end
 
@@ -213,7 +210,7 @@ function Books.poll(player, now)
         if perk and not seen[perk] then
             seen[perk] = true
             local id = perkId(perk)
-            local xp = read(function() return player:getXp():getXP(perk) end, nil)
+            local xp = Safe.read(function() return player:getXp():getXP(perk) end, nil)
             if type(xp) == "number" then
                 local before = tracker.xp[id]
                 if before and xp > before + 0.0001 then
@@ -248,8 +245,8 @@ end
 function Books.install()
     Hooks.on("autopilot", "EveryTenMinutes", function()
         for index = 0, 3 do
-            local player = read(function() return getSpecificPlayer(index) end, nil)
-            if player and read(function() return player:isLocalPlayer() end, false) then pcall(Books.poll, player, getTimestampMs()) end
+            local player = Safe.read(function() return getSpecificPlayer(index) end, nil)
+            if player and Safe.read(function() return player:isLocalPlayer() end, false) then pcall(Books.poll, player, getTimestampMs()) end
         end
     end, "books.poll")
 end
@@ -333,7 +330,7 @@ function Books.advance(player, state, now, opts)
                     -- Without a start (travel not yet allowed, no way there) it asks again soon; after one it waits.
                     memo.trips[id] = now + (started and Books.restMs or Books.scanMs)
                     if started then
-                        Log.event(player, "books.trip", "perk", info.perkId, "volume", info.volume, "for", opts.source)
+                        log:event("books.trip", {"perk", info.perkId, "volume", info.volume, "for", opts.source}, player)
                         return true
                     end
                 end
@@ -379,9 +376,9 @@ function Books.tripSource(state) return memory(state).source or "idle" end
 -- What a finished or stopped read did, from the pages and the multiplier before and after: the
 -- XP-side receipt. A skill book does not change boredom, so that is never the judge.
 function Books.receipt(player, study)
-    local pages = read(function() return player:getAlreadyReadPages(study.fullType) end, 0) or 0
+    local pages = Safe.read(function() return player:getAlreadyReadPages(study.fullType) end, 0) or 0
     -- On a server the book itself carries the count it was last synced with.
-    pages = math.max(pages, read(function() return study.item:getAlreadyReadPages() end, 0) or 0)
+    pages = math.max(pages, Safe.read(function() return study.item:getAlreadyReadPages() end, 0) or 0)
     local multiplier = Supplies.multiplierOf(player, study.perk)
     return {pagesBefore = study.read, pagesAfter = pages, multBefore = study.multiplier or 1, multAfter = multiplier,
         finished = pages >= study.pages,
@@ -397,7 +394,7 @@ function Books.noted(player, state, study, result, cause, now)
     -- Put down for a need or by the player: not the book's fault.
     if cause:find("^care") or cause == "stop" or cause == "asleep" or cause == "context-menu" then return end
     memo.aside[id] = {untilMs = now + Books.restMs}
-    Log.event(player, "books.aside", "perk", id, "forS", Books.restMs / 1000)
+    log:event("books.aside", {"perk", id, "forS", Books.restMs / 1000}, player)
 end
 
 -- ------------------------------------------------------------------ the words
@@ -409,7 +406,7 @@ local lookCache = setmetatable({}, {__mode = "k"})
 -- Whether a square is too dark to read in, by the game's own test for the survivor (IsoPlayer.tooDarkToRead:
 -- the light there, evened out with the worn items' vision, under 0.43). Unknown is not dark.
 function Books.dark(player, square)
-    return read(function()
+    return Safe.read(function()
         local light = square:getLightLevel(player:getPlayerNum())
         return (light / player:getWornItemsVisionModifier() + light) / 2 < 0.43
     end, false)
@@ -422,10 +419,10 @@ function Books.known(player, now)
     local cached = knownCache[player]
     if cached and now >= cached.at and now - cached.at < Books.scanMs then return cached.found end
     local found, ids, owner, seen = {}, {}, {}, {}
-    local radius = read(function() return Options.searchRadius() end, nil)
+    local radius = Safe.read(function() return Options.searchRadius() end, nil)
     for _, entry in pairs(SkillBook or {}) do
         local perk = type(entry) == "table" and entry.perk
-        local level = perk and not seen[perk] and read(function() return player:getPerkLevel(perk) end, nil)
+        local level = perk and not seen[perk] and Safe.read(function() return player:getPerkLevel(perk) end, nil)
         if level and level < 10 then
             seen[perk] = true
             local id = Books.wantId(perk, level)
@@ -434,7 +431,7 @@ function Books.known(player, now)
     end
     if radius and #ids > 0 then
         local Nearby = require "SecondNature/Autopilot/Nearby"
-        local area = read(function() return Nearby.scan(player, player:getSquare(), radius, nil, ids) end, nil)
+        local area = Safe.read(function() return Nearby.scan(player, player:getSquare(), radius, nil, ids) end, nil)
         local here = player:getSquare():getZ()
         for id, list in pairs(area and area.wanted or {}) do
             for _, entry in ipairs(list) do
@@ -451,7 +448,7 @@ end
 
 -- Where the next volume is: in the survivor's things, next to them, or known elsewhere.
 local function whereIs(player, perk, id)
-    local near = read(function() return Supplies.skillBook(player, {priority = {[perk] = 1}, only = true}) end, nil)
+    local near = Safe.read(function() return Supplies.skillBook(player, {priority = {[perk] = 1}, only = true}) end, nil)
     if near then return near.owned and "carried" or "next to you" end
     local best
     for _, entry in ipairs(Books.known(player, getTimestampMs())[id] or {}) do
@@ -488,7 +485,7 @@ function Books.line(player, id)
                 first = where and ("Reads " .. name .. " next (" .. where .. ")") or ("No " .. name .. " found")
             end
             text = first
-            tone = colors.muted
+            tone = colors.dim
             if blocked then text, tone = text .. ". " .. Books.blockedText[blocked], colors.warn end
             spans = {{text, tone}}
         else
@@ -499,7 +496,7 @@ function Books.line(player, id)
                     text = name .. " read, " .. multiplierText(current) .. " until level " .. math.min(10, volume.record.to)
                     tone = colors.good
                 else
-                    text, tone = name .. " read", colors.muted
+                    text, tone = name .. " read", colors.dim
                 end
                 spans = {{text, tone}}
             end
@@ -519,8 +516,8 @@ local function untrainedRows(player, now)
         local owned = Registry.forPerk(entry.id)
         local line = not owned and Books.line(player, entry.id)
         if line then
-            local level = read(function() return player:getPerkLevel(entry.perk) end, 0)
-            rows[#rows + 1] = {id = entry.id, title = Theme.skillName(entry.id) .. " " .. level,
+            local level = Safe.read(function() return player:getPerkLevel(entry.perk) end, 0)
+            rows[#rows + 1] = {id = entry.id, title = Look.skillName(entry.id) .. " " .. level,
                 text = line.text, spans = line.spans, tone = line.tone}
         end
     end

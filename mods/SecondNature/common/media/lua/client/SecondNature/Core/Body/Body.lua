@@ -5,6 +5,8 @@
 --   Body.fromInput()        the local player the keyboard and mouse belong to: the one place that picks a player
 --                           without being given one (key and mouse events carry no character)
 --   Body.locals()           iterator over the local players' bodies, in player order
+--   Body.known(character)   the record already kept for a character, or nil (makes none)
+--   Body.all()              iterator over every record kept (what world teardown lets go of before Body.clear)
 --   Body.forget(character)  drop a character's record (it died or was replaced); Body.clear() drops every record (world
 --                           teardown). Kahlua's weak tables are not weak, so the runtime wiring calls these
 --   Body.keys(fn)           the Data/Owner resolver: fn(character) -> keys; `body:keys()` asks it once per body
@@ -64,6 +66,20 @@ function Body.of(character)
     end
     bodies[character] = body
     return body
+end
+
+function Body.known(character)
+    return character ~= nil and bodies[character] or nil
+end
+
+function Body.all()
+    local list = {}
+    for _, body in pairs(bodies) do list[#list + 1] = body end
+    local index = 0
+    return function()
+        index = index + 1
+        return list[index]
+    end
 end
 
 function Body.forget(character)

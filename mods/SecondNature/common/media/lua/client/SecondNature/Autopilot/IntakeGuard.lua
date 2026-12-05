@@ -1,6 +1,7 @@
 -- Attach only to the stock action Second Nature just constructed. Manual actions
 -- (even for the same item and player) keep their stock behavior.
-local Yield = require "SecondNature/Autopilot/ActionYield"
+local Actions = require "SecondNature/Core/Body/Actions"
+local Body = require "SecondNature/Core/Body/Body"
 local Guard = {}
 
 function Guard.bind(action, check, ...)
@@ -30,7 +31,9 @@ function Guard.bind(action, check, ...)
             if not safe(self) then
                 local timed = ISTimedActionQueue.getTimedActionQueue(self.character)
                 if not (timed.secondNatureHandoff and timed.secondNatureHandoff.inStop) then
-                    return Yield.nativeStop(self.character, self.secondNatureOwner or self, self, stop, ...)
+                    -- The waiters dropped with it are its own module's (none when it is nobody's).
+                    local owner = self.secondNatureOwner
+                    return Actions.nativeStop(Body.of(self.character), owner and owner.module or false, self, stop, ...)
                 end
             end
             return stop(self, ...)

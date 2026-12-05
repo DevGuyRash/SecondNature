@@ -191,6 +191,6 @@ Autopilot rests normally when endurance is low. Meditation does not directly ref
 
 ## Report a problem
 
-Second Nature writes what it decided and why to `Zomboid/Lua/SecondNature/autopilot/log-N.txt`: five files of up to 4 MiB, newest session named in the **Log** tab. Each line has the time, the world clock, the job, the event, the reason, and the survivor's state at that moment: position, posture, needs with moodle levels, health, hands, load, nearby zombies, and the action queue with who owns each action. Trips include the destination's contents as known at the time; supply choices list every candidate with its score or the reason it lost.
+Second Nature writes what it decided and why to `Zomboid/Lua/SecondNature/log/autopilot/log-N.txt`: five files of up to 4 MiB, newest session named in the **Log** tab. Each line has the time, the world clock, the event and the reason; a job is one trace whose lines share an id, and its start, its heartbeats and its errors carry the survivor's state: position, posture, needs with moodle levels, health, hands, load, nearby zombies, and the action queue with who owns each action. Trips include the destination's contents as known at the time; supply choices list every candidate with its score or the reason it lost.
 
 Set the detail under **Settings > Log detail**. **Copy report** puts the current state and recent events on the clipboard. The console only gets a job's start, end, refusals and errors. The log stays on your computer.

@@ -85,10 +85,7 @@ def syntax_problems(files=None, root: Path = ROOT) -> list[str]:
 
 # Globals the Lua may create: the mod's table (any file), the shared server-checked actions (SN... classes in shared/: the
 # game builds a networked timed action on the server by its global class name), and what is listed with its reason.
-CREATED = {
-    ("SecondNature/Autopilot/CompletionHUD", "PZActionCompletionHUD"):
-        "the one table the completion bars of every mod that has them share, so only one draws (read by Autopilot/Controller)",
-}
+CREATED = {}
 
 
 def created_problems(files=None, root: Path = ROOT, shared_dir: Path = src.SHARED) -> list[str]:
@@ -220,7 +217,6 @@ OTHER_MODS = {
 OWN = {
     "SecondNature": "the mod's one table (SecondNature.lua)",
     "SNCloseDoor SNOpenVehicleDoor SNUnlockVehicleDoor": "the shared server-checked actions (shared/SecondNature/Actions.lua)",
-    "PZActionCompletionHUD": "the completion bar table Autopilot shares with other mods (see CREATED)",
 }
 GAME_FUNCTIONS.update(DEFENSE_FUNCTIONS)
 GAME_CLASSES.update(DEFENSE_CLASSES)
@@ -301,11 +297,25 @@ def folder_of(module: str) -> str | None:
     return parts[1] if len(parts) > 2 and parts[0] == "SecondNature" else None
 
 
+TOP_REQUIRE = re.compile(r"^local\s+(\w+)\s*=\s*require\s*\(?\s*[\"']([^\"']+)[\"']\s*\)?\s*$", re.M)
+
+
 def require_problems(files=None, root: Path = ROOT, client: Path = src.CLIENT, shared: Path = src.SHARED) -> list[str]:
     out = []
     for path in files if files is not None else src.lua_files():
         mine = folder_of(src.module_name(path))
-        for line, name in requires(path.read_text(encoding="utf-8", errors="replace")):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        # A top-level local that requires a module the file already holds in a top-level local of the same name is a copy.
+        held = {}
+        for m in TOP_REQUIRE.finditer(src.strip(text)):
+            name = text[m.start(2):m.end(2)]  # (strings are blanked in the stripped code, at the same places)
+            key = (m.group(1), name)
+            line = text.count("\n", 0, m.start()) + 1
+            if key in held:
+                out.append(f"{src.rel(path, root)}:{line}: requires {name} into {m.group(1)} again (line {held[key]})")
+            else:
+                held[key] = line
+        for line, name in requires(text):
             where = f"{src.rel(path, root)}:{line}"
             if name.startswith("SecondNature/") and not ((client / (name + ".lua")).is_file() or (shared / (name + ".lua")).is_file()):
                 out.append(f"{where}: requires {name}, which is no file")

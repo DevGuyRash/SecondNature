@@ -26,6 +26,11 @@ local Roam = require "SecondNature/Autopilot/Roam"
 local Tending = require "SecondNature/Autopilot/Tending"
 local Wants = require "SecondNature/Autopilot/Wants"
 local Grid = require "SecondNature/Autopilot/Grid"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local Tables = require "SecondNature/Core/Lang/Tables"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Animals = {}
 Animals.lookMs = 3000
@@ -34,44 +39,36 @@ Animals.thirst, Animals.hunger, Animals.stress, Animals.calm = 0.1, 0.1, 40, 8
 -- What the animals leave lying in their zones that is picked up (the breeds' eggType and woolType).
 Animals.goods = {["Base.Egg"] = true, ["Base.TurkeyEgg"] = true, ["Base.WoolRaw"] = true}
 
-local number, try = Chores.number, Chores.try
-
-Wants.define{id = "animal-feed", label = "animal feed", match = function(_, item) local kind = try(item, "getAnimalFeedType"); return kind ~= nil and kind ~= "" end}
+Wants.define{id = "animal-feed", label = "animal feed", match = function(_, item) local kind = Safe.call(item, "getAnimalFeedType"); return kind ~= nil and kind ~= "" end}
 Wants.define{id = "shears", label = "shears", match = function(_, item) return Chores.tag(item, "SHEAR") end}
 
-local function list(value)
-    local out = {}
-    for index = 0, value and number(try(value, "size")) - 1 or -1 do out[#out + 1] = value:get(index) end
-    return out
-end
-
 local function stat(animal, name)
-    local stats = try(animal, "getStats")
-    if stats and CharacterStat and CharacterStat[name] then return number(try(stats, "get", CharacterStat[name])) end
-    return number(try(animal, name == "HUNGER" and "getHunger" or "getThirst"))
+    local stats = Safe.call(animal, "getStats")
+    if stats and CharacterStat and CharacterStat[name] then return Num.of(Safe.call(stats, "get", CharacterStat[name]), 0) end
+    return Num.of(Safe.call(animal, name == "HUNGER" and "getHunger" or "getThirst"), 0)
 end
 
-local function husbandry(player) return Perks and Perks.Husbandry and number(try(player, "getPerkLevel", Perks.Husbandry)) or 0 end
+local function husbandry(player) return Perks and Perks.Husbandry and Num.of(Safe.call(player, "getPerkLevel", Perks.Husbandry), 0) or 0 end
 
 local function room(player)
-    local limit = number(try(player, "getMaxWeight"))
-    return limit <= 0 or number(try(player, "getInventoryWeight")) < limit
+    local limit = Num.of(Safe.call(player, "getMaxWeight"), 0)
+    return limit <= 0 or Num.of(Safe.call(player, "getInventoryWeight"), 0) < limit
 end
 
 -- Whether the zone's ground comes inside the circle on a roaming floor.
 local function zoneNear(zone, origin, floors)
-    local z = number(try(zone, "getZ"))
+    local z = Num.of(Safe.call(zone, "getZ"), 0)
     if not floors[z] then return false end
-    local x0, y0 = number(try(zone, "getX")), number(try(zone, "getY"))
-    local x1, y1 = x0 + number(try(zone, "getW")) - 1, y0 + number(try(zone, "getH")) - 1
+    local x0, y0 = Num.of(Safe.call(zone, "getX"), 0), Num.of(Safe.call(zone, "getY"), 0)
+    local x1, y1 = x0 + Num.of(Safe.call(zone, "getW"), 0) - 1, y0 + Num.of(Safe.call(zone, "getH"), 0) - 1
     local nx, ny = math.max(x0, math.min(origin.x, x1)), math.max(y0, math.min(origin.y, y1))
     return Roam.inside(origin, nx, ny)
 end
 
 local function at(object)
-    local square = try(object, "getSquare")
+    local square = Safe.call(object, "getSquare")
     if not square then return nil end
-    return square, number(try(square, "getX")), number(try(square, "getY")), number(try(square, "getZ"))
+    return square, Num.of(Safe.call(square, "getX"), 0), Num.of(Safe.call(square, "getY"), 0), Num.of(Safe.call(square, "getZ"), 0)
 end
 
 -- What the zones inside the circle hold, on ground the survivor may work: the tame animals in the world, the hutches, and the
@@ -84,37 +81,37 @@ function Animals.scan(player, origin)
         if not ok or not zones or not cell then return result end
         local floors, seen = {}, {}
         for _, z in ipairs(Roam.floors(origin)) do floors[z] = true end
-        for _, zone in ipairs(list(zones)) do
+        for _, zone in ipairs(Tables.list(zones)) do
             if zoneNear(zone, origin, floors) then
                 result.zones = result.zones + 1
-                for _, animal in ipairs(list(try(zone, "getAnimalsConnected"))) do
+                for _, animal in ipairs(Tables.list(Safe.call(zone, "getAnimalsConnected"))) do
                     local square, x, y, z = at(animal)
-                    local key = "animal:" .. tostring(try(animal, "getAnimalID") or tostring(animal))
-                    if square and not seen[key] and try(animal, "isWild") ~= true and try(animal, "isExistInTheWorld") ~= false
+                    local key = "animal:" .. tostring(Safe.call(animal, "getAnimalID") or tostring(animal))
+                    if square and not seen[key] and Safe.call(animal, "isWild") ~= true and Safe.call(animal, "isExistInTheWorld") ~= false
                             and floors[z] and Roam.inside(origin, x, y) and Tending.mine(player, square, x, y) then
                         seen[key] = true
                         result.animals[#result.animals + 1] = {animal = animal, x = x, y = y, z = z, key = key}
                     end
                 end
-                for _, hutch in ipairs(list(try(zone, "getHutchsConnected"))) do
+                for _, hutch in ipairs(Tables.list(Safe.call(zone, "getHutchsConnected"))) do
                     local square, x, y, z = at(hutch)
                     local key = square and ("hutch:" .. x .. ":" .. y .. ":" .. z)
-                    if square and not seen[key] and try(hutch, "isSlave") ~= true and floors[z] and Roam.inside(origin, x, y)
+                    if square and not seen[key] and Safe.call(hutch, "isSlave") ~= true and floors[z] and Roam.inside(origin, x, y)
                             and Tending.mine(player, square, x, y) then
                         seen[key] = true
-                        result.hutches[#result.hutches + 1] = {hutch = hutch, square = square, entry = try(hutch, "getEntrySq") or square,
+                        result.hutches[#result.hutches + 1] = {hutch = hutch, square = square, entry = Safe.call(hutch, "getEntrySq") or square,
                             x = x, y = y, z = z, key = key}
                     end
                 end
-                local x0, y0, z = number(try(zone, "getX")), number(try(zone, "getY")), number(try(zone, "getZ"))
-                for x = x0, x0 + number(try(zone, "getW")) - 1 do
-                    for y = y0, y0 + number(try(zone, "getH")) - 1 do
+                local x0, y0, z = Num.of(Safe.call(zone, "getX"), 0), Num.of(Safe.call(zone, "getY"), 0), Num.of(Safe.call(zone, "getZ"), 0)
+                for x = x0, x0 + Num.of(Safe.call(zone, "getW"), 0) - 1 do
+                    for y = y0, y0 + Num.of(Safe.call(zone, "getH"), 0) - 1 do
                         local key = "goods:" .. x .. ":" .. y .. ":" .. z
                         local square = not seen[key] and Roam.inside(origin, x, y) and cell:getGridSquare(x, y, z)
                         if square then
                             seen[key] = true
-                            for _, world in ipairs(list(try(square, "getWorldObjects"))) do
-                                if Animals.goods[try(try(world, "getItem"), "getFullType")] and Tending.mine(player, square, x, y) then
+                            for _, world in ipairs(Tables.list(Safe.call(square, "getWorldObjects"))) do
+                                if Animals.goods[Safe.call(Safe.call(world, "getItem"), "getFullType")] and Tending.mine(player, square, x, y) then
                                     result.goods[#result.goods + 1] = {square = square, x = x, y = y, z = z, key = key}
                                     break
                                 end
@@ -122,10 +119,10 @@ function Animals.scan(player, origin)
                         end
                     end
                 end
-            elseif floors[number(try(zone, "getZ"))] then
-                local x0, y0 = number(try(zone, "getX")), number(try(zone, "getY"))
-                local nx = math.max(x0, math.min(origin.x, x0 + number(try(zone, "getW")) - 1))
-                local ny = math.max(y0, math.min(origin.y, y0 + number(try(zone, "getH")) - 1))
+            elseif floors[Num.of(Safe.call(zone, "getZ"), 0)] then
+                local x0, y0 = Num.of(Safe.call(zone, "getX"), 0), Num.of(Safe.call(zone, "getY"), 0)
+                local nx = math.max(x0, math.min(origin.x, x0 + Num.of(Safe.call(zone, "getW"), 0) - 1))
+                local ny = math.max(y0, math.min(origin.y, y0 + Num.of(Safe.call(zone, "getH"), 0) - 1))
                 local _, tiles = Roam.reach(origin, nx, ny)
                 if not result.outside or tiles < result.outside then result.outside = tiles end
             end
@@ -139,8 +136,8 @@ local function spareFeed(player, cache)
     if cache.feed then return cache.feed end
     local rows, plain = {}, {}
     for _, entry in ipairs(Chores.carried(player).items) do
-        local kind = try(entry.item, "getAnimalFeedType")
-        if kind and kind ~= "" and not Chores.inUse(entry.item) and try(entry.item, "isRotten") ~= true then
+        local kind = Safe.call(entry.item, "getAnimalFeedType")
+        if kind and kind ~= "" and not Chores.inUse(entry.item) and Safe.call(entry.item, "isRotten") ~= true then
             rows[#rows + 1] = entry
             plain[#plain + 1] = entry.item
         end
@@ -156,9 +153,9 @@ end
 -- Spare feed this animal eats from the hand, as a carried row.
 local function feedFor(animal, feed)
     local eats = {}
-    for _, kind in ipairs(list(try(animal, "getEatTypePossibleFromHand"))) do eats[tostring(kind)] = true end
+    for _, kind in ipairs(Tables.list(Safe.call(animal, "getEatTypePossibleFromHand"))) do eats[tostring(kind)] = true end
     for _, entry in ipairs(feed) do
-        if eats[tostring(try(entry.item, "getAnimalFeedType"))] then return entry end
+        if eats[tostring(Safe.call(entry.item, "getAnimalFeedType"))] then return entry end
     end
     return nil
 end
@@ -169,8 +166,8 @@ local function shearsOf(player, cache)
     cache.shears = false
     for _, entry in ipairs(Chores.carried(player).items) do
         local item = entry.item
-        if Chores.tag(item, "SHEAR") and not Chores.inUse(item) and try(item, "isBroken") ~= true
-                and (try(item, "IsDrainable") ~= true or number(try(item, "getCurrentUsesFloat")) > 0) then
+        if Chores.tag(item, "SHEAR") and not Chores.inUse(item) and Safe.call(item, "isBroken") ~= true
+                and (Safe.call(item, "IsDrainable") ~= true or Num.of(Safe.call(item, "getCurrentUsesFloat"), 0) > 0) then
             cache.shears = entry
             break
         end
@@ -181,14 +178,14 @@ end
 -- A container for the breed's milk the main inventory has room in (the game's own choice), not the watering can, or nil. None while a
 -- favourite of the same kind is in the main inventory: when the first fills, the game's action goes on into another of its kind.
 local function milkContainer(player, animal)
-    local breed = try(animal, "getBreed")
-    local milk = breed and try(breed, "getMilkType")
+    local breed = Safe.call(animal, "getBreed")
+    local milk = breed and Safe.call(breed, "getMilkType")
     local inventory = player:getInventory()
-    local found = milk and try(inventory, "getAvailableFluidContainer", milk)
-    for _, item in ipairs(list(found)) do
-        local kind = try(item, "getFullType")
+    local found = milk and Safe.call(inventory, "getAvailableFluidContainer", milk)
+    for _, item in ipairs(Tables.list(found)) do
+        local kind = Safe.call(item, "getFullType")
         if kind ~= Tending.can and not Chores.inUse(item) then
-            for _, other in ipairs(list(try(inventory, "getItemsFromFullType", kind))) do
+            for _, other in ipairs(Tables.list(Safe.call(inventory, "getItemsFromFullType", kind))) do
                 if Chores.inUse(other) then return nil end
             end
             return item
@@ -200,7 +197,7 @@ end
 -- Something in the hands the game drops to pet an animal (a generator, a corpse): the pet waits.
 local function heavyInHands(player)
     if not isForceDropHeavyItem then return false end
-    for _, item in ipairs({try(player, "getPrimaryHandItem") or false, try(player, "getSecondaryHandItem") or false}) do
+    for _, item in ipairs({Safe.call(player, "getPrimaryHandItem") or false, Safe.call(player, "getSecondaryHandItem") or false}) do
         if item and isForceDropHeavyItem(item) then return true end
     end
     return false
@@ -218,20 +215,20 @@ local function needOf(player, animal, cache)
         local food = feedFor(animal, spareFeed(player, cache))
         if food then return {kind = "feed", food = food} end
     end
-    local calm = number(try(animal, "getStress")) <= Animals.stress or husbandry(player) >= Animals.calm
-    local data = try(animal, "getData")
+    local calm = Num.of(Safe.call(animal, "getStress"), 0) <= Animals.stress or husbandry(player) >= Animals.calm
+    local data = Safe.call(animal, "getData")
     -- On a server the milking runs there, where the stress is not asked again between pulls: only from Animal Care 8, which the game's
     -- check never stops.
     local milkCalm = calm and (not isClient() or husbandry(player) >= Animals.calm)
-    if milkCalm and try(animal, "canBeMilked") == true and number(try(data, "getMilkQuantity")) > 0.1 and try(player, "hasFullInventory") ~= true then
+    if milkCalm and Safe.call(animal, "canBeMilked") == true and Num.of(Safe.call(data, "getMilkQuantity"), 0) > 0.1 and Safe.call(player, "hasFullInventory") ~= true then
         local bucket = milkContainer(player, animal)
         if bucket then return {kind = "milk", bucket = bucket} end
     end
-    if calm and try(animal, "canBeSheared") == true and number(try(data, "getWoolQuantity")) > 1 then
+    if calm and Safe.call(animal, "canBeSheared") == true and Num.of(Safe.call(data, "getWoolQuantity"), 0) > 1 then
         local shears = shearsOf(player, cache)
         if shears then return {kind = "shear", shears = shears} end
     end
-    if try(animal, "canBePet") == true and try(animal, "petTimerDone") == true and not heavyInHands(player) then return {kind = "pet"} end
+    if Safe.call(animal, "canBePet") == true and Safe.call(animal, "petTimerDone") == true and not heavyInHands(player) then return {kind = "pet"} end
     if thirsty then return {kind = "thirsty"} end
     return nil
 end
@@ -239,10 +236,10 @@ end
 -- The nest boxes of a hutch with eggs and no hen sitting in them: rows of box and eggs.
 local function nests(hutch)
     local out = {}
-    for index = 0, number(try(hutch, "getMaxNestBox")) do
-        local box = try(hutch, "getNestBox", index)
-        local eggs = box and number(try(box, "getEggsNb")) or 0
-        if eggs > 0 and try(hutch, "getAnimalInNestBox", index) == nil then out[#out + 1] = {box = box, eggs = eggs} end
+    for index = 0, Num.of(Safe.call(hutch, "getMaxNestBox"), 0) do
+        local box = Safe.call(hutch, "getNestBox", index)
+        local eggs = box and Num.of(Safe.call(box, "getEggsNb"), 0) or 0
+        if eggs > 0 and Safe.call(hutch, "getAnimalInNestBox", index) == nil then out[#out + 1] = {box = box, eggs = eggs} end
     end
     return out
 end
@@ -250,9 +247,9 @@ end
 -- The eggs and wool lying on a square, as rows of item and world object.
 local function goodsOn(square)
     local out = {}
-    for _, world in ipairs(list(try(square, "getWorldObjects"))) do
-        local item = try(world, "getItem")
-        if Animals.goods[try(item, "getFullType")] then out[#out + 1] = {item = item, world = world} end
+    for _, world in ipairs(Tables.list(Safe.call(square, "getWorldObjects"))) do
+        local item = Safe.call(world, "getItem")
+        if Animals.goods[Safe.call(item, "getFullType")] then out[#out + 1] = {item = item, world = world} end
     end
     return out
 end
@@ -267,9 +264,9 @@ function Animals.look(ctx)
     if not origin then ctx.cache.animals = result; return result end
     local found = Animals.scan(player, origin)
     result.zones, result.outside, result.animals = found.zones, found.outside, #found.animals
-    local px, py = number(player:getX()), number(player:getY())
+    local px, py = Num.of(player:getX(), 0), Num.of(player:getY(), 0)
     local function add(need, row)
-        need.row, need.away = row, (row.x - px) ^ 2 + (row.y - py) ^ 2
+        need.row, need.away = row, Geom.dist2(px, py, row.x, row.y)
         if need.kind == "thirsty" then result.thirsty[#result.thirsty + 1] = need else result.due[#result.due + 1] = need end
     end
     for _, row in ipairs(found.animals) do
@@ -287,7 +284,7 @@ function Animals.look(ctx)
         local items = carry and not Roam.failed(ctx.plan, row.key) and goodsOn(row.square) or {}
         if #items > 0 then add({kind = "goods", items = items}, row) end
     end
-    table.sort(result.due, function(a, b) return a.away < b.away end)
+    Sort.sort(result.due, function(a, b) return a.away < b.away end)
     ctx.cache.animals = result
     return result
 end
@@ -314,7 +311,7 @@ function Animals.nothing(player, state)
         .. "(the last " .. Chores.keep .. " are kept), calm with milk or wool to take, or due a pet, and no eggs or wool lie about"
 end
 
-local function named(animal) return tostring(try(animal, "getAnimalType") or "animal") end
+local function named(animal) return tostring(Safe.call(animal, "getAnimalType") or "animal") end
 
 function Animals.choose(ctx)
     local player = ctx.player
@@ -360,12 +357,12 @@ local function measure(setup)
     local animal = row.animal
     if setup.kind == "water" then return stat(animal, "THIRST") end
     if setup.kind == "feed" then return stat(animal, "HUNGER") end
-    if setup.kind == "milk" then return number(try(try(animal, "getData"), "getMilkQuantity")) end
-    if setup.kind == "shear" then return number(try(try(animal, "getData"), "getWoolQuantity")) end
-    if setup.kind == "pet" then return try(animal, "petTimerDone") == true and 1 or 0 end
+    if setup.kind == "milk" then return Num.of(Safe.call(Safe.call(animal, "getData"), "getMilkQuantity"), 0) end
+    if setup.kind == "shear" then return Num.of(Safe.call(Safe.call(animal, "getData"), "getWoolQuantity"), 0) end
+    if setup.kind == "pet" then return Safe.call(animal, "petTimerDone") == true and 1 or 0 end
     if setup.kind == "eggs" then
         local eggs = 0
-        for _, nest in ipairs(setup.boxes) do eggs = eggs + number(try(nest.box, "getEggsNb")) end
+        for _, nest in ipairs(setup.boxes) do eggs = eggs + Num.of(Safe.call(nest.box, "getEggsNb"), 0) end
         return eggs
     end
     return #goodsOn(row.square)
@@ -403,10 +400,10 @@ function Animals.step(ctx, setup)
                 return
             end
             local animal = row.animal
-            local square = try(animal, "getSquare")
+            local square = Safe.call(animal, "getSquare")
             if not square then return end
             -- As the stock menu does: the animal stays put while the survivor walks to it (let go in done, whatever happened).
-            try(try(animal, "getBehavior"), "setBlockMovement", true)
+            Safe.call(Safe.call(animal, "getBehavior"), "setBlockMovement", true)
             blocked = true
             if not luautils.walkAdj(player, square, true) then return end
             if setup.kind == "water" then add(ISGiveWaterToAnimal:new(player, animal, setup.can))
@@ -416,7 +413,7 @@ function Animals.step(ctx, setup)
                 local action = ISMilkAnimal:new(player, animal, setup.bucket, true, false)
                 local milk = action.milk
                 action.milk = function(self)
-                    if number(try(self.animal, "getStress")) > Animals.stress and husbandry(player) < Animals.calm then
+                    if Num.of(Safe.call(self.animal, "getStress"), 0) > Animals.stress and husbandry(player) < Animals.calm then
                         self:forceStop()
                         return
                     end
@@ -431,7 +428,7 @@ function Animals.step(ctx, setup)
         -- An animal, hutch or square it could not see to is left for the rest of the plan (Roam.miss); the others are still worked.
         done = function(cut)
             Roam.forget("animals")
-            if blocked then try(try(row.animal, "getBehavior"), "setBlockMovement", false) end
+            if blocked then Safe.call(Safe.call(row.animal, "getBehavior"), "setBlockMovement", false) end
             if not did() then setup.left = Roam.miss(plan, row.key, cut) end
         end,
         settled = function()

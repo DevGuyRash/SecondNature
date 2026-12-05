@@ -7,10 +7,10 @@ local Preferences = require "SecondNature/Autopilot/Preferences"
 local Progress = require "SecondNature/Autopilot/Progress"
 local Registry = require "SecondNature/Autopilot/Registry"
 local Tiers = require "SecondNature/Autopilot/TierTargets"
-local Theme = require "SecondNature/Autopilot/Theme"
-local Log = require "SecondNature/Autopilot/Log"
+local Theme = require "SecondNature/Core/UI/Theme"
+local Look = require "SecondNature/Autopilot/Look"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Books = require "SecondNature/Autopilot/Books"
-local Icons = require "SecondNature/Autopilot/MenuIcons"
 
 local Jobs = {}
 
@@ -32,7 +32,7 @@ function Jobs.plannable(player)
     for _, entry in ipairs(Registry.all("training")) do
         if Registry.isPlannable(entry.id) then
             local ok, reason = Controller.check(player, "plan", entry.id)
-            list[#list + 1] = {entry=entry, ok=ok == true, reason=Theme.plain(reason)}
+            list[#list + 1] = {entry=entry, ok=ok == true, reason=Look.plain(reason)}
         end
     end
     return list
@@ -77,7 +77,7 @@ function Jobs.needs(player)
         local kind = MoodleType[row[2]]
         local level = kind and moodles:getMoodleLevel(kind) or 0
         if level > 0 then
-            local label = moodles.getMoodleDisplayString and Theme.plain(moodles:getMoodleDisplayString(kind)) or row[1]
+            local label = moodles.getMoodleDisplayString and Look.plain(moodles:getMoodleDisplayString(kind)) or row[1]
             result[#result + 1] = {id=row[1], level=level, label=label, kind=kind, stat=row[3]}
         end
     end
@@ -118,16 +118,16 @@ local function skillText(status, kind)
         local level = "Level " .. tostring(status[kind] or 0)
         return level, nil, {{level, colors.text}}
     end
-    if progress.capped then return "Level 10. Practises while you are idle", nil, {{"Level 10", colors.text}, {". Practises while you are idle", colors.muted}} end
+    if progress.capped then return "Level 10. Practises while you are idle", nil, {{"Level 10", colors.text}, {". Practises while you are idle", colors.dim}} end
     local level = "Level " .. progress.level
     local xp = string.format(", %s of %s XP", Progress.number(math.floor(progress.current)), Progress.number(progress.required))
-    return level .. xp, nil, {{level, colors.text}, {xp, colors.muted}}
+    return level .. xp, nil, {{level, colors.text}, {xp, colors.dim}}
 end
 
 -- ok and reason are the Controller's answer for this job, when already asked.
 local function add(list, player, status, job, ok, reason)
     if ok == nil then ok, reason = Controller.check(player, job.mode or job.id, job.tier) end
-    if not ok and job.id ~= "tier" then job.disabled, job.reason = true, Theme.plain(reason) end
+    if not ok and job.id ~= "tier" then job.disabled, job.reason = true, Look.plain(reason) end
     job.color = job.color or Registry.color(job.id)
     job.icon = job.icon or Registry.icon(job.id)
     -- A plan is Autopilot with chosen activities: they are what is running, and Autopilot alone stays a way to switch to.
@@ -143,7 +143,7 @@ end
 function Jobs.recoveryRow(player, status)
     local present, words = Jobs.needs(player), {}
     local colors = Theme.colors
-    local spans = {{"Looks after: ", colors.muted}}
+    local spans = {{"Looks after: ", colors.dim}}
     local shown = math.min(3, #present)
     for index = 1, shown do
         local need = present[index]
@@ -151,7 +151,7 @@ function Jobs.recoveryRow(player, status)
         -- Each moodle in the colour its chip has; the comma with its word, so
         -- the two are measured as one.
         spans[#spans + 1] = {need.label:lower() .. (index < shown and "," or ""), need.level >= 3 and colors.bad or need.level == 2 and colors.warn or colors.text}
-        if index < shown then spans[#spans + 1] = {" ", colors.muted} end
+        if index < shown then spans[#spans + 1] = {" ", colors.dim} end
     end
     return {sub=#words > 0 and ("Looks after: " .. table.concat(words, ", "):lower()) or "Looks after the survivor while you play or are away",
         subSpans=#words > 0 and spans or nil}
@@ -166,11 +166,11 @@ local function describe(player, status, entry, gate)
     local progress = status.progress and status.progress[entry.id]
     if gate and not gate.ready then
         local word = gate.temporary and "Rests first: " or entry.readsFirst and gate.kind == "boredom" and "Reads first: " or "Blocked: "
-        local reason = Theme.plain(gate.reason) or "Lifestyle's requirements are not met"
+        local reason = Look.plain(gate.reason) or "Lifestyle's requirements are not met"
         sub = sub .. ". " .. word .. reason
-        subSpans[#subSpans + 1] = {". ", Theme.colors.muted}
+        subSpans[#subSpans + 1] = {". ", Theme.colors.dim}
         subSpans[#subSpans + 1] = {word, word == "Blocked: " and Theme.colors.bad or Theme.colors.warn}
-        subSpans[#subSpans + 1] = {reason, Theme.colors.muted}
+        subSpans[#subSpans + 1] = {reason, Theme.colors.dim}
         tone = "warn"
     end
     return {sub=sub, subSpans=subSpans, tone=tone, fraction=progress and not progress.capped and progress.fraction or nil}
@@ -184,7 +184,7 @@ local function addEntry(list, player, status, row, gate)
     if book then
         job.sub = ((job.sub and job.sub ~= "") and (job.sub .. ". ") or "") .. book.text
         if job.subSpans then
-            job.subSpans[#job.subSpans + 1] = {". ", Theme.colors.muted}
+            job.subSpans[#job.subSpans + 1] = {". ", Theme.colors.dim}
             for _, span in ipairs(book.spans) do job.subSpans[#job.subSpans + 1] = span end
         end
     end
@@ -218,7 +218,7 @@ function Jobs.list(player, status)
             elseif not missing and row.entry.id ~= "cooking" then missing = row.reason end
         end
         local notice = wellness and missing and missing ~= wellness and (wellness .. " " .. missing) or wellness or missing
-        return choresLast(list), Theme.plain(notice)
+        return choresLast(list), Look.plain(notice)
     end
     for _, row in ipairs(rows) do
         local entry = row.entry
@@ -233,7 +233,7 @@ function Jobs.list(player, status)
     end
     if #reachable > 0 then
         add(list, player, status, {id="tier", mode="recovery", title="Reach a moodle tier", tiers=tiers, menu=true,
-            color=Theme.colors.tier, icon=Theme.defaultIcon,
+            color=Theme.accent("tier"), icon=Look.defaultIcon,
             sub="Practise, then stop. Up to " .. table.concat(reachable, " or ")})
     end
     for _, row in ipairs(rows) do
@@ -255,39 +255,66 @@ function Jobs.launch(player, mode, tier, options)
 end
 
 function Jobs.stop(player, source)
-    Log.event(player, "ui.stop", "source", source)
+    log:event("ui.stop", {"source", source}, player)
     Controller.stop(player, "You stopped Second Nature.", "player")
     local window = Handles.UI and Handles.UI.windows[player:getPlayerNum()]
     if window then window.startError = nil; window:invalidate() end
 end
 
--- Fill a context menu with the tiers that can be reached, grouped by practice.
-function Jobs.fillTiers(menu, player, tiers)
-    local function leaf(parent, entry)
-        local option = parent:addOption(entry.label, player, Jobs.launch, entry.mode, entry.tier)
-        if option then
-            -- The moodle's picture, tinted by tier: Lifestyle has one picture, so the tint tells the tiers apart.
-            option.iconTexture, option.color = Tiers.texture(entry.kind, entry.tier)
-            if not option.iconTexture then option.color = nil; Icons.give(parent, option) end
-        end
+-- The tiers that can be reached, as UI/Menu entries grouped by practice: each the moodle's picture in its tier's tint
+-- (Lifestyle has one picture, so the tint tells the tiers apart).
+function Jobs.tierEntries(tiers)
+    local function leaf(entry)
+        local texture, tint = Tiers.texture(entry.kind, entry.tier)
+        return {id = entry.mode .. "." .. entry.tier, label = entry.label, icon = texture, tint = texture and tint or nil,
+            run = function(ctx) Jobs.launch(ctx.player, entry.mode, entry.tier) end}
     end
     local groups = {}
     for _, entry in ipairs(Registry.tierModes()) do
         if #(tiers[entry.tierKind] or {}) > 0 then groups[#groups + 1] = entry end
     end
+    local out = {}
     for _, entry in ipairs(groups) do
-        local kind = entry.tierKind
-        local parent = menu
+        local leaves = {}
+        for _, choice in ipairs(tiers[entry.tierKind]) do leaves[#leaves + 1] = leaf(choice) end
         if #groups > 1 then
-            local group = menu:addOption(entry.family, nil, nil)
-            if group then
-                Icons.give(menu, group, Theme.icon(entry.icon))
-                parent = ISContextMenu:getNew(menu)
-                menu:addSubMenu(group, parent)
-            end
+            out[#out + 1] = {id = entry.id, label = entry.family, icon = Theme.icon(entry.icon), children = function() return leaves end}
+        else
+            for _, item in ipairs(leaves) do out[#out + 1] = item end
         end
-        for _, choice in ipairs(tiers[kind]) do leaf(parent, choice) end
     end
+    return out
+end
+
+-- Every job not running, as UI/Menu entries for a "Switch to" menu: each with its icon and what it does as its tooltip;
+-- one that cannot start now is greyed with why (`disabled`). opts.chores = "submenu" puts the chores in one entry of
+-- their own; opts.empty names the line shown when nothing else is listed; opts.unavailable is a line of why some are
+-- missing (Jobs.list's second answer).
+function Jobs.entries(player, status, opts)
+    opts = opts or {}
+    local jobs, unavailable = Jobs.list(player, status)
+    local out, chores = {}, {}
+    local function entry(job)
+        if job.id == "tier" then
+            return {id = "tier", label = job.title, icon = Look.menuIcon("tier"), children = function() return Jobs.tierEntries(job.tiers) end}
+        end
+        return {id = job.id, label = job.title, icon = Theme.icon(job.icon), tooltip = job.sub,
+            disabled = job.disabled and (job.reason or "Cannot start now") or nil,
+            run = function(ctx)
+                log:event("ui.choose", {"job", job.id, "source", "menu"}, ctx.player)
+                Jobs.launch(ctx.player, job.mode)
+            end}
+    end
+    for _, job in ipairs(jobs) do
+        if not job.running then
+            if job.chore and opts.chores == "submenu" then chores[#chores + 1] = entry(job)
+            else out[#out + 1] = entry(job) end
+        end
+    end
+    if #chores > 0 then out[#out + 1] = {id = "chores", label = "Chores", icon = Look.menuIcon("chores"), children = function() return chores end} end
+    if unavailable and opts.unavailable ~= false then out[#out + 1] = {id = "unavailable", label = unavailable, icon = "info", disabled = true} end
+    if #out == 0 and opts.empty then out[#out + 1] = {id = "empty", label = opts.empty, icon = "info", disabled = true} end
+    return out
 end
 
 return Jobs

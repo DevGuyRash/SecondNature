@@ -62,7 +62,8 @@ end
 -- are nil are left out, so the result has no holes.
 function Tables.list(source)
     local out = {}
-    if source == nil then return out end
+    local kind = type(source)
+    if source == nil or kind == "boolean" or kind == "number" or kind == "string" then return out end
     if type(source) == "table" and source.size == nil then
         for i = 1, #source do
             if source[i] ~= nil then out[#out + 1] = source[i] end

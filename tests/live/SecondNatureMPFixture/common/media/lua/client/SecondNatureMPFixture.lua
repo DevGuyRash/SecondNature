@@ -116,7 +116,8 @@ Events.OnPlayerUpdate.Add(function(player)
             elseif command == "thirst" then LSUtil.changeCharacterMoodGroup(player, {Thirst={0.25,false,true,true}})
             elseif command == "probe" then
                 local report = SecondNature.autopilot.Controller.prepare(player, status.collectNearby, true)
-                local window = SecondNature.autopilot.UI.windows[0]
+                local host = SecondNature.autopilot.UI.windows[0]
+                local window = host and host.window
                 local books = 0
                 local items = player:getInventory():getItems()
                 for i=0,items:size()-1 do
@@ -127,7 +128,7 @@ Events.OnPlayerUpdate.Add(function(player)
                 for i=0,worlds:size()-1 do
                     if instanceof(worlds:get(i):getItem(), "Literature") then floorBooks=floorBooks+1 end
                 end
-                print("[SecondNatureMPFixture] PROBE visible=" .. tostring(window and window:isVisible())
+                print("[SecondNatureMPFixture] PROBE visible=" .. tostring(window and window:getIsVisible())
                     .. " food=" .. report.food .. " water=" .. report.water .. " literature=" .. report.literature
                     .. " nearbyFood=" .. report.nearbyFood .. " nearbyWater=" .. report.nearbyWater
                     .. " nearbyLiterature=" .. report.nearbyLiterature

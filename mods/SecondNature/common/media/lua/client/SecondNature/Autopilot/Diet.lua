@@ -1,13 +1,9 @@
 -- What to eat when there is a choice: the survivor's diet goal nudges food
 -- choice by at most a sixth. It never overrides what the need itself calls for.
 local Nutrition = require "SecondNature/Autopilot/Nutrition"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 local Diet = {nudge = 0.15}
-
-local function number(item, method)
-    local read = item[method]
-    local ok, value = pcall(read, item)
-    return ok and type(value) == "number" and value or 0
-end
 
 local function weight(player)
     local ok, value = pcall(function() return player:getNutrition():getWeight() end)
@@ -65,12 +61,12 @@ end
 -- -1..1: how well one item suits the goal, per unit of hunger it relieves.
 function Diet.fit(goal, item)
     if goal == "balanced" or not item or not instanceof(item, "Food") then return 0 end
-    local relief = math.max(0.01, -number(item, "getHungerChange"))
-    local calories = number(item, "getCalories") / relief
+    local relief = math.max(0.01, -Num.of(Safe.call(item, "getHungerChange"), 0))
+    local calories = Num.of(Safe.call(item, "getCalories"), 0) / relief
     local share = function(value) return math.max(-1, math.min(1, value)) end
-    if goal == "protein" then return share(number(item, "getProteins") / relief / 100 - 0.2) end
-    if goal == "lowcarb" then return share(0.3 - number(item, "getCarbohydrates") / relief / 250) end
-    if goal == "lowfat" then return share(0.3 - number(item, "getLipids") / relief / 150) end
+    if goal == "protein" then return share(Num.of(Safe.call(item, "getProteins"), 0) / relief / 100 - 0.2) end
+    if goal == "lowcarb" then return share(0.3 - Num.of(Safe.call(item, "getCarbohydrates"), 0) / relief / 250) end
+    if goal == "lowfat" then return share(0.3 - Num.of(Safe.call(item, "getLipids"), 0) / relief / 150) end
     -- About 2000 calories per full hunger bar is ordinary food.
     if goal == "more" then return share(calories / 2000 - 1) end
     if goal == "fewer" then return share(1 - calories / 2000) end

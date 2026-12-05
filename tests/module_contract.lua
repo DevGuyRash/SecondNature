@@ -15,8 +15,7 @@ for name in pairs(package.loaded) do
     if name:sub(1, 22) == "SecondNature/Autopilot" then names[#names + 1] = name end
 end
 for _, name in ipairs(names) do package.loaded[name] = nil end
-package.preload["SecondNature/Autopilot/CompletionHUD"] = nil
-PZActionCompletionHUD = nil
+package.loaded["SecondNature/Core/UI/Toast"] = nil
 function getSpecificPlayer() return nil end
 function getPlayer() return nil end
 
@@ -169,19 +168,19 @@ for _, name in ipairs(files) do
     require(name)
 end
 -- Another mod loaded after this one, and active only when the scenario below says so: at game start it wraps the
--- tooltip again over whatever is there, as All The Info does.
+-- health panel again over whatever is there. (The item tooltip's wrapper is the core's card, outermost by its contract.)
 local thirdParty = { on = false, order = {} }
 Events.OnGameStart.Add(function()
     if not thirdParty.on then return end
-    local inner = ISToolTipInv.render
-    ISToolTipInv.render = function(...)
+    local inner = ISHealthPanel.render
+    ISHealthPanel.render = function(...)
         thirdParty.order[#thirdParty.order + 1] = "third party"
         return inner(...)
     end
 end)
 -- The runtime's own events, subscribed by the entry file (Boot.install), are all there is.
 local runtime = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
-    EveryOneMinute = 1 }
+    EveryOneMinute = 1, OnPlayerDeath = 1 }
 for _, name in ipairs(EVENTS) do eq(#subscribed[name], runtime[name] or 0, "after loading every file: " .. name) end
 unchanged("after loading every file")
 print("PASS loading every client file subscribes only the runtime's own boot events and wraps nothing")
@@ -197,7 +196,7 @@ local c = counts()
 -- The runtime's own: boot, world, session, flush on save, disconnect and menu, the minute, the work tick and, once a
 -- world has started, the clock's tick.
 local started = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
-    EveryOneMinute = 1, OnTickEvenPaused = 2, OnPostUIDraw = 1 }
+    EveryOneMinute = 1, OnTickEvenPaused = 2, OnPostUIDraw = 1, OnPlayerDeath = 1 }
 for _, name in ipairs(EVENTS) do eq(c[name], started[name] or 0, "Autopilot off: " .. name) end
 unchanged("Autopilot off")
 print("PASS with Autopilot off no handler, wrapper or menu entry is registered")
@@ -208,7 +207,7 @@ fire("OnGameBoot")
 local menu = counts()
 local rejoinOnly = { OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1, OnGameStart = 1 + 1 + 1, OnSave = 1, OnDisconnect = 1, OnMainMenuEnter = 1,
     EveryOneMinute = 1, OnTickEvenPaused = 2, OnPostUIDraw = 1, OnFETick = 1, OnConnectionStateChanged = 1,   -- (the clock's tick stays from the world above)
-    OnServerWorkshopItems = 1, OnPlayerDeath = 1, OnCreatePlayer = 1 }
+    OnServerWorkshopItems = 1, OnPlayerDeath = 1 + 1, OnCreatePlayer = 1 }
 for _, name in ipairs(EVENTS) do eq(menu[name], rejoinOnly[name] or 0, "after OnGameBoot alone: " .. name) end
 local menuWraps = { ["ConnectToServer.connect"] = true, ["ConnectToServer.onBackButton"] = true,
     ["ConnectToServer.OnConnectionStateChanged"] = true, ["ConnectToServer.OnConnectFailed"] = true,
@@ -231,16 +230,17 @@ local expected = {
     OnPlayerUpdate = 4,                     -- Autocook, the Controller, the shelter, skill decay
     OnKeyPressed = 4,                       -- presence, the window key, the shelter, the HUD key (the keys through Settings.onKey)
     OnMouseWheel = 1,                       -- presence
-    OnGameStart = 1 + 1 + 5,                -- core's session and re-wraps; the other mod's; Controller, Rejoin, shelter, HUD, completion card
-    OnCreatePlayer = 3,                     -- Zen moodle, Rejoin, HUD
-    OnSave = 1 + 1,                         -- core's flush; the module's own log
-    OnDisconnect = 1 + 2,                   -- core's flush; Controller, completion card
+    OnGameStart = 1 + 1 + 4 + 3,            -- core's session and re-wraps; the other mod's; Controller, Rejoin, shelter, the core's card (Toast);
+                                            -- the core's item card wrap and its links (Tooltip, which the food section goes on), the core's HUD
+    OnCreatePlayer = 3,                     -- Zen moodle, Rejoin; the core's HUD (which the panels are pieces of)
+    OnSave = 1,                             -- core's flush
+    OnDisconnect = 1 + 2,                   -- core's flush; Controller; the core's card (Toast)
     OnMainMenuEnter = 1 + 1,                -- core's flush; Controller
-    EveryOneMinute = 1 + 3,                 -- core's flush; the module's log, moodle clock, kitchen watch
+    EveryOneMinute = 1 + 2,                 -- core's flush; moodle clock, kitchen watch
     EveryTenMinutes = 2,                    -- skill decay, books
     OnTickEvenPaused = 2 + 1,               -- core's work and clock; Controller
-    OnPostUIDraw = 1 + 2,                   -- core's frame end; Zen moodle scan, completion card
-    OnPlayerDeath = 3,                      -- Controller, Rejoin, HUD
+    OnPostUIDraw = 1 + 2,                   -- core's frame end; Zen moodle scan; the core's card (Toast)
+    OnPlayerDeath = 4,                      -- the core's body forget, Controller, Rejoin; the core's HUD
     OnFETick = 1, OnConnectionStateChanged = 1, OnServerWorkshopItems = 1,   -- Rejoin
     OnGameBoot = 1, OnInitWorld = 1, OnInitGlobalModData = 1,
 }
@@ -260,14 +260,14 @@ local ids = {
     OnPlayerUpdate = { "autocook.update", "controller.update", "shelter.poll", "skilldecay.update" },
     OnKeyPressed = { "key:autopilot.hudKey", "key:autopilot.openWindow", "presence.key", "shelter.key" },
     OnMouseWheel = { "presence.wheel" },
-    OnGameStart = { "completionhud.start", "controller.start", "hud.started", "rejoin.start", "shelter.start" },
-    OnCreatePlayer = { "hud.created", "rejoin.created", "zenmoodle.ready" },
-    OnSave = { "log.save" }, OnDisconnect = { "completionhud.disconnect", "controller.disconnect" },
+    OnGameStart = { "controller.start", "rejoin.start", "shelter.start" },
+    OnCreatePlayer = { "rejoin.created", "zenmoodle.ready" },
+    OnSave = {}, OnDisconnect = { "controller.disconnect" },
     OnMainMenuEnter = { "controller.menu" },
-    EveryOneMinute = { "kitchen.watchdog", "log.due", "moodleclock.minute" },
+    EveryOneMinute = { "kitchen.watchdog", "moodleclock.minute" },
     EveryTenMinutes = { "books.poll", "skilldecay.ten" },
-    OnTickEvenPaused = { "controller.paused" }, OnPostUIDraw = { "completionhud.draw", "zenmoodle.look" },
-    OnPlayerDeath = { "controller.death", "hud.died", "rejoin.death" },
+    OnTickEvenPaused = { "controller.paused" }, OnPostUIDraw = { "zenmoodle.look" },
+    OnPlayerDeath = { "controller.death", "rejoin.death" },
     OnFETick = { "rejoin.tick" }, OnConnectionStateChanged = { "rejoin.connection" }, OnServerWorkshopItems = { "rejoin.workshop" },
 }
 local byEvent = {}
@@ -299,8 +299,7 @@ eq(fnOf("rejoin.death"), Rejoin.died, "rejoin.death")
 eq(fnOf("rejoin.workshop"), Rejoin.workshopEvent, "rejoin.workshop")
 eq(fnOf("shelter.start"), require("SecondNature/Autopilot/Shelter").onStart, "shelter.start")
 -- What runs every frame or on input must recover on the next one, never rest for a minute.
-for _, id in ipairs({ "controller.update", "controller.paused", "rejoin.tick", "shelter.poll", "shelter.key", "hud.created",
-        "hud.died", "hud.started", "key:autopilot.hudKey", "key:autopilot.openWindow", "autocook.update", "skilldecay.update", "completionhud.draw", "zenmoodle.look",
+for _, id in ipairs({ "controller.update", "controller.paused", "rejoin.tick", "shelter.poll", "shelter.key", "key:autopilot.hudKey", "key:autopilot.openWindow", "autocook.update", "skilldecay.update", "zenmoodle.look",
         "autocook.menu", "vehicle.menu", "world.menu", "item.menu" }) do
     local r = registrations["autopilot:" .. id]
     if not (r.opts and r.opts.rest == false) then error(id .. " must be registered with rest = false") end
@@ -318,31 +317,98 @@ for _, t in ipairs(targets) do eq(t.owner[t.name], wrapped[t], "a second boot: "
 fire("OnGameStart")
 for _, t in ipairs(targets) do eq(t.owner[t.name], wrapped[t], "game start: " .. t.label .. " keeps its one wrapper") end
 print("PASS a second boot does not register or wrap anything twice")
+-- The module's own game start runs to its end (the runtime guards it, which would hide a failure part-way).
+do
+    local ok, failure = pcall(require("SecondNature/Autopilot/Feature").gameStart)
+    if not ok then error("Feature.gameStart raised: " .. tostring(failure)) end
+end
+print("PASS the module's game start runs to its end")
 
--- Another mod that wraps the tooltip at game start stays outside Second Nature's wrapper, as it did when the module
--- put its wrapper in at load: the refresh runs from the runtime's handler, subscribed when the mod loaded, which is
--- before that mod's own. Return values come back through both.
+-- Another mod that wraps the health panel at game start stays outside Second Nature's wrapper, as it did when the
+-- module put its wrapper in at load: the refresh runs from the runtime's handler, subscribed when the mod loaded, which
+-- is before that mod's own.
 do
     thirdParty.on = true
-    local before = ISToolTipInv.render
+    local before = ISHealthPanel.render
     fire("OnGameStart")
-    if ISToolTipInv.render == before then error("the third party wrapped at game start") end
+    if ISHealthPanel.render == before then error("the third party wrapped at game start") end
     thirdParty.order = {}
     -- The game's function underneath answers once; the wrappers pass it on.
-    local item = { getName = function() return "tin" end }
-    local result = { ISToolTipInv.render({ item = item }) }
+    ISHealthPanel.render({})
     eq(thirdParty.order[1], "third party", "the third party is outermost")
     eq(#thirdParty.order, 1, "and called once")
     thirdParty.on = false
 end
 print("PASS a mod that wraps at game start stays outside Second Nature's wrapper")
 
+-- What the core's lasting handlers would do for Autopilot, watched: its panels asked whether they show (the Vitals panel
+-- reads its setting), its food section asked about an item, its cards drawn. With the module on they are asked (so the
+-- watch sees them); once it is off they must not be.
+local D = assert(loadfile("tests/core/body/double.lua"))()
+local survivor = D.player()
+local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
+local FoodHover = require "SecondNature/Autopilot/FoodHover"
+local watched = { panel = 0, food = 0, drawn = 0 }
+do
+    local get, lines, isBait = HudSettings.get, FoodHover.lines, FoodHover.isBait
+    HudSettings.get = function(...) watched.panel = watched.panel + 1 return get(...) end
+    FoodHover.lines = function(...) watched.food = watched.food + 1 return lines(...) end
+    FoodHover.isBait = function(...) watched.food = watched.food + 1 return isBait(...) end
+end
+UIFont = UIFont or { Small = "small", Medium = "medium", Large = "large" }
+function getRenderer()
+    local function count() watched.drawn = watched.drawn + 1 end
+    return { renderRect = count, renderline = count }
+end
+function getTextManager() return { DrawString = function() watched.drawn = watched.drawn + 1 end, MeasureStringX = function() return 10 end,
+    getFontHeight = function() return 12 end, DrawStringRight = function() watched.drawn = watched.drawn + 1 end } end
+function getPlayerScreenLeft() return 0 end
+function getPlayerScreenTop() return 0 end
+function getPlayerScreenWidth() return 1280 end
+function getPlayerScreenHeight() return 900 end
+local food = { kind = "Food" }
+local Sections = require "SecondNature/Core/UI/Tooltip/Sections"
+local Hud = require "SecondNature/Core/UI/Hud"
+pcall(Hud.sync, survivor)   -- (asked first; the frame itself needs the game's UI, which this suite does not have)
+Sections.groups(food, survivor, {})
+if watched.panel == 0 then error("with Autopilot on, its panel is asked whether it shows") end
+if watched.food == 0 then error("with Autopilot on, its food section is asked about food") end
+Hud.remove(0)
+-- A card Autopilot left (a job that ended), drawn while it is on; it is still waiting when the module is switched off.
+getSpecificPlayer = function(num) return num == 0 and survivor or nil end
+require("SecondNature/Core/UI/Toast").show(0, { brand = "Second Nature", title = "Practicing Yoga" })
+fire("OnPostUIDraw")
+if watched.drawn == 0 then error("with Autopilot on, its card is drawn") end
+getSpecificPlayer = function() return nil end
+
 -- Switched off again at the next world: its handlers go, its wrappers pass straight through ---------------------------
 Boot.switch = function() return false end   -- (every module off: this suite is Autopilot's; the others have tests/logistics/module_contract.lua)
 fire("OnInitWorld")
 c = counts()
-for _, name in ipairs(EVENTS) do eq(c[name], started[name] or 0, "switched off again: " .. name) end
-print("PASS switching the module off takes its handlers out")
+-- The core's services Autopilot put in (the card, the item card's wrap, which its food section goes on, and the HUD,
+-- which its panels are pieces of) are the runtime's, not the module's: they stay, and draw nothing of a module that is off.
+local stays = { OnGameStart = 4, OnDisconnect = 1, OnPostUIDraw = 1, OnCreatePlayer = 1, OnPlayerDeath = 1 }
+for _, name in ipairs(EVENTS) do eq(c[name], (started[name] or 0) + (stays[name] or 0), "switched off again: " .. name) end
+-- Those that stay act for nobody that is off: a survivor made, a world started, frames drawn, the survivor dying and the
+-- connection ending make no panel of Autopilot's, draw no card, and the item tooltip never asks Autopilot's food section.
+do
+    watched.panel, watched.food, watched.drawn = 0, 0, 0
+    getSpecificPlayer = function(num) return num == 0 and survivor or nil end
+    fire("OnCreatePlayer", 0, survivor)
+    fire("OnGameStart")
+    for _ = 1, 3 do fire("OnPostUIDraw") end
+    eq(#Hud.frames(0), 0, "switched off: no panel of Autopilot's is made")
+    eq(watched.panel, 0, "switched off: its panels are not even asked")
+    eq(watched.drawn, 0, "switched off: no card is drawn")
+    eq(#require("SecondNature/Core/UI/Toast").queue(0), 0, "switched off: no card waits")
+    eq(#Sections.groups(food, survivor, {}), 0, "switched off: the item tooltip has nothing of Autopilot's")
+    eq(watched.food, 0, "switched off: its food section is not asked")
+    fire("OnPlayerDeath", survivor)
+    fire("OnDisconnect")
+    eq(watched.panel + watched.food + watched.drawn, 0, "switched off: death and disconnect do nothing of Autopilot's")
+    getSpecificPlayer = function() return nil end
+end
+print("PASS switching the module off takes its handlers out, and the core's that stay do nothing for it")
 
 -- Autopilot and Defense booted together (the default): one body, one owner ---------------------------------------------------
 -- Expected: Defense (priority 300) outranks Autopilot's care (200) and displaces it; Autopilot's batches and its walks are

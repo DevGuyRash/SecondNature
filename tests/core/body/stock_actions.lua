@@ -1,7 +1,7 @@
 -- Body/Actions against the installed game's own queue and base action (client/TimedActions/ISTimedActionQueue.lua,
--- shared/TimedActions/ISBaseTimedAction.lua, client/TimedActions/WalkToTimedAction.lua), replayed the way
--- tests/stock_queue.lua does. The native action stack, the path result and the Java handle are explicit doubles.
--- Run: lua5.1 tests/core/body/stock_actions.lua <game media path>
+-- shared/TimedActions/ISBaseTimedAction.lua, client/TimedActions/WalkToTimedAction.lua). The native action stack, the path
+-- result and the Java handle are explicit doubles.
+-- Run: lua5.1 tests/core/body/stock_actions.lua <game media path> [--kahlua-queue-lookup]
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
 local D = (loadTest and loadTest("core/body/double.lua")) or assert(loadfile("tests/core/body/double.lua"))()
 local eq, check = S.eq, S.check
@@ -33,6 +33,15 @@ local function stock(path)
 end
 stock("client/TimedActions/ISTimedActionQueue.lua")
 stock("shared/TimedActions/ISBaseTimedAction.lua")
+-- Optional portable replay of the lookup observed in the installed game's Kahlua, where rawget on a queue instance can
+-- return an inherited method. Scoped to these stock queue instances only; the native run uses its own implementation.
+if not loadUpstream and arg and arg[2] == "--kahlua-queue-lookup" then
+    local luaRawget = rawget
+    rawget = function(instance, key)
+        if getmetatable(instance) == ISTimedActionQueue then return instance[key] end
+        return luaRawget(instance, key)
+    end
+end
 S.game()
 local clock = S.clock(0)
 

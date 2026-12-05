@@ -10,7 +10,8 @@ local eq, check = S.eq, S.check
 local game = S.game()
 isGamePaused = function() return false end
 S.fresh "SecondNature/Core/Runtime/Log"
-S.fresh "SecondNature/Core/Runtime/Work"
+local Work = S.fresh "SecondNature/Core/Runtime/Work"
+local Clock = S.fresh "SecondNature/Core/Runtime/Clock"
 local Body = S.fresh "SecondNature/Core/Body/Body"
 local Threat = S.fresh "SecondNature/Core/Safety/Threat"
 local Danger = S.fresh "SecondNature/Core/Safety/Danger"
@@ -110,9 +111,15 @@ do
     local far = D.zombie({ x = 16, y = 0 })
     w.zombies = { far }
     eq(Danger.quietFor(body, t0 + 10000), 1000, "16 tiles is not heard")
-    eq(Danger.within(body, 15), 0, "within counts the loaded zombies")
+    eq(Danger.within(body, 15), false, "within looks at the loaded zombies")
     w.zombies = { D.zombie({ x = 3, y = 4 }), D.zombie({ x = 3, y = 4, z = 2 }), D.zombie({ x = 3, y = 4, dead = true }) }
-    eq(Danger.within(body, 5), 1, "exactly 5 tiles counts; two floors up and a dead one do not")
+    Work.endFrame()
+    eq(Danger.within(body, 5), true, "exactly 5 tiles counts; two floors up and a dead one do not")
+    -- Around a point (the middle of a walk, a door): 10,0 is sqrt(49 + 16) = 8.06 tiles from 3,4; the floor is still the
+    -- survivor's.
+    eq(Danger.within(body, 8, 10, 0), false, "8.06 tiles from the point is outside 8")
+    eq(Danger.within(body, 9, 10, 0), true, "and inside 9; two floors up and the dead one still do not count")
+    eq(Danger.within(body, 1, 3, 4), true, "on the point")
     w.zombies = {}
     eq(Danger.quietFor(body, t0 + 10500 + 20000), 0, "unwatched for 20 s: that stretch says nothing")
     eq(Danger.quietFor(body, t0 + 10500 + 23000), 3000, "and quiet counts again from there")
@@ -134,7 +141,7 @@ do
     Danger.quietFor(body, t0)
     eq(Danger.near(body), true, "a near zombie past the 600th loaded one")
     eq(Danger.quietFor(body, t0 + 5000), 0, "heard, so no quiet accrues")
-    eq(Danger.within(body, 5), 1, "and counted")
+    eq(Danger.within(body, 5), true, "and within")
     D.calls = 0
     for i = 1, 700 do w.zombies[i] = D.zombie({ x = i == 3 and 2 or 50 + i, y = 0 }) end
     Danger.forget(body)
@@ -147,6 +154,59 @@ do
     eq(Danger.near(calm, true), true, "set by a caller")
     eq(Danger.near(calm), true, "and it stays until the next look")
     S.pass("Danger.near and the unlimited scan")
+end
+
+-- Danger.first and Danger.within: one walk over every loaded zombie (the one that matters at entry 650 of 700 is found),
+-- stopped at the first hit (counted in the list's `get` calls), and asked twice in one frame it walks once; the next
+-- frame, or a step of the clock, walks again.
+do
+    local w = D.world()
+    local body = Body.of(w.player)
+    local gets = 0
+    w.cell.getZombieList = function()
+        return { size = function() return #w.zombies end, get = function(_, i) gets = gets + 1 return w.zombies[i + 1] end }
+    end
+    for i = 1, 700 do w.zombies[i] = D.zombie({ x = i == 650 and 4 or 100 + i, y = 0 }) end
+    Work.endFrame()
+    eq(Danger.within(body, 6), true, "a zombie four tiles off at entry 650 of 700 is within six tiles")
+    eq(gets, 650, "and the walk stopped there: 650 entries read, not 700")
+    eq(Danger.within(body, 6), true, "asked again in the same frame")
+    eq(gets, 650, "it does not walk again")
+    -- Three points in one question: one walk, stopped at the first zombie near any of them.
+    gets = 0
+    eq(Danger.within(body, 6, 500, 500, 0, 0, 900, 900), true, "near the second of three points")
+    eq(gets, 650, "one walk for the three points")
+    -- Nothing near: the walk covers the whole list once, and once only in the frame.
+    gets = 0
+    eq(Danger.within(body, 6, 5000, 5000), false, "nothing near a far point")
+    eq(Danger.within(body, 6, 5000, 5000), false, "asked twice")
+    eq(gets, 700, "every entry once")
+    -- The next frame asks afresh: the zombie has gone.
+    w.zombies[650] = D.zombie({ x = 300, y = 0 })
+    eq(Danger.within(body, 6), true, "still the frame's answer")
+    Work.endFrame()
+    eq(Danger.within(body, 6), false, "the next frame looks again")
+    -- So does a step of the clock within a frame (a tick that ended no frame).
+    w.zombies[650] = D.zombie({ x = 4, y = 0 })
+    eq(Danger.within(body, 6), false, "the frame's answer")
+    game.now = game.now + 16
+    Clock.tick()
+    game.now = game.now + 16
+    Clock.tick()
+    eq(Danger.within(body, 6), true, "a clock step looks again")
+    -- Danger.first: the caller's own test, under its own key; whether any awake zombie was listed at all.
+    gets = 0
+    local seen = 0
+    local found, listed = Danger.first(body, "test.far", function(x) seen = seen + 1 return x > 799 end)
+    eq(found, w.zombies[700], "the first that passes the test")
+    eq(listed, true, "zombies were listed")
+    eq(seen, 700, "every awake zombie shown to the test")
+    eq(select("#", Danger.first(body, "test.far", function() error("asked twice") end)), 2, "the second ask is kept")
+    w.zombies = {}
+    Work.endFrame()
+    local none, any = Danger.first(body, "test.far", function() return true end)
+    eq(none == nil and any == false, true, "an empty list: nothing found, nothing listed")
+    S.pass("Danger.first: every loaded zombie, stopped at the first hit, once a frame")
 end
 
 S.pass("core/safety/danger")

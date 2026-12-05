@@ -3,14 +3,15 @@
 -- what it would use up, and the request itself. The planning is FirstAid's,
 -- the doing Recovery's; this only words it and asks.
 local Handles = require "SecondNature/Autopilot/Handles"
-local Coexist = require "SecondNature/Autopilot/Coexist"
+local Body = require "SecondNature/Core/Body/Body"
+local Control = require "SecondNature/Core/Body/Control"
 local Controller = require "SecondNature/Autopilot/Controller"
-local Danger = require "SecondNature/Autopilot/Danger"
+local Danger = require "SecondNature/Core/Safety/Danger"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
-local Log = require "SecondNature/Autopilot/Log"
+local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Preferences = require "SecondNature/Autopilot/Preferences"
-local Theme = require "SecondNature/Autopilot/Theme"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local Treat = {}
 
@@ -67,7 +68,7 @@ function Treat.tip(plan, extra)
     local lines = {}
     for index, step in ipairs(plan.steps) do lines[#lines + 1] = {{index .. ". ", colors.faint}, {step, colors.text}} end
     if #plan.missing > 0 then lines[#lines + 1] = {{"Not found nearby: ", colors.warn}, {table.concat(plan.missing, "; ") .. ".", colors.text}} end
-    if extra then lines[#lines + 1] = {{extra, colors.muted}} end
+    if extra then lines[#lines + 1] = {{extra, colors.dim}} end
     return Theme.rich(lines)
 end
 
@@ -80,8 +81,8 @@ function Treat.allowed(player)
     -- Health menu offers nothing then either).
     local speed = UIManager and UIManager.getSpeedControls and UIManager.getSpeedControls()
     if speed and speed:getCurrentGameSpeed() == 0 and not (getDebug and getDebug()) then return false, "The game is paused." end
-    if Coexist.owner(player) then return false, "Auto All is looking after the survivor now." end
-    local level, reason = Danger.read(player)
+    if Control.external(Body.of(player)) then return false, "Auto All is looking after the survivor now." end
+    local level, reason = Danger.read(Body.of(player))
     if level == "engaged" then return false, "Waits: " .. (reason or "danger is close") .. "." end
     return true, level == "wary" and "Zombies are in view: only a dressing where the survivor stands, until they are gone." or nil
 end
@@ -99,8 +100,7 @@ function Treat.request(player, part, choice)
     local ok, reason = Treat.allowed(player)
     if not ok then return false, reason end
     local started, message = Controller.treat(player, part, choice)
-    Log.event(player, "ui.treat", "part", part and FirstAid.partName(part) or "all", "change", choice and choice.change,
-        "started", started, "message", message)
+    log:event("ui.treat", {"part", part and FirstAid.partName(part) or "all", "change", choice and choice.change, "started", started, "message", message}, player)
     local window = Handles.UI and Handles.UI.windows[player:getPlayerNum()]
     if window then
         window.startError = not started and message or nil

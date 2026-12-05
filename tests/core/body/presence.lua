@@ -329,6 +329,11 @@ clock.ms = clock.ms + 1000
 eq(Presence.mapOpen(mb), true, "a stock question that is not the registered modal is found by its class")
 list.size = function() return 0 end
 eq(Presence.mapOpen(mb), true, "the scan is remembered for a quarter second")
+Presence.refresh(mb)
+eq(Presence.mapOpen(mb), false, "unless refreshed (Escape, a new queue head): scanned again at once")
+list.size = function() return 1 end
+eq(Presence.mapOpen(mb), false, "that scan is kept in turn")
+list.size = function() return 0 end
 clock.ms = clock.ms + 300
 eq(Presence.mapOpen(mb), false, "and run again after it")
 UIManager = nil
@@ -437,6 +442,23 @@ do
     eq(Presence.activity(ab), "idle", "nor is a walk")
     queue.queue[1] = { Type = "ISPathFindAction" }
     eq(Presence.activity(ab), "idle", "nor a path")
+end
+
+-- aloneMs and quietMs ----------------------------------------------------------------------------------------------------
+do
+    local q = newBody({ num = 3 })
+    eq(Presence.aloneMs(q), 0, "nothing seen yet: alone for no time")
+    clock.ms = 5000000
+    Presence.observe(q, "key")
+    clock.ms = 5004000
+    Presence.observe(q, "pointer")
+    clock.ms = 5007000
+    eq(Presence.aloneMs(q), 3000, "since the last input, the pointer included")
+    eq(Presence.quietMs(q), 3000, "not pinned: the pointer counts as for away")
+    Presence.pin(q, true)
+    eq(Presence.quietMs(q), 7000, "pinned: since the last deliberate input, the key")
+    eq(Presence.aloneMs(nil), 0, "no body")
+    eq(Presence.quietMs(nil), 0, "no body")
 end
 
 -- forget ---------------------------------------------------------------------------------------------------------------

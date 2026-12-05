@@ -184,6 +184,24 @@ test("a section meant to replace or sit below the tooltip works with the item ca
     check(not tip.rendered and draws(tip) == 1, "one card: the section's, not the item card and the section's both")
 end)
 
+test("a caller that only adds sections leaves the item card off until a caller gives its choice, before or after", function()
+    local kept = Card.options.enabled
+    Card.options.enabled = nil
+    Tooltip.install({ card = false })
+    eq(type(Card.options.enabled), "function", "a choice is made for the card")
+    eq(Card.options.enabled(), false, "and it is off")
+    Tooltip.section("mod", "food", function() return { mode = "below", { note = "Nutrition" } } end)
+    local tip = newTip()
+    ISToolTipInv.render(tip)
+    check(tip.rendered == 1 and (tip.cards or 0) == 1, "the game's tooltip and the section's rows after it: no item card")
+    local mine = function() return true end
+    Tooltip.install({ enabled = mine })
+    eq(Card.options.enabled, mine, "a caller that gives the choice later has it")
+    Tooltip.install({ card = false })
+    eq(Card.options.enabled, mine, "and a sections-only install after it leaves it")
+    Card.options.enabled = kept
+end)
+
 test("a switched-off module's sections are not asked, and a card kept for them is made again", function()
     Tooltip.install()
     local asked = 0

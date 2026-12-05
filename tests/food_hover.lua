@@ -23,6 +23,15 @@ function getTextManager()
 end
 
 local Nutrition = require "SecondNature/Autopilot/Nutrition"
+-- A row's words, as the item card's section rows hold them (Core/UI/Tooltip/Sections): a line of words, or a note.
+local function words(row)
+    if row.spans then
+        local out = {}
+        for _, word in ipairs(row.spans) do out[#out + 1] = word.text end
+        return table.concat(out)
+    end
+    return row.note
+end
 local Clock = require "SecondNature/Autopilot/Clock"
 
 -- ------------------------------------------------------------- food hover
@@ -43,20 +52,20 @@ do
         isPackaged = function() return false end, getModData = function() return {} end}
     -- 800 kcal now, 400 more: past the 1000 gain line.
     local lines = Hover.lines(body(800, 40), beans)
-    assert(lines[1].text == "Eating it all: +400 kcal, stored energy 800 to 1200", lines[1].text)
-    assert(lines[2].text == "This starts weight gain.")
-    assert(lines[3].text == "Reaches the protein bonus to Strength XP.", "40 + 20 passes 50")
-    assert(lines[4].bar and lines[5].cells[1].text == "Carbs 60 g", "grams where the game prints no label")
-    assert(lines[#lines].text == "Eases 20 hunger, 20 kcal for each point.", "400 kcal over 20 hunger")
+    assert(words(lines[1]) == "Eating it all: +400 kcal, stored energy 800 to 1200", words(lines[1]))
+    assert(words(lines[2]) == "This starts weight gain.")
+    assert(words(lines[3]) == "Reaches the protein bonus to Strength XP.", "40 + 20 passes 50")
+    assert(lines[4].segments and lines[5].cells[1].text == "Carbs 60 g", "grams where the game prints no label")
+    assert(words(lines[#lines]) == "Eases 20 hunger, 20 kcal for each point.", "400 kcal over 20 hunger")
     -- At -500 kcal, still below the loss line after eating: still losing.
     lines = Hover.lines(body(-500, 200), beans)
-    assert(lines[1].text == "Eating it all: +400 kcal, stored energy -500 to -100" and lines[2].text == "Weight keeps going down.", lines[2].text)
+    assert(words(lines[1]) == "Eating it all: +400 kcal, stored energy -500 to -100" and words(lines[2]) == "Weight keeps going down.", words(lines[2]))
     -- 40 g protein and 270 more overshoots the 300 g top of the bonus band.
     local steak = {kind = "Food", getCalories = function() return 300 end, getCarbohydrates = function() return 0 end,
         getLipids = function() return 10 end, getProteins = function() return 270 end, getHungerChange = function() return -0.1 end,
         isPackaged = function() return false end, getModData = function() return {} end}
     for _, line in ipairs(Hover.lines(body(0, 40), steak)) do
-        assert(line.text ~= "Reaches the protein bonus to Strength XP.", "no bonus past 300 g")
+        assert(words(line) ~= "Reaches the protein bonus to Strength XP.", "no bonus past 300 g")
     end
     assert(Hover.recent(nil) == nil)
 end
@@ -82,7 +91,7 @@ do
     local worm = {kind = "Food", getFullType = function() return "Base.Worm" end, isCooked = function() return false end,
         getCalories = function() return 0 end, getCarbohydrates = function() return 0 end, getLipids = function() return 0 end,
         getProteins = function() return 0 end, getHungerChange = function() return 0 end}
-    local function texts(lines) local out = {} for _, line in ipairs(lines or {}) do if line.text then out[#out + 1] = line.text end end return table.concat(out, " / ") end
+    local function texts(lines) local out = {} for _, line in ipairs(lines or {}) do if words(line) then out[#out + 1] = words(line) end end return table.concat(out, " / ") end
     -- Fishing 0 lands up to 1.4 kg: no Pike (5 kg). Rivers: 0.6, 0.3 and 0.1 of 1.0.
     -- Lakes add Carp: 0.6, 0.5, 0.3 of 1.5 (40%, 33%, 20%) and Cat after them. Gar
     -- does not like worms at all, so it is no catch.
@@ -90,7 +99,7 @@ do
         .. " / Lakes: Yellow Perch 40%, Carp 33%, Gill 20%, +1 more", texts(Hover.lines(angler, worm)))
     -- Fishing 8 lands the Pike: in rivers 0.9 of 1.9 is 47%, 0.6 is 32%, 0.3 is 16%.
     level = 8
-    assert(Hover.bait(angler, worm)[2].text == "Rivers: Pike 47%, Yellow Perch 32%, Gill 16%, +1 more", Hover.bait(angler, worm)[2].text)
+    assert(words(Hover.bait(angler, worm)[2]) == "Rivers: Pike 47%, Yellow Perch 32%, Gill 16%, +1 more", words(Hover.bait(angler, worm)[2]))
     -- Cooked, the game no longer lets it go on a hook.
     worm.isCooked = function() return true end
     assert(texts(Hover.bait(angler, worm)) == "Cooked, so it is no longer fishing bait.")
@@ -127,12 +136,12 @@ do
         f.getDisplayName = function() return "Skinned Mouse" end
         return f
     end
-    local function texts(lines) local out = {} for _, line in ipairs(lines) do out[#out + 1] = line.spans and Theme.joinSpans(line.spans) or line.text or "" end return out end
+    local function texts(lines) local out = {} for _, line in ipairs(lines) do out[#out + 1] = words(line) or "" end return out end
     local function find(lines, pattern) for _, text in ipairs(texts(lines)) do if text:find(pattern, 1, true) then return text end end end
     -- State, coloured: stale (age 4 between 3 and 5) and uncooked, dangerous so in red.
     local mouse = food({age = 4, cookable = true, cook = 20, burn = 40, dangerous = true, boredom = 10, unhappy = 20})
     local state = Hover.state(mouse)
-    assert(Theme.joinSpans(state) == "Stale, Uncooked" and state[1][2] == Theme.colors.warn and state[3][2] == Theme.colors.bad)
+    assert(Theme.joinSpans(state) == "Stale, Uncooked" and state[1][2] == "warn" and state[3][2] == "bad")
     -- Hunger as the game prints it, truncated: -0.075 is -7. Boredom and unhappiness are bad going up.
     local effects = Hover.effects(mouse)
     assert(effects[1].label == "Hunger" and effects[1].value == -7 and effects[1].good, "the game's -7, not 8")
@@ -248,21 +257,32 @@ do
     getText = nil
     local hidden = food({hasTag = function(_, tag) return tag == "hide" end})
     assert(Hover.effects(hidden)[1] == nil or Hover.effects(hidden)[1].label ~= "Hunger")
-    -- Drawn where the game draws its own: from a controller's menu, at that player's corner.
+    -- The section of the item card: food with "Food tooltip" full is a card of its own in place of the game's tooltip, its
+    -- rows the full ones, then the nutrition rows after a gap; below, only the nutrition rows, under the game's tooltip;
+    -- below with "Nutrition on food" off, nothing; not food nor bait, nothing.
     package.loaded["SecondNature/Autopilot/Options"].foodTooltip = function() return "full" end
-    ISContextMenu = {}
-    getMouseX, getMouseY = function() return 100 end, function() return 100 end
-    getCore = function() return {getScreenWidth = function() return 1920 end, getScreenHeight = function() return 1080 end} end
-    getPlayerScreenLeft, getPlayerScreenTop = function(n) return n == 1 and 960 or 0 end, function() return 0 end
-    local tip = {item = mouse, followMouse = true, contextMenu = {joyfocus = true, player = 1},
-        tooltip = {getCharacter = function() return {} end}}
-    for _, m in ipairs({"X", "Y", "Width", "Height"}) do
-        tip["set" .. m] = function(self, v) self[m] = v end
-        tip["get" .. m] = function(self) return self[m] end
+    local survivor = {getNutrition = function() return nil end, hasTrait = function() return false end, getModData = function() return {} end}
+    local section = Hover.section(pie, survivor)
+    assert(section.mode == "replace" and find(section.rows, "Needs cooking: about 10m"), table.concat(texts(section.rows), " | "))
+    package.loaded["SecondNature/Autopilot/Options"].foodTooltip = function() return "below" end
+    section = Hover.section(pie, survivor)
+    assert(section == nil or (section.mode == "below" and not find(section.rows, "Needs cooking")), "below: no full rows")
+    local nutritious = food({getCalories = function() return 400 end, getCarbohydrates = function() return 60 end, getLipids = function() return 4 end,
+        getProteins = function() return 20 end, isPackaged = function() return false end})
+    section = Hover.section(nutritious, survivor)
+    assert(section and section.mode == "below" and find(section.rows, "400 kcal") and not find(section.rows, "Rots in"), section and table.concat(texts(section.rows), " | "))
+    package.loaded["SecondNature/Autopilot/Options"].foodHover = function() return "off" end
+    assert(Hover.section(nutritious, survivor) == nil, "nutrition off, below: nothing")
+    package.loaded["SecondNature/Autopilot/Options"].foodHover = function() return "always" end
+    assert(Hover.section({kind = "Normal", getFullType = function() return "Base.Sock" end}, survivor) == nil, "not food: nothing")
+    -- Every row is one the item card takes (Core/UI/Tooltip/Sections leaves out anything that is not a row).
+    local Sections = require "SecondNature/Core/UI/Tooltip/Sections"
+    package.loaded["SecondNature/Autopilot/Options"].foodTooltip = function() return "full" end
+    for _, item in ipairs({pie, mouse, stew, nutritious, toast}) do
+        local rows = Hover.section(item, survivor).rows
+        local group = Sections.group({rows = rows}, nil, "replace")
+        assert(group and #group.rows == #rows, #rows .. " rows, " .. (group and #group.rows or 0) .. " taken")
     end
-    tip.drawRect, tip.drawRectBorder, tip.drawText, tip.drawTextureScaled = function() end, function() end, function() end, function() end
-    Hover.renderFull(tip)
-    assert(tip.X == 1020 and tip.Y == 60, tip.X .. "," .. tip.Y)
 end
 print("PASS the full food tooltip: state, freshness and cooking measured from the item, the game's numbers")
 print("Food hover PASS")

@@ -31,7 +31,6 @@ function Feature.install()
     local Autocook = require "SecondNature/Autopilot/Autocook"
     local VehicleWork = require "SecondNature/Autopilot/VehicleWork"
     require "XpSystem/ISUI/ISCharacterInfo"
-    require "ISUI/ISToolTipInv"
     require "XpSystem/ISUI/ISHealthPanel"
 
     Log.module("autopilot"):setLevel(Options.logLevel)
@@ -44,7 +43,7 @@ function Feature.install()
     Books.install()
     require("SecondNature/Core/UI/Toast").install()
 
-    -- Game windows and tooltips.
+    -- Game windows, and the food section of the core's item card.
     SkillsPane.install()
     SkillDecay.installTooltip(ISSkillProgressBar)
     SkillDecay.install()
@@ -80,7 +79,6 @@ function Feature.gameStart()
     require("SecondNature/Autopilot/ZenMoodle").onPlayerReady()
     -- Mods loaded after this one may have replaced these since: wrap what is there now.
     require("SecondNature/Autopilot/WorldMenu").install()
-    require("SecondNature/Autopilot/FoodHover").install()
     require("SecondNature/Autopilot/HealthPanel").install()
     require("SecondNature/Autopilot/Autocook").hookManual()
 end

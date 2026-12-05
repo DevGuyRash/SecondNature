@@ -9,6 +9,10 @@
 --                                                only(character)     the card stands in for the game's tooltip and the
 --                                                                    other mods' lines go on it (default true); false
 --                                                                    draws it beside the game's tooltip
+--                                                card = false        the caller only adds sections: the wrap goes in, and
+--                                                                    the item card stays off until a caller gives `enabled`
+--                                                                    (before or after), so a module's sections never switch
+--                                                                    the item card on
 --   Tooltip.configure(opts)                    changes the choices the call names (the others stay), without installing
 --   Tooltip.section(module, id, fn[, opts])    adds (or replaces) a section: fn(item, character, ctx) returns rows as data
 --                                              (see Tooltip/Sections for the rows and the modes "card", "below" and
@@ -155,9 +159,12 @@ function Tooltip.configure(opts)
     if opts.only ~= nil then Card.options.only = opts.only end
 end
 
+local function off() return false end
+
 -- Tooltip replacements load after this file, so the wrap is made when the game starts (and again on the next tick, by
 -- Hooks, so it stays outside whatever another mod wrapped at game start). A new world starts with no card kept.
 function Tooltip.install(opts)
+    if opts and opts.card == false and Card.options.enabled == nil then Card.options.enabled = off end
     Tooltip.configure(opts)
     Hooks.on("core", "OnGameStart", function()
         Tooltip.forget()

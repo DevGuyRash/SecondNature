@@ -168,12 +168,12 @@ for _, name in ipairs(files) do
     require(name)
 end
 -- Another mod loaded after this one, and active only when the scenario below says so: at game start it wraps the
--- tooltip again over whatever is there, as All The Info does.
+-- health panel again over whatever is there. (The item tooltip's wrapper is the core's card, outermost by its contract.)
 local thirdParty = { on = false, order = {} }
 Events.OnGameStart.Add(function()
     if not thirdParty.on then return end
-    local inner = ISToolTipInv.render
-    ISToolTipInv.render = function(...)
+    local inner = ISHealthPanel.render
+    ISHealthPanel.render = function(...)
         thirdParty.order[#thirdParty.order + 1] = "third party"
         return inner(...)
     end
@@ -230,7 +230,8 @@ local expected = {
     OnPlayerUpdate = 4,                     -- Autocook, the Controller, the shelter, skill decay
     OnKeyPressed = 4,                       -- presence, the window key, the shelter, the HUD key (the keys through Settings.onKey)
     OnMouseWheel = 1,                       -- presence
-    OnGameStart = 1 + 1 + 5,                -- core's session and re-wraps; the other mod's; Controller, Rejoin, shelter, HUD; the core's card (Toast)
+    OnGameStart = 1 + 1 + 5 + 2,            -- core's session and re-wraps; the other mod's; Controller, Rejoin, shelter, HUD; the core's card (Toast);
+                                            -- the core's item card wrap and its links (Tooltip, which the food section goes on)
     OnCreatePlayer = 3,                     -- Zen moodle, Rejoin, HUD
     OnSave = 1,                             -- core's flush
     OnDisconnect = 1 + 2,                   -- core's flush; Controller; the core's card (Toast)
@@ -318,18 +319,17 @@ fire("OnGameStart")
 for _, t in ipairs(targets) do eq(t.owner[t.name], wrapped[t], "game start: " .. t.label .. " keeps its one wrapper") end
 print("PASS a second boot does not register or wrap anything twice")
 
--- Another mod that wraps the tooltip at game start stays outside Second Nature's wrapper, as it did when the module
--- put its wrapper in at load: the refresh runs from the runtime's handler, subscribed when the mod loaded, which is
--- before that mod's own. Return values come back through both.
+-- Another mod that wraps the health panel at game start stays outside Second Nature's wrapper, as it did when the
+-- module put its wrapper in at load: the refresh runs from the runtime's handler, subscribed when the mod loaded, which
+-- is before that mod's own.
 do
     thirdParty.on = true
-    local before = ISToolTipInv.render
+    local before = ISHealthPanel.render
     fire("OnGameStart")
-    if ISToolTipInv.render == before then error("the third party wrapped at game start") end
+    if ISHealthPanel.render == before then error("the third party wrapped at game start") end
     thirdParty.order = {}
     -- The game's function underneath answers once; the wrappers pass it on.
-    local item = { getName = function() return "tin" end }
-    local result = { ISToolTipInv.render({ item = item }) }
+    ISHealthPanel.render({})
     eq(thirdParty.order[1], "third party", "the third party is outermost")
     eq(#thirdParty.order, 1, "and called once")
     thirdParty.on = false
@@ -340,7 +340,10 @@ print("PASS a mod that wraps at game start stays outside Second Nature's wrapper
 Boot.switch = function() return false end   -- (every module off: this suite is Autopilot's; the others have tests/logistics/module_contract.lua)
 fire("OnInitWorld")
 c = counts()
-for _, name in ipairs(EVENTS) do eq(c[name], started[name] or 0, "switched off again: " .. name) end
+-- The core's services Autopilot put in (the card and the item card's wrap, which its food section goes on) are the
+-- runtime's, not the module's: they stay, and draw nothing of a module that is off.
+local stays = { OnGameStart = 3, OnDisconnect = 1, OnPostUIDraw = 1 }
+for _, name in ipairs(EVENTS) do eq(c[name], (started[name] or 0) + (stays[name] or 0), "switched off again: " .. name) end
 print("PASS switching the module off takes its handlers out")
 
 -- Autopilot and Defense booted together (the default): one body, one owner ---------------------------------------------------

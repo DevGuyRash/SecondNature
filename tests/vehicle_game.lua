@@ -52,7 +52,8 @@ local function both(spec)
     for key, value in pairs(spec.install or {}) do install[key] = value end
     for key, value in pairs(spec.uninstall or {}) do uninstall[key] = value end
     install.test, uninstall.test = install.test or "Vehicles.InstallTest.Default", uninstall.test or "Vehicles.UninstallTest.Default"
-    return {install = install, uninstall = uninstall, area = spec.area, itemType = spec.itemType, key = spec.key, door = spec.door, weight = spec.weight}
+    return {install = install, uninstall = uninstall, area = spec.area, itemType = spec.itemType, key = spec.key, door = spec.door, weight = spec.weight,
+        repair = spec.repair}
 end
 G.parts = {
     TireFrontLeft = both{area = "TireFrontLeft", itemType = {"Base.NormalTire2"}, weight = 8, shared = {items = rows(jack, tool("base:lugwrench", "primary")),
@@ -64,7 +65,7 @@ G.parts = {
         time = 300, skills = "Mechanics:3", recipes = "Basic Mechanics", requireUninstalled = "TireFrontLeft"}},
     Battery = both{area = "Engine", itemType = {"Base.CarBattery2"}, weight = 6, key = true, shared = {items = rows(tool("base:screwdriver", "primary")),
         time = 100}, install = {door = "EngineDoor"}, uninstall = {test = "Vehicles.UninstallTest.Battery"}},
-    EngineDoor = both{area = "Engine", itemType = {"Base.EngineDoor2"}, weight = 10, key = true, shared = {items = rows(tool("base:wrench", "primary")),
+    EngineDoor = both{area = "Engine", itemType = {"Base.EngineDoor2"}, weight = 10, key = true, repair = true, shared = {items = rows(tool("base:wrench", "primary")),
         time = 300, skills = "Mechanics:3", recipes = "Basic Mechanics"}},
     GasTank = both{area = "GasTank", itemType = {"Base.NormalGasTank2"}, weight = 12, key = true, shared = {items = rows(tool("base:screwdriver", "secondary"), tool("base:wrench", "primary")),
         time = 500, skills = "Mechanics:5", recipes = "Basic Mechanics"}, uninstall = {requireEmpty = true}},
@@ -110,6 +111,15 @@ function G.arm(T, container)
         return T.list(found)
     end
     function container:containsID(id) return self:getItemById(id) ~= nil end
+    local holds = container.contains
+    function container:contains(what)
+        if type(what) ~= "string" then return holds(self, what) end
+        for _, item in ipairs(self.items) do
+            local full = item:getFullType()
+            if full == what or full:match("%.(.+)$") == what then return true end
+        end
+        return false
+    end
     function container:AddItem(item) T.add(self, item); return item end
     function container:DoRemoveItem(item) T.remove(self, item) end
     function container:Remove(item) T.remove(self, item) end
@@ -144,7 +154,13 @@ local function partItem(T, id, spec)
     function item:setJobType() end
     function item:setJobDelta() end
     function item:setItemCapacity() end
-    function item:isBroken() return false end
+    function item:isBroken() return self.conditionNow <= 0 end
+    function item:getConditionMax() return 100 end
+    function item:getHaveBeenRepaired() return self.repaired or 0 end
+    function item:setHaveBeenRepaired(value) self.repaired = value end
+    function item:setConditionNoSound(value) self.conditionNow = value end
+    function item:syncItemFields() end
+    function item:getName() return self.name end
     return item
 end
 
@@ -171,6 +187,14 @@ function G.bag(T, p, name)
     function bag:getCondition() return self.conditionNow end
     function bag:getTags() return {toArray = function() return {} end} end
     function bag:getActualWeight() return self.weight end
+    local function contents()
+        local sum = 0
+        for _, item in ipairs(inner.items) do sum = sum + (item.weight or 0) end
+        return sum
+    end
+    function bag:getEquippedWeight() return self.weight + contents() end
+    function bag:getUnequippedWeight() return self.weight + contents() end
+    function bag:isEquipped() return false end
     return bag, inner
 end
 
@@ -205,6 +229,8 @@ function G.car(T, world, spec)
     function vehicle:getSquareForArea() return self.square end
     function vehicle:transmitPartItem() end
     function vehicle:transmitPartCondition() end
+    function vehicle:updatePartStats() end
+    function vehicle:updateBulletStats() end
     function vehicle:setTireRemoved() end
     function vehicle:canInstallPart(chr, part)
         local tbl = part:getTable("install")
@@ -229,13 +255,17 @@ function G.car(T, world, spec)
         function part:getTable(name) return self.def[name] end
         function part:getArea() return self.def.area end
         function part:getItemType() local list = self.def.itemType; return {size = function() return #list end, get = function(_, i) return list[i + 1] end, isEmpty = function() return #list == 0 end} end
-        function part:getScriptPart() return {isMechanicRequireKey = function() return self.def.key == true end} end
+        function part:getScriptPart() return {isMechanicRequireKey = function() return self.def.key == true end,
+            isRepairMechanic = function() return self.def.repair == true end} end
         function part:getWheelIndex() return id:find("^Tire") and 0 or -1 end
         function part:getContainerContentAmount() return self.content or 0 end
         function part:getContainerSeatNumber() return -1 end
         function part:getItemContainer() return nil end
-        function part:getCondition() return 80 end
-        function part:setCondition() end
+        function part:getCondition() return self.condition or 80 end
+        function part:setCondition(value) self.condition = math.max(0, math.min(100, value)) end
+        function part:doInventoryItemStats() end
+        function part:getMechanicSkillInstaller() return 0 end
+        function part:isContainer() return false end
         function part:getDoor() return self.door end
         function part:getWindow() return nil end
         if id == "DoorFrontLeft" then
@@ -255,6 +285,14 @@ end
 function G.equip(T, world, p)
     p.mech = {}
     p.server = {mech = {}}
+    p.worn = {}
+    function p:getWornItems()
+        local list = self.worn
+        return {size = function() return #list end, get = function(_, index)
+            local entry = list[index + 1]
+            return {getItem = function() return entry.item end, getLocation = function() return entry.slot end}
+        end}
+    end
     p.known = {["Basic Mechanics"] = true}
     function p:isMechanicsCheat() return false end
     function p:isTimedActionInstant() return false end
@@ -363,9 +401,17 @@ function G.install(T, world, media)
         local sq = square(x, y, z)
         function sq:getWorldObjects()
             local list = {}
-            for _, item in ipairs(world.floor) do list[#list + 1] = {item = item, getItem = function(self) return self.item end} end
+            -- (An item a transfer has taken out of the floor's container is no longer lying there.)
+            for index = #world.floor, 1, -1 do
+                local lying = world.floor[index]
+                if lying.container ~= nil and lying.container ~= world.floorBox then table.remove(world.floor, index) end
+            end
+            for _, item in ipairs(world.floor) do list[#list + 1] = {item = item, getItem = function(self) return self.item end, getSquare = function() return sq end} end
             return T.list(list)
         end
+        function sq:isFree() return true end
+        function sq:isBlockedTo() return false end
+        function sq:isAdjacentTo(other) return math.abs(self.x - other:getX()) <= 1 and math.abs(self.y - other:getY()) <= 1 and self.z == other:getZ() end
         function sq:AddWorldInventoryItem(item) world.floor[#world.floor + 1] = item end
         return sq
     end
@@ -388,9 +434,43 @@ function G.install(T, world, media)
             if primary then p.primary = item else p.secondary = item end
         end))
     end
-    ISUnequipAction = {new = function(_, p, item)
-        local a = T.action(p, "ISUnequipAction", function() p:removeFromHands(item) end)
-        a.item = item
+    ISUnequipAction = {new = function(_, p, item, _, reason)
+        local a = T.action(p, "ISUnequipAction", function()
+            p:removeFromHands(item)
+            for index, entry in ipairs(p.worn) do if entry.item == item then table.remove(p.worn, index); break end end
+        end)
+        a.item, a.reason = item, reason
+        return a
+    end}
+    ISWearClothing = {new = function(_, p, item)
+        local a = T.action(p, "ISWearClothing", function() p.worn[#p.worn + 1] = {item = item, slot = item.slot or "Back"} end)
+        function a:isValid() return true end
+        return a
+    end}
+    ISDropWorldItemAction = {new = function(_, p, item, sq)
+        local a
+        a = T.action(p, "ISDropWorldItemAction", function()
+            T.remove(p.inventory, item)
+            world.floor[#world.floor + 1] = item
+            world.placed = world.placed or {}
+            world.placed[#world.placed + 1] = {item = item, place = a.isPlaceItem == true, x = sq:getX(), y = sq:getY()}
+        end)
+        function a:isValid()
+            if self.isPlaceItem and not sq:isAdjacentTo(p:getSquare()) then return false end
+            return p.inventory:contains(item)
+        end
+        -- On a client the server places the item: it leaves the client's inventory, the client's action then fails its check and
+        -- is stopped though it ran to the end, and a stopped head resets the queue (seen in the real game, 0.32.0).
+        -- There the loot pane's refresh puts the placed item in the floor's container, which a pick-up transfers it from.
+        local perform = a.perform
+        function a:perform()
+            if not T.client then return perform(self) end
+            self.effect()
+            world.floorBox = world.floorBox or T.container()
+            world.floorBox.floor = true
+            T.add(world.floorBox, item)
+            self:stop()
+        end
         return a
     end}
     ISInventoryPaneContextMenu = ISInventoryPaneContextMenu or {}
@@ -502,10 +582,15 @@ function G.install(T, world, media)
     end
     ISInventoryPaneContextMenu = ISInventoryPaneContextMenu or {}
     ISInventoryPaneContextMenu.transferIfNeeded = function(player, item)
+        if item.size and item.get then
+            for index = 0, item:size() - 1 do ISInventoryPaneContextMenu.transferIfNeeded(player, item:get(index)) end
+            return
+        end
         if item:getContainer() ~= player:getInventory() then
             ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, item, item:getContainer(), player:getInventory()))
         end
     end
+    G.fixing(T, world, media)
 end
 
 -- The transcriptions: the parts of Vehicles.lua, ISVehiclePartMenu.lua and the install and uninstall actions the mod reaches,
@@ -745,7 +830,7 @@ function G.transcribe(T, world)
             if tbl and tbl.complete then VehicleUtils.callLua(tbl.complete, self.vehicle, self.part) end
             self.character:addMechanicsItem(self.item:getID() .. self.vehicle:getMechanicalID() .. "1", self.part, getGameTime():getCalender():getTimeInMillis())
         elseif ZombRand(100) < failure then
-            self.item:setCondition(self.item:getCondition() - 5)
+            self.item:setCondition(self.item:getCondition() - ZombRand(5, 10))
             self.character:getInventory():AddItem(self.item)
             addXp(self.character, Perks.Mechanics, 1)
         else
@@ -777,7 +862,7 @@ function G.transcribe(T, world)
             else world.dropped = (world.dropped or 0) + 1; self.character:getCurrentSquare():AddWorldInventoryItem(item) end
             self.character:addMechanicsItem(item:getID() .. self.vehicle:getMechanicalID() .. "0", self.part, getGameTime():getCalender():getTimeInMillis())
         elseif ZombRand(failure) < 100 then
-            self.part:setCondition(self.part:getCondition() - 5)
+            self.part:setCondition(self.part:getCondition() - ZombRand(5, 10))
             addXp(self.character, Perks.Mechanics, 1)
         end
         return true
@@ -861,6 +946,170 @@ function G.generator(T, p, spec)
     square.getGenerator = function() return generator end
     T.loadSquare(p, square)
     return generator
+end
+
+-- ------------------------------------------------------------------ repairing a part
+
+-- The hood's fixes as media/scripts/generated/vehicles/vehiclesfixing.txt has them, in its order (a fixer's name is bare: the
+-- game's repair menu puts the fixing's module before it).
+G.hoodFixes = {
+    {name = "Fix Hood Welding", global = {name = "BlowTorch", uses = 2}, modifier = 1.2,
+        fixers = {{name = "SheetMetal", uses = 1, skills = {{"MetalWelding", 1}, {"Mechanics", 2}}},
+            {name = "SmallSheetMetal", uses = 2, skills = {{"MetalWelding", 1}, {"Mechanics", 2}}}}},
+    {name = "Fix Hood", global = {name = "Screws", uses = 8}, modifier = 0.5, fixers = {{name = "SheetMetal", uses = 1, skills = {{"Mechanics", 2}}}}},
+}
+
+-- FixingManager and Fixing (the jar's bytecode): the repair's chance to fail is 3, plus 30 a level short of each fixer skill, less
+-- 5 a level over it, plus 2 x (times repaired + 1), within 0 and 100; on success the item gains (max - condition) x the share
+-- repaired, at least 1: the first fixer 50, the second 20, the rest 10, each over (times repaired + 1), plus 5 a level over each
+-- skill (25 at most) or less 15 a level short, times the fixing's condition modifier, within 0 and 100; on failure it loses 1. Either
+-- way the fixer and the global item are used up. Each fixer skill earns Rand.Next(3, 6) XP on success.
+function G.fixing(T, world, media)
+    Perks.MetalWelding = Perks.MetalWelding or {name = "MetalWelding", getName = function() return "Metalworking" end}
+    local function list(items) return T.list(items) end
+    local function full(name) return name:find(".", 1, true) and name or ("Base." .. name) end
+    local function carried(player, name)
+        local found = {}
+        local function walk(container)
+            for _, item in ipairs(container.items) do
+                if item:getFullType() == full(name) then found[#found + 1] = item end
+                if item.kind == "InventoryContainer" then walk(item:getInventory()) end
+            end
+        end
+        walk(player:getInventory())
+        return found
+    end
+    local function usesOf(item) return item.uses or 1 end
+    local function row(spec)
+        local skills = {}
+        for _, pair in ipairs(spec.skills or {}) do
+            skills[#skills + 1] = {getSkillName = function() return pair[1] end, getSkillLevel = function() return pair[2] end}
+        end
+        return {spec = spec, getFixerName = function() return spec.name end, getNumberOfUse = function() return spec.uses end,
+            getFixerSkills = function() return #skills > 0 and list(skills) or nil end}
+    end
+    local fixings = {}
+    for _, spec in ipairs(G.hoodFixes) do
+        local rows = {}
+        for _, fixer in ipairs(spec.fixers) do rows[#rows + 1] = row(fixer) end
+        local fixing = {spec = spec, rows = rows, global = spec.global and row(spec.global)}
+        function fixing:getFixers() return list(self.rows) end
+        function fixing:getGlobalItem() return self.global end
+        function fixing:getModule() return {getName = function() return "Base" end} end
+        function fixing:getConditionModifier() return self.spec.modifier end
+        -- Fixing.countUses counts through PredicateRequired, which stops taking items once the fixer's number of uses is met:
+        -- it never says more than the repair needs (seen in the real game: 6 sheets of metal counted as 1).
+        function fixing:countUses(player, fixer)
+            local total = 0
+            for _, item in ipairs(carried(player, fixer:getFixerName())) do
+                if total < fixer:getNumberOfUse() then total = total + usesOf(item) end
+            end
+            return total
+        end
+        function fixing:getRequiredItems(player, fixer)
+            local items = {}
+            for _, which in ipairs({fixer, self.global}) do
+                local need, have = which:getNumberOfUse(), 0
+                for _, item in ipairs(carried(player, which:getFixerName())) do
+                    if have < need then items[#items + 1] = item; have = have + usesOf(item) end
+                end
+                if have < need then return nil end
+            end
+            return list(items)
+        end
+        fixings[#fixings + 1] = fixing
+    end
+    local function level(chr, name) return chr:getPerkLevel(Perks.FromString(name)) end
+    FixingManager = {}
+    function FixingManager.getFixes(item)
+        local hood = item and item:getFullType():find("^Base%.EngineDoor") ~= nil
+        return list(hood and fixings or {})
+    end
+    function FixingManager.getChanceOfFail(item, chr, fixing, fixer)
+        local chance = 3
+        for _, pair in ipairs(fixer.spec.skills or {}) do
+            local have = level(chr, pair[1])
+            if have < pair[2] then chance = chance + (pair[2] - have) * 30 else chance = chance - (have - pair[2]) * 5 end
+        end
+        chance = chance + (item:getHaveBeenRepaired() + 1) * 2
+        return math.max(0, math.min(100, chance))
+    end
+    function FixingManager.getCondRepaired(item, chr, fixing, fixer)
+        local index = 0
+        for at, candidate in ipairs(fixing.rows) do if candidate == fixer then index = at - 1 end end
+        local share = (index == 0 and 50 or index == 1 and 20 or 10) * (1 / (item:getHaveBeenRepaired() + 1))
+        for _, pair in ipairs(fixer.spec.skills or {}) do
+            local have = level(chr, pair[1])
+            if have > pair[2] then share = share + math.min((have - pair[2]) * 5, 25) else share = share - (pair[2] - have) * 15 end
+        end
+        return math.max(0, math.min(100, share * fixing:getConditionModifier()))
+    end
+    local function useUp(chr, which)
+        local left = which:getNumberOfUse()
+        for _, item in ipairs(carried(chr, which:getFixerName())) do
+            if left <= 0 then break end
+            if item.uses then
+                local take = math.min(item.uses, left)
+                item.uses, left = item.uses - take, left - take
+            else
+                T.remove(item:getContainer() or chr:getInventory(), item)
+                left = left - 1
+            end
+        end
+    end
+    function FixingManager.fixItem(item, chr, fixing, fixer)
+        if Rand.Next(100) >= FixingManager.getChanceOfFail(item, chr, fixing, fixer) then
+            for _, pair in ipairs(fixer.spec.skills or {}) do addXp(chr, Perks.FromString(pair[1]), Rand.Next(3, 6)) end
+            local repaired = math.floor((item:getConditionMax() - item:getCondition()) * (FixingManager.getCondRepaired(item, chr, fixing, fixer) / 100) + 0.5)
+            if repaired == 0 then repaired = 1 end
+            item:setConditionNoSound(item:getCondition() + repaired)
+            item:setHaveBeenRepaired(item:getHaveBeenRepaired() + 1)
+        elseif item:getCondition() > 0 then
+            item:setCondition(item:getCondition() - 1)
+        end
+        useUp(chr, fixer)
+        if fixing:getGlobalItem() then useUp(chr, fixing:getGlobalItem()) end
+        world.fixed = (world.fixed or 0) + 1
+        return item
+    end
+    -- ISInventoryPaneContextMenu.onFix (client/ISUI/ISInventoryPaneContextMenu.lua), transcribed: the items to the main inventory,
+    -- then the vehicle part's own fix action.
+    ISInventoryPaneContextMenu.onFix = function(brokenObject, player, fixingNum, fixerNum, vehiclePart)
+        local playerObj = getSpecificPlayer(player)
+        if not vehiclePart then ISInventoryPaneContextMenu.transferIfNeeded(playerObj, brokenObject) end
+        local fixing = FixingManager.getFixes(brokenObject):get(fixingNum)
+        local fixer = fixing:getFixers():get(fixerNum)
+        local items = fixing:getRequiredItems(playerObj, fixer, brokenObject)
+        if not items then return end
+        ISInventoryPaneContextMenu.transferIfNeeded(playerObj, items)
+        world.fixQueued = {fixing = fixingNum, fixer = fixerNum, part = vehiclePart and vehiclePart:getId()}
+        ISTimedActionQueue.add(ISFixVehiclePartAction:new(playerObj, vehiclePart, fixingNum, fixerNum))
+    end
+    if media then
+        local file = assert(io.open(media .. "/lua/shared/TimedActions/ISFixVehiclePartAction.lua", "rb"))
+        local text = file:read("*a")
+        file:close()
+        assert(loadstring(text, "@shared/TimedActions/ISFixVehiclePartAction.lua"))()
+        return
+    end
+    -- ISFixVehiclePartAction (shared/TimedActions), transcribed: the fixer carried by name, then the fix and the part's condition.
+    ISFixVehiclePartAction = ISBaseTimedAction:derive("ISFixVehiclePartAction")
+    function ISFixVehiclePartAction:isValid() return self.character:getInventory():contains(self.fixer:getFixerName()) end
+    function ISFixVehiclePartAction:complete()
+        FixingManager.fixItem(self.item, self.character, self.fixing, self.fixer)
+        self.vehiclePart:setCondition(self.item:getCondition())
+        self.vehiclePart:doInventoryItemStats(self.item, self.vehiclePart:getMechanicSkillInstaller())
+        self.vehiclePart:getVehicle():updatePartStats()
+        self.vehiclePart:getVehicle():transmitPartItem(self.vehiclePart)
+        return true
+    end
+    function ISFixVehiclePartAction:new(character, vehiclePart, fixingNum, fixerNum)
+        local o = ISBaseTimedAction.new(self, character)
+        o.vehiclePart, o.item = vehiclePart, vehiclePart:getInventoryItem()
+        o.fixing = FixingManager.getFixes(o.item):get(fixingNum)
+        o.fixer = o.fixing:getFixers():get(fixerNum)
+        return o
+    end
 end
 
 return G

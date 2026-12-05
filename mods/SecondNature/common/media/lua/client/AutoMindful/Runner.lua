@@ -376,7 +376,7 @@ local function startWork(player, state, plan, ctx, def, choice, at)
     if step.sample then step.sample(before) end
     if not queued then
         plan.current.refused = true
-        return false
+        return false, step
     end
     Log.event(player, "plan.step", "activity", def.id, "method", method.id, "label", setup.label, "level", ctx.level,
         "progress", before, "unitMs", step.unitMs)
@@ -454,7 +454,7 @@ function Runner.settle(player, state, at, cut, skipped)
     if step.settled then ok, reason = step.settled(work) end
     if skipped then work.skipped = true end
     if work.refused or work.stalled or work.skipped then
-        ok, reason = false, work.refused and "the game would not start it" or work.skipped and "the game skipped part of the work" or "it stopped making progress"
+        ok, reason = false, work.refused and (step.refusal and step.refusal() or "the game would not start it") or work.skipped and "the game skipped part of the work" or "it stopped making progress"
     end
     -- The XP watch: a run of units with no XP that chance alone would give less than once in a thousand.
     if method and method.odds and units > 0 and ctx then
@@ -548,7 +548,7 @@ function Runner.restore(player, state, at, keep, only)
             Runner.giveUpRestore(player, state, id, def, record, ctx, "it kept going without finishing")
             return false
         end
-        local limit = restoreLimit[step.kind] or strikeLimit
+        local limit = step.limit or restoreLimit[step.kind] or strikeLimit
         if step.blocked or not step.queue or (tries[tryKey] or 0) >= limit then
             local why = step.blocked or ("the step to " .. tostring(step.message or step.kind) .. " did not work")
             if countWork[step.kind] and not record.skipCounts then
@@ -1022,14 +1022,32 @@ local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
         setStatus(entry, "waiting", "Could not bring " .. tostring(setup.label) .. " into the main inventory")
         return false
     end
+    -- What must happen in a batch of its own before the work (bags set down for room: on a server the client's place action is
+    -- stopped once the server has placed the bag, which would reset whatever was queued after it). The work is chosen afresh after.
+    if setup.prepare then
+        plan.current = nil
+        plan.prepared = (plan.prepared or 0) + 1
+        if plan.prepared > strikeLimit then
+            plan.prepared = nil
+            plan.blocked[def.id .. ":" .. choice.method.id] = {untilMs = at + blockMs, reason = "it could not make room for " .. tostring(setup.label)}
+            setStatus(entry, "waiting", plan.blocked[def.id .. ":" .. choice.method.id].reason)
+            return false
+        end
+        setStatus(entry, "running", setup.prepare.message)
+        if P.ownBatch(player, state, setup.prepare.phase, setup.prepare.message, setup.prepare.queue) then return true end
+        setStatus(entry, "waiting", "Could not make room for " .. tostring(setup.label))
+        return false
+    end
+    plan.prepared = nil
     setStatus(entry, "running", setup.label)
-    local started = startWork(player, state, plan, ctx, def, choice, at)
+    local started, refused = startWork(player, state, plan, ctx, def, choice, at)
     if not started then
         plan.refusals = (plan.refusals or 0) + 1
         local key = def.id .. ":" .. choice.method.id
         plan.strikes[key] = (plan.strikes[key] or 0) + 1
         if plan.strikes[key] >= strikeLimit then
-            plan.blocked[key] = {untilMs = at + blockMs, reason = "the game would not start it"}
+            -- A step may say why it queued nothing (a craft whose output would not fit).
+            plan.blocked[key] = {untilMs = at + blockMs, reason = refused and refused.refusal and refused.refusal() or "the game would not start it"}
             plan.strikes[key] = 0
         end
         plan.current = nil

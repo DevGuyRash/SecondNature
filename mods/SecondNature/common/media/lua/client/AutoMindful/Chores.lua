@@ -327,19 +327,34 @@ function Chores.craftStep(ctx, setup, phase, unitMs)
         end
         return count
     end
+    -- What the batch makes must fit in the main inventory as each craft ends, or the game puts it on the floor
+    -- (Actions.addOrDropItem): only the crafts whose outputs fit are queued (Carry).
+    local full = false
     return {phase = phase, message = setup.label .. ".", unitMs = unitMs or 1000,
         queue = function()
+            local Carry = require "AutoMindful/Carry"
             local containers = Chores.carried(player).containers
+            local making = 0
             for _, craft in ipairs(setup.crafts) do
                 local logic
                 if craft.make then logic = craft.make(player, containers)
                 else logic = Chores.logic(player, craft.recipe, craft.anchor, containers) end
+                local weight = logic and Carry.outputWeight(logic) or 0
+                if logic and not Carry.fits(player, making + weight) then
+                    full = true
                 -- A craft at a station first holds the station for the survivor (the game's craft action needs that).
-                if logic and (not craft.before or craft.before(player)) then Chores.queueCraft(player, logic) end
+                elseif logic and (not craft.before or craft.before(player)) then
+                    making = making + weight
+                    Chores.queueCraft(player, logic)
+                end
             end
         end,
         progress = gone, units = gone,
-        settled = function() return gone() > 0, "nothing was made" end}
+        refusal = function() return full and "no room in the inventory for what it makes (the game would drop it)" or nil end,
+        settled = function()
+            if gone() > 0 then return true end
+            return false, full and "no room in the inventory for what it makes (the game would drop it)" or "nothing was made"
+        end}
 end
 
 -- ------------------------------------------------------------------ the declaration

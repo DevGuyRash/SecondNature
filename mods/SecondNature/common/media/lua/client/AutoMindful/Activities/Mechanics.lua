@@ -1,5 +1,5 @@
--- Mechanics: takes parts off the car the player designated and puts every one back, only parts that cannot fail at the
--- survivor's level and that still pay XP (see VehicleWork.lua in the folder above).
+-- Mechanics: takes parts off the car the player designated and puts every one back, only parts whose chance of success is at
+-- least the lowest the player allows (100% by default) and that still pay XP (see VehicleWork.lua in the folder above).
 local Progress = require "AutoMindful/Progress"
 local Theme = require "AutoMindful/Theme"
 local VehicleWork = require "AutoMindful/VehicleWork"
@@ -34,7 +34,7 @@ return {
     id = "mechanics", kind = "training", skills = {"Mechanics"},
     color = {r = 0.45, g = 0.62, b = 0.82, a = 1}, icon = "Mechanics", iconStock = "Item_Wrench",
     exposure = "outdoor", walks = true,
-    summary = "Takes parts off the car you chose and puts every one back, only parts that cannot fail at your level. Right-click a car to choose it.",
+    summary = "Takes parts off the car you chose and puts every one back, only parts that cannot fail at your level unless you allow a lower chance in Settings. Right-click a car to choose it.",
     describe = describe,
     admit = function(player)
         if VehicleWork.designated(player) then return true end

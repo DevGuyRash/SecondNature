@@ -506,6 +506,23 @@ test("Rip with only denim and no scissors or knife says what it needs and tears 
     stopAll(p)
 end)
 
+test("a craft whose output would not fit in the main inventory is not made (the game would drop it), and the chore says so", function()
+    reset()
+    local p = survivor()
+    local shirt = garment(p.inventory, {name = "Shirt"})
+    keepFive(p.inventory, {name = "Kept shirt"})
+    T.add(p.inventory, G.item(T, "Base.Scissors", {tags = {SCISSORS = true}}))
+    -- Full: the game's room check refuses anything more (ItemContainer.hasRoomFor), and Actions.addOrDropItem would drop the rags.
+    p.inventory.full = true
+    local crafts = T.crafts or 0
+    start(p, "rip")
+    assert(until_(p, function() return ended(p) end, 120), "it ended: " .. tostring(C.status(p).message))
+    assert(shirt:getContainer() == p.inventory and count(p.inventory, "Base.RippedSheets") == 0 and (T.crafts or 0) == crafts, "nothing was torn")
+    local card = p.cards[#p.cards]
+    assert(card and card.detail:find("no room in the inventory for what it makes", 1, true), tostring(card and card.detail))
+    stopAll(p)
+end)
+
 test("a chore the game will not run ends with the game's refusal as its reason, and changes nothing", function()
     reset()
     local p = survivor()

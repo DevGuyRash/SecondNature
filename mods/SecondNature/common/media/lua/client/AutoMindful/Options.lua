@@ -219,6 +219,44 @@ function Options.fuelKeep() return Options.fuelEntries[Options.fuelIndex()].keep
 choices("stationFuel", Options.fuelEntries, Options.fuelIndex)
 Options.windowText.stationFuel = {"Fuel for station crafts", "Charcoal and fire starters that Smithing, Glassmaking and other station crafts may use: only beyond the last five by default."}
 
+-- Mechanics (plan R10, 0.32.0): the lowest chance of success it takes a part on at, and what it does with a part that is at 0%.
+-- What a failure does, from ISUninstallVehiclePart:complete and ISInstallVehiclePart:complete (B42.22.2): no injury; a failed
+-- removal leaves the part on and takes 5 to 9 condition off it; a failed refit leaves the part in the inventory and, as often as
+-- the chance to fail, takes 5 to 9 condition off it; each failure pays 1 Mechanics XP and does not count as worked.
+Options.chances = {100, 90, 75, 50, 25}
+Options.chanceEntries = {}
+for index, chance in ipairs(Options.chances) do
+    -- (Options > Mods passes its texts through getText, a format string: no percent signs there, so `item` says it in words.)
+    Options.chanceEntries[index] = {label = chance .. "%" .. (chance == 100 and ": never fails" or ""), short = chance .. "%",
+        item = chance .. " percent" .. (chance == 100 and " (never fails)" or "")}
+end
+Options.chanceHelp = "The lowest chance of success at which Mechanics takes a part off and puts it back. Default 100 percent: nothing fails. Below that, "
+    .. "a failed removal leaves the part on the car and takes 5 to 9 condition off it; a failed refit leaves the part in your inventory, "
+    .. "sometimes takes 5 to 9 condition off it, and is tried again until the part is back on. A failure pays 1 Mechanics XP. It never injures you."
+local minChance = settings:getOption("mechanicsMinChance")
+if not minChance then
+    minChance = settings:addComboBox("mechanicsMinChance", "Mechanics: lowest chance of success", Options.chanceHelp)
+    for _, entry in ipairs(Options.chanceEntries) do minChance:addItem(entry.item) end
+    minChance:setValue(1)
+end
+function Options.chanceIndex()
+    local index = tonumber(minChance:getValue())
+    return index and Options.chances[index] and index or 1
+end
+function Options.minChance() return Options.chances[Options.chanceIndex()] end
+choices("mechanicsMinChance", Options.chanceEntries, Options.chanceIndex)
+Options.windowText.mechanicsMinChance = {"Mechanics: lowest chance", Options.chanceHelp}
+local keepBroken = settings:getOption("mechanicsKeepBroken") or settings:addTickBox("mechanicsKeepBroken",
+    "Mechanics: leave fully broken parts on", true,
+    "A fully broken hood, trunk lid or trunk (condition 0) is repaired by the game only while it is on the car; off the car it cannot be repaired. Mechanics leaves such parts on.")
+local repairFirst = settings:getOption("mechanicsRepairFirst") or settings:addTickBox("mechanicsRepairFirst",
+    "Mechanics: repair a fully broken part once first", false,
+    "Instead of leaving a fully broken hood, trunk lid or trunk alone, repair it once with the game's own repair (sheet metal and screws, or welding) when your levels allow and the supplies are spare, then work it.")
+Options.windowText.mechanicsKeepBroken = {"Mechanics: leave broken parts on", "A fully broken hood, trunk lid or trunk can be repaired only while it is on the car, so Mechanics leaves it on."}
+Options.windowText.mechanicsRepairFirst = {"Mechanics: repair it once first", "When your levels allow and the supplies are spare (beyond the last five), repairs such a part once with the game's own repair, then works it."}
+function Options.keepBroken() return keepBroken:getValue() == true end
+function Options.repairFirst() return repairFirst:getValue() == true end
+
 -- Where indoors a trip may look (Places.lua). Outdoors the radius above applies. Sensible
 -- defaults: the whole building the survivor stands in, every stair-connected floor.
 Options.scopeEntries = {

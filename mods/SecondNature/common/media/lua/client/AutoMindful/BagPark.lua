@@ -59,6 +59,7 @@ local function wornBags(player)
     end
     return list
 end
+BagPark.wornBags = wornBags
 
 -- The carried weight once this session starts, keeping the given bags
 -- (default: every one) in the main inventory and placing the rest: each item
@@ -236,6 +237,7 @@ local function placeAction(player, item, used)
         end
     end
 end
+BagPark.placeAction = placeAction
 
 -- Whether every bag of this plan has a square to be set down on (nothing is queued).
 function BagPark.canPlace(player, plan)
@@ -276,7 +278,8 @@ function BagPark.save(player, receipt)
         -- A bag left on the floor stays known, so what is in it stays safe.
         if not entry.done or entry.left then bags[#bags + 1] = plain(entry) end
     end
-    data[saveKey] = #bags > 0 and {bags = bags} or nil
+    -- carry: set down by Carry for an activity's room, which its own restore picks up again (Controller.restoreBags leaves it).
+    data[saveKey] = #bags > 0 and {bags = bags, carry = receipt.carry} or nil
 end
 
 -- keepLeft: bags already left to the player stay closed (not tried again).
@@ -284,7 +287,7 @@ function BagPark.load(player, keepLeft)
     local data = read(function() return player:getModData() end, nil)
     local saved = data and data[saveKey]
     if type(saved) ~= "table" or type(saved.bags) ~= "table" or #saved.bags == 0 then return nil end
-    local receipt = {bags = {}}
+    local receipt = {bags = {}, carry = saved.carry}
     for _, entry in ipairs(saved.bags) do
         if entry.id and entry.fullType and entry.slot then
             local copy = plain(entry)

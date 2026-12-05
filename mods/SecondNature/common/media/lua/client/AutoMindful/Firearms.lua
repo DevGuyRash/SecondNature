@@ -814,6 +814,9 @@ function Firearms.live(player, record)
                     live.floor[key].reachable = false
                 end
             end
+            local weight = 0
+            for _, entry in ipairs(here) do weight = weight + (tonumber(try(entry.ref, "getActualWeight")) or 0) end
+            live.floor[key].fits = require("AutoMindful/Carry").fits(player, weight) == true
         end
     end
     return live
@@ -955,6 +958,10 @@ function Firearms.plan(record, live, options)
                 return {kind = "wait", why = "waiting to be next to the " .. (record.parked[key] or 0) .. " rounds set down", key = "wait:" .. key}
             end
             return nil
+        end
+        -- Picked up from the floor only when they fit (the game's pick-up refuses otherwise): until then they wait there.
+        if floor and floor.fits == false then
+            return {kind = "wait", why = "waiting for room in your inventory for the " .. #here .. " rounds set down", key = "wait:" .. key}
         end
         return {kind = "unpark", key = key, count = #here, roundsKey = "unpark:" .. key .. ":" .. #here}
     end

@@ -908,6 +908,9 @@ end
 function Controller.restoreBags(player, state, now)
     local receipt = state.bagPark
     if not receipt then return false end
+    -- Bags Carry set down for an activity's room: that activity's restore picks them up (after its parts are back); here only
+    -- once no plan runs and nothing is owed.
+    if receipt.carry and (state.active or Receipt.owed(player)) then return false end
     if state.active then
         if not careBagsDue(state, receipt, now) then return false end
         if player:pressedMovement(false) or #queueFor(player)>0 or ActionYield.nativeBusy(player) then return false end

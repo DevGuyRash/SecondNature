@@ -4,7 +4,7 @@
 local S = {}
 local realPrint = print
 
-if package and package.path then
+if package and package.path and package.path ~= "" then
     package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
 end
 
@@ -17,6 +17,12 @@ function S.eq(actual, expected, message)
     if actual ~= expected then
         error((message or "values differ") .. ": expected " .. tostring(expected) .. ", got " .. tostring(actual), 2)
     end
+end
+
+-- Lists equal element by element, same length.
+function S.same(actual, expected, message)
+    S.eq(#actual, #expected, tostring(message) .. " (length)")
+    for i = 1, #expected do S.eq(actual[i], expected[i], tostring(message) .. " [" .. i .. "]") end
 end
 
 function S.pass(text) realPrint("PASS " .. text) end

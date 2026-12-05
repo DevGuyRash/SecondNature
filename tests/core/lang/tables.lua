@@ -1,0 +1,45 @@
+local S = loadTest and loadTest("core/support.lua") or dofile("tests/core/support.lua")
+local Tables = require "SecondNature/Core/Lang/Tables"
+
+-- copy: deep, independent, cycle-safe, sharing kept.
+local shared = {1}
+local original = {a = {b = {c = 1}}, s1 = shared, s2 = shared, [{}] = "tablekey"}
+original.self = original
+local copy = Tables.copy(original)
+S.check(copy ~= original and copy.a ~= original.a and copy.a.b ~= original.a.b, "copy is deep")
+S.eq(copy.a.b.c, 1, "copy keeps values")
+copy.a.b.c = 2
+S.eq(original.a.b.c, 1, "copy is independent")
+S.eq(copy.self, copy, "copy keeps a cycle pointing at the copy")
+S.eq(copy.s1, copy.s2, "copy keeps sharing")
+S.check(copy.s1 ~= shared, "shared member is copied too")
+S.eq(Tables.copy(5), 5, "copy of a number")
+S.eq(Tables.copy("x"), "x", "copy of a string")
+S.eq(Tables.copy(nil), nil, "copy of nil")
+
+-- keys, count, isEmpty.
+S.eq(Tables.count({}), 0, "count empty")
+S.eq(Tables.count({1, 2, x = 3}), 3, "count mixed")
+S.check(Tables.isEmpty({}), "isEmpty empty")
+S.check(not Tables.isEmpty({false}), "isEmpty with a false value")
+S.eq(#Tables.keys({a = 1, b = 2, 3}), 3, "keys")
+
+-- sortedKeys: numbers by value (10 after 9), then text by text.
+S.same(Tables.sortedKeys({[10] = 1, [9] = 1, [2] = 1, b = 1, a = 1, [-1] = 1}), {-1, 2, 9, 10, "a", "b"}, "sortedKeys")
+
+-- list: Java list (0-based size/get, size as a Java Integer), Lua array, nil, throwing list.
+local function javaInt(n) return setmetatable({}, {__tostring = function() return tostring(n) end}) end
+local function javaList(...)
+    local items = {...}
+    return {size = function() return javaInt(#items) end, get = function(_, i) return items[i + 1] end}
+end
+S.same(Tables.list(javaList("a", "b", "c")), {"a", "b", "c"}, "list of a Java list")
+S.same(Tables.list(javaList()), {}, "list of an empty Java list")
+S.same(Tables.list(nil), {}, "list of nil")
+S.same(Tables.list({"x", "y"}), {"x", "y"}, "list of a Lua array")
+local source = {"x"}
+S.check(Tables.list(source) ~= source, "list of a Lua array is a copy")
+S.same(Tables.list({size = function() error("java") end}), {}, "list whose size throws")
+local halfBroken = {size = function() return 3 end, get = function(_, i) if i == 1 then error("java") end return i end}
+S.same(Tables.list(halfBroken), {0, 2}, "list skips an entry whose get throws")
+print("PASS core/lang/tables")

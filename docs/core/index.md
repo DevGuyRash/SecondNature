@@ -13,11 +13,11 @@ Pure Lua, no game calls, usable everywhere including tests.
 | Service | Job | Built from |
 |---|---|---|
 | `Lang/Safe` | `Safe.call(obj, method, ...)`, `Safe.read(fn, fallback)`, `Safe.try(fn, ...)`: call game methods that may be missing or throw, and get nil instead of an error | Autopilot's `read`/`try`/`call` (copied in 26 files), Logistics' `Safe` and its local `call` copies, Defense's `guarded` |
-| `Lang/Num` | `Num.of(x)` turns Java Integers and strings into Lua numbers; `finite`, `integer`, `clamp`, `round` | Autopilot's `tonumber(tostring(x))` copies (19 files), Logistics' number checks (7 files), Map's `Util.num`/`clamp`/`round` |
-| `Lang/Sort` | `Sort.sort(list, less)`: stable merge sort; `Sort.job(list, less)` steps it for the work scheduler; `Sort.sortBy(list, key)` | Logistics' `Sort`, Map's `Util.sort`/`sortJob`, Defense's `Order.sort`. Kahlua's `table.sort` is an unstable quicksort that goes quadratic on ordered input, and Defense's test arena needs Kahlua and LuaJIT to order ties alike |
-| `Lang/Tables` | `copy`, `keys`, `sortedKeys`, `count`, `isEmpty`, `list` (Java list to Lua) | Copies in Autopilot, Logistics and Map |
-| `Lang/Text` | `trim`, `split`, `startsWith`, `escapeRich` (tooltip and rich-text escaping), `hexKey` | Logistics' `UIKit.escape`, menu escaping and key escaping; Map's `Util` string helpers |
-| `Lang/Geom` | `dist`, `dist2`, `bearing`, `compass`, `sector` | Inline distance code in all four, Defense's and Map's bearings |
+| `Lang/Num` | `Num.of(x, fallback)` turns Java Integers and strings into Lua numbers; `finite(x, lo, hi)`, `integer(x, lo, hi)` (a whole number, a Java int's range by default), `clamp`, `round` | Autopilot's `tonumber(tostring(x))` copies (19 files), Logistics' number checks (7 files), Map's `Util.num`/`clamp`/`round` |
+| `Lang/Sort` | `Sort.sort(list, less, pause)`: stable merge sort (`pause` is called between moves, for sliced planners); `Sort.job(list, less)` returns `step(moves)` for the work scheduler, true when sorted; `Sort.sortBy(list, key)` (key gives up to three values) | Logistics' `Sort`, Map's `Util.sort`/`sortJob`, Defense's `Order.sort`. Kahlua's `table.sort` is an unstable quicksort that goes quadratic on ordered input, and Defense's test arena needs Kahlua and LuaJIT to order ties alike |
+| `Lang/Tables` | `copy` (deep, cycle-safe), `keys`, `sortedKeys` (numbers by value, then text), `count`, `isEmpty`, `list` (Java list or Lua array to a Lua array) | Copies in Autopilot, Logistics and Map |
+| `Lang/Text` | `trim`, `split`, `startsWith`, `escapeRich` (tooltip and rich-text escaping: only `<`, `>` and newline, as `ISRichTextPanel` reads them), `hexKey` (four hex digits per byte, a `/` every 24 bytes: LootBox's former world folder name) | Logistics' `UIKit.escape`, menu escaping and key escaping; Map's `Util` string helpers |
+| `Lang/Geom` | `dist`, `dist2`, `sector(dx, dy, n)` (1..n clockwise from east), `compass(fromX, fromY, toX, toY, points)` (8 or 16 points), `bearing(fx, fy, dx, dy)` (ahead, behind, left or right of a facing) | Inline distance code in all four, Defense's and Map's bearings |
 
 ## Runtime: modules, hooks, time, work and the log
 

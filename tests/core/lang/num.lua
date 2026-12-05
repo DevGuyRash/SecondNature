@@ -1,0 +1,38 @@
+local S = loadTest and loadTest("core/support.lua") or dofile("tests/core/support.lua")
+local Num = require "SecondNature/Core/Lang/Num"
+
+-- A Java Integer reaches Lua as a userdata that only has a text form.
+local javaInt = setmetatable({}, {__tostring = function() return "42" end})
+S.eq(Num.of(javaInt), 42, "of: Java Integer")
+S.eq(Num.of("3.5"), 3.5, "of: numeric string")
+S.eq(Num.of(7), 7, "of: number")
+S.eq(Num.of("abc"), nil, "of: text")
+S.eq(Num.of(nil), nil, "of: nil")
+S.eq(Num.of(nil, 0), 0, "of: nil with fallback")
+S.eq(Num.of({}, -1), -1, "of: table with fallback")
+S.eq(Num.of(true, 5), 5, "of: boolean")
+
+S.check(Num.finite(1.5), "finite: ordinary")
+S.check(not Num.finite(0 / 0), "finite: NaN")
+S.check(not Num.finite(math.huge), "finite: +inf")
+S.check(not Num.finite(-math.huge), "finite: -inf")
+S.check(not Num.finite("1"), "finite: string")
+S.check(Num.finite(5, 5, 5), "finite: bounds are inclusive")
+S.check(not Num.finite(5, 6), "finite: below lo")
+S.check(not Num.finite(5, nil, 4), "finite: above hi")
+
+S.check(Num.integer(3), "integer: 3")
+S.check(Num.integer(-2147483648) and Num.integer(2147483647), "integer: Java int limits")
+S.check(not Num.integer(2147483648), "integer: past a Java int")
+S.check(not Num.integer(2.5), "integer: fraction")
+S.check(not Num.integer(0 / 0) and not Num.integer(math.huge), "integer: NaN and inf")
+S.check(Num.integer(2 ^ 52, 0, 2 ^ 53), "integer: explicit wider bounds")
+S.check(not Num.integer(0, 1, 9), "integer: below lo")
+
+S.eq(Num.clamp(5, 1, 3), 3, "clamp high")
+S.eq(Num.clamp(-5, 1, 3), 1, "clamp low")
+S.eq(Num.clamp(2, 1, 3), 2, "clamp inside")
+S.eq(Num.round(2.5), 3, "round half up")
+S.eq(Num.round(-2.5), -2, "round negative half up")
+S.eq(Num.round(2.4), 2, "round down")
+print("PASS core/lang/num")

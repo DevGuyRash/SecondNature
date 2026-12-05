@@ -309,4 +309,41 @@ do
     require("SecondNature/Core/Runtime/Boot").hud()
     eq(again.get(0, "lock"), false, "nothing of it was written to the core's file")
 end
+
+-- A mod loaded into a running world: the modules install at once, and Autopilot's HUD pieces read its settings then. What an
+-- older version kept with them for the frames (a width of 350, a locked panel) moves to the core's file, which Boot has
+-- configured by then; it stays in the old file until the core's save of it has ended.
+do
+    local function settle(game, clock)
+        for _ = 1, 40 do
+            clock.ms = clock.ms + 50
+            game.fire("OnTickEvenPaused")
+        end
+    end
+    local settings = "SecondNature/Autopilot/Hud/HudSettings"
+    game = runtime({ Autopilot = function()
+        return { id = "autopilot", title = "autopilot", install = function() require(settings).store(0) end }
+    end }, true)
+    local clock = S.clock(5000)
+    local Store = require "SecondNature/Core/Data/Store"
+    Store.save("autopilot/hud-0", { settings = 2, width = 350, lock = true, theme = "ember" })
+    package.loaded[settings] = nil
+    require "SecondNature"
+    local HudSettings = require(settings)
+    eq(HudSettings.get(0, "width"), 350, "late load: the saved width is read")
+    eq(HudSettings.get(0, "lock"), true, "and the lock")
+    eq(Store.load("autopilot/hud-0").width, 350, "the old file keeps it while the core's save is under way")
+    settle(game, clock)
+    local old = Store.load("autopilot/hud-0")
+    eq(old.width, nil, "once the core's file has it, the old one lets it go")
+    eq(old.lock, nil, "the lock too")
+    eq(old.theme, "ember", "what is Autopilot's own stays")
+    -- The next session: a fresh core HUD and fresh settings read the core's file.
+    package.loaded["SecondNature/Core/UI/Hud"], package.loaded[settings] = nil, nil
+    require("SecondNature/Core/Runtime/Boot").hud()
+    HudSettings = require(settings)
+    eq(HudSettings.get(0, "width"), 350, "the width of 350 survives")
+    eq(HudSettings.get(0, "lock"), true, "and the panel stays locked")
+    getSpecificPlayer = nil
+end
 S.pass("runtime/boot")

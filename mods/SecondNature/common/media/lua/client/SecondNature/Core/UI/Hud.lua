@@ -5,12 +5,13 @@
 --
 --   Hud.piece(module, id, def)      registers a piece (key "module.id"); frames appear for local players it is wanted for
 --   Hud.unpiece(module, id)         takes it away (its frames are removed)
---   Hud.configure(opts)             the caller's persistence and look: load(num) -> table | nil, save(num, table) (the core writes
---                                   no file; the table holds numbers, strings and booleans), look(num) -> a look (below); `Hud.configured`
---                                   is true once a caller has given them
+--   Hud.configure(opts)             the caller's persistence and look: load(num) -> table | nil, save(num, table, done) (the core writes
+--                                   no file; the table holds numbers, strings and booleans; `done(ok)`, when given, once the write
+--                                   has ended), look(num) -> a look (below); `Hud.configured` is true once a caller has given them
 --   Hud.sync(character) / Hud.syncAll() / Hud.remove(num)   frames match the pieces, the settings and who is playing
 --   Hud.toggle(character)           hides or shows every piece of this survivor (the HUD key's job; the key is the caller's)
 --   Hud.get(num, key) / Hud.set(num, key, value)   one survivor's frame settings, saved through the caller (defaults below)
+--   Hud.setMany(num, list, done)    several {key, value} at once, saved once; `done()` once a save holding them has ended well
 --   Hud.frame(num, key)             a piece's live frame, or nil; Hud.frames(num) lists them
 --   Hud.screen(num)                 left, top, width, height of the survivor's part of the screen
 --   Hud.install()                   puts in the events that make and remove frames (through Hooks, module "core"); again is harmless
@@ -88,6 +89,7 @@ local pieces, order = {}, {}      -- key -> piece, and the keys in the order reg
 local sets = {}                   -- player number -> { player, frames = { key -> frame } }
 local stores = {}                 -- player number -> the frame settings
 local persist = {}                -- load, save, look: the caller's
+local waiting = {}                -- player number -> what waits for a save of that player's settings to end well
 local installed = false
 
 local FALLBACK = { hudLock = "Lock in place", hudHide = "Hide this panel", hudSeparate = "Separate the panels",
@@ -107,7 +109,7 @@ function Hud.configure(opts)
     opts = opts or {}
     persist.load, persist.save, persist.look = opts.load, opts.save, opts.look
     Hud.configured = true
-    stores = {}
+    stores, waiting = {}, {}
     Hud.revision = Hud.revision + 1
 end
 
@@ -129,8 +131,19 @@ local function store(num)
     return values
 end
 
-local function save(num)
-    if persist.save then Log.guard("hud.save." .. num, persist.save, num, store(num)) end
+-- A save the caller replaces with a newer one holds the same values, so what waits is told by whichever ends well.
+local function save(num, done)
+    if not persist.save then return end
+    if done then
+        waiting[num] = waiting[num] or {}
+        table.insert(waiting[num], done)
+    end
+    local list = waiting[num]
+    Log.guard("hud.save." .. num, persist.save, num, store(num), list and function(ok)
+        if ok ~= true or waiting[num] ~= list then return end
+        waiting[num] = nil
+        for _, fn in ipairs(list) do Log.guard("hud.saved." .. num, fn) end
+    end)
 end
 
 function Hud.get(num, key)
@@ -145,6 +158,17 @@ function Hud.set(num, key, value)
     store(num)[key] = value
     Hud.revision = Hud.revision + 1
     save(num)
+end
+
+function Hud.setMany(num, list, done)
+    local values = store(num)
+    for _, pair in ipairs(list) do
+        local value = pair[2]
+        if value == Hud.defaults[pair[1]] then value = nil end
+        values[pair[1]] = value
+    end
+    Hud.revision = Hud.revision + 1
+    save(num, done)
 end
 
 -- The look a frame draws with: the piece's own, else the caller's, else the palette.

@@ -1,6 +1,7 @@
 local Catalog = require "SecondNature/Logistics/Catalog"
 local Places = require "SecondNature/Core/World/Places"
 local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Survey = require "SecondNature/Logistics/Survey"
 local Facts = require "SecondNature/Logistics/Facts"
 local Items = require "SecondNature/Logistics/Items"
@@ -253,48 +254,13 @@ function World:consumptionSource(item, source)
     return true
 end
 
-function World:carryFactor(container)
-    local inventory, seen = call(self.player, "getInventory"), {}
-    while container and container ~= inventory and not seen[container] do
-        seen[container] = true
-        local bag = call(container, "getContainingItem")
-        if not bag then return 1 end
-        local parent = call(bag, "getContainer")
-        if parent == inventory then
-            local equipped = call(self.player, "isEquipped", bag) == true
-            if (call(bag, "getAttachedSlot") or -1) >= 0 and not equipped then
-                local raw, attached = call(bag, "getUnequippedWeight"), call(bag, "getHotbarEquippedWeight")
-                return raw and raw > 0 and attached and math.max(0, attached / raw) or 1
-            end
-            if equipped or call(bag, "isFakeEquipped", self.player) == true then
-                return math.max(0, 1 - (call(bag, "getWeightReduction") or 0) / 100)
-            end
-            return 1
-        end
-        container = parent
-    end
-    return 1
-end
+function World:carryFactor(container) return Capacity.factor(self.player, container) end
 
--- A server compares exact weights where hasRoomFor rounds, and refuses in
--- silence; the game lets us ask its own question first.
-function World:serverAccepts(item, source, destination)
-    if not isClient() or type(isItemTransactionConsistent) ~= "function" then return true end
-    return isItemTransactionConsistent(item, source, destination, nil, self.player) == true
-end
+function World:serverAccepts(item, source, destination) return Capacity.accepts(self.player, item, source, destination) end
 
-function World:carryDelta(item, destination)
-    if not self:owns(destination) then return 0 end
-    local source = call(item, "getContainer")
-    local previous = self:owns(source) and self:carryFactor(source) or 0
-    return math.max(0, call(item, "getUnequippedWeight") or 0) * (self:carryFactor(destination) - previous)
-end
+function World:carryDelta(item, destination) return Capacity.delta(self.player, item, destination) end
 
-function World:carrying()
-    local inventory = self.player:getInventory()
-    local maximum = call(self.player, "isUnlimitedCarry") == true and math.huge or inventory:getEffectiveCapacity(self.player)
-    return inventory:getCapacityWeight(), maximum
-end
+function World:carrying() return Capacity.load(self.player) end
 
 -- The bags in what the player carries and in these containers, once each.
 function World:gearRecords(sources)

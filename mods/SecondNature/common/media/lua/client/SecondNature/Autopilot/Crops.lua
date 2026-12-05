@@ -24,6 +24,7 @@ local Tending = require "SecondNature/Autopilot/Tending"
 local Wants = require "SecondNature/Core/Items/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Sort = require "SecondNature/Core/Lang/Sort"
 
@@ -158,10 +159,7 @@ Crops.live = live
 
 local function farming(player) return Perks and Perks.Farming and Num.of(Safe.call(player, "getPerkLevel", Perks.Farming), 0) or 0 end
 
-local function room(player)
-    local limit = Num.of(Safe.call(player, "getMaxWeight"), 0)
-    return limit <= 0 or Num.of(Safe.call(player, "getInventoryWeight"), 0) < limit
-end
+local room = Capacity.under
 
 -- What a plant needs that the survivor can give it now, in the order the work is done, or nil: kind is harvest, cure, water or
 -- sow; a dry plant with no water carried is thirsty (a can may be filled for it).

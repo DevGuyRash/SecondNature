@@ -809,7 +809,7 @@ function Firearms.live(player, record)
             end
             local weight = 0
             for _, entry in ipairs(here) do weight = weight + (tonumber(Safe.call(entry.ref, "getActualWeight")) or 0) end
-            live.floor[key].fits = require("SecondNature/Autopilot/Carry").fits(player, weight) == true
+            live.floor[key].fits = require("SecondNature/Core/Items/Capacity").fits(player, weight) == true
         end
     end
     return live

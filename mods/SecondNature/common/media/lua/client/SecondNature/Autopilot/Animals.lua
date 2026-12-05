@@ -28,6 +28,7 @@ local Wants = require "SecondNature/Core/Items/Wants"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Sort = require "SecondNature/Core/Lang/Sort"
@@ -50,10 +51,7 @@ end
 
 local function husbandry(player) return Perks and Perks.Husbandry and Num.of(Safe.call(player, "getPerkLevel", Perks.Husbandry), 0) or 0 end
 
-local function room(player)
-    local limit = Num.of(Safe.call(player, "getMaxWeight"), 0)
-    return limit <= 0 or Num.of(Safe.call(player, "getInventoryWeight"), 0) < limit
-end
+local room = Capacity.under
 
 -- Whether the zone's ground comes inside the circle on a roaming floor.
 local function zoneNear(zone, origin, floors)

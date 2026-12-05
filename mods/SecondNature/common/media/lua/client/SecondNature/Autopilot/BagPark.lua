@@ -21,6 +21,7 @@ local Fetch = require "SecondNature/Autopilot/Fetch"
 local Grid = require "SecondNature/Autopilot/Grid"
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 
 local BagPark = {}
 -- Steps each bag may take (pick up, place or walk, wear, each with a retry)
@@ -519,9 +520,7 @@ local function step(player, entry, strict)
         return "left", "Your bag is still on the floor at " .. where(square) .. ", out of reach."
     end
     -- Picked up, a bag weighs its full weight until it is worn: never into Heavy Load's damaging tier (1.5 x what the survivor can carry).
-    local max = Safe.read(function() return player:getMaxWeight() end, 0)
-    local strains = strict and max > 0 and not Safe.read(function() return player:isUnlimitedCarry() end, false)
-        and Safe.read(function() return player:getInventoryWeight() end, 0) + item:getUnequippedWeight() >= max * 1.5
+    local strains = strict and Capacity.strains(player, Capacity.carried(player) + item:getUnequippedWeight())
     if not inventory:hasRoomFor(player, item) or strains then
         return "left", "Your bag is still on the floor at " .. where(square) .. ": too heavy to pick up with what you carry."
     end

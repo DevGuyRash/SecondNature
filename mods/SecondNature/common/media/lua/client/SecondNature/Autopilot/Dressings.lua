@@ -3,6 +3,7 @@
 -- with alcohol (DisinfectRag) or in water hot off a heat (DisinfectBandage).
 -- Judgement only: Recovery queues the steps and checks what each changed.
 local Fluids = require "SecondNature/Autopilot/Fluids"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
 local Safe = require "SecondNature/Core/Lang/Safe"
 
@@ -154,7 +155,7 @@ end
 function Dressings.craft(player, logic)
     -- What it makes must fit as it is made, or the game puts it on the floor (Actions.addOrDropItem).
     local Carry = require "SecondNature/Autopilot/Carry"
-    if not Carry.fits(player, Carry.outputWeight(logic)) then return false end
+    if not Capacity.fits(player, Carry.outputWeight(logic)) then return false end
     local action = ISEntityUI.HandcraftStart(player, logic, false, true)
     if not action then return false end
     action:setOnComplete(ISInventoryPaneContextMenu.OnNewCraftComplete, logic)

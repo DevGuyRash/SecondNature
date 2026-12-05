@@ -1,4 +1,5 @@
 local Native = require "SecondNature/Logistics/Native"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Categories = require "SecondNature/Logistics/Categories"
 local Routing = require "SecondNature/Logistics/Routing"
 local Carry = require "SecondNature/Logistics/Carry"
@@ -121,10 +122,10 @@ end
 -- Whether a container takes this item now, on top of what a plan already promised it.
 -- Returns true, or nil, a reason, and "capacity" when only space is missing.
 function Jobs:admits(item, destination, reservations)
-    if destination:isInside(item) or not destination:isItemAllowed(item) then return nil, "That container does not take this item" end
-    -- The floor holds 50 a tile; the game picks one with room.
+    local takes, refusal = Capacity.takes(self.player, destination, item)
+    if refusal == "inside" or refusal == "allowed" then return nil, "That container does not take this item" end
+    if refusal == "capacity" then return nil, FULL, "capacity" end
     local floor = destination:getType() == "floor"
-    if not floor and not destination:hasRoomFor(self.player, item) then return nil, FULL, "capacity" end
     local delta = self.world:carryDelta(item, destination)
     local main = reservations and destination == self.player:getInventory()
     local reserved = reservations and reservations[destination] or 0

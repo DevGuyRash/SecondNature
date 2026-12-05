@@ -14,42 +14,18 @@
 --     kept with the survivor), marked as Carry's: the activity that set them down picks them up again in its own restore (after the
 --     part is back, after a Stop, after a load); Controller.restoreBags does it once nothing is owed and the work did not begin.
 local BagPark = require "SecondNature/Autopilot/BagPark"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Carry = {}
 
--- Whether `weight` more fits on the survivor once `freed` of what is carried has gone: room in the main inventory as the game's
--- check counts it, and (heavy) within what the survivor can carry. Unlimited carry always fits. False and why ("room", "load").
-function Carry.fits(player, weight, heavy, freed)
-    if Safe.read(function() return player:isUnlimitedCarry() end, false) == true then return true end
-    local inventory = Safe.read(function() return player:getInventory() end, nil)
-    if not inventory then return false, "room" end
-    freed = freed or 0
-    -- The game's own check (carried weight plus this within the effective capacity); with bags set down, that much less.
-    if Safe.read(function() return inventory:hasRoomFor(player, weight - freed) end, false) ~= true then return false, "room" end
-    if heavy then
-        local max = tonumber(Safe.read(function() return player:getMaxWeight() end, 0)) or 0
-        local carried = tonumber(Safe.read(function() return player:getInventoryWeight() end, 0)) or 0
-        if max > 0 and carried - freed + weight > max + 0.001 then return false, "load" end
-    end
-    return true
-end
-
--- Heavy Load's third tier (MoodleClock: 1.5 x what the survivor can carry), where the body is strained and loses health. A bag
--- coming off or going back on weighs its full weight in the main inventory for a moment, so neither is done past it.
-function Carry.strains(player, load)
-    if Safe.read(function() return player:isUnlimitedCarry() end, false) == true then return false end
-    local max = tonumber(Safe.read(function() return player:getMaxWeight() end, 0)) or 0
-    return max > 0 and load >= max * 1.5
-end
-
 -- The worn bags to set down so that `weight` fits: {bags = {{item, slot}}, keep = {}}, with bags empty when it fits already; nil
 -- when none does it or one has nowhere to go, and "strain" when taking one off would reach the damaging tier. The bag that frees
 -- the most first.
 function Carry.plan(player, weight, heavy)
-    if Carry.fits(player, weight, heavy) then return {bags = {}, keep = {}} end
+    if Capacity.fits(player, weight, heavy) then return {bags = {}, keep = {}} end
     local bags = BagPark.wornBags(player)
     local function equipped(bag) return tonumber(Safe.read(function() return bag.item:getEquippedWeight() end, 0)) or 0 end
     Sort.sort(bags, function(a, b) return equipped(a) > equipped(b) end)
@@ -57,10 +33,10 @@ function Carry.plan(player, weight, heavy)
     local chosen, freed = {}, 0
     for _, bag in ipairs(bags) do
         local full = tonumber(Safe.read(function() return bag.item:getUnequippedWeight() end, 0)) or 0
-        if Carry.strains(player, carried - freed - equipped(bag) + full) then return nil, "strain" end
+        if Capacity.strains(player, carried - freed - equipped(bag) + full) then return nil, "strain" end
         chosen[#chosen + 1] = bag
         freed = freed + equipped(bag)
-        if Carry.fits(player, weight, heavy, freed) then
+        if Capacity.fits(player, weight, heavy, freed) then
             local plan = {bags = chosen, keep = {}}
             if not BagPark.canPlace(player, plan) then return nil end
             return plan
@@ -241,18 +217,18 @@ Carry.words = {room = "no room in the inventory for what it makes (the game woul
 -- game would drop them), "load" (they would reach the hurting tier), "floor" (they would hurt and there is nowhere to set them).
 function Carry.verdict(player, weight, held, placed, rec, freed, allowed)
     freed = freed or 0
-    if not Carry.fits(player, held + weight, nil, freed) then return nil, "room" end
+    if not Capacity.fits(player, held + weight, nil, freed) then return nil, "room" end
     if Safe.read(function() return player:isUnlimitedCarry() end, false) == true then return "carry" end
     local max = tonumber(Safe.read(function() return player:getMaxWeight() end, 0)) or 0
     local floorCredit, carriedCredit = Carry.credit(player, rec)
     local after = (tonumber(Safe.read(function() return player:getInventoryWeight() end, 0)) or 0) - freed - carriedCredit + held + weight
     local noRoom
-    if allowed and rec and rec.setDown and max > 0 and after > max + 0.001 and (weight > max * Carry.heavyShare or Carry.strains(player, after)) then
+    if allowed and rec and rec.setDown and max > 0 and after > max + 0.001 and (weight > max * Carry.heavyShare or Capacity.strains(player, after)) then
         local square = Safe.read(function() return player:getCurrentSquare() end, nil)
         if Carry.floorWeight(square) - floorCredit + placed + weight <= Carry.floorLimit then return "place" end
         noRoom = true
     end
-    if Carry.strains(player, after) then return nil, noRoom and "floor" or "load" end
+    if Capacity.strains(player, after) then return nil, noRoom and "floor" or "load" end
     return "carry"
 end
 

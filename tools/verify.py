@@ -41,6 +41,8 @@ CORE_SUITES = tuple(("core-lang-" + name, "core/lang/" + name + ".lua")
     ("core-runtime-log", "core/runtime/log.lua"), ("core-runtime-clock", "core/runtime/clock.lua"),
     ("core-runtime-hooks", "core/runtime/hooks.lua"), ("core-runtime-work", "core/runtime/work.lua"),
     ("core-runtime-features", "core/runtime/features.lua"),
+    ("core-data-store", "core/data/store.lua"), ("core-data-owner", "core/data/owner.lua"),
+    ("core-data-state", "core/data/state.lua"),
     ("core-body-body", "core/body/body.lua"), ("core-body-presence", "core/body/presence.lua"),
     ("core-body-control", "core/body/control.lua"), ("core-body-actions", "core/body/actions.lua"))
 
@@ -145,7 +147,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
             classes = Path(temporary)
             checks.append(check(evidence, "native-compile", [compiler, "--release", "25", "-cp", str(jar),
                 "-d", str(classes), str(ROOT / "tools/KahluaCheck.java"), str(ROOT / "tools/SteamWorkshopBootstrap.java"),
-                str(ROOT / "tools/NativeLogCheck.java")]))
+                str(ROOT / "tools/NativeLogCheck.java"), str(ROOT / "tools/NativeStoreCheck.java")]))
             if checks[-1]["passed"]:
                 env = {key: value for key, value in os.environ.items() if key not in {
                     "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_OPTS", "CLASSPATH", "LD_PRELOAD"}}
@@ -197,6 +199,8 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                     checks.append(check(evidence, name, command, cwd=game, env=env))
                 checks.append(check(evidence, "native-core-runtime-log-files", [str(java), "-Xmx512m", "-Djava.awt.headless=true",
                     "-cp", os.pathsep.join((str(classes), str(jar))), "NativeLogCheck", str(ROOT)], cwd=game, env=env))
+                checks.append(check(evidence, "native-core-data-store-files", [str(java), "-Xmx512m", "-Djava.awt.headless=true",
+                    "-cp", os.pathsep.join((str(classes), str(jar))), "NativeStoreCheck", str(ROOT)], cwd=game, env=env))
         native_scope = "Installed Kahlua interpreter. Game, player, queue, mood and XP receiver boundaries are explicit doubles."
     stable = source_before == fingerprint()
     report = {"passed": stable and all(item["passed"] for item in checks), "sourceStable": stable,

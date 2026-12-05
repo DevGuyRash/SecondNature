@@ -10,8 +10,8 @@ All of it is kept on the client.
 |---|---|---|
 | Settings and key bindings | The game's `Zomboid/Lua/ModOptions.ini`, page id `SecondNature`, option ids `<module>.<name>`. Every key binding is a keybind option on this page | `Core/Data/Settings` |
 | Files | `Zomboid/Lua/SecondNature/`, written through `Core/Data/Store` (two checked copies of each file). World-wide files sit under the world key, a survivor's own files under the world key and the character key (`Core/Data/Owner`) | `Core/Data/Store` |
-| Per-character values | A client file per world, keyed by character, mirrored in the character's local mod data under keys `SecondNature<Name>`. The mod never transmits a character's mod data | `Core/Data/State` |
-| World id (single player) | `ModData.getOrCreate("SecondNature")`, field `world`, saved by the game with the world | `Core/Data/Owner` |
+| Per-character values | A client file per world, keyed by character, mirrored in the character's local mod data under keys `SecondNature<Name>`; a key declared mirror-only (Autopilot's resume job) is only in the mod data. The mod never transmits a character's mod data | `Core/Data/State` |
+| World id (single player) | `ModData.getOrCreate("SecondNature")`, field `world`, saved by the game with the world, and a copy in `ids/<save>` written before the key is first used (a crash in a world's first session still finds it). On a server, `worlds/<mp-folder>` holds the generation, ResetID and clock | `Core/Data/Owner` |
 | Log | `Zomboid/Lua/SecondNature/log/<module>/` | `Core/Runtime/Log` |
 
 Two things are shared with the server on purpose. Autopilot marks a stove it is cooking on (`secondNatureCookAt`, `secondNatureCookBy` in the stove's mod data, sent through the game's own sync) so two watchers on a server do not switch the same stove off and on. And the game's own actions Second Nature queues are carried out by the server as usual.

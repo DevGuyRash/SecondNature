@@ -127,7 +127,7 @@ MAP_GAME_SPECS = frozenset(("lab_b3_fixes", "memory", "roads_guidance"))
 # its own runners: LuaJIT in the portable lane when luajit is installed, the game's interpreter in the native lane.
 DEFENSE_SUITES = tuple(("defense-" + name.replace("_", "-"), "defense/" + name + ".lua") for name in (
     "brain", "climb", "combat", "endurance", "gait", "hide_sense", "hide_tactics", "motor", "options", "planner", "ring",
-    "rollout", "route", "score", "sim", "sound", "status", "trigger", "budget", "controller", "module", "tactics", "frame"))
+    "rollout", "route", "score", "sim", "sound", "status", "trigger", "budget", "controller", "module", "tactics", "frame", "rung"))
 
 # The item card reads the game and nothing else: its files name no other mod, ask which mods are active, or read a mod's
 # globals or text keys. tooltip_card_independence checks what the card shows; these check the source that could change it.

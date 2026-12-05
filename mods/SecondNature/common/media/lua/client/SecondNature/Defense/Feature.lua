@@ -73,6 +73,8 @@ function Feature.install(core)
     -- The toggle key is the settings page's own key option: the page handles the press, with the player at the controls.
     Settings.onKey("defense.toggleKey", function(body) Controller.toggleBody(body) end)
     Controller.install()
+    -- Fight or flee is a rung of the core's safety ladder (a switched-off Defense never gets here: no rung).
+    require("SecondNature/Defense/Rung").install()
 
     -- Dev-only: the test lab's fixture drives and reads the module through this table (never used in play).
     local dev = SecondNature.defense or {}

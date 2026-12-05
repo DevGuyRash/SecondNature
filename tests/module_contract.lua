@@ -224,6 +224,7 @@ Boot.switch = function(id) return id == "autopilot" end
 fire("OnGameBoot")
 fire("OnInitWorld")
 eq(Features.on("autopilot"), true, "switched on")
+eq(require("SecondNature/Core/Safety/Ladder").available(200), false, "Defense off: no fight-or-flee rung on the ladder")
 local expected = {
     OnFillWorldObjectContextMenu = 3,       -- Autocook, Vehicle work, the world menu
     OnFillInventoryObjectContextMenu = 1,   -- the item menu
@@ -418,6 +419,12 @@ fire("OnInitWorld")
 eq(Features.on("autopilot"), true, "Autopilot on beside Defense")
 eq(Features.on("defense"), true, "Defense on beside Autopilot")
 eq(Features.on("logistics"), true, "and Logistics: all three boot together")
+do
+    -- Defense's fight-or-flee rung is registered by its install, so it is there with Defense on (and with it off the ladder is
+    -- Autopilot's alone: the suite's earlier worlds had every other combination).
+    local Ladder = require "SecondNature/Core/Safety/Ladder"
+    eq(Ladder.available(Ladder.FIGHT), true, "Defense on: the safety ladder has its fight-or-flee rung")
+end
 do
     local D = assert(loadfile("tests/core/body/double.lua"))()
     local Body = require "SecondNature/Core/Body/Body"

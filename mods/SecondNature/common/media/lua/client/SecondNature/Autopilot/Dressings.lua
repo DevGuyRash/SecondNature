@@ -4,19 +4,14 @@
 -- Judgement only: Recovery queues the steps and checks what each changed.
 local Fluids = require "SecondNature/Autopilot/Fluids"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
+local Safe = require "SecondNature/Core/Lang/Safe"
 
 local Dressings = {policy = {keepLiters = 0.5, spare = 1}}
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
-
-local function kind(item) return read(function() return item:getType() end, "") end
+local function kind(item) return Safe.read(function() return item:getType() end, "") end
 local function fluidOf(item)
-    local world = read(function() return item:getWorldItem() end)
-    return world and world:getFluidContainer() or read(function() return item:getFluidContainer() end)
+    local world = Safe.read(function() return item:getWorldItem() end)
+    return world and world:getFluidContainer() or Safe.read(function() return item:getFluidContainer() end)
 end
 
 -- What the game's recipes take, read from their scripts once the game has
@@ -95,7 +90,7 @@ Dressings.roles = {
     -- Clean water to wash in, with some left to drink afterwards.
     water = {match = function(item)
         local fluid = fluidOf(item)
-        return fluid ~= nil and read(function()
+        return fluid ~= nil and Safe.read(function()
             return fluid:getAmount() >= Dressings.recipe("CleanBandage").liters + Dressings.policy.keepLiters
                 and Fluids.isWater(fluid) and not fluid:isTainted()
         end, false) == true
@@ -104,7 +99,7 @@ Dressings.roles = {
     -- cologne). Disinfectant is rubbing alcohol; a drink only when nothing else is there.
     spirit = {match = function(item)
         local fluid = fluidOf(item)
-        return fluid ~= nil and read(function()
+        return fluid ~= nil and Safe.read(function()
             return fluid:getAmount() >= Dressings.recipe("DisinfectRag").liters and spiritGrade(fluid:getPrimaryFluid():getFluidTypeString()) ~= nil
         end, false) == true
     end, grade = function(item) return spiritGrade(fluidOf(item):getPrimaryFluid():getFluidTypeString()) end},
@@ -133,20 +128,20 @@ end
 -- and "last-drink" when the game would wash in water someone may need to drink.
 -- extra: containers beside the survivor to craft from too (a pot left on the heat).
 function Dressings.logic(player, name, anchor, extra)
-    local recipe = read(function() return getScriptManager():getCraftRecipe(name) end)
-    local logic = recipe and read(function() return HandcraftLogic.new(player, nil, nil) end)
+    local recipe = Safe.read(function() return getScriptManager():getCraftRecipe(name) end)
+    local logic = recipe and Safe.read(function() return HandcraftLogic.new(player, nil, nil) end)
     if not logic then return nil end
     local list = ArrayList.new()
     for _, container in ipairs(carried(player)) do list:add(container) end
     for _, container in ipairs(extra or {}) do list:add(container) end
     logic:setContainers(list)
     logic:setRecipe(recipe)
-    if not read(function() return logic:isRecipeAvailableForCharacter(recipe) end, false) then return nil end
+    if not Safe.read(function() return logic:isRecipeAvailableForCharacter(recipe) end, false) then return nil end
     if anchor then logic:setRecipeFromContextClick(recipe, anchor) end
-    if not read(function() return logic:canPerformCurrentRecipe() end, false) then return nil end
+    if not Safe.read(function() return logic:canPerformCurrentRecipe() end, false) then return nil end
     -- The game picks the other inputs itself: never someone's last drink.
     if name == recipes.wash then
-        local items = read(function() return logic:getRecipeData():getAllInputItems() end)
+        local items = Safe.read(function() return logic:getRecipeData():getAllInputItems() end)
         for index = 0, items and items:size() - 1 or -1 do
             local fluid = fluidOf(items:get(index))
             if fluid and fluid:getAmount() < Dressings.recipe("CleanBandage").liters + Dressings.policy.keepLiters then return nil, "last-drink" end
@@ -182,7 +177,7 @@ function Dressings.need(player)
         local items = container:getItems()
         for index = 0, items:size() - 1 do
             local item = items:get(index)
-            if item.getBandagePower and item:getBandagePower() > 0 and read(function() return item:isAlcoholic() end, false)
+            if item.getBandagePower and item:getBandagePower() > 0 and Safe.read(function() return item:isAlcoholic() end, false)
                     and not string.find(kind(item), "Dirty", 1, true) then sterile = sterile + 1 end
         end
     end

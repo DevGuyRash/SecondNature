@@ -7,22 +7,24 @@
 local Chores = require "SecondNature/Autopilot/Chores"
 local VehicleWork = require "SecondNature/Autopilot/VehicleWork"
 local Wants = require "SecondNature/Autopilot/Wants"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local GeneratorWork = {}
 -- How far from the survivor a generator counts (tiles), and how long a look at the surroundings is kept (ms).
 GeneratorWork.reach, GeneratorWork.lookMs = 12, 3000
 GeneratorWork.scrap = "Base.ElectronicsScrap"
 
-local number, try = Chores.number, Chores.try
-
 local function now() return getTimestampMs() end
 
 -- The survivor's Electrical level (a chore has no perk of its own for the plan to read).
 local function electrical(player)
-    return Perks and Perks.Electricity and number(try(player, "getPerkLevel", Perks.Electricity)) or 0
+    return Perks and Perks.Electricity and Num.of(Safe.call(player, "getPerkLevel", Perks.Electricity), 0) or 0
 end
 
-Wants.define{id = "scrap", label = "Electronics Scrap", stock = true, bulk = true, match = function(_, item) return try(item, "getFullType") == GeneratorWork.scrap end}
+Wants.define{id = "scrap", label = "Electronics Scrap", stock = true, bulk = true, match = function(_, item) return Safe.call(item, "getFullType") == GeneratorWork.scrap end}
 
 -- Condition a piece of scrap gives: 4 plus half the Electrical level, as the game's integer.
 function GeneratorWork.gain(level) return math.floor(4 + level / 2) end
@@ -37,19 +39,19 @@ function GeneratorWork.scan(player)
     if seen and seen.player == player and at >= seen.at and at - seen.at < GeneratorWork.lookMs then return seen.list end
     local list = {}
     local cell = getCell and getCell()
-    local px, py, pz = math.floor(number(try(player, "getX"))), math.floor(number(try(player, "getY"))), math.floor(number(try(player, "getZ")))
+    local px, py, pz = math.floor(Num.of(Safe.call(player, "getX"), 0)), math.floor(Num.of(Safe.call(player, "getY"), 0)), math.floor(Num.of(Safe.call(player, "getZ"), 0))
     local reach = GeneratorWork.reach
     for x = px - reach, px + reach do
         for y = py - reach, py + reach do
-            local square = cell and try(cell, "getGridSquare", x, y, pz)
-            local generator = square and try(square, "getGenerator")
-            if generator and number(try(generator, "getCondition")) < 100 and not VehicleWork.near(player, x + 0.5, y + 0.5) then
-                list[#list + 1] = {generator = generator, square = square, x = x, y = y, z = pz, condition = number(try(generator, "getCondition")),
-                    on = try(generator, "isActivated") == true, away = (x - px) ^ 2 + (y - py) ^ 2}
+            local square = cell and Safe.call(cell, "getGridSquare", x, y, pz)
+            local generator = square and Safe.call(square, "getGenerator")
+            if generator and Num.of(Safe.call(generator, "getCondition"), 0) < 100 and not VehicleWork.near(player, x + 0.5, y + 0.5) then
+                list[#list + 1] = {generator = generator, square = square, x = x, y = y, z = pz, condition = Num.of(Safe.call(generator, "getCondition"), 0),
+                    on = Safe.call(generator, "isActivated") == true, away = Geom.dist2(px, py, x, y)}
             end
         end
     end
-    table.sort(list, function(a, b) return a.away < b.away end)
+    Sort.sort(list, function(a, b) return a.away < b.away end)
     GeneratorWork.seen = {player = player, at = at, list = list}
     return list
 end
@@ -61,7 +63,7 @@ function GeneratorWork.count(ctx) return #GeneratorWork.scan(ctx.player) end
 local function carriedScrap(player)
     local rows = {}
     for _, entry in ipairs(Chores.carried(player).items) do
-        if try(entry.item, "getFullType") == GeneratorWork.scrap and not Chores.inUse(entry.item) then rows[#rows + 1] = entry end
+        if Safe.call(entry.item, "getFullType") == GeneratorWork.scrap and not Chores.inUse(entry.item) then rows[#rows + 1] = entry end
     end
     return rows
 end
@@ -75,7 +77,7 @@ function GeneratorWork.choose(ctx)
     local list = GeneratorWork.scan(player)
     if #list == 0 then return nil, "No damaged generator within " .. GeneratorWork.reach .. " tiles" end
     for _, entry in ipairs(Chores.carried(player).items) do
-        if try(entry.item, "getFullType") == GeneratorWork.scrap and Chores.inUse(entry.item) then
+        if Safe.call(entry.item, "getFullType") == GeneratorWork.scrap and Chores.inUse(entry.item) then
             return nil, "A favourite piece of Electronics Scrap is carried, and the game might use it: unfavourite it or put it down"
         end
     end
@@ -104,7 +106,7 @@ end
 local function scrapCarried(player)
     local count = 0
     for _, entry in ipairs(Chores.carried(player).items) do
-        if try(entry.item, "getFullType") == GeneratorWork.scrap then count = count + 1 end
+        if Safe.call(entry.item, "getFullType") == GeneratorWork.scrap then count = count + 1 end
     end
     return count
 end
@@ -130,12 +132,12 @@ function GeneratorWork.step(ctx, setup)
         queue = function()
             -- The game's own actions, beside the generator, keeping what is queued (the menu's walk clears the queue).
             if not luautils.walkAdj(player, generator:getSquare(), true) then return end
-            if try(generator, "isActivated") == true then ISTimedActionQueue.add(ISActivateGenerator:new(player, generator, false)) end
-            for _ = 1, GeneratorWork.uses(number(try(generator, "getCondition")), electrical(player)) do
+            if Safe.call(generator, "isActivated") == true then ISTimedActionQueue.add(ISActivateGenerator:new(player, generator, false)) end
+            for _ = 1, GeneratorWork.uses(Num.of(Safe.call(generator, "getCondition"), 0), electrical(player)) do
                 ISTimedActionQueue.add(fix(player, generator))
             end
         end,
-        progress = function() return number(try(generator, "getCondition")) + (try(generator, "isActivated") == true and 1000 or 0) end,
+        progress = function() return Num.of(Safe.call(generator, "getCondition"), 0) + (Safe.call(generator, "isActivated") == true and 1000 or 0) end,
         units = used,
         done = function() GeneratorWork.seen = nil end,
         settled = function()
@@ -160,8 +162,8 @@ end
 -- The generator on a receipt row, and whether its square is loaded (a square that is not says nothing about the generator).
 local function generatorAt(row)
     local cell = getCell and getCell()
-    local square = cell and try(cell, "getGridSquare", row.x, row.y, row.z)
-    return square and try(square, "getGenerator") or nil, square ~= nil
+    local square = cell and Safe.call(cell, "getGridSquare", row.x, row.y, row.z)
+    return square and Safe.call(square, "getGenerator") or nil, square ~= nil
 end
 
 -- A generator that was on and is off now: {row, generator}; or {unloaded = true} while one such is out of the loaded world.
@@ -169,7 +171,7 @@ local function owed(record)
     local unloaded
     for _, row in ipairs(record.generators or {}) do
         local generator, loaded = generatorAt(row)
-        if row.on and generator and try(generator, "isActivated") ~= true then return {row = row, generator = generator} end
+        if row.on and generator and Safe.call(generator, "isActivated") ~= true then return {row = row, generator = generator} end
         if row.on and not loaded then unloaded = true end
     end
     return unloaded and {unloaded = true} or nil
@@ -183,9 +185,9 @@ function GeneratorWork.restore(ctx, record, options)
     local generator, row = found.generator, found.row
     local at = "the generator at " .. row.x .. ", " .. row.y
     -- The game's own conditions for switching it on (ISActivateGenerator.isValid).
-    if number(try(generator, "getFuel")) <= 0 then return {phase = "generator-restore", key = "on:" .. row.x .. ":" .. row.y, kind = "activate", blocked = at .. " has no fuel"} end
-    if try(generator, "isConnected") ~= true then return {phase = "generator-restore", key = "on:" .. row.x .. ":" .. row.y, kind = "activate", blocked = at .. " is not connected"} end
-    if number(try(generator, "getCondition")) <= 0 then return {phase = "generator-restore", key = "on:" .. row.x .. ":" .. row.y, kind = "activate", blocked = at .. " is broken"} end
+    if Num.of(Safe.call(generator, "getFuel"), 0) <= 0 then return {phase = "generator-restore", key = "on:" .. row.x .. ":" .. row.y, kind = "activate", blocked = at .. " has no fuel"} end
+    if Safe.call(generator, "isConnected") ~= true then return {phase = "generator-restore", key = "on:" .. row.x .. ":" .. row.y, kind = "activate", blocked = at .. " is not connected"} end
+    if Num.of(Safe.call(generator, "getCondition"), 0) <= 0 then return {phase = "generator-restore", key = "on:" .. row.x .. ":" .. row.y, kind = "activate", blocked = at .. " is broken"} end
     local player = ctx.player
     return {phase = "generator-restore", key = "on:" .. row.x .. ":" .. row.y, kind = "activate", message = "Switching the generator back on.",
         queue = function()
@@ -197,7 +199,7 @@ function GeneratorWork.liveState(_, record)
     local off = 0
     for _, row in ipairs(record.generators or {}) do
         local generator = generatorAt(row)
-        if row.on and generator and try(generator, "isActivated") ~= true then off = off + 1 end
+        if row.on and generator and Safe.call(generator, "isActivated") ~= true then off = off + 1 end
     end
     return {off = off}
 end

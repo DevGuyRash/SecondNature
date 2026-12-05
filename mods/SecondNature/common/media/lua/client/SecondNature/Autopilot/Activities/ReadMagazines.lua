@@ -3,10 +3,9 @@
 -- out through the plan's loans and put back. One copy of each title is read: the game marks a title read, not a copy.
 local Chores = require "SecondNature/Autopilot/Chores"
 local Wants = require "SecondNature/Autopilot/Wants"
+local Safe = require "SecondNature/Core/Lang/Safe"
 -- Books requires the Registry, which is loading this file: asked for when first used.
 local function Books() return require "SecondNature/Autopilot/Books" end
-
-local try = Chores.try
 
 Wants.define{id = "magazine-read", label = "a recipe magazine", match = function(_, item) return instanceof(item, "Literature") end}
 
@@ -17,19 +16,19 @@ end
 
 local function alreadyRead(player, fullType)
     local list = readList(player)
-    return list ~= nil and try(list, "contains", fullType) == true
+    return list ~= nil and Safe.call(list, "contains", fullType) == true
 end
 
 -- Whether a magazine still teaches something: a recipe magazine (not a skill book) whose title is not read and that has a recipe
 -- the survivor does not know.
 local function teaches(player, item)
     if not instanceof(item, "Literature") then return false end
-    if SkillBook and SkillBook[try(item, "getSkillTrained")] then return false end
-    local recipes = try(item, "getLearnedRecipes")
-    if not recipes or try(recipes, "isEmpty") == true then return false end
-    if alreadyRead(player, try(item, "getFullType")) then return false end
+    if SkillBook and SkillBook[Safe.call(item, "getSkillTrained")] then return false end
+    local recipes = Safe.call(item, "getLearnedRecipes")
+    if not recipes or Safe.call(recipes, "isEmpty") == true then return false end
+    if alreadyRead(player, Safe.call(item, "getFullType")) then return false end
     for index = 0, recipes:size() - 1 do
-        if try(player, "isRecipeActuallyKnown", recipes:get(index)) ~= true then return true end
+        if Safe.call(player, "isRecipeActuallyKnown", recipes:get(index)) ~= true then return true end
     end
     return false
 end
@@ -40,7 +39,7 @@ local function unread(ctx)
     if ctx.cache.unread then return ctx.cache.unread end
     local seen, list = {}, {}
     for _, entry in ipairs(Chores.carried(ctx.player).items) do
-        local full = try(entry.item, "getFullType")
+        local full = Safe.call(entry.item, "getFullType")
         if not seen[full] and teaches(ctx.player, entry.item) then
             seen[full] = true
             list[#list + 1] = entry
@@ -70,7 +69,7 @@ local function step(ctx, setup)
     local player, items = ctx.player, setup.items
     local function read()
         local n = 0
-        for _, item in ipairs(items) do if alreadyRead(player, try(item, "getFullType")) then n = n + 1 end end
+        for _, item in ipairs(items) do if alreadyRead(player, Safe.call(item, "getFullType")) then n = n + 1 end end
         return n
     end
     return {phase = "read-magazines", message = setup.label .. ".", unitMs = 60000,

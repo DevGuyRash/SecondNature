@@ -9,15 +9,17 @@ local Roam = require "SecondNature/Autopilot/Roam"
 local Storage = require "SecondNature/Autopilot/Storage"
 local VehicleWork = require "SecondNature/Autopilot/VehicleWork"
 local Wants = require "SecondNature/Autopilot/Wants"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Tending = {}
 Tending.can = "Base.WateredCan"
 -- A look for water inside the circle is kept this long (ms).
 Tending.lookMs = 10000
 
-local number, try = Chores.number, Chores.try
-
-Wants.define{id = "watering-can", label = "a watering can", match = function(_, item) return try(item, "getFullType") == Tending.can end}
+Wants.define{id = "watering-can", label = "a watering can", match = function(_, item) return Safe.call(item, "getFullType") == Tending.can end}
 
 -- Whether the survivor may work on this square: the safehouse rules let it take things there, and (on a server) no other player is
 -- within 12 tiles of it, which keeps it off another player's plot or pen while they are about.
@@ -28,23 +30,23 @@ end
 
 -- Litres of water (clean or tainted) in an item, 0 for anything else.
 function Tending.liters(item)
-    local fluid = try(item, "getFluidContainer")
-    if not fluid or try(fluid, "isEmpty") == true then return 0 end
-    local primary = try(fluid, "getPrimaryFluid")
-    local name = primary and try(primary, "getFluidTypeString")
+    local fluid = Safe.call(item, "getFluidContainer")
+    if not fluid or Safe.call(fluid, "isEmpty") == true then return 0 end
+    local primary = Safe.call(fluid, "getPrimaryFluid")
+    local name = primary and Safe.call(primary, "getFluidTypeString")
     if name ~= "Water" and name ~= "TaintedWater" then return 0 end
-    return number(try(fluid, "getAmount"))
+    return Num.of(Safe.call(fluid, "getAmount"), 0)
 end
 
 -- The watering cans carried, the fullest first: rows of item, holder and liters.
 function Tending.cans(player)
     local rows = {}
     for _, entry in ipairs(Chores.carried(player).items) do
-        if try(entry.item, "getFullType") == Tending.can then
+        if Safe.call(entry.item, "getFullType") == Tending.can then
             rows[#rows + 1] = {item = entry.item, holder = entry.holder, liters = Tending.liters(entry.item)}
         end
     end
-    table.sort(rows, function(a, b) return a.liters > b.liters end)
+    Sort.sort(rows, function(a, b) return a.liters > b.liters end)
     return rows
 end
 
@@ -59,14 +61,14 @@ end
 local function emptiest(player)
     local rows = Tending.cans(player)
     for index = #rows, 1, -1 do
-        local fluid = try(rows[index].item, "getFluidContainer")
-        if fluid and number(try(fluid, "getAmount")) < number(try(fluid, "getCapacity")) then return rows[index] end
+        local fluid = Safe.call(rows[index].item, "getFluidContainer")
+        if fluid and Num.of(Safe.call(fluid, "getAmount"), 0) < Num.of(Safe.call(fluid, "getCapacity"), 0) then return rows[index] end
     end
     return nil
 end
 
 local function waterFloor(square)
-    return IsoFlagType ~= nil and try(try(square, "getFloor"), "hasProperty", IsoFlagType.water) == true
+    return IsoFlagType ~= nil and Safe.call(Safe.call(square, "getFloor"), "hasProperty", IsoFlagType.water) == true
 end
 
 -- Objects inside the circle that have water to take, on the roaming floors (object, square, x, y, z). Open water only at its edge
@@ -78,10 +80,10 @@ function Tending.sources(player, origin)
         if not cell then return found end
         Roam.squares(origin, function(square, x, y, z, inside)
             if not inside then return end
-            local objects = try(square, "getObjects")
-            for index = 0, objects and number(try(objects, "size")) - 1 or -1 do
+            local objects = Safe.call(square, "getObjects")
+            for index = 0, objects and Num.of(Safe.call(objects, "size"), 0) - 1 or -1 do
                 local object = objects:get(index)
-                if try(object, "hasWater") == true and number(try(object, "getFluidAmount")) > 0 then
+                if Safe.call(object, "hasWater") == true and Num.of(Safe.call(object, "getFluidAmount"), 0) > 0 then
                     local edge = not waterFloor(square)
                     if not edge then
                         for dx = -1, 1 do
@@ -107,12 +109,12 @@ end
 function Tending.fill(player, origin, plan)
     local can = emptiest(player)
     if not can then return nil, "no watering can to fill" end
-    local px, py = number(player:getX()), number(player:getY())
+    local px, py = Num.of(player:getX(), 0), Num.of(player:getY(), 0)
     local best, bestAway, bestKey
     for _, row in ipairs(Tending.sources(player, origin)) do
         local key = "water:" .. row.x .. ":" .. row.y .. ":" .. row.z
         if not Roam.failed(plan, key) then
-            local away = (row.x - px) ^ 2 + (row.y - py) ^ 2
+            local away = Geom.dist2(px, py, row.x, row.y)
             if not bestAway or away < bestAway then best, bestAway, bestKey = row, away, key end
         end
     end

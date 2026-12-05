@@ -10,6 +10,8 @@
 --   * Sneaking and Lightfooted are not trained here: see docs/research/plan.md (the spotting check reaches only zombies in the
 --     player's line of sight).
 local Endurance = require "SecondNature/Autopilot/Endurance"
+local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 local Movement = {}
 
@@ -25,8 +27,6 @@ Movement.clientEarns = false
 -- A batch is about this long (real seconds): then the plan's scheduler chooses again.
 Movement.batchSeconds = 60
 
-local function number(value) return tonumber(tostring(value)) or 0 end
-
 local function networked()
     return (isClient and isClient() == true) or (isServer and isServer() == true)
 end
@@ -40,7 +40,7 @@ end
 
 local function moodle(player, kind)
     local ok, value = pcall(function() return player:getMoodles():getMoodleLevel(kind) end)
-    return ok and number(value) or 0
+    return ok and Num.of(value, 0) or 0
 end
 
 -- What stops any of the walks: the game's own limits on moving about.
@@ -200,7 +200,7 @@ function Movement.step(ctx, setup, spec)
     local walked, last = 0, nil
     local function tiles()
         local x, y = player:getX(), player:getY()
-        if last then walked = walked + math.sqrt((x - last.x) ^ 2 + (y - last.y) ^ 2) end
+        if last then walked = walked + Geom.dist(last.x, last.y, x, y) end
         last = {x = x, y = y}
         return walked
     end

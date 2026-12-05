@@ -14,6 +14,7 @@ local Fluids = require "SecondNature/Autopilot/Fluids"
 local Grid = require "SecondNature/Autopilot/Grid"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
+local Safe = require "SecondNature/Core/Lang/Safe"
 
 -- penalty: what a craft
 -- step must earn over the best dish without it; tries: walks, cuts and checks
@@ -28,12 +29,6 @@ function Craft.bind(kitchen, parts) K, P = kitchen, parts end
 local stages = {["craft-fetch"] = true, ["craft-walk"] = true, ["craft-make"] = true, ["craft-fill"] = true}
 function Craft.handles(stage) return stages[stage] == true end
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
-
 -- Crafts that would throw food away, are not cooking, or only carve and smash.
 local excluded = {EmptyPan = true, EmptyTray = true, MakeHalloweenPumpkin = true, SmashPumpkin = true, SmashWatermelon = true,
     CreateBrainTan = true, SliceHead = true, PutEggsInCarton = true, MakeJar = true, OpenBottleOfBeer = true,
@@ -42,7 +37,7 @@ local excluded = {EmptyPan = true, EmptyTray = true, MakeHalloweenPumpkin = true
 local function names(list)
     local out = {}
     for index = 0, list and list:size() - 1 or -1 do
-        local name = read(function() return list:get(index):getFullName() end)
+        local name = Safe.read(function() return list:get(index):getFullName() end)
         if name then out[#out + 1] = name end
     end
     return out
@@ -54,33 +49,33 @@ local catalog
 function Craft.catalog()
     if catalog then return catalog end
     local built = {list = {}, count = 0, vessels = {}}
-    local all = read(function() return getScriptManager():getAllCraftRecipes() end)
+    local all = Safe.read(function() return getScriptManager():getAllCraftRecipes() end)
     for index = 0, all and all:size() - 1 or -1 do
         local recipe = all:get(index)
-        local name = read(function() return recipe:getName() end)
-        if name and not excluded[name] and read(function() return recipe:getCategory() end) == "Cooking" then
+        local name = Safe.read(function() return recipe:getName() end)
+        if name and not excluded[name] and Safe.read(function() return recipe:getCategory() end) == "Cooking" then
             local def = {recipe = recipe, name = name, outputs = {}, inputs = {}, keep = {},
-                surface = read(function() return recipe:isAnySurfaceCraft() end, false) == true}
-            local outputs = read(function() return recipe:getOutputs() end)
+                surface = Safe.read(function() return recipe:isAnySurfaceCraft() end, false) == true}
+            local outputs = Safe.read(function() return recipe:getOutputs() end)
             for k = 0, outputs and outputs:size() - 1 or -1 do
                 local output = outputs:get(k)
-                if read(function() return output:getResourceType() == ResourceType.Item end, false) then
-                    for _, kind in ipairs(names(read(function() return output:getPossibleResultItems() end))) do def.outputs[#def.outputs + 1] = kind end
+                if Safe.read(function() return output:getResourceType() == ResourceType.Item end, false) then
+                    for _, kind in ipairs(names(Safe.read(function() return output:getPossibleResultItems() end))) do def.outputs[#def.outputs + 1] = kind end
                 end
             end
-            local inputs = read(function() return recipe:getInputs() end)
+            local inputs = Safe.read(function() return recipe:getInputs() end)
             for k = 0, inputs and inputs:size() - 1 or -1 do
                 local input = inputs:get(k)
-                if read(function() return input:getResourceType() == ResourceType.Item end, false) then
-                    local choices = names(read(function() return input:getPossibleInputItems() end))
+                if Safe.read(function() return input:getResourceType() == ResourceType.Item end, false) then
+                    local choices = names(Safe.read(function() return input:getPossibleInputItems() end))
                     def.inputs[#def.inputs + 1] = choices
-                    if read(function() return input:isKeep() or input:isTool() end, false) then
+                    if Safe.read(function() return input:isKeep() or input:isTool() end, false) then
                         for _, kind in ipairs(choices) do def.keep[kind] = true end
                     end
                     -- A pot or saucepan that must already hold water (a pot of pasta, of rice).
-                    local child = read(function() return input:hasConsumeFromItem() and input:getConsumeFromItemScript() end)
-                    if child and read(function() return child:getResourceType() == ResourceType.Fluid and child:containsFluid(Fluid.Water) end, false) then
-                        def.fill = {vessels = {}, amount = read(function() return child:getAmount() end, 1)}
+                    local child = Safe.read(function() return input:hasConsumeFromItem() and input:getConsumeFromItemScript() end)
+                    if child and Safe.read(function() return child:getResourceType() == ResourceType.Fluid and child:containsFluid(Fluid.Water) end, false) then
+                        def.fill = {vessels = {}, amount = Safe.read(function() return child:getAmount() end, 1)}
                         for _, kind in ipairs(choices) do def.fill.vessels[kind] = true; built.vessels[kind] = true end
                     end
                 end
@@ -161,21 +156,21 @@ end
 -- The game's crafting logic for this recipe with these containers, or nil
 -- when the survivor cannot make it: not learned, not skilled, missing something.
 function Craft.logic(player, def, containers, surface)
-    local logic = read(function() return HandcraftLogic.new(player, nil, nil) end)
+    local logic = Safe.read(function() return HandcraftLogic.new(player, nil, nil) end)
     if not logic then return nil end
     if surface then logic:setIsoObject(surface) end
     local list = ArrayList.new()
     for _, container in ipairs(containers) do list:add(container) end
     logic:setContainers(list)
     logic:setRecipe(def.recipe)
-    if not read(function() return logic:isRecipeAvailableForCharacter(def.recipe) end, false) then return nil end
-    if not read(function() return logic:canPerformCurrentRecipe() end, false) then return nil end
+    if not Safe.read(function() return logic:isRecipeAvailableForCharacter(def.recipe) end, false) then return nil end
+    if not Safe.read(function() return logic:canPerformCurrentRecipe() end, false) then return nil end
     return logic
 end
 
 local function inputsOf(logic)
     local out = {}
-    local items = read(function() return logic:getRecipeData():getAllInputItems() end)
+    local items = Safe.read(function() return logic:getRecipeData():getAllInputItems() end)
     for index = 0, items and items:size() - 1 or -1 do out[#out + 1] = items:get(index) end
     return out
 end
@@ -184,13 +179,13 @@ end
 -- (seventeen kinds of opened can) resolves to the one for this can.
 local function outputsOf(logic, def)
     local out = {}
-    local data = read(function() return logic:getRecipeData() end)
-    local outputs = read(function() return def.recipe:getOutputs() end)
+    local data = Safe.read(function() return logic:getRecipeData() end)
+    local outputs = Safe.read(function() return def.recipe:getOutputs() end)
     for k = 0, outputs and outputs:size() - 1 or -1 do
         local output = outputs:get(k)
-        if read(function() return output:getResourceType() == ResourceType.Item end, false) then
-            local item = data and read(function() return output:getItem(data) end)
-            local name = item and read(function() return item:getFullName() end)
+        if Safe.read(function() return output:getResourceType() == ResourceType.Item end, false) then
+            local item = data and Safe.read(function() return output:getItem(data) end)
+            local name = item and Safe.read(function() return item:getFullName() end)
             if name then out[#out + 1] = name end
         end
     end
@@ -199,8 +194,8 @@ local function outputsOf(logic, def)
 end
 
 local function inUse(item)
-    if read(function() return item:isEquipped() end, false) then return true end
-    local slot = read(function() return item:getAttachedSlot() end, -1)
+    if Safe.read(function() return item:isEquipped() end, false) then return true end
+    local slot = Safe.read(function() return item:getAttachedSlot() end, -1)
     return type(slot) == "number" and slot >= 0
 end
 
@@ -239,7 +234,7 @@ end
 
 -- A made-up item, never placed anywhere: what the craft would make.
 local function made(kind)
-    return read(function() return instanceItem(kind) end)
+    return Safe.read(function() return instanceItem(kind) end)
 end
 
 local function worth(player, item)
@@ -252,7 +247,7 @@ local function cost(player, inputs, def)
     local total = 0
     for _, item in ipairs(inputs) do
         -- A sealed can is not food until it is open: it costs nothing to open it.
-        local sealed = (item.getOpeningRecipe and (item:getOpeningRecipe() or "") ~= "") or read(function() return item:isSealed() end, false)
+        local sealed = (item.getOpeningRecipe and (item:getOpeningRecipe() or "") ~= "") or Safe.read(function() return item:isSealed() end, false)
         if not def.keep[item:getFullType()] and instanceof(item, "Food") and Fluids.safeFood(item) and not sealed then
             total = total + worth(player, item)
         end
@@ -400,7 +395,7 @@ local function newOutputs(player, entry)
     local square = player:getSquare()
     local worlds = square and square.getWorldObjects and square:getWorldObjects()
     for index = 0, worlds and worlds:size() - 1 or -1 do
-        local item = read(function() return worlds:get(index):getItem() end)
+        local item = Safe.read(function() return worlds:get(index):getItem() end)
         if item and wanted[item:getFullType()] and not before[item:getID()] then new[#new + 1] = item:getID() end
     end
     return new
@@ -493,7 +488,7 @@ function Craft.start(player, state, now, best)
     local surface = option.surface and option.surface.getSquare and option.surface:getSquare()
     local entry = {stage = "craft-fetch", craft = option.def.name, inputs = ids, outputs = option.outputs,
         surface = surface and {x = surface:getX(), y = surface:getY(), z = surface:getZ()} or nil, tries = 0,
-        name = read(function() return option.def.recipe:getTranslationName() end) or option.def.name,
+        name = Safe.read(function() return option.def.recipe:getTranslationName() end) or option.def.name,
         forDish = best.forDish == true}
     -- Borrowed while it is where it came from, so the return knows that place.
     entry.tools = {}
@@ -607,8 +602,8 @@ function Craft.step(player, state, now, entry)
         end
         local def = defNamed(entry.craft)
         if not def then return fail(player, state, now, entry, "unknown") end
-        local probe = read(function() return HandcraftLogic.new(player, nil, nil) end)
-        local surface = def.surface and probe and read(function() return probe:findCraftSurface(player, 2) end) or nil
+        local probe = Safe.read(function() return HandcraftLogic.new(player, nil, nil) end)
+        local surface = def.surface and probe and Safe.read(function() return probe:findCraftSurface(player, 2) end) or nil
         if def.surface and not surface then return fail(player, state, now, entry, "no-surface") end
         local logic = Craft.logic(player, def, carried(player), surface)
         if not logic then return fail(player, state, now, entry, "cannot-make") end
@@ -618,7 +613,7 @@ function Craft.step(player, state, now, entry)
         for _, item in ipairs(inputsOf(logic)) do if not anchor and not def.keep[item:getFullType()] then anchor = item end end
         if anchor then
             logic:setRecipeFromContextClick(def.recipe, anchor)
-            if not read(function() return logic:canPerformCurrentRecipe() end, false) then return fail(player, state, now, entry, "cannot-make") end
+            if not Safe.read(function() return logic:canPerformCurrentRecipe() end, false) then return fail(player, state, now, entry, "cannot-make") end
         end
         -- Exactly what was planned goes in: nothing the survivor kept back.
         local planned = {}

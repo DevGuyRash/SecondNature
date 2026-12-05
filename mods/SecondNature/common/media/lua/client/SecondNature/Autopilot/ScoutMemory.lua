@@ -2,6 +2,7 @@
 -- one local survivor/world and records only after the exact native success receipt.
 -- Hints are never object IDs, permission, path proof, or entries in game ModData.
 local Wants = require "SecondNature/Autopilot/Wants"
+local Geom = require "SecondNature/Core/Lang/Geom"
 local Memory = {}
 local MAX_PER_KIND, MAX_ORIGINS, TTL_MS = 4, 4, 2*60*60*1000
 local fixtures = {restroom=true, hygiene=true, water=true}
@@ -238,8 +239,7 @@ local function choose(memory, kind, currentSquare, radius, now, resolve)
     local i=1
     while i<=#records do
         local h=records[i]
-        local dx,dy=h.x-x,h.y-y
-        local d=dx*dx+dy*dy
+        local d=Geom.dist2(x,y,h.x,h.y)
         local remove
         if h.z==z and d<=radius*radius and (h.slot==nil or not latest) then
             local square = cell:getGridSquare(h.x,h.y,h.z)

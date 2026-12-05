@@ -14,6 +14,7 @@ require "ISUI/ISPanel"
 require "ISUI/ISToolTip"
 local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
 local Metrics = require "SecondNature/Autopilot/Hud/Metrics"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Style = require "SecondNature/Autopilot/Hud/Style"
 local Theme = require "SecondNature/Autopilot/Theme"
 
@@ -22,17 +23,12 @@ Studio.windows = {}
 Studio.holdMs = 220
 Studio.valuesMs = 500
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
 local function now() return getTimestampMs and getTimestampMs() or 0 end
 
 local textures = {}
 local function texture(path)
     if not path then return nil end
-    if textures[path] == nil then textures[path] = (getTexture and read(function() return getTexture(path) end, false)) or false end
+    if textures[path] == nil then textures[path] = (getTexture and Safe.read(function() return getTexture(path) end, false)) or false end
     return textures[path] or nil
 end
 
@@ -207,7 +203,7 @@ end
 function Studio:track()
     local press = self.press
     if not press then return end
-    if isMouseButtonDown and not read(function() return isMouseButtonDown(0) end, true) then return self:release(nil, nil) end
+    if isMouseButtonDown and not Safe.read(function() return isMouseButtonDown(0) end, true) then return self:release(nil, nil) end
     local mx, my = getMouseX(), getMouseY()
     if press.kind == "window" then
         self:setX(press.x + mx - press.mx); self:setY(press.y + my - press.my)
@@ -613,7 +609,7 @@ function Studio:drawWarning(item, y, look)
     if words then
     elseif metric.ideal then
         -- Degrees as the game's option shows them.
-        local celsius = metric.id ~= "TEMPERATURE" or read(function() return getCore():getOptionDisplayAsCelsius() end, true)
+        local celsius = metric.id ~= "TEMPERATURE" or Safe.read(function() return getCore():getOptionDisplayAsCelsius() end, true)
         local degrees = celsius and warn or warn * 9 / 5
         words = "more than " .. string.format("%g", math.floor(degrees * 10 + 0.5) / 10) .. (metric.id == "TEMPERATURE" and (celsius and " C" or " F") or "") .. " off"
     elseif metric.level then words = "from tier " .. math.floor(warn + 1)

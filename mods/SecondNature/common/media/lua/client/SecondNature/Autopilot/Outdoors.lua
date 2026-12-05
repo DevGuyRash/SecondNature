@@ -10,6 +10,9 @@
 -- key (ISUnlockVehicleDoor). Everything reads the game through pcall: a missing value is "not known".
 local Danger = require "SecondNature/Autopilot/Danger"
 local Places = require "SecondNature/Autopilot/Places"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 local Outdoors = {}
 
@@ -23,19 +26,6 @@ Outdoors.goodLight = 0.35
 
 local watch = {}
 local optionsModule
-
-local function call(object, method, ...)
-    local fn = object and object[method]
-    if type(fn) ~= "function" then return nil end
-    local ok, value = pcall(fn, object, ...)
-    if ok then return value end
-end
-
-local function num(value)
-    if type(value) == "number" then return value end
-    if value == nil then return nil end
-    return tonumber(tostring(value))
-end
 
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 
@@ -53,11 +43,7 @@ local function option(name, default)
         local ok, loaded = pcall(require, "SecondNature/Autopilot/Options")
         if ok and type(loaded) == "table" then optionsModule = loaded end
     end
-    local fn = optionsModule and optionsModule[name]
-    if type(fn) ~= "function" then return default end
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return default
+    return Safe.read(optionsModule and optionsModule[name], default)
 end
 
 function Outdoors.settings()
@@ -86,17 +72,17 @@ end
 -- zombies it has loaded: the nearest a survivor could hear).
 local function zombiesWithin(player, tiles)
     local cell = getCell and getCell()
-    local list = call(cell, "getZombieList")
-    local size = list and num(call(list, "size")) or 0
-    local px, py, pz = num(call(player, "getX")), num(call(player, "getY")), num(call(player, "getZ"))
+    local list = Safe.call(cell, "getZombieList")
+    local size = list and Num.of(Safe.call(list, "size")) or 0
+    local px, py, pz = Num.of(Safe.call(player, "getX")), Num.of(Safe.call(player, "getY")), Num.of(Safe.call(player, "getZ"))
     if not px or not py then return 0 end
     local count = 0
     for index = 0, math.min(size, 600) - 1 do
-        local zombie = call(list, "get", index)
-        if zombie and call(zombie, "isDead") ~= true then
-            local x, y, z = num(call(zombie, "getX")), num(call(zombie, "getY")), num(call(zombie, "getZ"))
+        local zombie = Safe.call(list, "get", index)
+        if zombie and Safe.call(zombie, "isDead") ~= true then
+            local x, y, z = Num.of(Safe.call(zombie, "getX")), Num.of(Safe.call(zombie, "getY")), Num.of(Safe.call(zombie, "getZ"))
             if x and y and (not pz or not z or math.abs(z - pz) <= 1)
-                    and (x - px) ^ 2 + (y - py) ^ 2 <= tiles * tiles then
+                    and Geom.dist2(px, py, x, y) <= tiles * tiles then
                 count = count + 1
             end
         end
@@ -110,23 +96,23 @@ Outdoors.zombiesWithin = zombiesWithin
 -- is no more reason to stop than one that is near). False when the game lists none
 -- (nothing says what is in view), so a zombie of unknown whereabouts still counts as one that may be in the room.
 function Outdoors.sightedFromInside(player)
-    local here = call(player, "getSquare")
+    local here = Safe.call(player, "getSquare")
     if not here or not Places.at(here) then return false end
     local cell = getCell and getCell()
-    local list = call(cell, "getZombieList")
-    local size = list and num(call(list, "size")) or 0
-    local px, py = num(call(player, "getX")), num(call(player, "getY"))
+    local list = Safe.call(cell, "getZombieList")
+    local size = list and Num.of(Safe.call(list, "size")) or 0
+    local px, py = Num.of(Safe.call(player, "getX")), Num.of(Safe.call(player, "getY"))
     if not px or not py then return false end
     local listed = 0
     for index = 0, math.min(size, 600) - 1 do
-        local zombie = call(list, "get", index)
-        if zombie and call(zombie, "isDead") ~= true then
-            local x, y, z = num(call(zombie, "getX")), num(call(zombie, "getY")), num(call(zombie, "getZ"))
+        local zombie = Safe.call(list, "get", index)
+        if zombie and Safe.call(zombie, "isDead") ~= true then
+            local x, y, z = Num.of(Safe.call(zombie, "getX")), Num.of(Safe.call(zombie, "getY")), Num.of(Safe.call(zombie, "getZ"))
             if x and y then
                 listed = listed + 1
-                local at = call(cell, "getGridSquare", math.floor(x), math.floor(y), math.floor(z or 0))
+                local at = Safe.call(cell, "getGridSquare", math.floor(x), math.floor(y), math.floor(z or 0))
                 -- (A square that is not loaded is not in this building.)
-                if (at and Places.together(here, at)) or (x - px) ^ 2 + (y - py) ^ 2 <= Outdoors.followTiles * Outdoors.followTiles then
+                if (at and Places.together(here, at)) or Geom.dist2(px, py, x, y) <= Outdoors.followTiles * Outdoors.followTiles then
                     return false
                 end
             end
@@ -165,7 +151,7 @@ function Outdoors.near(player) return mine(player).near == true end
 -- Good light: nil when the game cannot say (the caller fails closed while nobody is watching).
 function Outdoors.light()
     local climate = getClimateManager and getClimateManager()
-    local strength = num(call(climate, "getDayLightStrength"))
+    local strength = Num.of(Safe.call(climate, "getDayLightStrength"))
     if strength == nil then return nil end
     return strength >= Outdoors.goodLight
 end
@@ -252,8 +238,8 @@ end
 function Outdoors.classify(here, source)
     if not here or not source or not Places.at(here) then return nil end
     if Places.together(here, source) then return nil end
-    local room = call(source, "getRoom")
-    if not (room and call(room, "getRoomDef")) then return "yard" end
+    local room = Safe.call(source, "getRoom")
+    if not (room and Safe.call(room, "getRoomDef")) then return "yard" end
     if not Outdoors.settings().buildings then return "forbidden" end
     return "building"
 end
@@ -261,8 +247,8 @@ end
 -- Whether the building a remembered stop is in is one of those near the survivor's doors at the distance set now.
 function Outdoors.buildingQualifies(player, here, source)
     local scope = Places.scope(here)
-    local room = call(source, "getRoom")
-    local def = room and call(room, "getRoomDef")
+    local room = Safe.call(source, "getRoom")
+    local def = room and Safe.call(room, "getRoomDef")
     if not scope or not def then return false end
     for _, near in ipairs(Places.neighbours(scope, Outdoors.settings().buildingDistance, nil, nil, Outdoors.keyCheck(player))) do
         if near.scope.byDef[def] then return true end
@@ -274,8 +260,8 @@ end
 function Outdoors.keyCheck(player)
     return function(door)
         local id = door.keyId
-        local inventory = call(player, "getInventory")
-        return id ~= nil and inventory ~= nil and call(inventory, "haveThisKeyId", id) ~= nil
+        local inventory = Safe.call(player, "getInventory")
+        return id ~= nil and inventory ~= nil and Safe.call(inventory, "haveThisKeyId", id) ~= nil
     end
 end
 
@@ -297,12 +283,12 @@ end
 -- Every loaded vehicle for which near(vehicle, square) says yes, from the game's own list.
 function Outdoors.vehicles(player, near)
     local cell = getCell and getCell()
-    local iterator = call(call(cell, "getVehicles"), "iterator")
+    local iterator = Safe.call(Safe.call(cell, "getVehicles"), "iterator")
     local found, seen = {}, 0
-    while iterator and call(iterator, "hasNext") == true and seen < 400 do
+    while iterator and Safe.call(iterator, "hasNext") == true and seen < 400 do
         seen = seen + 1
-        local vehicle = call(iterator, "next")
-        local square = vehicle and call(vehicle, "getSquare")
+        local vehicle = Safe.call(iterator, "next")
+        local square = vehicle and Safe.call(vehicle, "getSquare")
         if square and near(vehicle, square) then found[#found + 1] = {vehicle = vehicle, square = square} end
     end
     return found
@@ -310,13 +296,13 @@ end
 
 -- The squares a vehicle's storage is reached from: one per storage area, and its own.
 function Outdoors.vehicleTiles(vehicle)
-    local tiles = {call(vehicle, "getSquare")}
-    local count = num(call(vehicle, "getPartCount")) or 0
+    local tiles = {Safe.call(vehicle, "getSquare")}
+    local count = Num.of(Safe.call(vehicle, "getPartCount")) or 0
     for index = 0, count - 1 do
-        local part = call(vehicle, "getPartByIndex", index)
-        if part and call(part, "getItemContainer") then
-            local area = call(part, "getArea")
-            local square = area and call(vehicle, "getSquareForArea", area)
+        local part = Safe.call(vehicle, "getPartByIndex", index)
+        if part and Safe.call(part, "getItemContainer") then
+            local area = Safe.call(part, "getArea")
+            local square = area and Safe.call(vehicle, "getSquareForArea", area)
             if square then tiles[#tiles + 1] = square end
         end
     end
@@ -334,8 +320,8 @@ function Outdoors.vehiclesByDoors(player, scope, distance, area)
         return door ~= nil and away <= distance and tile:getZ() == door.z
     end
     local found = Outdoors.vehicles(player, function(vehicle, square)
-        local room = call(square, "getRoom")
-        local def = room and call(room, "getRoomDef")
+        local room = Safe.call(square, "getRoom")
+        local def = room and Safe.call(room, "getRoomDef")
         if def and place.byDef[def] then return false end
         -- A car well beyond a car's length from the reach is not worth reading the parts of.
         local _, centre = Places.nearestDoor(place, square:getX(), square:getY())
@@ -352,7 +338,7 @@ end
 -- Vehicles that have any storage tile within `radius` of a point, on its floor. Exact tiles read only the storage
 -- that is inside the circle (car.within), whatever the car's middle is.
 function Outdoors.vehiclesNear(player, x, y, z, radius, area)
-    local function inside(tile) return tile:getZ() == z and (tile:getX() - x) ^ 2 + (tile:getY() - y) ^ 2 <= radius * radius end
+    local function inside(tile) return tile:getZ() == z and Geom.dist2(x, y, tile:getX(), tile:getY()) <= radius * radius end
     local found = Outdoors.vehicles(player, function(vehicle, square)
         for _, tile in ipairs(Outdoors.vehicleTiles(vehicle)) do
             if inside(tile) then return true end
@@ -364,24 +350,24 @@ function Outdoors.vehiclesNear(player, x, y, z, radius, area)
 end
 
 local function keyFor(player, vehicle)
-    local id = num(call(vehicle, "getKeyId"))
-    local inventory = call(player, "getInventory")
-    return id ~= nil and call(inventory, "haveThisKeyId", id) ~= nil
+    local id = Num.of(Safe.call(vehicle, "getKeyId"))
+    local inventory = Safe.call(player, "getInventory")
+    return id ~= nil and Safe.call(inventory, "haveThisKeyId", id) ~= nil
 end
 
 -- May the closed door in front of a vehicle's storage be opened, from beside the car? {door, unlock}, or
 -- nil and why. No engine, no entering; the game's alarm sounds when an alarmed car that has not been
 -- entered is opened without its key, and a locked door opens only to the key.
 function Outdoors.vehicleOpening(player, vehicle, door)
-    local leaf = call(door, "getDoor")
+    local leaf = Safe.call(door, "getDoor")
     if not leaf then return nil, "it has no door" end
     local hasKey = keyFor(player, vehicle)
-    if call(vehicle, "isAlarmed") == true and call(vehicle, "isPreviouslyEntered") ~= true
-            and not hasKey and call(vehicle, "isKeysInIgnition") ~= true then
+    if Safe.call(vehicle, "isAlarmed") == true and Safe.call(vehicle, "isPreviouslyEntered") ~= true
+            and not hasKey and Safe.call(vehicle, "isKeysInIgnition") ~= true then
         return nil, "its alarm would sound"
     end
     -- The game locks a trunk through its door part (ISVehicleMenu.onToggleTrunkLocked): the part's own state.
-    local locked = call(leaf, "isLocked") == true
+    local locked = Safe.call(leaf, "isLocked") == true
     if locked and not hasKey then return nil, "it is locked and the survivor has no key to it" end
     return {door = door, unlock = locked}
 end
@@ -393,7 +379,7 @@ end
 function Outdoors.sharedActions()
     if not (isClient and isClient()) then return true end
     local mods = getActivatedMods and getActivatedMods()
-    return mods ~= nil and call(mods, "contains", "SecondNature") == true
+    return mods ~= nil and Safe.call(mods, "contains", "SecondNature") == true
 end
 
 local function actionClass(mine, stock) return Outdoors.sharedActions() and mine or stock end
@@ -418,7 +404,7 @@ end
 
 local function squareAt(x, y, z)
     local cell = getCell and getCell()
-    return cell and call(cell, "getGridSquare", x, y, z) or nil
+    return cell and Safe.call(cell, "getGridSquare", x, y, z) or nil
 end
 
 -- The way out of the building a trip takes, by the door nearest its target: the tile just outside to
@@ -432,7 +418,7 @@ function Outdoors.exitLeg(player, target)
     local inside, outside = squareAt(door.x, door.y, door.z), squareAt(door.ox, door.oy, door.z)
     if not outside then return nil end
     -- A gap with no wall has no door to shut; the walk out is the same.
-    local object = inside and call(inside, "getDoorTo", outside) or nil
+    local object = inside and Safe.call(inside, "getDoorTo", outside) or nil
     return {outside = outside, door = object, x = door.x, y = door.y, z = door.z, ox = door.ox, oy = door.oy}
 end
 
@@ -453,13 +439,13 @@ end
 -- The door between the two tiles of `spec` ({ax, ay, bx, by, z}) when the survivor stands on one of them and it is
 -- open right now; otherwise nil.
 function Outdoors.doorBeside(player, spec)
-    local sq = call(player, "getSquare")
+    local sq = Safe.call(player, "getSquare")
     if not sq or not spec then return nil end
     local x, y, z = sq:getX(), sq:getY(), sq:getZ()
     if z ~= spec.z or not ((x == spec.ax and y == spec.ay) or (x == spec.bx and y == spec.by)) then return nil end
     local a, b = squareAt(spec.ax, spec.ay, spec.z), squareAt(spec.bx, spec.by, spec.z)
-    local door = a and b and call(a, "getDoorTo", b)
-    if door and call(door, "IsOpen") == true then return door end
+    local door = a and b and Safe.call(a, "getDoorTo", b)
+    if door and Safe.call(door, "IsOpen") == true then return door end
     return nil
 end
 
@@ -473,7 +459,7 @@ end
 
 local function worldHours()
     local ok, hours = pcall(function() return getGameTime():getWorldAgeHours() end)
-    return ok and num(hours) or nil
+    return ok and Num.of(hours) or nil
 end
 
 -- The ledger is kept in a file on this computer (Core/Data/Store), one per survivor and world:
@@ -574,7 +560,7 @@ local function trim(ledger)
     local function owed(entry, isCar)
         if isCar then
             local part, _, loaded = Outdoors.carPart(entry)
-            return loaded and part ~= nil and call(call(part, "getDoor"), "isOpen") == true
+            return loaded and part ~= nil and Safe.call(Safe.call(part, "getDoor"), "isOpen") == true
         end
         return Outdoors.doorStatus(entry) == "open"
     end
@@ -617,8 +603,8 @@ function Outdoors.noteDoor(player, a, b, home, tag)
     local ledger = Outdoors.ledger(player)
     local key = doorKey(a.x, a.y, b.x, b.y, a.z)
     for _, entry in ipairs(ledger.doors) do if entry.key == key then return end end
-    local da = home and ((a.x - home.x) ^ 2 + (a.y - home.y) ^ 2) or 0
-    local db = home and ((b.x - home.x) ^ 2 + (b.y - home.y) ^ 2) or 1
+    local da = home and Geom.dist2(home.x, home.y, a.x, a.y) or 0
+    local db = home and Geom.dist2(home.x, home.y, b.x, b.y) or 1
     local near = da <= db and a or b
     -- The home side is the tile inside the building the trip began in, when one of the two is (a courtyard tile can be
     -- nearer the resting spot, across the building, than the tile inside the door).
@@ -634,9 +620,9 @@ end
 
 function Outdoors.noteCar(player, vehicle, part)
     local ledger = Outdoors.ledger(player)
-    local square, door = call(vehicle, "getSquare"), call(part, "getId")
-    local script = call(vehicle, "getScriptName")
-    local keyId = num(call(vehicle, "getKeyId"))
+    local square, door = Safe.call(vehicle, "getSquare"), Safe.call(part, "getId")
+    local script = Safe.call(vehicle, "getScriptName")
+    local keyId = Num.of(Safe.call(vehicle, "getKeyId"))
     if not square or not door or type(script) ~= "string" then return end
     local x, y, z = square:getX(), square:getY(), square:getZ()
     for _, entry in ipairs(ledger.cars) do
@@ -650,7 +636,7 @@ end
 
 -- Called every update during a trip outside: the doors beside the survivor, and the one just crossed.
 function Outdoors.watchDoors(player, trip)
-    local sq = call(player, "getSquare")
+    local sq = Safe.call(player, "getSquare")
     if not sq then return end
     local x, y, z = sq:getX(), sq:getY(), sq:getZ()
     local last = trip.lastSq
@@ -661,17 +647,17 @@ function Outdoors.watchDoors(player, trip)
     trip.path[x .. ":" .. y .. ":" .. z] = true
     if last and (last.x ~= x or last.y ~= y) and last.z == z and math.abs(last.x - x) + math.abs(last.y - y) == 1 then
         local prev = squareAt(last.x, last.y, z)
-        if prev and call(prev, "isDoorTo", sq) == true and trip.doorSeen[doorKey(last.x, last.y, x, y, z)] == false then
+        if prev and Safe.call(prev, "isDoorTo", sq) == true and trip.doorSeen[doorKey(last.x, last.y, x, y, z)] == false then
             Outdoors.noteDoor(player, last, {x = x, y = y, z = z}, trip.origin, Outdoors.tagOf(trip))
         end
     end
     trip.lastSq = {x = x, y = y, z = z}
     for _, d in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
         local other = squareAt(x + d[1], y + d[2], z)
-        if other and call(sq, "isDoorTo", other) == true then
-            local door = call(sq, "getDoorTo", other)
+        if other and Safe.call(sq, "isDoorTo", other) == true then
+            local door = Safe.call(sq, "getDoorTo", other)
             if door then
-                local key, open = doorKey(x, y, x + d[1], y + d[2], z), call(door, "IsOpen") == true
+                local key, open = doorKey(x, y, x + d[1], y + d[2], z), Safe.call(door, "IsOpen") == true
                 -- Seen shut, now open and not yet crossed: the pathfinder opened it a step ahead.
                 if open and trip.doorSeen[key] == false then
                     Outdoors.noteDoor(player, {x = x, y = y, z = z}, {x = x + d[1], y = y + d[2], z = z}, trip.origin, Outdoors.tagOf(trip))
@@ -686,7 +672,7 @@ end
 local function doorOf(entry)
     local a, b = squareAt(entry.ax, entry.ay, entry.z), squareAt(entry.bx, entry.by, entry.z)
     if not a or not b then return nil, false end
-    return call(a, "getDoorTo", b), true
+    return Safe.call(a, "getDoorTo", b), true
 end
 
 -- "open", "shut", "gone" (no door between the tiles any more) or "unknown" (the ground is not loaded).
@@ -694,7 +680,7 @@ function Outdoors.doorStatus(entry)
     local door, loaded = doorOf(entry)
     if not loaded then return "unknown" end
     if not door then return "gone" end
-    return call(door, "IsOpen") == true and "open" or "shut"
+    return Safe.call(door, "IsOpen") == true and "open" or "shut"
 end
 
 function Outdoors.doorSpec(entry) return {ax = entry.ax, ay = entry.ay, bx = entry.bx, by = entry.by, z = entry.z} end
@@ -710,13 +696,13 @@ end
 local function findCar(entry)
     local found, best
     Outdoors.vehicles(nil, function(vehicle, square)
-        if call(vehicle, "getScriptName") == entry.script and square:getZ() == entry.z
+        if Safe.call(vehicle, "getScriptName") == entry.script and square:getZ() == entry.z
                 and math.abs(square:getX() - entry.x) <= 4 and math.abs(square:getY() - entry.y) <= 4
-                and call(vehicle, "getPartById", entry.door) then
+                and Safe.call(vehicle, "getPartById", entry.door) then
             -- Told apart from a car of the same model beside it by its own key id when it was saved, and otherwise by
             -- standing nearest to where it was.
-            local keyId = num(call(vehicle, "getKeyId"))
-            local away = (square:getX() - entry.x) ^ 2 + (square:getY() - entry.y) ^ 2
+            local keyId = Num.of(Safe.call(vehicle, "getKeyId"))
+            local away = Geom.dist2(entry.x, entry.y, square:getX(), square:getY())
             local same = entry.keyId == nil or keyId == nil or entry.keyId == keyId
             if same and (not best or away < best) then found, best = vehicle, away end
         end
@@ -728,7 +714,7 @@ end
 function Outdoors.carPart(entry)
     local vehicle, loaded = findCar(entry)
     if not vehicle then return nil, nil, loaded end
-    return call(vehicle, "getPartById", entry.door), vehicle, loaded
+    return Safe.call(vehicle, "getPartById", entry.door), vehicle, loaded
 end
 
 -- Entries that are certainly done are dropped (a door seen shut, a car whose door is shut, a door that is gone);
@@ -742,13 +728,13 @@ function Outdoors.settle(player, carsOnly)
         local entry = ledger.doors[index]
         local door, loaded = doorOf(entry)
         local old = hours and entry.hours and hours - entry.hours > 12
-        if loaded and (not door or call(door, "IsOpen") ~= true) or (not loaded and old) then table.remove(ledger.doors, index); changed = true end
+        if loaded and (not door or Safe.call(door, "IsOpen") ~= true) or (not loaded and old) then table.remove(ledger.doors, index); changed = true end
     end
     for index = #ledger.cars, 1, -1 do
         local entry = ledger.cars[index]
         local part, _, loaded = Outdoors.carPart(entry)
         local old = hours and entry.hours and hours - entry.hours > 12
-        if loaded and (not part or call(call(part, "getDoor"), "isOpen") ~= true) or (not loaded and old) then table.remove(ledger.cars, index); changed = true end
+        if loaded and (not part or Safe.call(Safe.call(part, "getDoor"), "isOpen") ~= true) or (not loaded and old) then table.remove(ledger.cars, index); changed = true end
     end
     if changed then commit(player) end
     return #ledger.doors + #ledger.cars
@@ -760,7 +746,7 @@ end
 -- elsewhere waits for a trip that passes it.
 function Outdoors.nextDoor(player, done, trip)
     local ledger = Outdoors.ledger(player)
-    local hx, hy = num(call(player, "getX")), num(call(player, "getY"))
+    local hx, hy = Num.of(Safe.call(player, "getX")), Num.of(Safe.call(player, "getY"))
     local tag, path = trip and trip.tag, trip and trip.path
     local function nearPath(entry)
         if not path then return false end
@@ -774,8 +760,8 @@ function Outdoors.nextDoor(player, done, trip)
         if not (done and done[entry.key]) and squareAt(entry.hx, entry.hy, entry.z) then
             local door = doorOf(entry)
             local mine = tag ~= nil and entry.tag == tag
-            if door and (mine or (call(door, "IsOpen") == true and nearPath(entry))) then
-                local away = hx and ((entry.hx - hx) ^ 2 + (entry.hy - hy) ^ 2) or 0
+            if door and (mine or (Safe.call(door, "IsOpen") == true and nearPath(entry))) then
+                local away = hx and Geom.dist2(hx, hy, entry.hx, entry.hy) or 0
                 if away <= 1600 and (not bestAway or away < bestAway) then best, bestAway = entry, away end
             end
         end
@@ -787,14 +773,14 @@ end
 -- place the survivor stands in, and the door is open now.
 function Outdoors.nextHomeDoor(player, tries)
     local ledger = Outdoors.ledger(player)
-    local here = call(player, "getSquare")
+    local here = Safe.call(player, "getSquare")
     local best, bestAway
     for _, entry in ipairs(ledger.doors) do
         local tile = squareAt(entry.hx, entry.hy, entry.z)
         local door = doorOf(entry)
-        if tile and door and call(door, "IsOpen") == true and here and Places.together(here, tile)
+        if tile and door and Safe.call(door, "IsOpen") == true and here and Places.together(here, tile)
                 and not (tries and (tries[entry.key] or 0) >= 3) then
-            local away = (entry.hx - here:getX()) ^ 2 + (entry.hy - here:getY()) ^ 2
+            local away = Geom.dist2(here:getX(), here:getY(), entry.hx, entry.hy)
             if not bestAway or away < bestAway then best, bestAway = entry, away end
         end
     end
@@ -805,8 +791,8 @@ end
 function Outdoors.closeActions(player, parts)
     local actions = {}
     for _, part in ipairs(parts or {}) do
-        local vehicle, leaf = call(part, "getVehicle"), call(part, "getDoor")
-        if vehicle and leaf and call(leaf, "isOpen") == true and ISCloseVehicleDoor then
+        local vehicle, leaf = Safe.call(part, "getVehicle"), Safe.call(part, "getDoor")
+        if vehicle and leaf and Safe.call(leaf, "isOpen") == true and ISCloseVehicleDoor then
             actions[#actions + 1] = ISCloseVehicleDoor:new(player, vehicle, part)
         end
     end
@@ -816,14 +802,14 @@ end
 -- The open door parts of the cars on the ledger within `tiles` of the survivor.
 function Outdoors.openCarsNear(player, tiles)
     local ledger = Outdoors.ledger(player)
-    local here = call(player, "getSquare")
+    local here = Safe.call(player, "getSquare")
     local parts = {}
     for _, entry in ipairs(ledger.cars) do
         local part, vehicle = Outdoors.carPart(entry)
-        if part and here and call(call(part, "getDoor"), "isOpen") == true then
+        if part and here and Safe.call(Safe.call(part, "getDoor"), "isOpen") == true then
             -- On the car's access tile itself: where the open was made from (the stock close does not look at distance).
-            local area = call(part, "getArea")
-            local access = area and call(vehicle, "getSquareForArea", area)
+            local area = Safe.call(part, "getArea")
+            local access = area and Safe.call(vehicle, "getSquareForArea", area)
             if access and access:getZ() == here:getZ() and access:getX() == here:getX() and access:getY() == here:getY() then
                 parts[#parts + 1] = part
             end
@@ -838,11 +824,11 @@ end
 -- close. Only an unset crouch is set, and only the one this set is cleared.
 function Outdoors.sneak(player, want)
     local m = mine(player)
-    local sneaking = call(player, "isSneaking") == true
+    local sneaking = Safe.call(player, "isSneaking") == true
     if want then
-        if not sneaking then call(player, "setSneaking", true); m.set = true end
+        if not sneaking then Safe.call(player, "setSneaking", true); m.set = true end
     elseif m.set then
-        if sneaking then call(player, "setSneaking", false) end
+        if sneaking then Safe.call(player, "setSneaking", false) end
         m.set = nil
     end
 end
@@ -868,18 +854,18 @@ end
 -- walk outdoors, so the count starts at the first step out of the building (what is walked indoors to get to the
 -- door is the building's own business). Returns true, how far and the limit when the walk is longer than a route may be.
 function Outdoors.overBudget(player, trip)
-    local x, y, z = num(call(player, "getX")), num(call(player, "getY")), num(call(player, "getZ"))
+    local x, y, z = Num.of(Safe.call(player, "getX")), Num.of(Safe.call(player, "getY")), Num.of(Safe.call(player, "getZ"))
     if not x or not y or not trip.routeLimit then return false end
     if trip.reachBound and not trip.outsideSeen then
-        local sq = call(player, "getSquare")
-        local room = sq and call(sq, "getRoom")
-        if sq and not (room and call(room, "getRoomDef")) then trip.outsideSeen, trip.walkFrom = true, nil end
+        local sq = Safe.call(player, "getSquare")
+        local room = sq and Safe.call(sq, "getRoom")
+        if sq and not (room and Safe.call(room, "getRoomDef")) then trip.outsideSeen, trip.walkFrom = true, nil end
         if not trip.outsideSeen then return false end
     end
     local from = trip.walkFrom
     trip.walkFrom = {x = x, y = y, z = z}
     if from then
-        trip.walked = (trip.walked or 0) + math.sqrt((x - from.x) ^ 2 + (y - from.y) ^ 2)
+        trip.walked = (trip.walked or 0) + Geom.dist(from.x, from.y, x, y)
     end
     local limit = trip.routeLimit
     return limit ~= nil and (trip.walked or 0) > limit, trip.walked or 0, limit or 0
@@ -889,9 +875,9 @@ end
 
 -- Did something follow the survivor in, or is it after them? Chased, one right behind, or close by.
 function Outdoors.followed(player)
-    local stats = call(player, "getStats")
-    local chasing = num(call(stats, "getNumChasingZombies")) or 0
-    local close = num(call(stats, "getNumVeryCloseZombies")) or 0
+    local stats = Safe.call(player, "getStats")
+    local chasing = Num.of(Safe.call(stats, "getNumChasingZombies")) or 0
+    local close = Num.of(Safe.call(stats, "getNumVeryCloseZombies")) or 0
     if chasing > 0 then return true, "zombies are after the survivor" end
     if close > 0 then return true, "a zombie is right behind the survivor" end
     if zombiesWithin(player, Outdoors.followTiles) > 0 then return true, "a zombie is close to the door" end
@@ -927,7 +913,7 @@ function Outdoors.shelterPlan(player, origin)
     for _, room in ipairs(place.rooms) do
         if room.z == floor then
             for _, door in ipairs(Places.roomDoors(room)) do
-                local away = (door.x - hx) ^ 2 + (door.y - hy) ^ 2
+                local away = Geom.dist2(hx, hy, door.x, door.y)
                 -- An inner door shuts a room in; the front door only keeps the street out. The room it
                 -- already stands in is the last choice; from outside, the origin's own room is the first.
                 if not door.interior then away = away + 400 end

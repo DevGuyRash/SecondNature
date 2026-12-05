@@ -15,32 +15,24 @@
 --     makes in the main inventory, or at the survivor's feet when that is full.
 --   * A recipe starts from one of its inputs (setRecipeFromContextClick), which is how a chore says which item goes in.
 local Grid = require "SecondNature/Autopilot/Grid"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local Tables = require "SecondNature/Core/Lang/Tables"
 local Wants = require "SecondNature/Autopilot/Wants"
 local Theme = require "SecondNature/Autopilot/Theme"
 
 local Chores = {}
 
-local function number(value) return tonumber(tostring(value)) or 0 end
-Chores.number = number
-
--- A method's answer, or nil: never throws, whatever the item is.
-local function try(object, method, ...)
-    local call = object and object[method]
-    if type(call) ~= "function" then return nil end
-    local ok, value = pcall(call, object, ...)
-    if ok then return value end
-end
-Chores.try = try
-
-function Chores.idOf(item) return item and number(try(item, "getID")) or false end
+-- An item's id (its getID), or false for no item.
+function Chores.idOf(item) return item and Num.of(Safe.call(item, "getID"), 0) or false end
 
 -- Whether an item has one of the game's tags, by its ItemTag name ("THREAD", "SCISSORS").
 function Chores.tag(item, name)
     local tag = ItemTag and ItemTag[name]
-    return tag ~= nil and try(item, "hasTag", tag) == true
+    return tag ~= nil and Safe.call(item, "hasTag", tag) == true
 end
 
-function Chores.name(item) return try(item, "getDisplayName") or try(item, "getFullType") or "an item" end
+function Chores.name(item) return Safe.call(item, "getDisplayName") or Safe.call(item, "getFullType") or "an item" end
 
 -- ------------------------------------------------------------------ what is carried
 
@@ -75,9 +67,9 @@ end
 function Chores.inUse(item)
     if Grid.favorite(item) then return "favourite" end
     -- Worn clothing counts as equipped too (IsoGameCharacter.isEquipped), so worn is asked first.
-    if try(item, "isWorn") == true then return "worn" end
-    if try(item, "isEquipped") == true then return "held" end
-    local slot = try(item, "getAttachedSlot")
+    if Safe.call(item, "isWorn") == true then return "worn" end
+    if Safe.call(item, "isEquipped") == true then return "held" end
+    local slot = Safe.call(item, "getAttachedSlot")
     if type(slot) == "number" and slot >= 0 then return "attached" end
     return nil
 end
@@ -86,12 +78,12 @@ end
 function Chores.guarded(item)
     local why = Chores.inUse(item)
     if why then return why end
-    local holder = try(item, "getContainer")
+    local holder = Safe.call(item, "getContainer")
     for _ = 1, 5 do
-        local bag = holder and try(holder, "getContainingItem")
+        local bag = holder and Safe.call(holder, "getContainingItem")
         if not bag then return nil end
         if Grid.favorite(bag) then return "in a favourite bag" end
-        holder = try(bag, "getContainer")
+        holder = Safe.call(bag, "getContainer")
     end
 end
 
@@ -138,7 +130,7 @@ Chores.keep = 5
 function Chores.totals(player)
     local totals = {}
     for _, entry in ipairs(Chores.carried(player).items) do
-        local kind = try(entry.item, "getFullType")
+        local kind = Safe.call(entry.item, "getFullType")
         totals[kind] = (totals[kind] or 0) + 1
     end
     return totals
@@ -148,7 +140,7 @@ end
 function Chores.surplus(player, items)
     local totals, taken, out = Chores.totals(player), {}, {}
     for _, item in ipairs(items) do
-        local kind = try(item, "getFullType")
+        local kind = Safe.call(item, "getFullType")
         taken[kind] = (taken[kind] or 0) + 1
         if (totals[kind] or 0) - taken[kind] >= Chores.keep then out[#out + 1] = item end
     end
@@ -157,14 +149,8 @@ end
 
 -- ------------------------------------------------------------------ the game's crafting logic
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
-
 function Chores.recipe(name)
-    return read(function() return getScriptManager():getCraftRecipe(name) end, nil)
+    return Safe.read(function() return getScriptManager():getCraftRecipe(name) end, nil)
 end
 
 -- The game's logic for this recipe started from this item, with the survivor's own containers, or nil when it cannot be
@@ -174,11 +160,11 @@ end
 -- the station makes it and that the survivor stands within its reach). chosen: {index, items} for the input slots whose items the caller
 -- picks (the game otherwise fills the rest of a slot from whatever its containers hold first).
 function Chores.logic(player, recipe, anchor, containers, surface, station, chosen)
-    local logic = read(function() return HandcraftLogic.new(player, station and station.bench or nil, station and station.object or nil) end, nil)
+    local logic = Safe.read(function() return HandcraftLogic.new(player, station and station.bench or nil, station and station.object or nil) end, nil)
     if not logic then return nil end
     if surface then
         local object = surface
-        if surface == true then object = read(function() return logic:findCraftSurface(player, 2) end, nil) end
+        if surface == true then object = Safe.read(function() return logic:findCraftSurface(player, 2) end, nil) end
         if not object then return nil end
         logic:setIsoObject(object)
     end
@@ -186,25 +172,25 @@ function Chores.logic(player, recipe, anchor, containers, surface, station, chos
     for _, container in ipairs(containers) do list:add(container) end
     logic:setContainers(list)
     logic:setRecipe(recipe)
-    if not read(function() return logic:isRecipeAvailableForCharacter(recipe) end, false) then return nil end
+    if not Safe.read(function() return logic:isRecipeAvailableForCharacter(recipe) end, false) then return nil end
     if anchor then logic:setRecipeFromContextClick(recipe, anchor) end
-    local scripts = chosen and #chosen > 0 and read(function() return recipe:getInputs() end, nil)
+    local scripts = chosen and #chosen > 0 and Safe.read(function() return recipe:getInputs() end, nil)
     for _, row in ipairs(scripts and chosen or {}) do
-        local script = read(function() return scripts:get(row.index - 1) end, nil)
+        local script = Safe.read(function() return scripts:get(row.index - 1) end, nil)
         local items = ArrayList.new()
         for _, item in ipairs(row.items) do items:add(item) end
-        if script and not read(function() return logic:setManualInputsFor(script, items) end, false) then return nil end
+        if script and not Safe.read(function() return logic:setManualInputsFor(script, items) end, false) then return nil end
     end
-    if not read(function() return logic:canPerformCurrentRecipe() end, false) then return nil end
+    if not Safe.read(function() return logic:canPerformCurrentRecipe() end, false) then return nil end
     local inputs = {}
-    local all = read(function() return logic:getRecipeData():getAllInputItems() end, nil)
+    local all = Safe.read(function() return logic:getRecipeData():getAllInputItems() end, nil)
     for index = 0, all and all:size() - 1 or -1 do inputs[#inputs + 1] = all:get(index) end
     -- The game's craft action is built from the logic's chosen inputs (ISHandcraftAction.FromLogic passes them on as a table; with none
     -- chosen it passes false, which fails): a craft that names no item of its own (a pour from a crucible, sharpening) starts from the
     -- first item the game picked, as the inventory menu starts a craft from the item clicked.
     if not anchor and inputs[1] then
         logic:setRecipeFromContextClick(recipe, inputs[1])
-        if not read(function() return logic:canPerformCurrentRecipe() end, false) then return nil end
+        if not Safe.read(function() return logic:canPerformCurrentRecipe() end, false) then return nil end
         inputs = Chores.inputsOf(logic)
     end
     return logic, inputs
@@ -213,7 +199,7 @@ end
 -- The items a logic would use (tools included).
 function Chores.inputsOf(logic)
     local inputs = {}
-    local all = read(function() return logic:getRecipeData():getAllInputItems() end, nil)
+    local all = Safe.read(function() return logic:getRecipeData():getAllInputItems() end, nil)
     for index = 0, all and all:size() - 1 or -1 do inputs[#inputs + 1] = all:get(index) end
     return inputs
 end
@@ -249,21 +235,19 @@ function Chores.inputTypes(name)
     if typeSets[name] then return typeSets[name] end
     local set = {}
     local recipe = Chores.recipe(name)
-    local inputs = recipe and read(function() return recipe:getInputs() end, nil)
+    local inputs = recipe and Safe.read(function() return recipe:getInputs() end, nil)
     for index = 0, inputs and inputs:size() - 1 or -1 do
         local input = inputs:get(index)
-        if read(function() return input:getResourceType() == ResourceType.Item end, false) then
-            local list = read(function() return input:getPossibleInputItems() end, nil)
+        if Safe.read(function() return input:getResourceType() == ResourceType.Item end, false) then
+            local list = Safe.read(function() return input:getPossibleInputItems() end, nil)
             for k = 0, list and list:size() - 1 or -1 do
-                local full = read(function() return list:get(k):getFullName() end, nil)
+                local full = Safe.read(function() return list:get(k):getFullName() end, nil)
                 if full then set[full] = true end
             end
             break
         end
     end
-    local any = false
-    for _ in pairs(set) do any = true; break end
-    if any then typeSets[name] = set end
+    if not Tables.isEmpty(set) then typeSets[name] = set end
     return set
 end
 function Chores.reset() typeSets = {} end
@@ -273,16 +257,16 @@ function Chores.reset() typeSets = {} end
 -- A bag, pack or box with something in it: a craft that uses it up would destroy what it holds.
 function Chores.fullBag(item)
     if not (item and instanceof(item, "InventoryContainer")) then return false end
-    local inner = try(item, "getInventory")
-    local list = inner and try(inner, "getItems")
-    return list ~= nil and number(try(list, "size")) > 0
+    local inner = Safe.call(item, "getInventory")
+    local list = inner and Safe.call(inner, "getItems")
+    return list ~= nil and Num.of(Safe.call(list, "size"), 0) > 0
 end
 
 -- A tool with so little condition left that its next use could break it (a craft that keeps a tool may still wear it).
 Chores.toolFloor = 2
 function Chores.toolWorn(item)
-    local condition = try(item, "getCondition")
-    return condition ~= nil and number(condition) <= Chores.toolFloor
+    local condition = Safe.call(item, "getCondition")
+    return condition ~= nil and Num.of(condition, 0) <= Chores.toolFloor
 end
 
 -- A candidate may name `consumed`, the full types its recipe uses up: the last five are then kept of each of those kinds
@@ -305,12 +289,12 @@ function Chores.probe(ctx, candidates, limit)
         if logic then
             -- Nothing the game picked may be protected (a favourite, a worn or held knife), and what the craft uses up of the
             -- anchor's kind must leave the last five.
-            local kind, ok = try(candidate.anchor, "getFullType"), true
+            local kind, ok = Safe.call(candidate.anchor, "getFullType"), true
             local takes = {}
             if not candidate.consumed and kind then takes[kind] = 0 end
             for _, input in ipairs(inputs or {}) do
                 if Chores.guarded(input) then ok = false end
-                local full = try(input, "getFullType")
+                local full = Safe.call(input, "getFullType")
                 if candidate.tools and candidate.tools[full] and Chores.toolWorn(input) then ok = false end
                 if (input == candidate.anchor or (candidate.consumed and candidate.consumed[full])) and Chores.fullBag(input) then ok = false end
                 if candidate.consumed then
@@ -445,7 +429,7 @@ end
 function Chores.entry(spec)
     local function count(ctx)
         local ok, value = pcall(spec.count, ctx)
-        return ok and number(value) or 0
+        return ok and Num.of(value, 0) or 0
     end
     -- The one cache: the Start list asks on every refresh, which reads the bags, so a count is kept a couple of seconds
     -- (a start itself, fresh, looks again).

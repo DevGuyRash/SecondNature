@@ -17,6 +17,7 @@ local Supplies = require "SecondNature/Autopilot/Supplies"
 local Dressings = require "SecondNature/Autopilot/Dressings"
 local Alerts = require "SecondNature/Autopilot/Alerts"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
+local Safe = require "SecondNature/Core/Lang/Safe"
 
 -- hot: the game's own threshold; heatMs: how long water may take to heat;
 -- tries: steps that change nothing before it gives up; steps and cuts bound a
@@ -48,15 +49,9 @@ function Boil.isHot(pot, player)
     return pot:getItemHeat() > Boil.policy.hot
 end
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
-
 local function fluidOf(item)
-    local world = read(function() return item:getWorldItem() end)
-    return world and world:getFluidContainer() or read(function() return item:getFluidContainer() end)
+    local world = Safe.read(function() return item:getWorldItem() end)
+    return world and world:getFluidContainer() or Safe.read(function() return item:getFluidContainer() end)
 end
 
 -- A pot for water: cookware holding nothing but water, with room for one
@@ -65,7 +60,7 @@ end
 Boil.roles = {pot = {anywhere = true, match = function(item)
     if instanceof(item, "Food") then return false end
     local fluid = fluidOf(item)
-    return fluid ~= nil and read(function()
+    return fluid ~= nil and Safe.read(function()
         -- Not a petrol can or a paint bucket, whatever the game lets go on a heat.
         return item:hasTag(ItemTag.COOKABLE) and not item:hasTag(ItemTag.PETROL) and not string.find(item:getType(), "Paint", 1, true)
             and fluid:getCapacity() >= Boil.liters()

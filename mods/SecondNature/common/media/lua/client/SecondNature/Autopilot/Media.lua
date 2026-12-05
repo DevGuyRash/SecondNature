@@ -14,6 +14,10 @@
 --     TogglePlayMedia; a device plays while isPlayingMedia, and stops by itself after the last line.
 local Chores = require "SecondNature/Autopilot/Chores"
 local Storage = require "SecondNature/Autopilot/Storage"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Media = {}
 -- How far from the survivor a device counts (tiles, its floor), how long a look is kept (ms), the volume a silent device plays at,
@@ -26,34 +30,32 @@ Media.codes = {SPR = "Sprinting", LFT = "Lightfoot", NIM = "Nimble", SNE = "Snea
     CMB = "Combat", SPE = "Spear", SBU = "SmallBlunt", LBA = "LongBlade", SBA = "SmallBlade", MAS = "Masonry", POT = "Pottery",
     BLA = "Blacksmith", GLA = "Glassmaking", HUS = "Husbandry", BUT = "Butchering", TRK = "Tracking"}
 
-local number, try = Chores.number, Chores.try
-
 -- A tape from a bag is taken out by this chore and put back by its restore, by title (the recorded media index): the game makes a new
 -- item when it ejects one, so the tape that comes out is not the item that went in.
 
 -- The server's cutoff: no media XP at or above this level.
 function Media.cutoff()
-    local value = SandboxVars and tonumber(tostring(SandboxVars.LevelForMediaXPCutoff))
+    local value = SandboxVars and Num.of(SandboxVars.LevelForMediaXPCutoff)
     return value or 3
 end
 
 -- The skills a recorded item would still raise for this survivor (lines not heard yet, with a skill it is below the cutoff in), as a
 -- set of Perks names or nil, and how many lines it holds.
 function Media.teaches(player, item)
-    local data = try(item, "getMediaData")
+    local data = Safe.call(item, "getMediaData")
     if not data then return nil, 0 end
     local skills, any, cutoff = {}, false, Media.cutoff()
-    local lines = number(try(data, "getLineCount"))
+    local lines = Num.of(Safe.call(data, "getLineCount"), 0)
     for index = 0, lines - 1 do
-        local line = try(data, "getLine", index)
-        local guid = line and try(line, "getTextGuid")
-        if line and not (guid and guid ~= "" and try(player, "isKnownMediaLine", guid) == true) then
-            for code in tostring(try(line, "getCodes") or ""):gmatch("[^,]+") do
+        local line = Safe.call(data, "getLine", index)
+        local guid = line and Safe.call(line, "getTextGuid")
+        if line and not (guid and guid ~= "" and Safe.call(player, "isKnownMediaLine", guid) == true) then
+            for code in tostring(Safe.call(line, "getCodes") or ""):gmatch("[^,]+") do
                 code = code:match("^%s*(.-)%s*$")
                 local name = Media.codes[code:sub(1, 3)]
                 local amount = tonumber(code:sub(5))
                 local perk = name and Perks and Perks[name]
-                if perk and code:sub(4, 4) ~= "-" and amount and amount > 0 and number(try(player, "getPerkLevel", perk)) < cutoff then
+                if perk and code:sub(4, 4) ~= "-" and amount and amount > 0 and Num.of(Safe.call(player, "getPerkLevel", perk), 0) < cutoff then
                     skills[name] = true
                     any = true
                 end
@@ -63,7 +65,7 @@ function Media.teaches(player, item)
     return any and skills or nil, lines
 end
 
-local function idOf(item) return tostring(try(try(item, "getMediaData"), "getId") or Chores.name(item)) end
+local function idOf(item) return tostring(Safe.call(Safe.call(item, "getMediaData"), "getId") or Chores.name(item)) end
 
 -- The carried tapes and discs that would still teach something, not a favourite, not held and not played already in this plan: rows of
 -- item, holder, id, skills and lines.
@@ -72,7 +74,7 @@ function Media.items(player, plan)
     local played = plan and plan.mediaPlayed or {}
     for _, entry in ipairs(Chores.carried(player).items) do
         local item = entry.item
-        if try(item, "isRecordedMedia") == true and not Chores.inUse(item) and not played[idOf(item)] then
+        if Safe.call(item, "isRecordedMedia") == true and not Chores.inUse(item) and not played[idOf(item)] then
             local skills, lines = Media.teaches(player, item)
             if skills then rows[#rows + 1] = {item = item, holder = entry.holder, id = idOf(item), skills = skills, lines = lines} end
         end
@@ -81,7 +83,7 @@ function Media.items(player, plan)
 end
 
 local function powered(data)
-    return (try(data, "getIsBatteryPowered") == true and number(try(data, "getPower")) > 0) or try(data, "canBePoweredHere") == true
+    return (Safe.call(data, "getIsBatteryPowered") == true and Num.of(Safe.call(data, "getPower"), 0) > 0) or Safe.call(data, "canBePoweredHere") == true
 end
 
 -- TVs and radios within reach on the survivor's floor, inside if it is inside, empty and with power: rows of object, data, square,
@@ -94,18 +96,18 @@ function Media.devices(player)
     local cell, here = getCell and getCell(), player:getSquare()
     if cell and here then
         local px, py, pz = here:getX(), here:getY(), here:getZ()
-        local outside = try(here, "isOutside") == true
+        local outside = Safe.call(here, "isOutside") == true
         for x = px - Media.reach, px + Media.reach do
             for y = py - Media.reach, py + Media.reach do
                 local square = cell:getGridSquare(x, y, pz)
-                if square and (try(square, "isOutside") == true) == outside and Storage.permitted(player, square, true) then
-                    local objects = try(square, "getObjects")
-                    for index = 0, objects and number(try(objects, "size")) - 1 or -1 do
+                if square and (Safe.call(square, "isOutside") == true) == outside and Storage.permitted(player, square, true) then
+                    local objects = Safe.call(square, "getObjects")
+                    for index = 0, objects and Num.of(Safe.call(objects, "size"), 0) - 1 or -1 do
                         local object = objects:get(index)
-                        local data = instanceof(object, "IsoWaveSignal") and try(object, "getDeviceData")
-                        if data and try(data, "hasMedia") ~= true and number(try(data, "getMediaType")) >= 0 and powered(data) then
+                        local data = instanceof(object, "IsoWaveSignal") and Safe.call(object, "getDeviceData")
+                        if data and Safe.call(data, "hasMedia") ~= true and Num.of(Safe.call(data, "getMediaType"), 0) >= 0 and powered(data) then
                             list[#list + 1] = {object = object, data = data, square = square, x = x, y = y, z = pz,
-                                takes = number(try(data, "getMediaType")), tv = try(data, "getIsTelevision") == true, away = (x - px) ^ 2 + (y - py) ^ 2}
+                                takes = Num.of(Safe.call(data, "getMediaType"), 0), tv = Safe.call(data, "getIsTelevision") == true, away = Geom.dist2(px, py, x, y)}
                             break
                         end
                     end
@@ -113,7 +115,7 @@ function Media.devices(player)
             end
         end
     end
-    table.sort(list, function(a, b) return a.away < b.away end)
+    Sort.sort(list, function(a, b) return a.away < b.away end)
     Media.seen = {player = player, at = at, list = list}
     return list
 end
@@ -123,7 +125,7 @@ local function pairs_(player, plan)
     local out = {}
     local devices = Media.devices(player)
     for _, row in ipairs(Media.items(player, plan)) do
-        local takes = number(try(row.item, "getMediaType"))
+        local takes = Num.of(Safe.call(row.item, "getMediaType"), 0)
         for _, device in ipairs(devices) do
             if device.takes == takes then out[#out + 1] = {media = row, device = device}; break end
         end
@@ -145,7 +147,7 @@ local function skillText(skills)
     local names = {}
     for name in pairs(skills) do
         local perk = Perks and Perks[name]
-        names[#names + 1] = tostring(perk and try(perk, "getName") or name)
+        names[#names + 1] = tostring(perk and Safe.call(perk, "getName") or name)
     end
     table.sort(names)
     return table.concat(names, ", ")
@@ -158,7 +160,7 @@ function Media.choose(ctx)
     local media, device = pair.media, pair.device
     local verb = device.tv and "Watch " or "Listen to "
     return {object = device.object, data = device.data, square = device.square, x = device.x, y = device.y, z = device.z,
-        item = media.item, holder = media.holder, id = media.id, lines = media.lines, index = number(try(media.item, "getRecordedMediaIndex")),
+        item = media.item, holder = media.holder, id = media.id, lines = media.lines, index = Num.of(Safe.call(media.item, "getRecordedMediaIndex"), 0),
         label = verb .. Chores.name(media.item) .. " on the " .. (device.tv and "TV" or "radio") .. " at " .. device.x .. ", " .. device.y
             .. " (" .. skillText(media.skills) .. ")"}
 end
@@ -178,7 +180,7 @@ function Media.watch(player, data, lines)
         function Watch:isValid() return self.deviceData ~= nil end
         function Watch:update()
             self.ticks = self.ticks + 1
-            local playing = try(self.deviceData, "isPlayingMedia") == true
+            local playing = Safe.call(self.deviceData, "isPlayingMedia") == true
             if playing then self.started = true end
             if (self.started and not playing) or self.ticks >= self.limit then
                 self.finished = self.started == true
@@ -204,21 +206,21 @@ function Media.step(ctx, setup)
     end
     return {phase = "media", message = setup.label .. ".", unitMs = 60000,
         queue = function()
-            if try(data, "hasMedia") == true or not luautils.walkAdj(player, square, true) then return end
+            if Safe.call(data, "hasMedia") == true or not luautils.walkAdj(player, square, true) then return end
             local inventory = player:getInventory()
             if setup.holder and setup.holder ~= inventory then
                 ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, setup.item, setup.holder, inventory))
             end
             ISTimedActionQueue.add(ISDeviceMediaAction:new(player, false, setup.item, square))
-            if try(data, "getIsTurnedOn") ~= true then ISTimedActionQueue.add(mine(ISRadioAction:new("ToggleOnOff", player, object))) end
-            if number(try(data, "getDeviceVolume")) <= 0 then ISTimedActionQueue.add(mine(ISRadioAction:new("SetVolume", player, object, Media.volume))) end
+            if Safe.call(data, "getIsTurnedOn") ~= true then ISTimedActionQueue.add(mine(ISRadioAction:new("ToggleOnOff", player, object))) end
+            if Num.of(Safe.call(data, "getDeviceVolume"), 0) <= 0 then ISTimedActionQueue.add(mine(ISRadioAction:new("SetVolume", player, object, Media.volume))) end
             ISTimedActionQueue.add(mine(ISRadioAction:new("TogglePlayMedia", player, object)))
             watch = mine(Media.watch(player, data, setup.lines))
             ISTimedActionQueue.add(watch)
         end,
         -- Where the survivor is until the tape plays, then the ticks it has watched: a long tape never looks stalled.
         progress = function()
-            return math.floor(number(player:getX()) * 2) * 100000 + math.floor(number(player:getY()) * 2) + (watch and watch.ticks or 0) * 1e7
+            return math.floor(Num.of(player:getX(), 0) * 2) * 100000 + math.floor(Num.of(player:getY(), 0) * 2) + (watch and watch.ticks or 0) * 1e7
         end,
         units = function() return heard() and 1 or 0 end,
         -- A tape played to its end (or one that would not play) is not tried again in this plan.
@@ -241,29 +243,29 @@ end
 -- index: the tape's title (its recorded media index); bag: the id of the bag it came from, which it goes back to.
 function Media.capture(ctx, setup, previous)
     local holder = setup.holder ~= ctx.player:getInventory() and setup.holder or nil
-    local bag = holder and Chores.idOf(try(holder, "getContainingItem")) or nil
+    local bag = holder and Chores.idOf(Safe.call(holder, "getContainingItem")) or nil
     if previous and previous.x == setup.x and previous.y == setup.y and previous.z == setup.z then
         previous.index, previous.bag, previous.done = setup.index, bag or nil, nil
         return previous
     end
     local data = setup.data
     return {v = 1, startedAt = ctx.now or 0, x = setup.x, y = setup.y, z = setup.z, index = setup.index, bag = bag or nil,
-        on = try(data, "getIsTurnedOn") == true, channel = number(try(data, "getChannel")), volume = number(try(data, "getDeviceVolume"))}
+        on = Safe.call(data, "getIsTurnedOn") == true, channel = Num.of(Safe.call(data, "getChannel"), 0), volume = Num.of(Safe.call(data, "getDeviceVolume"), 0)}
 end
 
 -- Whether the device holds the tape of this title.
 function Media.holds(data, index)
-    return index ~= nil and try(data, "hasMedia") == true and number(try(data, "getMediaIndex")) == index
+    return index ~= nil and Safe.call(data, "hasMedia") == true and Num.of(Safe.call(data, "getMediaIndex"), 0) == index
 end
 
 local function deviceAt(record)
     local cell = getCell and getCell()
-    local square = cell and try(cell, "getGridSquare", record.x, record.y, record.z)
+    local square = cell and Safe.call(cell, "getGridSquare", record.x, record.y, record.z)
     if not square then return nil, nil, nil end
-    local objects = try(square, "getObjects")
-    for index = 0, objects and number(try(objects, "size")) - 1 or -1 do
+    local objects = Safe.call(square, "getObjects")
+    for index = 0, objects and Num.of(Safe.call(objects, "size"), 0) - 1 or -1 do
         local object = objects:get(index)
-        local data = instanceof(object, "IsoWaveSignal") and try(object, "getDeviceData")
+        local data = instanceof(object, "IsoWaveSignal") and Safe.call(object, "getDeviceData")
         if data then return object, data, square end
     end
     return nil, nil, square
@@ -275,9 +277,9 @@ end
 local function owed(record, data)
     if Media.holds(data, record.index) then record.inserted = true; return "eject" end
     if not record.inserted then return nil end
-    local on = try(data, "getIsTurnedOn") == true
-    if on and math.abs(number(try(data, "getDeviceVolume")) - number(record.volume)) > 0.001 then return "volume" end
-    if on and number(try(data, "getChannel")) ~= number(record.channel) then return "channel" end
+    local on = Safe.call(data, "getIsTurnedOn") == true
+    if on and math.abs(Num.of(Safe.call(data, "getDeviceVolume"), 0) - Num.of(record.volume, 0)) > 0.001 then return "volume" end
+    if on and Num.of(Safe.call(data, "getChannel"), 0) ~= Num.of(record.channel, 0) then return "channel" end
     if on ~= (record.on == true) then return "power" end
     return nil
 end
@@ -288,9 +290,9 @@ local function homeward(player, record)
     local inventory, tape, bag = player:getInventory(), nil, nil
     for _, entry in ipairs(Chores.carried(player).items) do
         local item = entry.item
-        if entry.holder == inventory and not tape and try(item, "isRecordedMedia") == true
-                and number(try(item, "getRecordedMediaIndex")) == record.index then tape = item end
-        if Chores.idOf(item) == record.bag and instanceof(item, "InventoryContainer") then bag = try(item, "getInventory") end
+        if entry.holder == inventory and not tape and Safe.call(item, "isRecordedMedia") == true
+                and Num.of(Safe.call(item, "getRecordedMediaIndex"), 0) == record.index then tape = item end
+        if Chores.idOf(item) == record.bag and instanceof(item, "InventoryContainer") then bag = Safe.call(item, "getInventory") end
     end
     if not tape or not bag then return nil end
     return {phase = "media-restore", key = "home", kind = "home", once = true, message = "Putting the tape back in its bag.",
@@ -310,8 +312,8 @@ function Media.restore(ctx, record, options)
         queue = function()
             if not luautils.walkAdj(player, square, true) then return end
             if need == "eject" then ISTimedActionQueue.add(ISDeviceMediaAction:new(player, true, nil, square))
-            elseif need == "volume" then ISTimedActionQueue.add(ISRadioAction:new("SetVolume", player, object, number(record.volume)))
-            elseif need == "channel" then ISTimedActionQueue.add(ISRadioAction:new("SetChannel", player, object, number(record.channel)))
+            elseif need == "volume" then ISTimedActionQueue.add(ISRadioAction:new("SetVolume", player, object, Num.of(record.volume, 0)))
+            elseif need == "channel" then ISTimedActionQueue.add(ISRadioAction:new("SetChannel", player, object, Num.of(record.channel, 0)))
             else ISTimedActionQueue.add(ISRadioAction:new("ToggleOnOff", player, object)) end
         end}
 end

@@ -1,6 +1,7 @@
 -- Repack: puts loose rounds back into boxes with the game's place_ammo_in_box recipe (20, 25 or 50 rounds of a kind make a
 -- box, as the recipe says). Rounds a magazine or gun holds are not loose; a favourite round is never packed.
 local Chores = require "SecondNature/Autopilot/Chores"
+local Safe = require "SecondNature/Core/Lang/Safe"
 
 local recipeName = "place_ammo_in_box"
 
@@ -10,14 +11,14 @@ local function candidates(ctx)
     local recipe = Chores.recipe(recipeName)
     if not recipe then return list end
     for _, entry in ipairs(Chores.carried(ctx.player).items) do
-        local full = Chores.try(entry.item, "getFullType")
+        local full = Safe.call(entry.item, "getFullType")
         if types[full] and not seen[full] and not Chores.inUse(entry.item) then
             seen[full] = true
             -- Done when the loose rounds of its kind have fallen (the recipe takes 20, 25 or 50, not necessarily this one).
             local function measure(player)
                 local loose = 0
                 for _, other in ipairs(Chores.carried(player).items) do
-                    if Chores.try(other.item, "getFullType") == full then loose = loose + 1 end
+                    if Safe.call(other.item, "getFullType") == full then loose = loose + 1 end
                 end
                 return loose
             end

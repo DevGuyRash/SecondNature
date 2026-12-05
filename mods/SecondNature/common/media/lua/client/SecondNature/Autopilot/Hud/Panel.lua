@@ -15,6 +15,7 @@
 require "ISUI/ISPanel"
 require "ISUI/ISToolTip"
 local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Style = require "SecondNature/Autopilot/Hud/Style"
 local Theme = require "SecondNature/Autopilot/Theme"
 
@@ -30,26 +31,20 @@ Panel.gripSize = 14
 -- The right-click hint, longest first: the longest that fits is shown.
 Panel.hints = {"Right-click for options", "Right-click"}
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
-
 local function now() return getTimestampMs and getTimestampMs() or 0 end
 local function mouseDown()
     if not isMouseButtonDown then return true end
-    return read(function() return isMouseButtonDown(0) end, true) == true
+    return Safe.read(function() return isMouseButtonDown(0) end, true) == true
 end
 
 -- The survivor's part of the screen (all of it, or their split-screen share).
 function Panel.screen(num)
-    local left = getPlayerScreenLeft and read(function() return getPlayerScreenLeft(num) end, 0) or 0
-    local top = getPlayerScreenTop and read(function() return getPlayerScreenTop(num) end, 0) or 0
-    local width = getPlayerScreenWidth and read(function() return getPlayerScreenWidth(num) end, nil)
-        or read(function() return getCore():getScreenWidth() end, 1920)
-    local height = getPlayerScreenHeight and read(function() return getPlayerScreenHeight(num) end, nil)
-        or read(function() return getCore():getScreenHeight() end, 1080)
+    local left = getPlayerScreenLeft and Safe.read(function() return getPlayerScreenLeft(num) end, 0) or 0
+    local top = getPlayerScreenTop and Safe.read(function() return getPlayerScreenTop(num) end, 0) or 0
+    local width = getPlayerScreenWidth and Safe.read(function() return getPlayerScreenWidth(num) end, nil)
+        or Safe.read(function() return getCore():getScreenWidth() end, 1920)
+    local height = getPlayerScreenHeight and Safe.read(function() return getPlayerScreenHeight(num) end, nil)
+        or Safe.read(function() return getCore():getScreenHeight() end, 1080)
     return left, top, width, height
 end
 

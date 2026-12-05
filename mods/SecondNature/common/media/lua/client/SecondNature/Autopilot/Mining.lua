@@ -16,17 +16,19 @@
 local Chores = require "SecondNature/Autopilot/Chores"
 local Roam = require "SecondNature/Autopilot/Roam"
 local Storage = require "SecondNature/Autopilot/Storage"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Mining = {}
 Mining.lookMs = 3000
 
-local number, try = Chores.number, Chores.try
-
 -- The deposit on a square the game would offer to mine, and its name, or nil.
 function Mining.deposit(square)
-    local ore = try(square, "getOre")
+    local ore = Safe.call(square, "getOre")
     if not ore then return nil end
-    local name = tostring(try(ore, "getProperty", "CustomName") or "")
+    local name = tostring(Safe.call(ore, "getProperty", "CustomName") or "")
     if name:find("ironOre", 1, true) or name:find("copperOre", 1, true) or name == "FlintBoulder" or name == "LimestoneBoulder" then
         return ore, name
     end
@@ -35,7 +37,7 @@ end
 
 -- What the game mines with (its predicateMaulOrPickAxe), not broken.
 function Mining.isTool(item)
-    if try(item, "isBroken") == true then return false end
+    if Safe.call(item, "isBroken") == true then return false end
     return Chores.tag(item, "STONE_MAUL") or Chores.tag(item, "SLEDGEHAMMER") or Chores.tag(item, "CLUB_HAMMER") or Chores.tag(item, "PICK_AXE")
 end
 
@@ -74,14 +76,14 @@ function Mining.deposits(player, state)
         return found
     end)
     local plan, out = state and state.plan, {}
-    local px, py = number(player:getX()), number(player:getY())
+    local px, py = Num.of(player:getX(), 0), Num.of(player:getY(), 0)
     for _, row in ipairs(list) do
-        if try(row.object, "getObjectIndex") ~= -1 and not Roam.failed(plan, key(row.x, row.y, row.z)) then
-            row.away = (row.x - px) ^ 2 + (row.y - py) ^ 2
+        if Safe.call(row.object, "getObjectIndex") ~= -1 and not Roam.failed(plan, key(row.x, row.y, row.z)) then
+            row.away = Geom.dist2(px, py, row.x, row.y)
             out[#out + 1] = row
         end
     end
-    table.sort(out, function(a, b) return a.away < b.away end)
+    Sort.sort(out, function(a, b) return a.away < b.away end)
     return out
 end
 
@@ -116,7 +118,7 @@ end
 
 function Mining.step(ctx, setup)
     local player = ctx.player
-    local function gone() return try(setup.deposit, "getObjectIndex") == -1 and 1 or 0 end
+    local function gone() return Safe.call(setup.deposit, "getObjectIndex") == -1 and 1 or 0 end
     local step = {unitMs = 15000}
     step.phase = "mining"
     step.message = setup.label .. "."
@@ -125,7 +127,7 @@ function Mining.step(ctx, setup)
         local tool = setup.tool
         if player:getPrimaryHandItem() ~= tool then
             ISInventoryPaneContextMenu.transferIfNeeded(player, tool)
-            ISTimedActionQueue.add(ISEquipWeaponAction:new(player, tool, 50, true, try(tool, "isTwoHandWeapon") == true))
+            ISTimedActionQueue.add(ISEquipWeaponAction:new(player, tool, 50, true, Safe.call(tool, "isTwoHandWeapon") == true))
         end
         -- Mining waits for the player: the action queued now starts after the walk, and not if the player has gone away meanwhile.
         local action = ISPickAxeGroundCoverItem:new(player, setup.deposit)

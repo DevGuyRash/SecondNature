@@ -5,16 +5,12 @@
 -- time. The lines between tiers are the game's own (MoodleStat in Build 42),
 -- copied here because the game does not expose that table to Lua.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Sort = require "SecondNature/Core/Lang/Sort"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Theme = require "SecondNature/Autopilot/Theme"
 
 local MoodleClock = {}
-
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
 
 local function stat(id)
     return function(player) return player:getStats():get(CharacterStat[id]) end
@@ -80,7 +76,7 @@ function MoodleClock.sample(player, minute)
     local mine = watched[player] or {}
     watched[player] = mine
     for _, kind in ipairs(MoodleClock.kinds) do
-        local value = kind.value and read(function() return kind.value(player) end, nil)
+        local value = kind.value and Safe.read(function() return kind.value(player) end, nil)
         if type(value) == "number" and value == value then
             local list = mine[kind.name] or {}
             mine[kind.name] = list
@@ -167,7 +163,7 @@ local function types()
         local moodleType = MoodleType[kind.name]
         if moodleType then known[#known + 1] = {type = moodleType, kind = kind} end
     end
-    local list = Registries and read(function() return Registries.MOODLE_TYPE:values() end, nil)
+    local list = Registries and Safe.read(function() return Registries.MOODLE_TYPE:values() end, nil)
     if not list then return known end
     for index = 0, list:size() - 1 do
         local moodleType = list:get(index)
@@ -184,17 +180,17 @@ end
 -- value, lines, falling, severity, clock = whether it is timed, measured =
 -- whether a rate is known, worse, ease, gone}. Most severe first.
 function MoodleClock.read(player)
-    local moodles = player and read(function() return player:getMoodles() end, nil)
+    local moodles = player and Safe.read(function() return player:getMoodles() end, nil)
     if not moodles or not MoodleType then return {} end
     local out = {}
     for _, known in ipairs(types()) do
         local moodleType, kind = known.type, known.kind
-        local level = read(function() return moodles:getMoodleLevel(moodleType) end, 0) or 0
+        local level = Safe.read(function() return moodles:getMoodleLevel(moodleType) end, 0) or 0
         if level > 0 then
             local entry = {name = kind.name, level = level, lines = kind.lines, falling = kind.falling,
-                label = Theme.plain(read(function() return moodles:getMoodleDisplayString(moodleType) end, kind.name)),
-                good = read(function() return moodles:getGoodBadNeutral(moodleType) end, 2) == 1}
-            entry.value = kind.value and read(function() return kind.value(player) end, nil)
+                label = Theme.plain(Safe.read(function() return moodles:getMoodleDisplayString(moodleType) end, kind.name)),
+                good = Safe.read(function() return moodles:getGoodBadNeutral(moodleType) end, 2) == 1}
+            entry.value = kind.value and Safe.read(function() return kind.value(player) end, nil)
             if type(entry.value) ~= "number" then entry.value = nil end
             entry.clock = entry.value ~= nil and kind.lines ~= nil
             local rate = entry.clock and MoodleClock.rate(player, kind.name)
@@ -207,7 +203,7 @@ function MoodleClock.read(player)
             out[#out + 1] = entry
         end
     end
-    table.sort(out, function(a, b)
+    Sort.sort(out, function(a, b)
         if a.level ~= b.level then return a.level > b.level end
         return a.severity > b.severity
     end)
@@ -219,7 +215,7 @@ function MoodleClock.install()
         local players = {}
         for index = 0, 3 do
             local player = getSpecificPlayer and getSpecificPlayer(index)
-            if player and not read(function() return player:isDead() end, true) then
+            if player and not Safe.read(function() return player:isDead() end, true) then
                 players[#players + 1] = player
                 pcall(MoodleClock.sample, player)
             end

@@ -10,6 +10,7 @@
 -- Skills). The panels' places, sizes and docking are saved the same way.
 local Metrics = require "SecondNature/Autopilot/Hud/Metrics"
 local Style = require "SecondNature/Autopilot/Hud/Style"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local HudSettings = {}
 
@@ -150,7 +151,7 @@ HudSettings.sectionTitles = {panel = "Panel", layout = "Arrangement", rows = "Ea
 local stores = {}
 
 local Store = require "SecondNature/Core/Data/Store"
-local function file(playerNum) return "autopilot/hud-" .. string.format("%d", tonumber(tostring(playerNum)) or 0) end
+local function file(playerNum) return "autopilot/hud-" .. string.format("%d", Num.of(playerNum, 0)) end
 
 -- Settings from before 0.9 had one background for both panels: the figure's
 -- starts from it.

@@ -7,15 +7,10 @@ local Theme = require "SecondNature/Autopilot/Theme"
 local Icons = require "SecondNature/Autopilot/MenuIcons"
 
 local Handles = require "SecondNature/Autopilot/Handles"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Hud = Handles.Hud or {}
 Handles.Hud = Hud
 Hud.panels = Hud.panels or {}
-
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
 
 -- Each panel: its module, and whether the player's settings want it made
 -- (the Body figure, once made, decides itself when to show).
@@ -27,7 +22,7 @@ Hud.kinds = {
 -- The panels match the settings: made, kept or removed. The HUD key hides
 -- them all ("hidden") without touching each panel's own choice.
 function Hud.sync(player)
-    if not player or not read(function() return player:isLocalPlayer() end, false) then return end
+    if not player or not Safe.read(function() return player:isLocalPlayer() end, false) then return end
     local num = player:getPlayerNum()
     local panels = Hud.panels[num]
     if not panels or panels.player ~= player then
@@ -35,7 +30,7 @@ function Hud.sync(player)
         panels = {player = player}
         Hud.panels[num] = panels
     end
-    local alive = not read(function() return player:isDead() end, true)
+    local alive = not Safe.read(function() return player:isDead() end, true)
     local hidden = HudSettings.store(num).hidden == true
     for _, kind in ipairs(Hud.kinds) do
         local want = alive and not hidden and kind.wanted(num)
@@ -107,7 +102,7 @@ end
 -- way back to the default order.
 function Hud.orderOptions(player, menu, panel)
     local num = player:getPlayerNum()
-    local row = panel and panel.rowAt and read(function() return panel:rowAt(panel:getMouseX(), panel:getMouseY()) end, nil)
+    local row = panel and panel.rowAt and Safe.read(function() return panel:rowAt(panel:getMouseX(), panel:getMouseY()) end, nil)
     if row and row.heading and row.group then
         local scope = (row.depth or 0) > 0 and "skills" or "groups"
         local before, after, passed

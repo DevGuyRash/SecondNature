@@ -12,6 +12,7 @@
 -- (the server, the join under way, tries in a row, a dead character) is in the
 -- file; the countdown is not.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Store = require "SecondNature/Core/Data/Store"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
@@ -37,12 +38,6 @@ local FILE = "autopilot/rejoin"
 -- (mismatch: the server has not loaded a mod's update; stalled; error) and
 -- which mod, for the note until the next try.
 local KEYS = {"ip", "port", "name", "user", "tries", "since", "last", "newCharacter", "held", "told", "goNow", "pip", "pport", "pname", "puser", "pauto", "pat", "pok", "joinedAuto", "dropped", "wfail", "wmod"}
-
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
 
 -- The file (Core/Data/Store): key to text. Values never hold a line break.
 function Rejoin.load()
@@ -80,16 +75,16 @@ end
 
 function Rejoin.lookup(data)
     if not data.ip or not data.port or not data.user then return nil end
-    for _, server in ipairs(read(function() return getServerList() end, {}) or {}) do
-        if read(function() return server:getIp() end, nil) == data.ip and tostring(read(function() return server:getPort() end, "")) == data.port then
-            local accounts = read(function() return server:getAccounts() end, nil)
+    for _, server in ipairs(Safe.read(function() return getServerList() end, {}) or {}) do
+        if Safe.read(function() return server:getIp() end, nil) == data.ip and tostring(Safe.read(function() return server:getPort() end, "")) == data.port then
+            local accounts = Safe.read(function() return server:getAccounts() end, nil)
             for index = 0, accounts and accounts:size() - 1 or -1 do
                 local account = accounts:get(index)
-                if read(function() return account:getUserName() end, nil) == data.user then
-                    if not read(function() return account:isSavePwd() end, false) then
+                if Safe.read(function() return account:getUserName() end, nil) == data.user then
+                    if not Safe.read(function() return account:isSavePwd() end, false) then
                         return nil, "its password is not saved in the server list", "password"
                     end
-                    return {server = server, account = account, name = read(function() return server:getName() end, data.name or data.ip), user = data.user}
+                    return {server = server, account = account, name = Safe.read(function() return server:getName() end, data.name or data.ip), user = data.user}
                 end
             end
         end
@@ -121,7 +116,7 @@ function Rejoin.refusal(reason)
         local set = refusals[kind]
         for _, word in ipairs(set.words) do if lower:find(word, 1, true) then return kind end end
         for _, key in ipairs(set.keys) do
-            local text = read(function() return getText(key) end, nil)
+            local text = Safe.read(function() return getText(key) end, nil)
             -- Up to a reason, a name or a version the text carries ("%1", ":", "(").
             local stem = text and text ~= key and text:match("^([^%%:%(]+)")
             if stem and #stem > 8 and reason:find(stem, 1, true) then return kind end
@@ -160,7 +155,7 @@ end
 
 -- ------------------------------------------------------------ where we are
 
-local function visible(panel) return panel ~= nil and read(function() return panel:getIsVisible() end, false) end
+local function visible(panel) return panel ~= nil and Safe.read(function() return panel:getIsVisible() end, false) end
 
 -- The main menu (not the in-game pause menu) or the server list, with nothing
 -- open over it and no text being typed.
@@ -170,7 +165,7 @@ function Rejoin.onMenu()
     if visible(ConnectToServer and ConnectToServer.instance) then return false end
     local list = main.multiplayer
     if list and list.modal then return false end
-    if read(function() return getCore():isDoingTextEntry() end, false) then return false end
+    if Safe.read(function() return getCore():isDoingTextEntry() end, false) then return false end
     return visible(main.bottomPanel) or visible(list)
 end
 
@@ -181,8 +176,8 @@ function Rejoin.failedTry()
     local connect = ConnectToServer and ConnectToServer.instance
     if Rejoin.auto ~= true or not visible(connect) or connect.connecting then return false end
     if connect.failMessage ~= nil then return true end
-    local title = read(function() return connect.backBtn:getTitle() end, nil) or (connect.backBtn and connect.backBtn.title)
-    return title ~= nil and title == read(function() return getText("UI_btn_back") end, "Back")
+    local title = Safe.read(function() return connect.backBtn:getTitle() end, nil) or (connect.backBtn and connect.backBtn.title)
+    return title ~= nil and title == Safe.read(function() return getText("UI_btn_back") end, "Back")
 end
 
 -- ------------------------------------------------------------------ the join
@@ -285,7 +280,7 @@ function Rejoin.connected()
     if not promoted then return end
     -- Our try found no character (it died): the game asks for a new one, and
     -- rejoining waits until the player has joined again themselves.
-    local exists = read(function() return checkSavePlayerExists() end, true)
+    local exists = Safe.read(function() return checkSavePlayerExists() end, true)
     data.newCharacter = (auto and not exists) and "1" or nil
     -- A new character is the player's to make: no Autopilot on it.
     if data.newCharacter then data.joinedAuto = nil end
@@ -297,7 +292,7 @@ function Rejoin.connected()
 end
 
 function Rejoin.wantsStart()
-    local Options = read(function() return require "SecondNature/Autopilot/Options" end, nil)
+    local Options = Safe.read(function() return require "SecondNature/Autopilot/Options" end, nil)
     return not (Options and Options.rejoinStart) or Options.rejoinStart()
 end
 
@@ -365,7 +360,7 @@ end
 -- where a new character is the player's to make, not a rejoin's.
 function Rejoin.died(player)
     if not isClient() then return end
-    if player and read(function() return player:isLocalPlayer() end, true) == false then return end
+    if player and Safe.read(function() return player:isLocalPlayer() end, true) == false then return end
     local data = Rejoin.load()
     if not data.ip then return end
     data.newCharacter = "1"
@@ -375,7 +370,7 @@ end
 -- A new character on the server (respawned there after a death): rejoining is back.
 function Rejoin.playerCreated(index, player)
     if not isClient() then return end
-    if player and read(function() return player:isDead() end, false) then return end
+    if player and Safe.read(function() return player:isDead() end, false) then return end
     local data = Rejoin.load()
     if data.newCharacter then data.newCharacter = nil; Rejoin.save(data) end
 end
@@ -409,10 +404,10 @@ function Rejoin.workshopFailure(screen, label, stalled)
     for _, entry in ipairs(screen.listbox and screen.listbox.items or {}) do
         local item = entry.item or {}
         if err and item.details and tostring(item.id) == err.id then
-            title = read(function() return item.details:getTitle() end, nil)
+            title = Safe.read(function() return item.details:getTitle() end, nil)
         end
     end
-    local mismatchText = read(function() return getText("UI_ServerWorkshopItemError_VersionMismatch") end, nil)
+    local mismatchText = Safe.read(function() return getText("UI_ServerWorkshopItemError_VersionMismatch") end, nil)
     local mismatch = (err and err.why == "VersionMismatch") or (mismatchText ~= nil and label == mismatchText)
     return mismatch and "mismatch" or "error", title
 end
@@ -450,7 +445,7 @@ function Rejoin.workshop()
         return false
     end
     if Rejoin.auto ~= true or not Options.rejoinInstallMods() then return true end
-    local prompt = read(function() return getText("UI_ServerWorkshopItemScreen_Prompt") end, nil)
+    local prompt = Safe.read(function() return getText("UI_ServerWorkshopItemScreen_Prompt") end, nil)
     local label = screen.label and screen.label.name
     -- A download that has not moved for five minutes (Steam offline, or the
     -- server gone meanwhile) is a failed try too.
@@ -489,7 +484,7 @@ function Rejoin.workshop()
         return true
     end
     local button = screen.installButton
-    local ready = button and (button.enable == true or read(function() return button:isEnabled() end, false) == true)
+    local ready = button and (button.enable == true or Safe.read(function() return button:isEnabled() end, false) == true)
     if ready and not Rejoin.installPressed then
         Rejoin.installPressed = true
         pcall(function() screen:onButtonInstall() end)
@@ -518,7 +513,7 @@ function Rejoin.tick()
         Rejoin.save(data)
     end
     if failed then
-        local kind = Rejoin.refusal(ConnectToServer.instance.failMessage or read(function() return ConnectToServer.instance.connectLabel.name end, nil))
+        local kind = Rejoin.refusal(ConnectToServer.instance.failMessage or Safe.read(function() return ConnectToServer.instance.connectLabel.name end, nil))
         if kind then hold(data, kind) end
     end
     if not failed and not Rejoin.onMenu() then
@@ -621,7 +616,7 @@ function Rejoin.show(first, second, countdown, noteKey)
     panel.lines, panel.noteKey = {first, second}, not countdown and noteKey or nil
     panel:setWidth(w); panel:setHeight(h)
     -- Low on the screen, clear of the menu's title and the connect screen's.
-    local screenH = read(function() return getCore():getScreenHeight() end, 1080)
+    local screenH = Safe.read(function() return getCore():getScreenHeight() end, 1080)
     panel:setX(math.floor((getCore():getScreenWidth() - w) / 2)); panel:setY(math.max(0, screenH - h - 64))
     panel.cancelButton:setTitle(countdown and "Cancel" or "Close")
     panel.joinButton:setVisible(countdown)

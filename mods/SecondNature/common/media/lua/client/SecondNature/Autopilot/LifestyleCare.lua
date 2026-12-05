@@ -6,21 +6,17 @@ local Supplies = require "SecondNature/Autopilot/Supplies"
 local Restroom = require "SecondNature/Autopilot/RestroomCare"
 local Hygiene = require "SecondNature/Autopilot/HygieneCare"
 local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Geom = require "SecondNature/Core/Lang/Geom"
 local SurvivalRoute = require "SecondNature/Autopilot/SurvivalRoute"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Care = {}
 local adapters = {restroom=Restroom, hygiene=Hygiene}
 local SCAN_MS, EMPTY_SCAN_MS, COOLDOWN_MS, COOLDOWN_LIMIT_MS = 1000, 10000, 15000, 900000
 
-local function checked(f, ...)
-    if type(f) ~= "function" then return nil end
-    local ok, result = pcall(f, ...)
-    if ok then return result end
-end
-
 function Care.need(player, kind)
     local a = adapters[kind]
-    local value = a and checked(a.need, player)
+    local value = a and Safe.try(a.need, player)
     return type(value) == "number" and value > 0
 end
 
@@ -30,11 +26,11 @@ local function fixtureTarget(player, state, kind, object, square, index, distanc
     if state.lifestyleRejected and state.lifestyleRejected[key] then return nil end
     if SurvivalRoute.roomBlocked(state.travelRejected,square,player:getSquare(),nil,getTimestampMs()) then return nil end
     local a=adapters[kind]
-    local data=checked(a.inspect,player,object)
+    local data=Safe.try(a.inspect,player,object)
     if data then
         if data.plungerId and state.restroomToolsTried and state.restroomToolsTried[key]==data.plungerId then return end
         return {kind=kind,object=object,square=square,care=data,key=key,distance=distance,
-            close=checked(a.accessible,player,data)==true}
+            close=Safe.try(a.accessible,player,data)==true}
     end
 end
 
@@ -54,8 +50,7 @@ end
 function Care.frontInRange(target,x,y,z,radius)
     local front=target and type(target.care)=="table" and target.care.front
     if not front then return true end
-    local dx,dy=front:getX()-x,front:getY()-y
-    return front:getZ()==z and dx*dx+dy*dy<=radius*radius
+    return front:getZ()==z and Geom.dist2(x,y,front:getX(),front:getY())<=radius*radius
 end
 
 local function fixture(player, state, kind, radius, now, origin)
@@ -76,9 +71,8 @@ local function fixture(player, state, kind, radius, now, origin)
     local best
     for x=x0-radius,x0+radius do
         for y=y0-radius,y0+radius do
-            local dx,dy=x-x0,y-y0
-            local fromOrigin=dx*dx+dy*dy
-            local d=(x-hx)*(x-hx)+(y-hy)*(y-hy)
+            local fromOrigin=Geom.dist2(x0,y0,x,y)
+            local d=Geom.dist2(hx,hy,x,y)
             if (fromOrigin <= radius*radius or (radius==1 and fromOrigin==2)) and (not best or d <= best.distance) then
                 local square = cell:getGridSquare(x,y,z)
                 if square and Storage.permitted(player,square) then
@@ -113,7 +107,7 @@ function Care.reject(state, target, now)
 end
 
 local function allowedItem(player, item)
-    return checked(Hygiene.item,player,item) == true
+    return Safe.try(Hygiene.item,player,item) == true
 end
 
 function Care.ready(player, state, now, collect, scoutRadius, origin, served)
@@ -136,18 +130,18 @@ function Care.ready(player, state, now, collect, scoutRadius, origin, served)
     if restroomNeeded and not (served and served.restroom) then
         local target=selectFixture("restroom")
         if target then return target end
-        if not rejected["ground"] and checked(Restroom.groundAllowed,player)==true then
+        if not rejected["ground"] and Safe.try(Restroom.groundAllowed,player)==true then
             return {kind="restroom", key="ground", ground=true, close=true}
         end
     end
     if not (served and served.hygiene) and Care.need(player,"hygiene") then
-        if not Hygiene.searchItems or checked(Hygiene.searchItems,player)==true then
+        if not Hygiene.searchItems or Safe.try(Hygiene.searchItems,player)==true then
             local item=Supplies.findCareItem(player,function(candidate)
                 return not rejected["hygiene:item:"..candidate:getID()] and allowedItem(player,candidate)
             end,collect or scoutRadius~=nil)
             if item then return {kind="hygiene", key="hygiene:item:"..item:getID(), item=item,close=true} end
         end
-        if not Hygiene.washable or checked(Hygiene.washable,player)==true then return selectFixture("hygiene") end
+        if not Hygiene.washable or Safe.try(Hygiene.washable,player)==true then return selectFixture("hygiene") end
     end
 end
 
@@ -155,8 +149,8 @@ function Care.validTarget(player,target)
     local a=adapters[target.kind]
     if not a or not target.object or not Care.need(player,target.kind)
         or not target.object.getSquare or target.object:getSquare()~=target.square then return false end
-    if a.validTarget then return checked(a.validTarget,player,target.care)==true end
-    local live=checked(a.inspect,player,target.object)
+    if a.validTarget then return Safe.try(a.validTarget,player,target.care)==true end
+    local live=Safe.try(a.inspect,player,target.object)
     return type(live)=="table" and live.object==target.object and live.square==target.square
         and (not target.care.front or live.front==target.care.front)
 end
@@ -165,21 +159,21 @@ function Care.accessible(player,target)
     local a=adapters[target.kind]
     if not a or not Care.need(player,target.kind) then return false end
     if target.item then return allowedItem(player,target.item) end
-    if target.ground then return checked(a.groundAllowed,player)==true end
-    return checked(a.accessible,player,target.care)==true
+    if target.ground then return Safe.try(a.groundAllowed,player)==true end
+    return Safe.try(a.accessible,player,target.care)==true
 end
 
 function Care.begin(player,target,state,useOnly)
     if not Care.accessible(player,target) then return nil end
     local a=adapters[target.kind]
-    local before=checked(a.snapshot,player,target.item)
+    local before=Safe.try(a.snapshot,player,target.item)
     if not before then return nil end
     local ok
-    if target.item then ok=checked(a.queueItem,player,target.item,before)
-    elseif target.ground then ok=checked(a.queueGround,player,before)
+    if target.item then ok=Safe.try(a.queueItem,player,target.item,before)
+    elseif target.ground then ok=Safe.try(a.queueGround,player,before)
     elseif target.kind=="restroom" then
         local tried=state and state.restroomToolsTried and state.restroomToolsTried[target.key]
-        ok=checked(a.queueToilet,player,target.care,before,useOnly,tried)
+        ok=Safe.try(a.queueToilet,player,target.care,before,useOnly,tried)
         -- Even a refused/partial click can mean the same trip would only
         -- repeat. Remember the tool for this need episode; another fixture,
         -- a new tool or a newly usable toilet is still eligible.
@@ -189,20 +183,20 @@ function Care.begin(player,target,state,useOnly)
             state.restroomToolsTried[target.key]=tool
             state.lifestyleScan=nil
         end
-    else ok=checked(a.queueWash,player,target.care,before) end
+    else ok=Safe.try(a.queueWash,player,target.care,before) end
     if ok~=true then return nil end
     return {target=target,before=before}
 end
 
 function Care.prepared(player,course)
-    return course.target.kind=="restroom" and checked(Restroom.prepared,player,course.before)==true
+    return course.target.kind=="restroom" and Safe.try(Restroom.prepared,player,course.before)==true
 end
 
 function Care.receipt(player,course)
     local t=course.target
     local a=adapters[t.kind]
     local kind=t.item and "item" or t.ground and "ground" or t.kind=="restroom" and "toilet" or "wash"
-    return checked(a.receipt,player,course.before,kind)==true
+    return Safe.try(a.receipt,player,course.before,kind)==true
 end
 
 return Care

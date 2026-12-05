@@ -21,21 +21,18 @@ require "TimedActions/ISPlantainCataplasm"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Storage = require "SecondNature/Autopilot/Storage"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 -- goodStitch: the stitch time at which the health panel calls stitches good
 -- and taking them out no longer opens the wound. scanMs: how long a look
 -- around stays good while the survivor stands on the same square.
 local FirstAid = {policy = {goodStitch = 40, scanMs = 5000, calmPanic = 2, depth = 3}}
 
-local function read(fn, fallback)
-    local ok, value = pcall(fn)
-    if ok and value ~= nil then return value end
-    return fallback
-end
-
-local function kind(item) return read(function() return item:getType() end, "") end
+local function kind(item) return Safe.read(function() return item:getType() end, "") end
 local function tagged(item, name)
-    return read(function() local tag = ItemTag[name]; return tag ~= nil and item:hasTag(tag) end, false) == true
+    return Safe.read(function() local tag = ItemTag[name]; return tag ~= nil and item:hasTag(tag) end, false) == true
 end
 local function dirty(item) return string.find(kind(item), "Dirty", 1, true) ~= nil end
 local function dressing(item)
@@ -51,7 +48,7 @@ local function fluidOf(item)
 end
 
 local function disinfectant(item)
-    return read(function()
+    return Safe.read(function()
         local fluid = fluidOf(item)
         if fluid then
             local amount = fluid:getAmount()
@@ -81,7 +78,7 @@ local roles = {
         grade = function(item) return kind(item) == "Tweezers" and 1 or kind(item) == "SutureNeedleHolder" and 2 or 3 end},
     -- Disinfectant and rubbing alcohol before a bottle of something to drink.
     alcohol = {match = disinfectant, grade = function(item)
-        return read(function()
+        return Safe.read(function()
             local fluid = fluidOf(item)
             if not fluid then return 1 end
             return fluid:getProperties():getAlcohol() / fluid:getAmount() >= 0.9 and 1 or 2
@@ -90,7 +87,7 @@ local roles = {
     suture = {match = function(item) return kind(item) == "SutureNeedle" end, consumed = true},
     needle = {match = function(item) return kind(item) == "Needle" or tagged(item, "SEWING_NEEDLE") end},
     thread = {match = function(item)
-        return (kind(item) == "Thread" or tagged(item, "THREAD")) and read(function() return item:getCurrentUsesFloat() > 0 end, false)
+        return (kind(item) == "Thread" or tagged(item, "THREAD")) and Safe.read(function() return item:getCurrentUsesFloat() > 0 end, false)
     end},
     holder = {match = function(item) return kind(item) == "SutureNeedleHolder" end},
     splint = {match = function(item) return kind(item) == "Splint" end, consumed = true},
@@ -116,7 +113,7 @@ end
 -- cut, scratch, bite, deep-wound and stitched flags, and puts each back from
 -- its timer when the dressing comes off. Under a dressing, the timers tell.
 local function has(part, flag, timer)
-    if part:bandaged() then return read(function() return part[timer](part) > 0 end, false) == true end
+    if part:bandaged() then return Safe.read(function() return part[timer](part) > 0 end, false) == true end
     return part[flag](part) == true
 end
 local function isDeep(part) return has(part, "deepWounded", "getDeepWoundTime") end
@@ -136,7 +133,7 @@ FirstAid.open = open
 -- it has gone.
 local seenInfected = setmetatable({}, {__mode = "k"})
 local function infectionKnown(player, part)
-    if not read(function() return part:isInfectedWound() end, false) then seenInfected[part] = nil; return false end
+    if not Safe.read(function() return part:isInfectedWound() end, false) then seenInfected[part] = nil; return false end
     if seenInfected[part] then return true end
     if part:bandaged() then return false end
     local level = player:getPerkLevel(Perks.Doctor)
@@ -145,7 +142,7 @@ local function infectionKnown(player, part)
     return known
 end
 
-local function typeName(part) return tostring(read(function() return part:getType() end, "")) end
+local function typeName(part) return tostring(Safe.read(function() return part:getType() end, "")) end
 -- Where bleeding kills fastest.
 local weights = {Neck = 30, Head = 20, Torso_Upper = 15, Torso_Lower = 12, Groin = 10, UpperLeg_L = 10, UpperLeg_R = 10}
 -- HSplint's own exclusions.
@@ -158,7 +155,7 @@ local function fractured(part)
     return part:getFractureTime() > 0 and part:getSplintFactor() <= 0 and not unsplintable[typeName(part)]
 end
 local function poulticed(part)
-    return read(function() return part:getPlantainFactor() > 0 or part:getComfreyFactor() > 0 or part:getGarlicFactor() > 0 end, true)
+    return Safe.read(function() return part:getPlantainFactor() > 0 or part:getComfreyFactor() > 0 or part:getGarlicFactor() > 0 end, true)
 end
 local function dressable(part)
     return open(part) or (isStitched(part) and part:getStitchTime() <= FirstAid.policy.goodStitch)
@@ -255,12 +252,11 @@ function FirstAid.forget(player) looks[player] = nil end
 -- prefer: an item the player chose; it serves any role it fits, first.
 local function picker(player, found, rejected, now, prefer)
     local used, here = {}, player:getSquare()
-    local preferID = prefer and read(function() return prefer:getID() end, nil)
+    local preferID = prefer and Safe.read(function() return prefer:getID() end, nil)
     local function key(entry, grade)
         if entry.carried then return {0, grade, 0, 0} end
         if entry.reach then return {0, grade, 1, 0} end
-        local dx, dy = entry.square:getX() - here:getX(), entry.square:getY() - here:getY()
-        return {1, grade, 2, dx * dx + dy * dy}
+        return {1, grade, 2, Geom.dist2(here:getX(), here:getY(), entry.square:getX(), entry.square:getY())}
     end
     local function before(a, b)
         for index = 1, 4 do if a[index] ~= b[index] then return a[index] < b[index] end end
@@ -298,7 +294,7 @@ local function picker(player, found, rejected, now, prefer)
             end
         end
         if all then
-            table.sort(all, function(a, b) return before(a.key, b.key) end)
+            Sort.sort(all, function(a, b) return before(a.key, b.key) end)
             local out = {}
             for _, candidate in ipairs(all) do out[#out + 1] = candidate.entry end
             return out
@@ -457,7 +453,7 @@ function FirstAid.plan(player, options)
         end
     end
     if #list == 0 then return nil end
-    table.sort(list, function(a, b) return a.danger > b.danger end)
+    Sort.sort(list, function(a, b) return a.danger > b.danger end)
     local found = collect(player, options.radius or 0)
     local function chosen(part) return part and options.choice and options.choice(part) or nil end
     local function fresh(part)
@@ -540,7 +536,7 @@ function FirstAid.preview(player, part, radius, choice)
     for _, step in ipairs(chain) do
         have[step.kind] = true
         local entry = step.item or step.tool or step.thread or step.plank or step.alcohol or step.rag or step.herb
-        steps[#steps + 1] = {kind = step.kind, item = entry and read(function() return entry.item:getDisplayName() end, nil),
+        steps[#steps + 1] = {kind = step.kind, item = entry and Safe.read(function() return entry.item:getDisplayName() end, nil),
             carried = entry and entry.carried or false, walk = entry ~= nil and not entry.reach, hands = step.hands == true}
     end
     local missing = {}
@@ -559,7 +555,7 @@ end
 -- Nothing on it at all, read from the game's own timers (a dressing hides the flags, not the timers): no wound of any kind,
 -- no glass, no stitches, no dressing, no break, no infection. First Aid practice works only on such parts.
 function FirstAid.healthy(part)
-    return read(function()
+    return Safe.read(function()
         return not part:bandaged() and not part:bleeding() and not part:haveGlass() and not part:haveBullet()
             and part:getBleedingTime() <= 0 and part:getDeepWoundTime() <= 0 and part:getScratchTime() <= 0
             and part:getCutTime() <= 0 and part:getBiteTime() <= 0 and part:getBurnTime() <= 0 and part:getStitchTime() <= 0
@@ -570,7 +566,7 @@ end
 -- Healed under its dressing: the dressing is still on, but no wound timer is left (scratch, cut, deep wound, bite, burn, bleeding),
 -- no glass, no infection. Nothing in the game takes such a dressing off.
 function FirstAid.healedUnder(part)
-    return read(function()
+    return Safe.read(function()
         return part:bandaged() and not part:haveGlass() and not part:isInfectedWound() and part:getBleedingTime() <= 0
             and part:getDeepWoundTime() <= 0 and part:getScratchTime() <= 0 and part:getCutTime() <= 0 and part:getBiteTime() <= 0
             and part:getBurnTime() <= 0

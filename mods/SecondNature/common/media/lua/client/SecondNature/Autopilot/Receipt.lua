@@ -14,6 +14,7 @@
 local State = require "SecondNature/Core/Data/State"
 local Keys = require "SecondNature/Autopilot/Keys"
 local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Receipt = {}
 Receipt.key = Keys.Receipt
@@ -52,9 +53,7 @@ function Receipt.read(player)
 end
 
 local function write(player, data)
-    local nothing = true
-    for _ in pairs(data.receipts) do nothing = false; break end
-    if nothing and #data.loans == 0 then data = nil end
+    if Tables.isEmpty(data.receipts) and #data.loans == 0 then data = nil end
     -- A table changed in place is still news: State.set files it, and at once: the receipt is what puts things back after a
     -- crash, so it is on the disk before the action it covers is queued (the former Saved.set wrote as it was called).
     -- False when the file was refused (written is false); true when it is written, or cannot be filed yet (the survivor's keys
@@ -93,9 +92,7 @@ function Receipt.owed(player, activity)
     local data = State.get(player, "Receipt")
     if type(data) ~= "table" or data.v ~= Receipt.version then return false end
     if activity then return type(data.receipts) == "table" and data.receipts[activity] ~= nil end
-    if type(data.receipts) == "table" then
-        for _ in pairs(data.receipts) do return true end
-    end
+    if type(data.receipts) == "table" and not Tables.isEmpty(data.receipts) then return true end
     return type(data.loans) == "table" and #data.loans > 0
 end
 

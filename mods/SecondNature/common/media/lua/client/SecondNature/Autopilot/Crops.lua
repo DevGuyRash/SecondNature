@@ -22,6 +22,8 @@ local Chores = require "SecondNature/Autopilot/Chores"
 local Roam = require "SecondNature/Autopilot/Roam"
 local Tending = require "SecondNature/Autopilot/Tending"
 local Wants = require "SecondNature/Autopilot/Wants"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Crops = {}
 Crops.lookMs = 3000
@@ -33,13 +35,11 @@ Crops.cures = {
     {level = "aphidLvl", spray = "Base.GardeningSprayAphids", cure = "Aphids", most = 10, name = "aphids"},
 }
 
-local number, try = Chores.number, Chores.try
-
 local function system() return CFarmingSystem and CFarmingSystem.instance or nil end
 
 local sprayTypes = {}
 for _, row in ipairs(Crops.cures) do sprayTypes[row.spray] = true end
-Wants.define{id = "garden-spray", label = "a garden spray", match = function(_, item) return sprayTypes[try(item, "getFullType")] == true end}
+Wants.define{id = "garden-spray", label = "a garden spray", match = function(_, item) return sprayTypes[Safe.call(item, "getFullType")] == true end}
 
 -- The seed kinds the farming scripts know: full type to the crop it sows.
 local seedKinds
@@ -56,13 +56,13 @@ function Crops.seeds()
     return out
 end
 
-Wants.define{id = "seed", label = "seeds", stock = true, bulk = true, match = function(_, item) return Crops.seeds()[try(item, "getFullType")] ~= nil end}
+Wants.define{id = "seed", label = "seeds", stock = true, bulk = true, match = function(_, item) return Crops.seeds()[Safe.call(item, "getFullType")] ~= nil end}
 
 -- Whether a crop may be sown now: always without growing seasons, else in one of its sowing months.
 function Crops.inSeason(prop)
     local ok, seasons = pcall(function() return getSandboxOptions():getOptionByName("PlantGrowingSeasons"):getValue() == true end)
     if not ok or not seasons or type(prop) ~= "table" or type(prop.sowMonth) ~= "table" then return true end
-    local month = number(try(getGameTime(), "getMonth")) + 1
+    local month = Num.of(Safe.call(getGameTime(), "getMonth"), 0) + 1
     for _, sow in ipairs(prop.sowMonth) do if sow == month then return true end end
     return false
 end
@@ -70,8 +70,8 @@ end
 -- The menu's predicateGoodSeed.
 local function goodSeed(item)
     if not instanceof(item, "Food") then return true end
-    if try(item, "isRotten") == true or try(item, "isCooked") == true or try(item, "isBurnt") == true then return false end
-    if Chores.tag(item, "IS_CUTTING") and try(item, "isFresh") ~= true then return false end
+    if Safe.call(item, "isRotten") == true or Safe.call(item, "isCooked") == true or Safe.call(item, "isBurnt") == true then return false end
+    if Chores.tag(item, "IS_CUTTING") and Safe.call(item, "isFresh") ~= true then return false end
     return true
 end
 
@@ -83,7 +83,7 @@ local function spareSeeds(player, cache)
     local props = farming_vegetableconf and farming_vegetableconf.props or {}
     local good, out = {}, {}
     for _, entry in ipairs(Chores.carried(player).items) do
-        local full = try(entry.item, "getFullType")
+        local full = Safe.call(entry.item, "getFullType")
         if kinds[full] and tostring(full):match("Seeds?$") and goodSeed(entry.item) then
             good[full] = (good[full] or 0) + 1
             if not Chores.inUse(entry.item) then out[#out + 1] = {item = entry.item, holder = entry.holder, typeOfSeed = kinds[full], full = full} end
@@ -105,7 +105,7 @@ local function sprayOf(player, kind, cache)
     if cache.sprays[kind] ~= nil then return cache.sprays[kind] or nil end
     local rows, plain = {}, {}
     for _, entry in ipairs(Chores.carried(player).items) do
-        if try(entry.item, "getFullType") == kind and not Chores.inUse(entry.item) and number(try(entry.item, "getCurrentUses")) >= 1 then
+        if Safe.call(entry.item, "getFullType") == kind and not Chores.inUse(entry.item) and Num.of(Safe.call(entry.item, "getCurrentUses"), 0) >= 1 then
             rows[#rows + 1] = entry
             plain[#plain + 1] = entry.item
         end
@@ -126,7 +126,7 @@ function Crops.scan(player, origin)
         if not sys or not cell then return result end
         local floors = {}
         for _, z in ipairs(Roam.floors(origin)) do floors[z] = true end
-        for index = 1, number(try(sys, "getLuaObjectCount")) do
+        for index = 1, Num.of(Safe.call(sys, "getLuaObjectCount"), 0) do
             local ok, listed = pcall(function() return sys:getLuaObjectByIndex(index) end)
             local x = ok and listed and tonumber(tostring(listed.x))
             local y = ok and listed and tonumber(tostring(listed.y))
@@ -148,44 +148,44 @@ end
 -- The plant at a place, fresh from its object, or nil when it is gone or out of the loaded ground.
 local function live(row)
     local sys = system()
-    local plant = sys and try(sys, "getLuaObjectAt", row.x, row.y, row.z)
-    if plant and try(plant, "getIsoObject") ~= nil then return plant end
+    local plant = sys and Safe.call(sys, "getLuaObjectAt", row.x, row.y, row.z)
+    if plant and Safe.call(plant, "getIsoObject") ~= nil then return plant end
     return nil
 end
 Crops.live = live
 
-local function farming(player) return Perks and Perks.Farming and number(try(player, "getPerkLevel", Perks.Farming)) or 0 end
+local function farming(player) return Perks and Perks.Farming and Num.of(Safe.call(player, "getPerkLevel", Perks.Farming), 0) or 0 end
 
 local function room(player)
-    local limit = number(try(player, "getMaxWeight"))
-    return limit <= 0 or number(try(player, "getInventoryWeight")) < limit
+    local limit = Num.of(Safe.call(player, "getMaxWeight"), 0)
+    return limit <= 0 or Num.of(Safe.call(player, "getInventoryWeight"), 0) < limit
 end
 
 -- What a plant needs that the survivor can give it now, in the order the work is done, or nil: kind is harvest, cure, water or
 -- sow; a dry plant with no water carried is thirsty (a can may be filled for it).
 local function needOf(player, plant, cache)
-    local alive = try(plant, "isAlive") == true
-    if try(plant, "canHarvest") == true then
+    local alive = Safe.call(plant, "isAlive") == true
+    if Safe.call(plant, "canHarvest") == true then
         if room(player) then return {kind = "harvest"} end
         cache.heavy = true
     end
     if plant.state == "seeded" and alive then
         for _, cure in ipairs(Crops.cures) do
-            local level = number(plant[cure.level])
+            local level = Num.of(plant[cure.level], 0)
             local spray = level > 0 and sprayOf(player, cure.spray, cache)
             if spray then
-                local uses = math.min(cure.most, math.ceil(level / (10 + farming(player))), number(try(spray.item, "getCurrentUses")))
+                local uses = math.min(cure.most, math.ceil(level / (10 + farming(player))), Num.of(Safe.call(spray.item, "getCurrentUses"), 0))
                 return {kind = "cure", cure = cure, spray = spray, uses = math.max(1, uses)}
             end
         end
-        local water, needed = number(plant.waterLvl), number(plant.waterNeeded)
+        local water, needed = Num.of(plant.waterLvl, 0), Num.of(plant.waterNeeded, 0)
         if water < needed and water < 100 then
             local wanted = math.min(10, math.ceil((100 - water) / 10))
             local can = Tending.pour(player, 0.2)
             if can then
                 local uses = ISFarmingMenu and ISFarmingMenu.getWaterUsesInteger and ISFarmingMenu.getWaterUsesInteger(can.item)
                     or math.floor(can.liters * 1000 / 200)
-                return {kind = "water", can = can, uses = math.max(1, math.min(wanted, number(uses)))}
+                return {kind = "water", can = can, uses = math.max(1, math.min(wanted, Num.of(uses, 0)))}
             end
             return {kind = "thirsty"}
         end
@@ -207,7 +207,7 @@ function Crops.look(ctx)
     if not origin then ctx.cache.crops = result; return result end
     local found = Crops.scan(player, origin)
     result.outside = found.outside
-    local px, py = number(player:getX()), number(player:getY())
+    local px, py = Num.of(player:getX(), 0), Num.of(player:getY(), 0)
     for _, row in ipairs(found.rows) do
         if not Roam.failed(ctx.plan, row.key) then
             local plant = live(row)
@@ -292,7 +292,7 @@ function Crops.step(ctx, setup)
     if setup.kind == "fill" then return Tending.fillStep(ctx, setup, "crops") end
     local player, plan, row = ctx.player, ctx.plan, setup.row
     local first = live(row) or {}
-    local before = {water = number(first.waterLvl), level = setup.cure and number(first[setup.cure.level]) or 0}
+    local before = {water = Num.of(first.waterLvl, 0), level = setup.cure and Num.of(first[setup.cure.level], 0) or 0}
     -- On a client the server writes the plant's new state a moment after an action ends: there an action that ran is taken at its word.
     local queued
     local function ran() return isClient() and queued ~= nil and queued.secondNatureFinished == true end
@@ -301,8 +301,8 @@ function Crops.step(ctx, setup)
         local plant = live(row)
         if setup.kind == "harvest" then return plant == nil or plant.hasVegetable ~= true end
         if not plant then return false end
-        if setup.kind == "water" then return number(plant.waterLvl) > before.water end
-        if setup.kind == "cure" then return number(plant[setup.cure.level]) < before.level end
+        if setup.kind == "water" then return Num.of(plant.waterLvl, 0) > before.water end
+        if setup.kind == "cure" then return Num.of(plant[setup.cure.level], 0) < before.level end
         -- Sown when the seed is spent (a furrow another player sowed first is not this survivor's work).
         return plant.state ~= "plow" and not player:getInventory():contains(setup.seed)
     end

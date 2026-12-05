@@ -31,9 +31,9 @@
 local Chores = require "SecondNature/Autopilot/Chores"
 local Wants = require "SecondNature/Autopilot/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local CraftKit = {}
-local number, try, idOf = Chores.number, Chores.try, Chores.idOf
 
 -- Uses of a drainable that a loop leaves; how many times a recipe may repeat in a loop; how many recipes a chain follows on;
 -- the most work the loop search does (it runs once, on the whole catalogue).
@@ -105,16 +105,16 @@ function CraftKit.read(recipe)
     if not name then return nil end
     local rec = {recipe = recipe, name = name, perks = {}, levels = {}, slots = {}, outputs = {},
         title = Safe.read(function() return recipe:getTranslationName() end, name),
-        time = number(Safe.read(function() return recipe:getTime() end, 100))}
-    for index = 0, number(Safe.read(function() return recipe:getXPAwardCount() end, 0)) - 1 do
+        time = Num.of(Safe.read(function() return recipe:getTime() end, 100), 0)}
+    for index = 0, Num.of(Safe.read(function() return recipe:getXPAwardCount() end, 0), 0) - 1 do
         local award = Safe.read(function() return recipe:getXPAward(index) end)
         local id = award and Safe.read(function() return award:getPerk():getId() end)
-        if id then rec.perks[id] = (rec.perks[id] or 0) + number(Safe.read(function() return award:getAmount() end, 0)) end
+        if id then rec.perks[id] = (rec.perks[id] or 0) + Num.of(Safe.read(function() return award:getAmount() end, 0), 0) end
     end
-    for index = 0, number(Safe.read(function() return recipe:getRequiredSkillCount() end, 0)) - 1 do
+    for index = 0, Num.of(Safe.read(function() return recipe:getRequiredSkillCount() end, 0), 0) - 1 do
         local need = Safe.read(function() return recipe:getRequiredSkill(index) end)
         local id = need and Safe.read(function() return need:getPerk():getId() end)
-        if id then rec.levels[id] = number(Safe.read(function() return need:getLevel() end, 0)) end
+        if id then rec.levels[id] = Num.of(Safe.read(function() return need:getLevel() end, 0), 0) end
     end
     local tags = Safe.read(function() return recipe:getTags() end)
     for index = 0, tags and tags:size() - 1 or -1 do
@@ -154,10 +154,10 @@ function CraftKit.read(recipe)
             if fire then rec.fire = true end
             -- How many items of each kind the slot takes (getAmount of the kind): a line with kinds of their own amounts ("item 4 [Base.A;2:Base.B]")
             -- takes 4 of A or 2 of B, and no amount of its own.
-            local per, count = nil, math.max(1, number(Safe.read(function() return input:getIntAmount() end, 1)))
+            local per, count = nil, math.max(1, Num.of(Safe.read(function() return input:getIntAmount() end, 1), 0))
             local amounts = {}
             for _, kind in ipairs(keep and {} or types) do
-                amounts[kind] = number(Safe.read(function() return input:getAmount(kind) end, count))
+                amounts[kind] = Num.of(Safe.read(function() return input:getAmount(kind) end, count), 0)
                 count = math.max(count, amounts[kind])
             end
             for kind, each in pairs(amounts) do
@@ -175,13 +175,13 @@ function CraftKit.read(recipe)
         if isItem(output) then
             local kinds = names(Safe.read(function() return output:getPossibleResultItems() end))
             if #kinds == 1 then
-                rec.outputs[#rec.outputs + 1] = {type = kinds[1], count = math.max(1, number(Safe.read(function() return output:getIntAmount() end, 1))),
-                    chance = number(Safe.read(function() return output:getChance() end, 1))}
+                rec.outputs[#rec.outputs + 1] = {type = kinds[1], count = math.max(1, Num.of(Safe.read(function() return output:getIntAmount() end, 1), 0)),
+                    chance = Num.of(Safe.read(function() return output:getChance() end, 1), 0)}
             else
                 -- One mapped output can be split into a variant a result; with two, the results go with each other: left vague.
                 local results = not rec.vague and mapping(recipe, rec.slots)
-                rec.mapped = results and {count = math.max(1, number(Safe.read(function() return output:getIntAmount() end, 1))),
-                    chance = number(Safe.read(function() return output:getChance() end, 1)), results = results} or nil
+                rec.mapped = results and {count = math.max(1, Num.of(Safe.read(function() return output:getIntAmount() end, 1), 0)),
+                    chance = Num.of(Safe.read(function() return output:getChance() end, 1), 0), results = results} or nil
                 rec.vague = true
             end
         end
@@ -629,7 +629,7 @@ local function hereItems(player, floor) return require("SecondNature/Autopilot/C
 local function holdings(player)
     local all = Chores.totals(player)
     for _, item in ipairs(hereItems(player, floorOf(player))) do
-        local kind = try(item, "getFullType")
+        local kind = Safe.call(item, "getFullType")
         if kind then all[kind] = (all[kind] or 0) + 1 end
     end
     return all
@@ -645,7 +645,7 @@ local function survey(ctx)
     -- The craft surface within two tiles, found once for every recipe that wants one.
     s.surface = Safe.read(function() return HandcraftLogic.new(player, nil, nil):findCraftSurface(player, 2) end)
     local function count(item, have, free)
-        local kind = try(item, "getFullType")
+        local kind = Safe.call(item, "getFullType")
         if not kind then return end
         have[kind] = (have[kind] or 0) + 1
         if not Chores.guarded(item) and not Chores.fullBag(item) then
@@ -661,7 +661,7 @@ local function survey(ctx)
     for kind, n in pairs(s.have) do s.here[kind] = n end
     for _, item in ipairs(hereItems(player, s.floor)) do
         count(item, s.here, s.hereFree)
-        local kind = try(item, "getFullType")
+        local kind = Safe.call(item, "getFullType")
         if kind then s.stock[kind] = (s.stock[kind] or 0) + 1 end
     end
     -- What lies at the source of stock borrowed for this plan counts toward the last five.
@@ -670,7 +670,7 @@ local function survey(ctx)
             local held = Safe.read(function() return loan.origin:getItems() end)
             local n = 0
             for index = 0, held and held:size() - 1 or -1 do
-                if try(held:get(index), "getFullType") == loan.fullType then n = n + 1 end
+                if Safe.call(held:get(index), "getFullType") == loan.fullType then n = n + 1 end
             end
             s.stock[loan.fullType] = (s.stock[loan.fullType] or 0) + n
         end
@@ -727,7 +727,7 @@ local function usable(ctx, s, rec)
     if rec.burns and CraftKit.fuelKeep() == nil then return false end
     if rec.fire and away(ctx.player) then return false end
     -- The game's craft action stops in the dark unless the recipe says otherwise (ISHandcraftAction:update).
-    if not rec.dark and try(ctx.player, "tooDarkToRead") == true then s.dark = true; return false end
+    if not rec.dark and Safe.call(ctx.player, "tooDarkToRead") == true then s.dark = true; return false end
     if rec.free then return true end
     if not rec.station then return false end
     local station = stationFor(ctx, s, rec)
@@ -865,7 +865,7 @@ local function craftOf(s, rec, anchor, leave, loop, spare, station, lead)
         if loop and not spare then
             local free, at = freeFor(s, rec), nil
             for n, other in ipairs(loop.recs) do if other == rec then at = n end end
-            local anchorKind = anchor and try(anchor, "getFullType")
+            local anchorKind = anchor and Safe.call(anchor, "getFullType")
             chosen = {}
             for index, slot in ipairs(rec.slots) do
                 if not slot.keep and not slot.uses and not slot.fuel and #slot.types < 200 then
@@ -888,14 +888,14 @@ local function craftOf(s, rec, anchor, leave, loop, spare, station, lead)
         local gives = loop and not spare and not lead and loopGives(loop)
         local tally = {}
         for _, input in ipairs(inputs or {}) do
-            local taken = try(input, "getFullType")
+            local taken = Safe.call(input, "getFullType")
             if taken and loop and rec.consumed[taken] then tally[taken] = (tally[taken] or 0) + 1 end
             if gives and taken and rec.consumed[taken] and not gives[taken] and not (rec.fuel and rec.fuel[taken]) then return nil end
             -- Uses of a drainable: what is left after this craft must stay above what the cycle or the reserve asks. Only a real
             -- drainable has uses to count (an ordinary item reports one).
             -- A charge a station fills (a crucible of glass) is used to the end: it is made again, not kept in reserve.
-            if leave > 0 and drainable(input) and not CraftKit.catalog().makers[try(input, "getFullType") or ""] then
-                local left, kind = number(try(input, "getCurrentUses")), try(input, "getFullType")
+            if leave > 0 and drainable(input) and not CraftKit.catalog().makers[Safe.call(input, "getFullType") or ""] then
+                local left, kind = Num.of(Safe.call(input, "getCurrentUses"), 0), Safe.call(input, "getFullType")
                 for _, slot in ipairs(rec.slots) do
                     if (slot.uses or (slot.fuel and slot.partial and slot.partial[kind])) and not (slot.whole and slot.whole[kind]) and left - slot.count < leave then
                         for _, t in ipairs(slot.types) do if t == kind then return nil end end
@@ -911,12 +911,12 @@ local function craftOf(s, rec, anchor, leave, loop, spare, station, lead)
     -- up); or, with nothing used up, when the XP comes. A survivor who has walked off leaves an untouched anchor behind: that is not a
     -- craft made.
     if anchor then
-        local id = idOf(anchor)
+        local id = Chores.idOf(anchor)
         craft.gone = function(player)
             if craft.performed == false then return false end
             if Chores.find(player, id) then return false end
             for _, item in ipairs(hereItems(player, floorOf(player))) do
-                if idOf(item) == id then return false end
+                if Chores.idOf(item) == id then return false end
             end
             return true
         end
@@ -995,7 +995,7 @@ local function craftNow(ctx, s, rec, leave, loop, perk, spare, rider, lead)
         -- Nothing is used up (sharpening a blade, mending a saw: both inputs are tools): the game picks them, and the XP shows it.
         local craft = craftOf(s, rec, nil, leave, loop, spare, station, lead)
         local perkObject = Perks and Perks[perk]
-        craft.measure = function(player) return -number(try(player:getXp(), "getXP", perkObject)) end
+        craft.measure = function(player) return -Num.of(Safe.call(player:getXp(), "getXP", perkObject), 0) end
         anchors[1] = craft
     end
     if #anchors == 0 then return nil end
@@ -1100,7 +1100,7 @@ function CraftKit.weightOf(rec)
     if not rec.base then return require("SecondNature/Autopilot/Carry").recipeWeight(rec.recipe) end
     local total = 0
     for _, output in ipairs(rec.outputs) do
-        total = total + output.count * number(Safe.read(function() return getScriptManager():getItem(output.type):getActualWeight() end, 0))
+        total = total + output.count * Num.of(Safe.read(function() return getScriptManager():getItem(output.type):getActualWeight() end, 0), 0)
     end
     return total
 end
@@ -1396,8 +1396,8 @@ function CraftKit.choose(ctx, perk, options)
     local key = perk .. (options.loopsOnly and ":loops" or "") .. (ctx.rider and ":rider" or "")
     local at, row = getTimestampMs(), recent[key]
     -- What is carried, the level, and where the survivor stands (a walk to a station ends somewhere else).
-    local stamp = #s.carried.items .. "|" .. ctx.level .. "|" .. math.floor(number(try(ctx.player, "getX"))) .. ","
-        .. math.floor(number(try(ctx.player, "getY")))
+    local stamp = #s.carried.items .. "|" .. ctx.level .. "|" .. math.floor(Num.of(Safe.call(ctx.player, "getX"), 0)) .. ","
+        .. math.floor(Num.of(Safe.call(ctx.player, "getY"), 0))
     if row and row.player == ctx.player and row.plan == ctx.plan and row.stamp == stamp and at >= row.at and at - row.at < 1500 then
         s.fireWait = row.fireWait
         return row.setup, row.why
@@ -1666,7 +1666,7 @@ function CraftKit.need(ctx, perk, options)
     for _, row in ipairs(list) do
         local found = state and Supplies.chooseWant(ctx.player, "craft:" .. row.rec.name .. ":" .. row.index, collect, state.rejected, nil, 10)
         if found then
-            pick, kind = row, not row.slot.keep and try(found.item, "getFullType") or nil
+            pick, kind = row, not row.slot.keep and Safe.call(found.item, "getFullType") or nil
             break
         end
     end
@@ -1699,7 +1699,7 @@ Wants.family("craft", function(param)
     for _, kind in ipairs(slot.types) do set[kind] = not only or kind == only end
     local many = only ~= nil and not slot.keep and not slot.uses
     return {label = only and labelOf({types = {only}}) or labelOf(slot), stock = not slot.keep, bulk = many,
-        match = function(_, item) return set[try(item, "getFullType")] == true and not Chores.inUse(item) end}
+        match = function(_, item) return set[Safe.call(item, "getFullType")] == true and not Chores.inUse(item) end}
 end)
 
 -- ------------------------------------------------------------------ one craft
@@ -1729,7 +1729,7 @@ function CraftKit.settle(ctx, setup, before, units)
     local made = {}
     local function scan(items)
         for _, item in ipairs(items) do
-            local id, kind = idOf(item), try(item, "getFullType")
+            local id, kind = Chores.idOf(item), Safe.call(item, "getFullType")
             if id and not before[id] and kind and (rec.vague or kinds[kind]) then made[#made + 1] = item; before[id] = true end
         end
     end
@@ -1873,7 +1873,7 @@ function CraftKit.step(ctx, setup)
     end
     CraftKit.forgetChoice()
     local before = Supplies.inventoryIDs(player)
-    for _, item in ipairs(hereItems(player, floorOf(player))) do before[idOf(item)] = true end
+    for _, item in ipairs(hereItems(player, floorOf(player))) do before[Chores.idOf(item)] = true end
     local step = Chores.craftStep(ctx, setup, ctx.entry.id .. "-craft", setup.rec.time * CraftKit.msPerTime)
     local Stations = require "SecondNature/Autopilot/Stations"
     step.done = function()

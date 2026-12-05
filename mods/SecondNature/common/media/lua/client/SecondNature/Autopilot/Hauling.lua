@@ -13,6 +13,8 @@ local Roam = require "SecondNature/Autopilot/Roam"
 local Receipt = require "SecondNature/Autopilot/Receipt"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Storage = require "SecondNature/Autopilot/Storage"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Hauling = {}
 Hauling.types = {["Base.Log"] = true, ["Base.LogStacks2"] = true, ["Base.LogStacks3"] = true, ["Base.LogStacks4"] = true}
@@ -21,17 +23,15 @@ Hauling.home, Hauling.reach = 2, 3
 -- What a square's floor holds (ISDropWorldItemAction:isValid), and how long a look at the circle is kept (ms).
 Hauling.floorLimit, Hauling.lookMs = 50, 3000
 
-local number, try = Chores.number, Chores.try
-
-local function weightOf(item) return number(try(item, "getActualWeight") or try(item, "getWeight")) end
+local function weightOf(item) return Num.of(Safe.call(item, "getActualWeight") or Safe.call(item, "getWeight"), 0) end
 
 local function list(value)
     local out = {}
-    for index = 0, value and number(try(value, "size")) - 1 or -1 do out[#out + 1] = value:get(index) end
+    for index = 0, value and Num.of(Safe.call(value, "size"), 0) - 1 or -1 do out[#out + 1] = value:get(index) end
     return out
 end
 
-local function isLog(item) return item ~= nil and Hauling.types[try(item, "getFullType")] == true end
+local function isLog(item) return item ~= nil and Hauling.types[Safe.call(item, "getFullType")] == true end
 
 -- The logs lying in the circle, away from the origin and not in someone else's safehouse, as {item, world, square, x, y, z}.
 function Hauling.scan(player, origin)
@@ -40,8 +40,8 @@ function Hauling.scan(player, origin)
         Roam.squares(origin, function(square, x, y, z)
             if z == origin.z and math.abs(x - origin.x) <= Hauling.home and math.abs(y - origin.y) <= Hauling.home then return end
             if not Storage.permitted(player, square) then return end
-            for _, world in ipairs(list(try(square, "getWorldObjects"))) do
-                local item = try(world, "getItem")
+            for _, world in ipairs(list(Safe.call(square, "getWorldObjects"))) do
+                local item = Safe.call(world, "getItem")
                 if isLog(item) then logs[#logs + 1] = {item = item, world = world, square = square, x = x, y = y, z = z, weight = weightOf(item), key = x .. ":" .. y .. ":" .. z} end
             end
         end)
@@ -81,7 +81,7 @@ end
 local function outsideText(player, origin)
     local tiles = Roam.cached("logs-outside", player, origin, 10000, function()
         return Roam.nearestOutside(origin, function(square)
-            for _, world in ipairs(list(try(square, "getWorldObjects"))) do if isLog(try(world, "getItem")) then return true end end
+            for _, world in ipairs(list(Safe.call(square, "getWorldObjects"))) do if isLog(Safe.call(world, "getItem")) then return true end end
             return false
         end) or false
     end)
@@ -98,16 +98,16 @@ end
 
 -- Whether this much more weight keeps the survivor within what it can carry, and has room in the main inventory.
 local function fits(player, item, extra)
-    local limit = number(try(player, "getMaxWeight"))
-    local carried = number(try(player, "getInventoryWeight"))
+    local limit = Num.of(Safe.call(player, "getMaxWeight"), 0)
+    local carried = Num.of(Safe.call(player, "getInventoryWeight"), 0)
     if limit > 0 and carried + extra + weightOf(item) > limit then return false end
-    return try(player:getInventory(), "hasRoomFor", player, item) ~= false
+    return Safe.call(player:getInventory(), "hasRoomFor", player, item) ~= false
 end
 
 -- Containers that take no logs: stoves, fires and fridges.
 local function cooks(object, container)
     if instanceof(object, "IsoStove") or instanceof(object, "IsoFireplace") or instanceof(object, "IsoBarbecue") then return true end
-    local kind = tostring(try(container, "getType") or "")
+    local kind = tostring(Safe.call(container, "getType") or "")
     return kind:find("fridge", 1, true) ~= nil or kind:find("freezer", 1, true) ~= nil
 end
 
@@ -125,10 +125,10 @@ function Hauling.dropPlace(player, origin, items, floorOnly)
         for y = origin.y - reach, origin.y + reach do
             local square = cell:getGridSquare(x, y, origin.z)
             if square and Storage.permitted(player, square) then
-                for _, object in ipairs(list(try(square, "getObjects"))) do
-                    local container = try(object, "getContainer")
+                for _, object in ipairs(list(Safe.call(square, "getObjects"))) do
+                    local container = Safe.call(object, "getContainer")
                     if container and not instanceof(object, "IsoWorldInventoryObject") and not cooks(object, container)
-                            and try(container, "isItemAllowed", items[1]) ~= false and try(container, "hasRoomFor", player, total) == true then
+                            and Safe.call(container, "isItemAllowed", items[1]) ~= false and Safe.call(container, "hasRoomFor", player, total) == true then
                         local away = (x - origin.x) ^ 2 + (y - origin.y) ^ 2
                         if not bestAway or away < bestAway then best, bestAway = {container = container, square = square}, away end
                     end
@@ -144,10 +144,10 @@ function Hauling.dropPlace(player, origin, items, floorOnly)
     for dx = -1, 1 do
         for dy = -1, 1 do
             local square = (dx ~= 0 or dy ~= 0) and cell:getGridSquare(origin.x + dx, origin.y + dy, origin.z)
-            if square and Storage.permitted(player, square) and not try(here, "isBlockedTo", square) then candidates[#candidates + 1] = square end
+            if square and Storage.permitted(player, square) and not Safe.call(here, "isBlockedTo", square) then candidates[#candidates + 1] = square end
         end
     end
-    for _, square in ipairs(candidates) do room[square] = Hauling.floorLimit - number(try(square, "getTotalWeightOfItemsOnFloor")) end
+    for _, square in ipairs(candidates) do room[square] = Hauling.floorLimit - Num.of(Safe.call(square, "getTotalWeightOfItemsOnFloor"), 0) end
     for _, item in ipairs(items) do
         local placed
         for _, square in ipairs(candidates) do
@@ -169,7 +169,7 @@ function Hauling.choose(ctx)
     if not origin then return nil, "No roaming origin" end
     local carried = Hauling.carried(player)
     local logs = open(ctx.plan, Hauling.scan(player, origin))
-    local px, py = number(player:getX()), number(player:getY())
+    local px, py = Num.of(player:getX(), 0), Num.of(player:getY(), 0)
     table.sort(logs, function(a, b) return (a.x - px) ^ 2 + (a.y - py) ^ 2 < (b.x - px) ^ 2 + (b.y - py) ^ 2 end)
     -- The nearest square with a log that still fits: every log there that fits, one after another.
     local heaviest
@@ -196,7 +196,7 @@ function Hauling.choose(ctx)
     end
     if heaviest then
         return nil, "A log (" .. heaviest.weight .. ") would take the survivor past what it can carry ("
-            .. string.format("%.1f", number(try(player, "getInventoryWeight"))) .. " of " .. number(try(player, "getMaxWeight")) .. ")"
+            .. string.format("%.1f", Num.of(Safe.call(player, "getInventoryWeight"), 0)) .. " of " .. Num.of(Safe.call(player, "getMaxWeight"), 0) .. ")"
     end
     return nil, Hauling.nothing(player, ctx.state)
 end

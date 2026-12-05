@@ -16,6 +16,8 @@
 --   * Rep periods are the ones ISFitnessAction:serverStart emulates; Fitness:init() fills the game's exercise table, which the
 --     panel does on opening, so it is called here before the action is made.
 local Endurance = require "SecondNature/Autopilot/Endurance"
+local Chores = require "SecondNature/Autopilot/Chores"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Exercise = {}
 
@@ -49,17 +51,14 @@ end
 
 local function moodle(player, kind)
     local ok, value = pcall(function() return player:getMoodles():getMoodleLevel(kind) end)
-    return ok and tonumber(tostring(value)) or 0
+    return ok and Num.of(value, 0) or 0
 end
-
-local function number(value) return tonumber(tostring(value)) or 0 end
-local function idOf(item) return item and number(item:getID()) or false end
 
 -- Lifestyle refuses Yoga at this Endurance or less (ZenWellnessContextMenu getIsExhausted, by Yoga.Exhaustion: 2, 3 (the
 -- default) or 4; 1 never refuses it). A set can start lower (above 0.5), so it would always come before Yoga's turn.
 local yogaLimits = {[2] = 0.8, [3] = 0.6, [4] = 0.3}
 function Exercise.yogaLimit()
-    local key = SandboxVars and SandboxVars.Yoga and tonumber(tostring(SandboxVars.Yoga.Exhaustion)) or 3
+    local key = SandboxVars and SandboxVars.Yoga and Num.of(SandboxVars.Yoga.Exhaustion) or 3
     return yogaLimits[key]
 end
 
@@ -179,7 +178,7 @@ function Exercise.capture(ctx, _, previous)
     local p = ctx.player
     local primary, secondary = p:getPrimaryHandItem(), p:getSecondaryHandItem()
     if not primary and not secondary then return nil end
-    return {v = 1, startedAt = ctx.now or 0, hands = {primary = idOf(primary), secondary = idOf(secondary)}}
+    return {v = 1, startedAt = ctx.now or 0, hands = {primary = Chores.idOf(primary), secondary = Chores.idOf(secondary)}}
 end
 
 local function find(player, id)
@@ -189,7 +188,7 @@ local function find(player, id)
         local list = container:getItems()
         for index = 0, list:size() - 1 do
             local item = list:get(index)
-            if item and idOf(item) == id then found = item; return end
+            if item and Chores.idOf(item) == id then found = item; return end
         end
         for index = 0, list:size() - 1 do
             local item = list:get(index)
@@ -205,7 +204,7 @@ function Exercise.restore(ctx, record)
     local hands, player = record.hands, ctx.player
     if not hands then return nil end
     local primary, secondary = player:getPrimaryHandItem(), player:getSecondaryHandItem()
-    local livePrimary, liveSecondary = idOf(primary), idOf(secondary)
+    local livePrimary, liveSecondary = Chores.idOf(primary), Chores.idOf(secondary)
     local two = hands.primary and hands.primary == hands.secondary
     local function step(hand, id, live, item)
         local wanted = id and find(player, id)

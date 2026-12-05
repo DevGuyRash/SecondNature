@@ -18,30 +18,20 @@ local Grid = require "SecondNature/Autopilot/Grid"
 local Wants = require "SecondNature/Autopilot/Wants"
 local Theme = require "SecondNature/Autopilot/Theme"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Chores = {}
 
-local function number(value) return tonumber(tostring(value)) or 0 end
-Chores.number = number
-
--- A method's answer, or nil: never throws, whatever the item is.
-local function try(object, method, ...)
-    local call = object and object[method]
-    if type(call) ~= "function" then return nil end
-    local ok, value = pcall(call, object, ...)
-    if ok then return value end
-end
-Chores.try = try
-
-function Chores.idOf(item) return item and number(try(item, "getID")) or false end
+-- An item's id (its getID), or false for no item.
+function Chores.idOf(item) return item and Num.of(Safe.call(item, "getID"), 0) or false end
 
 -- Whether an item has one of the game's tags, by its ItemTag name ("THREAD", "SCISSORS").
 function Chores.tag(item, name)
     local tag = ItemTag and ItemTag[name]
-    return tag ~= nil and try(item, "hasTag", tag) == true
+    return tag ~= nil and Safe.call(item, "hasTag", tag) == true
 end
 
-function Chores.name(item) return try(item, "getDisplayName") or try(item, "getFullType") or "an item" end
+function Chores.name(item) return Safe.call(item, "getDisplayName") or Safe.call(item, "getFullType") or "an item" end
 
 -- ------------------------------------------------------------------ what is carried
 
@@ -76,9 +66,9 @@ end
 function Chores.inUse(item)
     if Grid.favorite(item) then return "favourite" end
     -- Worn clothing counts as equipped too (IsoGameCharacter.isEquipped), so worn is asked first.
-    if try(item, "isWorn") == true then return "worn" end
-    if try(item, "isEquipped") == true then return "held" end
-    local slot = try(item, "getAttachedSlot")
+    if Safe.call(item, "isWorn") == true then return "worn" end
+    if Safe.call(item, "isEquipped") == true then return "held" end
+    local slot = Safe.call(item, "getAttachedSlot")
     if type(slot) == "number" and slot >= 0 then return "attached" end
     return nil
 end
@@ -87,12 +77,12 @@ end
 function Chores.guarded(item)
     local why = Chores.inUse(item)
     if why then return why end
-    local holder = try(item, "getContainer")
+    local holder = Safe.call(item, "getContainer")
     for _ = 1, 5 do
-        local bag = holder and try(holder, "getContainingItem")
+        local bag = holder and Safe.call(holder, "getContainingItem")
         if not bag then return nil end
         if Grid.favorite(bag) then return "in a favourite bag" end
-        holder = try(bag, "getContainer")
+        holder = Safe.call(bag, "getContainer")
     end
 end
 
@@ -139,7 +129,7 @@ Chores.keep = 5
 function Chores.totals(player)
     local totals = {}
     for _, entry in ipairs(Chores.carried(player).items) do
-        local kind = try(entry.item, "getFullType")
+        local kind = Safe.call(entry.item, "getFullType")
         totals[kind] = (totals[kind] or 0) + 1
     end
     return totals
@@ -149,7 +139,7 @@ end
 function Chores.surplus(player, items)
     local totals, taken, out = Chores.totals(player), {}, {}
     for _, item in ipairs(items) do
-        local kind = try(item, "getFullType")
+        local kind = Safe.call(item, "getFullType")
         taken[kind] = (taken[kind] or 0) + 1
         if (totals[kind] or 0) - taken[kind] >= Chores.keep then out[#out + 1] = item end
     end
@@ -268,16 +258,16 @@ function Chores.reset() typeSets = {} end
 -- A bag, pack or box with something in it: a craft that uses it up would destroy what it holds.
 function Chores.fullBag(item)
     if not (item and instanceof(item, "InventoryContainer")) then return false end
-    local inner = try(item, "getInventory")
-    local list = inner and try(inner, "getItems")
-    return list ~= nil and number(try(list, "size")) > 0
+    local inner = Safe.call(item, "getInventory")
+    local list = inner and Safe.call(inner, "getItems")
+    return list ~= nil and Num.of(Safe.call(list, "size"), 0) > 0
 end
 
 -- A tool with so little condition left that its next use could break it (a craft that keeps a tool may still wear it).
 Chores.toolFloor = 2
 function Chores.toolWorn(item)
-    local condition = try(item, "getCondition")
-    return condition ~= nil and number(condition) <= Chores.toolFloor
+    local condition = Safe.call(item, "getCondition")
+    return condition ~= nil and Num.of(condition, 0) <= Chores.toolFloor
 end
 
 -- A candidate may name `consumed`, the full types its recipe uses up: the last five are then kept of each of those kinds
@@ -300,12 +290,12 @@ function Chores.probe(ctx, candidates, limit)
         if logic then
             -- Nothing the game picked may be protected (a favourite, a worn or held knife), and what the craft uses up of the
             -- anchor's kind must leave the last five.
-            local kind, ok = try(candidate.anchor, "getFullType"), true
+            local kind, ok = Safe.call(candidate.anchor, "getFullType"), true
             local takes = {}
             if not candidate.consumed and kind then takes[kind] = 0 end
             for _, input in ipairs(inputs or {}) do
                 if Chores.guarded(input) then ok = false end
-                local full = try(input, "getFullType")
+                local full = Safe.call(input, "getFullType")
                 if candidate.tools and candidate.tools[full] and Chores.toolWorn(input) then ok = false end
                 if (input == candidate.anchor or (candidate.consumed and candidate.consumed[full])) and Chores.fullBag(input) then ok = false end
                 if candidate.consumed then
@@ -440,7 +430,7 @@ end
 function Chores.entry(spec)
     local function count(ctx)
         local ok, value = pcall(spec.count, ctx)
-        return ok and number(value) or 0
+        return ok and Num.of(value, 0) or 0
     end
     -- The one cache: the Start list asks on every refresh, which reads the bags, so a count is kept a couple of seconds
     -- (a start itself, fresh, looks again).

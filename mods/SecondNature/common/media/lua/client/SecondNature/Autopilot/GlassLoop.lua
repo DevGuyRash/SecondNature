@@ -42,6 +42,8 @@ local Roam = require "SecondNature/Autopilot/Roam"
 local State = require "SecondNature/Core/Data/State"
 local Keys = require "SecondNature/Autopilot/Keys"
 local Storage = require "SecondNature/Autopilot/Storage"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local GlassLoop = {}
 GlassLoop.id = "firstaid"
@@ -53,21 +55,20 @@ GlassLoop.startMargin = 10
 -- step of the way out is tried again (ms); walks tried before the glass counts as out of reach.
 GlassLoop.approachMs, GlassLoop.cutMs, GlassLoop.retryMs, GlassLoop.walkTries = 60000, 10000, 2000, 2
 
-local number, try = Chores.number, Chores.try
 local retryAt = setmetatable({}, {__mode = "k"})
 -- Glass it could not get to, by square, until when (ms): passed over for ten minutes.
 local unreachable = {}
 GlassLoop.unreachableMs = 600000
 local function now() return getTimestampMs() end
 
-local function typeName(part) return tostring(try(part, "getType") or "") end
+local function typeName(part) return tostring(Safe.call(part, "getType") or "") end
 local function isFoot(part) local name = typeName(part); return name == "Foot_L" or name == "Foot_R" end
 GlassLoop.isFoot = isFoot
 
 local function bodyParts(player)
     local list = {}
-    local all = try(try(player, "getBodyDamage"), "getBodyParts")
-    for index = 0, all and number(try(all, "size")) - 1 or -1 do list[#list + 1] = all:get(index) end
+    local all = Safe.call(Safe.call(player, "getBodyDamage"), "getBodyParts")
+    for index = 0, all and Num.of(Safe.call(all, "size"), 0) - 1 or -1 do list[#list + 1] = all:get(index) end
     return list
 end
 
@@ -90,7 +91,7 @@ function GlassLoop.holds(player, part) return isFoot(part) and GlassLoop.round(p
 
 -- ------------------------------------------------------------------ the glass
 
-function GlassLoop.hasGlass(square) return square ~= nil and try(square, "getBrokenGlass") ~= nil end
+function GlassLoop.hasGlass(square) return square ~= nil and Safe.call(square, "getBrokenGlass") ~= nil end
 function GlassLoop.onGlass(player) return GlassLoop.hasGlass(player:getSquare()) end
 
 local function squareAt(spot)
@@ -187,19 +188,19 @@ end
 
 -- ------------------------------------------------------------------ the survivor
 
-function GlassLoop.health(player) return number(try(try(player, "getBodyDamage"), "getOverallBodyHealth")) end
+function GlassLoop.health(player) return Num.of(Safe.call(Safe.call(player, "getBodyDamage"), "getOverallBodyHealth"), 0) end
 function GlassLoop.startHealth() return math.min(100, Options.glassHealth() + GlassLoop.startMargin) end
 
 -- An infected wound anywhere, by the game's own flag (even one the survivor's First Aid level would not show yet): its part's name.
 function GlassLoop.infection(player)
     for _, part in ipairs(bodyParts(player)) do
-        if try(part, "isInfectedWound") == true then return FirstAid.partName(part) end
+        if Safe.call(part, "isInfectedWound") == true then return FirstAid.partName(part) end
     end
 end
 
 local function bleeding(player, feetToo)
     for _, part in ipairs(bodyParts(player)) do
-        if (feetToo or not isFoot(part)) and try(part, "bleeding") == true then return true end
+        if (feetToo or not isFoot(part)) and Safe.call(part, "bleeding") == true then return true end
     end
     return false
 end
@@ -219,7 +220,7 @@ local function stitches(player)
         if not Grid.favorite(item) then
             if FirstAid.roles.suture.match(item) then sutures = sutures + 1
             elseif FirstAid.roles.needle.match(item) then needle = true
-            elseif FirstAid.roles.thread.match(item) then thread = thread + math.max(1, number(try(item, "getCurrentUses"))) end
+            elseif FirstAid.roles.thread.match(item) then thread = thread + math.max(1, Num.of(Safe.call(item, "getCurrentUses"), 0)) end
         end
     end
     return sutures + (needle and thread or 0)
@@ -251,21 +252,21 @@ end
 local slots = {"SHOES", "SOCKS"}
 local function wornIn(player, slot)
     local location = ItemBodyLocation and ItemBodyLocation[slot]
-    local worn = try(player, "getWornItems")
-    return location and worn and try(worn, "getItem", location) or nil
+    local worn = Safe.call(player, "getWornItems")
+    return location and worn and Safe.call(worn, "getItem", location) or nil
 end
 -- What comes off for a round: the shoes and socks worn, shoes first, but not broken ones.
 function GlassLoop.worn(player)
     local list = {}
     for _, slot in ipairs(slots) do
         local item = wornIn(player, slot)
-        if item and try(item, "isBroken") ~= true then list[#list + 1] = {item = item, slot = slot} end
+        if item and Safe.call(item, "isBroken") ~= true then list[#list + 1] = {item = item, slot = slot} end
     end
     return list
 end
 
 local function footGlass(player)
-    for _, foot in ipairs(GlassLoop.feet(player)) do if try(foot, "haveGlass") == true then return foot end end
+    for _, foot in ipairs(GlassLoop.feet(player)) do if Safe.call(foot, "haveGlass") == true then return foot end end
 end
 
 -- Any wound first aid would see to now.
@@ -410,7 +411,7 @@ end
 local function feetReady(player)
     for _, foot in ipairs(GlassLoop.feet(player)) do
         if not FirstAid.healthy(foot) then
-            local stitchTime = number(try(foot, "getStitchTime"))
+            local stitchTime = Num.of(Safe.call(foot, "getStitchTime"), 0)
             if stitchTime > 0 and stitchTime > FirstAid.policy.goodStitch then
                 return {kind = "unstitch", part = foot, label = "Taking the healed stitches out: " .. FirstAid.partName(foot), gather = {}}
             elseif stitchTime > 0 then
@@ -450,8 +451,8 @@ end
 
 -- ------------------------------------------------------------------ the method
 
-local function xpOf(player) return number(try(try(player, "getXp"), "getXP", Perks.Doctor)) end
-local function position(player) return math.floor(number(player:getX()) * 2) * 100000 + math.floor(number(player:getY()) * 2) end
+local function xpOf(player) return Num.of(Safe.call(Safe.call(player, "getXp"), "getXP", Perks.Doctor), 0) end
+local function position(player) return math.floor(Num.of(player:getX(), 0) * 2) * 100000 + math.floor(Num.of(player:getY(), 0) * 2) end
 
 -- Where the round goes next from here: walk to the square beside the glass, take the shoes off there, or step on.
 local function route(player, round, beside)
@@ -468,7 +469,7 @@ function GlassLoop.choose(ctx)
         local record = Receipt.get(player, GlassLoop.id)
         for name in pairs(record and record.bandage or {}) do
             local part = require("SecondNature/Autopilot/BandagePractice").part(player, name)
-            if part and try(part, "bandaged") == true then return nil, "Waits for the practice dressing to come off" end
+            if part and Safe.call(part, "bandaged") == true then return nil, "Waits for the practice dressing to come off" end
         end
         local start, why = GlassLoop.ready(player, stamp)
         if not start or start.kind ~= "start" then return start, why end
@@ -503,7 +504,7 @@ function GlassLoop.step(ctx, setup)
     local kind = setup.kind
     if kind == "unstitch" or kind == "unbandage" then
         local part = setup.part
-        local function done() return kind == "unstitch" and number(try(part, "getStitchTime")) <= 0 or kind == "unbandage" and try(part, "bandaged") ~= true end
+        local function done() return kind == "unstitch" and Num.of(Safe.call(part, "getStitchTime"), 0) <= 0 or kind == "unbandage" and Safe.call(part, "bandaged") ~= true end
         return {phase = "firstaid-glass", message = setup.label .. ".", unitMs = 6000,
             queue = function()
                 local action = FirstAid.action(player, {kind = kind, part = part})
@@ -547,7 +548,7 @@ function GlassLoop.step(ctx, setup)
         save(player, round)
         local function off()
             local n = 0
-            for _, item in ipairs(items) do if try(item, "isWorn") ~= true then n = n + 1 end end
+            for _, item in ipairs(items) do if Safe.call(item, "isWorn") ~= true then n = n + 1 end end
             return n
         end
         return {phase = "firstaid-glass", message = setup.label .. ".", unitMs = 3000,
@@ -568,7 +569,7 @@ function GlassLoop.step(ctx, setup)
     local part, before = setup.part, xpOf(player)
     return {phase = "firstaid-glass", message = setup.label .. ".", unitMs = 5000,
         queue = function()
-            if try(part, "haveGlass") == true then ISTimedActionQueue.add(ISRemoveGlass:new(player, player, part, false)) end
+            if Safe.call(part, "haveGlass") == true then ISTimedActionQueue.add(ISRemoveGlass:new(player, player, part, false)) end
         end,
         progress = function() return xpOf(player) end,
         -- A pull that paid (on a client the XP comes from the server a moment later, so it is not counted there).

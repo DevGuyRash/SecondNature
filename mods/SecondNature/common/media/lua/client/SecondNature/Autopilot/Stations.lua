@@ -17,12 +17,11 @@
 local Roam = require "SecondNature/Autopilot/Roam"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Stations = {}
 -- How long a look at the circle is kept (ms); how close the survivor must stand (the game's workstationInteractDistance).
 Stations.lookMs, Stations.range = 5000, 3
-
-local function number(value) return tonumber(tostring(value)) or 0 end
 
 -- The station an object is, or nil: its bench and the names of the recipes the bench makes.
 function Stations.of(object)
@@ -30,7 +29,7 @@ function Stations.of(object)
     local bench = kind and Safe.read(function() return object:getComponent(kind) end)
     if not bench then return nil end
     local recipes, list = {}, Safe.read(function() return bench:getRecipes() end)
-    for index = 0, list and number(list:size()) - 1 or -1 do
+    for index = 0, list and Num.of(list:size(), 0) - 1 or -1 do
         local name = Safe.read(function() return list:get(index):getName() end)
         if name then recipes[name] = true end
     end
@@ -54,7 +53,7 @@ function Stations.near(player, state)
         Roam.squares(origin, function(square, x, y, z, inside)
             if not inside then return end
             local objects = Safe.read(function() return square:getObjects() end)
-            for index = 0, objects and number(objects:size()) - 1 or -1 do
+            for index = 0, objects and Num.of(objects:size(), 0) - 1 or -1 do
                 local station = Stations.of(objects:get(index))
                 if station and Storage.permitted(player, square, true) then
                     station.square, station.x, station.y, station.z = square, x, y, z
@@ -69,14 +68,14 @@ end
 -- Distance from the survivor to a station's square, as the game measures it (IsoGridSquare.DistToProper).
 function Stations.distance(player, station)
     local d = Safe.read(function() return station.square:DistToProper(player) end)
-    if d then return number(d) end
-    local dx, dy = number(player:getX()) - station.x - 0.5, number(player:getY()) - station.y - 0.5
+    if d then return Num.of(d, 0) end
+    local dx, dy = Num.of(player:getX(), 0) - station.x - 0.5, Num.of(player:getY(), 0) - station.y - 0.5
     return math.sqrt(dx * dx + dy * dy)
 end
 
 -- Whether the survivor stands close enough to craft at it (and on its floor).
 function Stations.reach(player, station)
-    return number(player:getZ()) == station.z and Stations.distance(player, station) < Stations.range
+    return Num.of(player:getZ(), 0) == station.z and Stations.distance(player, station) < Stations.range
 end
 
 -- Whether another player holds it (its window is open, or they are crafting there).
@@ -90,7 +89,7 @@ function Stations.pick(list, name, player)
     local best, bestAway
     for _, station in ipairs(list or {}) do
         if station.recipes[name] and not Stations.taken(player, station) then
-            local away = Stations.distance(player, station) + (number(player:getZ()) == station.z and 0 or 1000)
+            local away = Stations.distance(player, station) + (Num.of(player:getZ(), 0) == station.z and 0 or 1000)
             if not best or away < bestAway then best, bestAway = station, away end
         end
     end

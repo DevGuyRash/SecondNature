@@ -15,9 +15,10 @@
 local Wants = require "SecondNature/Autopilot/Wants"
 local Chores = require "SecondNature/Autopilot/Chores"
 local Grid = require "SecondNature/Autopilot/Grid"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Tailoring = {}
-local try, number, idOf = Chores.try, Chores.number, Chores.idOf
 
 -- Patches sewn in one batch: each pays 2 XP and wants its strip and thread use, so a few at a time.
 Tailoring.perBatch = 6
@@ -35,29 +36,29 @@ function Tailoring.material(fabric)
 end
 
 local function fabricOfStrip(item)
-    local kind = try(item, "getFullType")
+    local kind = Safe.call(item, "getFullType")
     for _, fabric in ipairs(fabrics) do if kind == Tailoring.material(fabric) then return fabric end end
 end
 
-local function isNeedle(item) return Chores.tag(item, "SEWING_NEEDLE") or try(item, "getType") == "Needle" end
-local function isThread(item) return Chores.tag(item, "THREAD") or try(item, "getType") == "Thread" end
+local function isNeedle(item) return Chores.tag(item, "SEWING_NEEDLE") or Safe.call(item, "getType") == "Needle" end
+local function isThread(item) return Chores.tag(item, "THREAD") or Safe.call(item, "getType") == "Thread" end
 
 local function parts(garment)
-    local list = try(garment, "getCoveredParts")
+    local list = Safe.call(garment, "getCoveredParts")
     local result = {}
     for index = 0, list and list:size() - 1 or -1 do result[#result + 1] = list:get(index) end
     return result
 end
 
 local function holeOf(garment, part)
-    local visual = try(garment, "getVisual")
-    return visual and number(try(visual, "getHole", part)) or 0
+    local visual = Safe.call(garment, "getVisual")
+    return visual and Num.of(Safe.call(visual, "getHole", part), 0) or 0
 end
 
-local function partIndex(part) return number(try(part, "index")) end
+local function partIndex(part) return Num.of(Safe.call(part, "index"), 0) end
 
 function Tailoring.isGarment(item)
-    return instanceof(item, "Clothing") and try(item, "getFabricType") ~= nil and #parts(item) > 0
+    return instanceof(item, "Clothing") and Safe.call(item, "getFabricType") ~= nil and #parts(item) > 0
 end
 
 -- ------------------------------------------------------------------ what is carried
@@ -78,16 +79,16 @@ function Tailoring.survey(player)
         elseif isNeedle(item) then
             s.needles[#s.needles + 1] = entry
         elseif isThread(item) then
-            entry.uses = number(try(item, "getCurrentUses"))
+            entry.uses = Num.of(Safe.call(item, "getCurrentUses"), 0)
             if entry.uses > 0 then
                 s.threads[#s.threads + 1] = entry
                 s.threadUses = s.threadUses + entry.uses
             end
         elseif Tailoring.isGarment(item) then
-            local garment = {item = item, holder = entry.holder, fabric = try(item, "getFabricType"), holes = {}, free = {},
-                worn = try(item, "isWorn") == true, use = Chores.inUse(item)}
+            local garment = {item = item, holder = entry.holder, fabric = Safe.call(item, "getFabricType"), holes = {}, free = {},
+                worn = Safe.call(item, "isWorn") == true, use = Chores.inUse(item)}
             for _, part in ipairs(parts(item)) do
-                if not try(item, "getPatchType", part) then
+                if not Safe.call(item, "getPatchType", part) then
                     if holeOf(item, part) > 0 then garment.holes[#garment.holes + 1] = part
                     else garment.free[#garment.free + 1] = part end
                 end
@@ -200,7 +201,7 @@ function Tailoring.trainStep(ctx, setup)
     local level = ctx.level or 0
     local function present(index)
         local part = BloodBodyPartType.FromIndex(index)
-        return part and try(garment, "getPatchType", part) ~= nil
+        return part and Safe.call(garment, "getPatchType", part) ~= nil
     end
     local function live()
         local count = 0
@@ -209,7 +210,7 @@ function Tailoring.trainStep(ctx, setup)
     end
     -- A patch uses up its strip, so the strips of this batch that are gone say how many were sewn; unpicking gives new ones.
     local ids = {}
-    for index, row in ipairs(setup.supply.strips) do ids[index] = idOf(row.entry.item) end
+    for index, row in ipairs(setup.supply.strips) do ids[index] = Chores.idOf(row.entry.item) end
     local function sewn()
         local count = 0
         for _, id in ipairs(ids) do if not Chores.find(player, id) then count = count + 1 end end
@@ -250,12 +251,12 @@ end
 function Tailoring.capture(ctx, setup, previous)
     local patches = {}
     local garment = setup and setup.garment
-    local id = garment and idOf(garment)
+    local id = garment and Chores.idOf(garment)
     if previous and previous.patches then
         for _, entry in ipairs(previous.patches) do
             local item = Chores.find(ctx.player, entry.garment)
             local part = BloodBodyPartType and BloodBodyPartType.FromIndex(entry.part)
-            if item and part and try(item, "getPatchType", part) then patches[#patches + 1] = entry end
+            if item and part and Safe.call(item, "getPatchType", part) then patches[#patches + 1] = entry end
         end
     end
     for _, index in ipairs(setup and setup.indexes or {}) do patches[#patches + 1] = {garment = id, part = index} end
@@ -271,7 +272,7 @@ function Tailoring.pruneLedger(player)
     for _, entry in ipairs(record.patches) do
         local item = Chores.find(player, entry.garment)
         local part = BloodBodyPartType.FromIndex(entry.part)
-        if item and part and try(item, "getPatchType", part) then kept[#kept + 1] = entry end
+        if item and part and Safe.call(item, "getPatchType", part) then kept[#kept + 1] = entry end
     end
     record.patches = kept
     Receipt.save(player, "tailoring", record)
@@ -285,7 +286,7 @@ function Tailoring.restore(ctx, record, options)
     for _, entry in ipairs(record.patches or {}) do
         local garment = Chores.find(player, entry.garment)
         local part = BloodBodyPartType.FromIndex(entry.part)
-        if garment and part and try(garment, "getPatchType", part) then
+        if garment and part and Safe.call(garment, "getPatchType", part) then
             local s = Tailoring.survey(player)
             local needle = s.needles[1] and s.needles[1].item
             local key = "unpick:" .. tostring(entry.garment) .. ":" .. tostring(entry.part)
@@ -304,7 +305,7 @@ function Tailoring.live(player, record)
         local garment = Chores.find(player, entry.garment)
         local part = BloodBodyPartType.FromIndex(entry.part)
         if not garment then gone = gone + 1
-        elseif part and try(garment, "getPatchType", part) then live = live + 1 end
+        elseif part and Safe.call(garment, "getPatchType", part) then live = live + 1 end
     end
     return {live = live, gone = gone}
 end
@@ -355,7 +356,7 @@ function Tailoring.mendStep(ctx, setup)
     -- A patch (or, from level 8 with the garment's own fabric, a mend for good) uses up its strip: the strips of this batch
     -- that are gone say how many holes were done, whether or not a patch is left to see.
     local ids = {}
-    for index, row in ipairs(setup.supply.strips) do ids[index] = idOf(row.entry.item) end
+    for index, row in ipairs(setup.supply.strips) do ids[index] = Chores.idOf(row.entry.item) end
     local function used()
         local count = 0
         for _, id in ipairs(ids) do if not Chores.find(player, id) then count = count + 1 end end
@@ -363,7 +364,7 @@ function Tailoring.mendStep(ctx, setup)
     end
     local ticks, signature = 0, nil
     local function progress()
-        local sig = used() .. "|" .. tostring(try(garment, "isWorn") == true)
+        local sig = used() .. "|" .. tostring(Safe.call(garment, "isWorn") == true)
         if sig ~= signature then signature = sig; ticks = ticks + 1 end
         return ticks
     end
@@ -381,7 +382,7 @@ function Tailoring.mendStep(ctx, setup)
         units = function() return used() end,
         settled = function()
             if used() < 1 then return false, "nothing was sewn" end
-            if setup.worn and try(garment, "isWorn") ~= true then return false, "the garment is not back on" end
+            if setup.worn and Safe.call(garment, "isWorn") ~= true then return false, "the garment is not back on" end
             return true
         end}
 end
@@ -393,9 +394,9 @@ function Tailoring.mendCapture(ctx, setup, previous)
     local function add(id) if id and not seen[id] then seen[id] = true; worn[#worn + 1] = id end end
     for _, id in ipairs(previous and previous.worn or {}) do
         local item = Chores.find(ctx.player, id)
-        if item and try(item, "isWorn") ~= true then add(id) end
+        if item and Safe.call(item, "isWorn") ~= true then add(id) end
     end
-    if setup and setup.worn then add(idOf(setup.garment)) end
+    if setup and setup.worn then add(Chores.idOf(setup.garment)) end
     if #worn == 0 then return nil end
     return {v = 1, startedAt = ctx.now or 0, worn = worn}
 end
@@ -405,7 +406,7 @@ function Tailoring.mendRestore(ctx, record, options)
     local player = ctx.player
     for _, id in ipairs(record.worn or {}) do
         local garment = Chores.find(player, id)
-        if garment and try(garment, "isWorn") ~= true then
+        if garment and Safe.call(garment, "isWorn") ~= true then
             return {phase = "mend-restore", key = "wear:" .. tostring(id), kind = "wear", message = "Putting the garment back on.",
                 queue = function()
                     if garment:getContainer() ~= player:getInventory() then ISInventoryPaneContextMenu.transferIfNeeded(player, garment) end
@@ -420,7 +421,7 @@ function Tailoring.mendLive(player, record)
     local off = 0
     for _, id in ipairs(record.worn or {}) do
         local garment = Chores.find(player, id)
-        if garment and try(garment, "isWorn") ~= true then off = off + 1 end
+        if garment and Safe.call(garment, "isWorn") ~= true then off = off + 1 end
     end
     return {off = off}
 end
@@ -434,7 +435,7 @@ end
 
 Wants.define{id = "garment", label = "a spare garment", match = function(_, item) return Tailoring.isGarment(item) and not Chores.inUse(item) end}
 Wants.define{id = "needle", label = "a sewing needle", match = function(_, item) return isNeedle(item) end}
-Wants.define{id = "thread", label = "thread", match = function(_, item) return isThread(item) and number(try(item, "getCurrentUses")) > 0 end}
+Wants.define{id = "thread", label = "thread", match = function(_, item) return isThread(item) and Num.of(Safe.call(item, "getCurrentUses"), 0) > 0 end}
 Wants.define{id = "fabric", label = "cloth strips", stock = true, match = function(_, item) return fabricOfStrip(item) ~= nil end}
 
 return Tailoring

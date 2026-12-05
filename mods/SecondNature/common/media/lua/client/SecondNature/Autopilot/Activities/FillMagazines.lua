@@ -4,8 +4,8 @@
 local Chores = require "SecondNature/Autopilot/Chores"
 local Firearms = require "SecondNature/Autopilot/Firearms"
 local Grid = require "SecondNature/Autopilot/Grid"
-
-local number = Chores.number
+local Num = require "SecondNature/Core/Lang/Num"
+local Safe = require "SecondNature/Core/Lang/Safe"
 
 -- The magazines with room and rounds of their kind to put in, the emptiest first, rounds shared out among them.
 local function fillable(ctx)
@@ -17,7 +17,7 @@ local function fillable(ctx)
     local blocked = {}
     local inventory = ctx.player:getInventory()
     for _, entry in ipairs(Chores.carried(ctx.player).items) do
-        if entry.holder == inventory and Grid.favorite(entry.item) then blocked[Chores.try(entry.item, "getFullType")] = true end
+        if entry.holder == inventory and Grid.favorite(entry.item) then blocked[Safe.call(entry.item, "getFullType")] = true end
     end
     local mags = {}
     for _, mag in ipairs(s.mags) do
@@ -61,7 +61,7 @@ end
 
 local function step(ctx, setup)
     local player, mag = ctx.player, setup.mag
-    local function loaded() return number(Chores.try(mag, "getCurrentAmmoCount")) end
+    local function loaded() return Num.of(Safe.call(mag, "getCurrentAmmoCount"), 0) end
     local unitMs = Firearms.seed("fill", ctx.level or 0, ctx.panic or 0).ms
     return {phase = "fill-magazines", message = setup.label .. ".", unitMs = unitMs,
         queue = function()

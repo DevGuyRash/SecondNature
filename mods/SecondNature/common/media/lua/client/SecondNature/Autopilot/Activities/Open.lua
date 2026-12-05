@@ -1,6 +1,7 @@
 -- Open: opens the ammunition boxes and cartons the survivor carries, so Reloading and the guns have loose rounds. The game's
 -- own recipes, by their exact names; what they make lands in the main inventory.
 local Chores = require "SecondNature/Autopilot/Chores"
+local Safe = require "SecondNature/Core/Lang/Safe"
 
 local boxRecipes = {"OpenBoxOfBullets50", "OpenBoxOfBullets20", "OpenBoxOfShotgunShells"}
 local cartonRecipe = "OpenCarton12"
@@ -23,11 +24,11 @@ local function candidates(ctx)
     local map, list, recipes, found = openable(), {}, {}, {}
     for _, entry in ipairs(Chores.carried(ctx.player).items) do
         -- A favourite box is the player's own: it is left shut. (The recipe would allow it.)
-        if map[Chores.try(entry.item, "getFullType")] and not Chores.inUse(entry.item) then found[#found + 1] = entry.item end
+        if map[Safe.call(entry.item, "getFullType")] and not Chores.inUse(entry.item) then found[#found + 1] = entry.item end
     end
     -- Only boxes and cartons beyond the last five of their type are opened.
     for _, item in ipairs(Chores.surplus(ctx.player, found)) do
-        local name = map[Chores.try(item, "getFullType")]
+        local name = map[Safe.call(item, "getFullType")]
         recipes[name] = recipes[name] or Chores.recipe(name)
         if recipes[name] then list[#list + 1] = {recipe = recipes[name], anchor = item} end
     end

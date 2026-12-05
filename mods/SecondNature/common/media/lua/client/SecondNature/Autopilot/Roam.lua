@@ -12,13 +12,12 @@
 local State = require "SecondNature/Core/Data/State"
 local Keys = require "SecondNature/Autopilot/Keys"
 local Log = require "SecondNature/Autopilot/Log"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Roam = {}
 Roam.key = Keys.Roam
 -- A walk home that left the survivor where it stood is not tried again from the same square for this long.
 Roam.retryMs = 30000
-
-local function number(value) return tonumber(tostring(value)) or 0 end
 
 -- The wander distance in tiles (the setting; 30 when the setting is not there).
 function Roam.distance()
@@ -50,7 +49,7 @@ end
 
 -- Tiles from the origin's square to a square, horizontally, and whether that is inside the circle.
 function Roam.reach(origin, x, y)
-    local dx, dy = number(x) - origin.x, number(y) - origin.y
+    local dx, dy = Num.of(x, 0) - origin.x, Num.of(y, 0) - origin.y
     local tiles = math.sqrt(dx * dx + dy * dy)
     return tiles <= Roam.distance(), math.floor(tiles + 0.5)
 end
@@ -91,7 +90,7 @@ end
 -- Where the survivor stands, to half a tile, as a number: a batch that walks a long way is still making progress (the plan's
 -- stall watch reads a step's progress).
 function Roam.motion(player)
-    return math.floor(number(player:getX()) * 2) * 100000 + math.floor(number(player:getY()) * 2)
+    return math.floor(Num.of(player:getX(), 0) * 2) * 100000 + math.floor(Num.of(player:getY(), 0) * 2)
 end
 
 -- Looks at the circle, kept a few seconds by what was looked for and the origin (not where the survivor stands), so the

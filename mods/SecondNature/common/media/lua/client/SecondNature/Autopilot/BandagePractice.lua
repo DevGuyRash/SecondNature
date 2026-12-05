@@ -19,31 +19,31 @@ local FirstAid = setmetatable({}, {__index = function(_, key) return require("Se
 local Options = require "SecondNature/Autopilot/Options"
 local Receipt = require "SecondNature/Autopilot/Receipt"
 local Wants = require "SecondNature/Autopilot/Wants"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local BandagePractice = {}
 BandagePractice.id = "firstaid"
 
-local number, try = Chores.number, Chores.try
-
 -- A clean dressing the health panel would put on: it can bandage, is not dirty or infected, and is first-aid or household cloth
 -- (denim and leather strips are tailoring material).
 function BandagePractice.dressing(item)
-    if number(try(item, "getBandagePower")) <= 0 then return false end
-    if string.find(tostring(try(item, "getType") or ""), "Dirty", 1, true) then return false end
-    if try(item, "isInfected") == true then return false end
-    return try(item, "getDisplayCategory") ~= "Material"
+    if Num.of(Safe.call(item, "getBandagePower"), 0) <= 0 then return false end
+    if string.find(tostring(Safe.call(item, "getType") or ""), "Dirty", 1, true) then return false end
+    if Safe.call(item, "isInfected") == true then return false end
+    return Safe.call(item, "getDisplayCategory") ~= "Material"
 end
 
 Wants.define{id = "practice-dressing", label = "a spare bandage or rag", stock = true,
     match = function(_, item) return BandagePractice.dressing(item) end}
 
-local function partName(part) return tostring(try(part, "getType") or "") end
+local function partName(part) return tostring(Safe.call(part, "getType") or "") end
 BandagePractice.partName = partName
 
 local function parts(player)
     local list = {}
-    local all = try(try(player, "getBodyDamage"), "getBodyParts")
-    for index = 0, all and number(try(all, "size")) - 1 or -1 do list[#list + 1] = all:get(index) end
+    local all = Safe.call(Safe.call(player, "getBodyDamage"), "getBodyParts")
+    for index = 0, all and Num.of(Safe.call(all, "size"), 0) - 1 or -1 do list[#list + 1] = all:get(index) end
     return list
 end
 BandagePractice.parts = parts
@@ -56,13 +56,13 @@ end
 function BandagePractice.paying(player)
     local list = {}
     for _, part in ipairs(parts(player)) do
-        if try(part, "isGetBandageXp") == true and FirstAid.healthy(part) then list[#list + 1] = part end
+        if Safe.call(part, "isGetBandageXp") == true and FirstAid.healthy(part) then list[#list + 1] = part end
     end
     return list
 end
 
 -- The plainest first: rags before bandages, a sterile one last.
-local function grade(item) return (try(item, "isAlcoholic") == true and 10 or 0) + number(try(item, "getBandagePower")) end
+local function grade(item) return (Safe.call(item, "isAlcoholic") == true and 10 or 0) + Num.of(Safe.call(item, "getBandagePower"), 0) end
 
 -- Spare dressings carried, as carried rows: one already in the main inventory first (the one brought out for the last part), then
 -- the plainest.
@@ -92,7 +92,7 @@ function BandagePractice.left(player, record)
     local list = {}
     for name in pairs(record and record.bandage or {}) do
         local part = BandagePractice.part(player, name)
-        if part and try(part, "bandaged") == true then list[#list + 1] = part end
+        if part and Safe.call(part, "bandaged") == true then list[#list + 1] = part end
     end
     table.sort(list, function(a, b) return partName(a) < partName(b) end)
     return list
@@ -112,7 +112,7 @@ function BandagePractice.choose(ctx)
     if not Options.bandagePractice() then return nil end
     -- A dressing left on a part whose wound has healed (the game has set its latch again) comes off first, so the part can pay.
     for _, part in ipairs(parts(player)) do
-        if FirstAid.healedUnder(part) and number(try(part, "getStitchTime")) <= 0 and try(part, "isGetBandageXp") == true
+        if FirstAid.healedUnder(part) and Num.of(Safe.call(part, "getStitchTime"), 0) <= 0 and Safe.call(part, "isGetBandageXp") == true
                 and not (require("SecondNature/Autopilot/GlassLoop").round(player) and require("SecondNature/Autopilot/GlassLoop").isFoot(part)) then
             return {kind = "unbandage", part = part, name = partName(part), label = "Taking the dressing off the healed part: " .. label(part), gather = {}}
         end
@@ -121,7 +121,7 @@ function BandagePractice.choose(ctx)
     if not part then return nil, "No healthy body part pays bandage XP now (the game pays once a part, again after a wound there heals)" end
     local spare = BandagePractice.spares(player)[1]
     if not spare then return nil, "No spare bandage or rag carried (favourites and the last five of a kind are kept)" end
-    return {kind = "bandage", part = part, name = partName(part), fullType = try(spare.item, "getFullType"),
+    return {kind = "bandage", part = part, name = partName(part), fullType = Safe.call(spare.item, "getFullType"),
         label = "Bandaging for practice: " .. label(part),
         gather = Chores.gather(player, {spare}, "practice-dressing")}
 end
@@ -131,14 +131,14 @@ local function dressingIn(player, fullType)
     local items = player:getInventory():getItems()
     for index = 0, items:size() - 1 do
         local item = items:get(index)
-        if try(item, "getFullType") == fullType and BandagePractice.dressing(item) and not Chores.inUse(item) then return item end
+        if Safe.call(item, "getFullType") == fullType and BandagePractice.dressing(item) and not Chores.inUse(item) then return item end
     end
 end
 
 function BandagePractice.step(ctx, setup)
     local player, part = ctx.player, setup.part
     if setup.kind == "unbandage" then
-        local function off() return try(part, "bandaged") ~= true end
+        local function off() return Safe.call(part, "bandaged") ~= true end
         return {phase = "firstaid-bandage", message = setup.label .. ".", unitMs = 6000,
             queue = function() ISTimedActionQueue.add(ISApplyBandage:new(player, player, nil, part, false)) end,
             progress = function() return off() and 1 or 0 end,
@@ -153,7 +153,7 @@ function BandagePractice.step(ctx, setup)
             end,
             settled = function() return off(), "the dressing did not come off" end}
     end
-    local function on() return try(part, "bandaged") == true end
+    local function on() return Safe.call(part, "bandaged") == true end
     return {phase = "firstaid-bandage", message = setup.label .. ".", unitMs = 6000,
         queue = function()
             local item = dressingIn(player, setup.fullType)

@@ -12,6 +12,9 @@
 --     holds at least one shot: so a loaded magazine in an unchambered gun is never touched.
 local Wants = require "SecondNature/Autopilot/Wants"
 local Grid = require "SecondNature/Autopilot/Grid"
+local Chores = require "SecondNature/Autopilot/Chores"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Firearms = {}
 Firearms.id = "reloading"
@@ -19,45 +22,35 @@ Firearms.perk = "Reloading"
 
 -- ------------------------------------------------------------------ reading items
 
-local function number(value) return tonumber(tostring(value)) or 0 end
-
 -- A method's answer, or nil: never throws, whatever the item is.
-local function try(object, method, ...)
-    local call = object and object[method]
-    if type(call) ~= "function" then return nil end
-    local ok, value = pcall(call, object, ...)
-    if ok then return value end
-end
 
 local function weapon(item) return item ~= nil and instanceof(item, "HandWeapon") end
 
 -- "Base.Bullets9mm" for a gun or magazine, the item the game loads into it.
 function Firearms.ammoKey(item)
-    local ammo = try(item, "getAmmoType")
-    local key = ammo and try(ammo, "getItemKey")
+    local ammo = Safe.call(item, "getAmmoType")
+    local key = ammo and Safe.call(ammo, "getItemKey")
     return type(key) == "string" and key ~= "" and key or nil
 end
 
 function Firearms.isGun(item)
-    return weapon(item) and try(item, "isRanged") == true and Firearms.ammoKey(item) ~= nil
+    return weapon(item) and Safe.call(item, "isRanged") == true and Firearms.ammoKey(item) ~= nil
 end
 
 function Firearms.isMagazine(item)
-    return item ~= nil and not weapon(item) and number(try(item, "getMaxAmmo")) > 0 and Firearms.ammoKey(item) ~= nil
+    return item ~= nil and not weapon(item) and Num.of(Safe.call(item, "getMaxAmmo"), 0) > 0 and Firearms.ammoKey(item) ~= nil
 end
 
 function Firearms.magazineType(gun)
-    local kind = try(gun, "getMagazineType")
+    local kind = Safe.call(gun, "getMagazineType")
     return type(kind) == "string" and kind ~= "" and kind or nil
 end
 
 -- Fed by a magazine, or loaded a round at a time (revolver, shotgun, bolt action).
 function Firearms.fed(gun) return Firearms.magazineType(gun) ~= nil end
 
-local function idOf(item) return item and number(try(item, "getID")) or false end
-
 local function displayName(item)
-    local name = try(item, "getDisplayName")
+    local name = Safe.call(item, "getDisplayName")
     return type(name) == "string" and name or "firearm"
 end
 
@@ -68,11 +61,11 @@ end
 
 -- The numbers the rules read off a gun, as plain data.
 function Firearms.gunState(gun)
-    return {id = idOf(gun), type = try(gun, "getFullType"), key = Firearms.ammoKey(gun), fed = Firearms.fed(gun),
-        magType = Firearms.magazineType(gun), clip = try(gun, "isContainsClip") == true,
-        count = number(try(gun, "getCurrentAmmoCount")), max = number(try(gun, "getMaxAmmo")),
-        chambered = try(gun, "isRoundChambered") == true, jammed = try(gun, "isJammed") == true,
-        hasChamber = try(gun, "haveChamber") == true, perShot = math.max(1, number(try(gun, "getAmmoPerShoot")))}
+    return {id = Chores.idOf(gun), type = Safe.call(gun, "getFullType"), key = Firearms.ammoKey(gun), fed = Firearms.fed(gun),
+        magType = Firearms.magazineType(gun), clip = Safe.call(gun, "isContainsClip") == true,
+        count = Num.of(Safe.call(gun, "getCurrentAmmoCount"), 0), max = Num.of(Safe.call(gun, "getMaxAmmo"), 0),
+        chambered = Safe.call(gun, "isRoundChambered") == true, jammed = Safe.call(gun, "isJammed") == true,
+        hasChamber = Safe.call(gun, "haveChamber") == true, perShot = math.max(1, Num.of(Safe.call(gun, "getAmmoPerShoot"), 0))}
 end
 
 -- The rack-free rule: seating a magazine does not rack when a round is chambered already,
@@ -84,12 +77,12 @@ end
 -- ------------------------------------------------------------------ wants
 
 local function magazineMatches(fullType)
-    return function(_, item) return Firearms.isMagazine(item) and (not fullType or try(item, "getFullType") == fullType) end
+    return function(_, item) return Firearms.isMagazine(item) and (not fullType or Safe.call(item, "getFullType") == fullType) end
 end
 
 Wants.define{id = "gun", label = "a firearm", match = function(_, item) return Firearms.isGun(item) end}
 Wants.family("gun", function(fullType)
-    return {label = "a " .. typeName(fullType), match = function(_, item) return Firearms.isGun(item) and try(item, "getFullType") == fullType end}
+    return {label = "a " .. typeName(fullType), match = function(_, item) return Firearms.isGun(item) and Safe.call(item, "getFullType") == fullType end}
 end)
 -- A magazine is stock: ISInsertMagazine takes the item away and ISEjectMagazine makes a new one.
 Wants.define{id = "magazine", label = "a magazine", stock = true, match = magazineMatches(nil)}
@@ -98,11 +91,11 @@ Wants.family("magazine", function(fullType)
 end)
 -- The very item a player chose from a shelf: found by its id.
 Wants.family("item", function(id)
-    return {label = "the item you chose", match = function(_, item) return tostring(try(item, "getID")) == tostring(id) end}
+    return {label = "the item you chose", match = function(_, item) return tostring(Safe.call(item, "getID")) == tostring(id) end}
 end)
 Wants.family("rounds", function(key)
     return {label = "rounds of " .. typeName(key), bulk = true, match = function(_, item)
-        return try(item, "getFullType") == key and not weapon(item) and not Firearms.isMagazine(item)
+        return Safe.call(item, "getFullType") == key and not weapon(item) and not Firearms.isMagazine(item)
     end}
 end)
 
@@ -137,8 +130,8 @@ end
 -- type they take, with where each lies. Hands, hotbar and bags are all read; nothing is moved.
 function Firearms.survey(player)
     local inventory = player:getInventory()
-    local found = {guns = {}, mags = {}, rounds = {}, bags = {}, primary = try(player, "getPrimaryHandItem"),
-        secondary = try(player, "getSecondaryHandItem"), items = {}}
+    local found = {guns = {}, mags = {}, rounds = {}, bags = {}, primary = Safe.call(player, "getPrimaryHandItem"),
+        secondary = Safe.call(player, "getSecondaryHandItem"), items = {}}
     local seen, budget = {}, 4096
     local function walk(container, depth)
         if not container or seen[container] or depth > 6 then return end
@@ -165,22 +158,22 @@ function Firearms.survey(player)
         if Firearms.isGun(item) then
             local state = Firearms.gunState(item)
             state.item, state.holder, state.inMain = item, entry.holder, entry.holder == inventory
-            local slot = try(item, "getAttachedSlot")
+            local slot = Safe.call(item, "getAttachedSlot")
             state.attached = type(slot) == "number" and slot or -1
             found.guns[#found.guns + 1] = state
             keys[state.key] = true
         elseif Firearms.isMagazine(item) then
             local key = Firearms.ammoKey(item)
-            found.mags[#found.mags + 1] = {id = idOf(item), item = item, holder = entry.holder, inMain = entry.holder == inventory,
-                type = try(item, "getFullType"), key = key, count = number(try(item, "getCurrentAmmoCount")),
-                max = number(try(item, "getMaxAmmo")), favorite = Grid.favorite(item)}
+            found.mags[#found.mags + 1] = {id = Chores.idOf(item), item = item, holder = entry.holder, inMain = entry.holder == inventory,
+                type = Safe.call(item, "getFullType"), key = key, count = Num.of(Safe.call(item, "getCurrentAmmoCount"), 0),
+                max = Num.of(Safe.call(item, "getMaxAmmo"), 0), favorite = Grid.favorite(item)}
             keys[key] = true
         end
     end
     for key in pairs(keys) do found.rounds[key] = {total = 0, main = 0, groups = {}, byHolder = {}} end
     for _, entry in ipairs(found.items) do
         local item = entry.item
-        local record = found.rounds[try(item, "getFullType")]
+        local record = found.rounds[Safe.call(item, "getFullType")]
         if record and not weapon(item) and not Firearms.isMagazine(item) and not Grid.favorite(item) then
             record.total = record.total + 1
             if entry.holder == inventory then record.main = record.main + 1 end
@@ -449,7 +442,7 @@ local function perBatch(unitMs)
 end
 
 local function equip(player, gun)
-    if try(player, "getPrimaryHandItem") ~= gun then
+    if Safe.call(player, "getPrimaryHandItem") ~= gun then
         ISInventoryPaneContextMenu.equipWeapon(gun, true, false, player:getPlayerNum())
     end
 end
@@ -469,7 +462,7 @@ local function magazineIds(inventory, magType)
     local ids, list = {}, inventory:getItems()
     for index = 0, list:size() - 1 do
         local item = list:get(index)
-        if Firearms.isMagazine(item) and try(item, "getFullType") == magType then ids[idOf(item)] = true end
+        if Firearms.isMagazine(item) and Safe.call(item, "getFullType") == magType then ids[Chores.idOf(item)] = true end
     end
     return ids
 end
@@ -489,7 +482,7 @@ local function insertChain(character, adopt, gun, count, remaining, tally)
     if tally.mayContinue and not tally.mayContinue() then return end
     local magType = Firearms.magazineType(gun)
     local inventory = character:getInventory()
-    if try(gun, "isContainsClip") == true then
+    if Safe.call(gun, "isContainsClip") == true then
         -- Before the eject: what magazines of the type there are, so the new one can be told apart.
         tally.known = magazineIds(inventory, magType)
         local eject = ISEjectMagazine:new(character, gun)
@@ -507,8 +500,8 @@ local function insertChain(character, adopt, gun, count, remaining, tally)
         local list = inventory:getItems()
         for index = 0, list:size() - 1 do
             local item = list:get(index)
-            if Firearms.isMagazine(item) and try(item, "getFullType") == magType and not tally.known[idOf(item)]
-                    and number(try(item, "getCurrentAmmoCount")) == count then
+            if Firearms.isMagazine(item) and Safe.call(item, "getFullType") == magType and not tally.known[Chores.idOf(item)]
+                    and Num.of(Safe.call(item, "getCurrentAmmoCount"), 0) == count then
                 mag = item
                 break
             end
@@ -526,7 +519,7 @@ local function insertChain(character, adopt, gun, count, remaining, tally)
     ISTimedActionQueue.add(seat)
     -- The next eject makes the next magazine; it is told apart from these.
     tally.known = magazineIds(inventory, magType)
-    tally.known[idOf(mag)] = true
+    tally.known[Chores.idOf(mag)] = true
     chainNext(character, adopt, insertChain, adopt, gun, count, remaining - 1, tally)
 end
 
@@ -538,16 +531,16 @@ end
 -- game makes a new item of the same type with the same count; the receipt has the count.
 function Firearms.ejectStep(ctx, setup)
     local player, gun = ctx.player, setup.gun
-    return {phase = "reloading", message = "Taking the magazine out of the " .. typeName(try(gun, "getFullType")) .. ".",
+    return {phase = "reloading", message = "Taking the magazine out of the " .. typeName(Safe.call(gun, "getFullType")) .. ".",
         unitMs = 1500 / Firearms.speed(ctx.level or 0, 0),
         queue = function()
             if not inMain(player, gun) then ISInventoryPaneContextMenu.transferIfNeeded(player, gun) end
             equip(player, gun)
             ISTimedActionQueue.add(ISEjectMagazine:new(player, gun))
         end,
-        progress = function() return try(gun, "isContainsClip") == true and 0 or 1 end,
+        progress = function() return Safe.call(gun, "isContainsClip") == true and 0 or 1 end,
         units = function() return 0 end,
-        settled = function() return try(gun, "isContainsClip") ~= true, "the magazine did not come out" end}
+        settled = function() return Safe.call(gun, "isContainsClip") ~= true, "the magazine did not come out" end}
 end
 
 function Firearms.fillStep(ctx, setup)
@@ -557,7 +550,7 @@ function Firearms.fillStep(ctx, setup)
     local unitMs = seedMs("fill", ctx)
     local sets = perBatch(unitMs * setup.amount)
     local loaded, last = 0, nil
-    local function count() return mag and number(try(mag, "getCurrentAmmoCount")) or 0 end
+    local function count() return mag and Num.of(Safe.call(mag, "getCurrentAmmoCount"), 0) or 0 end
     local function total()
         local sum = count()
         local list = player:getInventory():getItems()
@@ -594,9 +587,9 @@ function Firearms.looseStep(ctx, setup)
     local unitMs = seedMs("loose", ctx)
     local sets = perBatch(unitMs * setup.amount)
     -- A double barrel loads both shells on one XP roll (ISReloadWeaponAction, insert-all): a load is the unit, not a round.
-    local together = try(gun, "isInsertAllBulletsReload") == true
+    local together = Safe.call(gun, "isInsertAllBulletsReload") == true
     local loaded, last = 0, nil
-    local function count() return number(try(gun, "getCurrentAmmoCount")) end
+    local function count() return Num.of(Safe.call(gun, "getCurrentAmmoCount"), 0) end
     local function total()
         local sum = count()
         local list = player:getInventory():getItems()
@@ -635,7 +628,7 @@ function Firearms.insertStep(ctx, setup)
     local tally = {n = 0}
     -- On a client a batch is five turns, not one: the 1.35 s opening after every batch is 46% of a single 1.6 s turn.
     local sets = isClient() and 5 or math.max(1, math.min(40, math.ceil(15000 / unitMs)))
-    local function clip() return try(gun, "isContainsClip") == true and 1 or 0 end
+    local function clip() return Safe.call(gun, "isContainsClip") == true and 1 or 0 end
     return {phase = "reloading", message = setup.label .. ".", unitMs = unitMs,
         queue = function()
             if setup.mag and not inMain(player, setup.mag) then ISInventoryPaneContextMenu.transferIfNeeded(player, setup.mag) end
@@ -659,7 +652,7 @@ local function gunRecord(state, item)
         max = state.max, magType = state.magType}
     if state.clip then record.clipType, record.clipCount = state.magType, state.count end
     if state.attached and state.attached >= 0 and item then
-        record.attached = {index = state.attached, slot = try(item, "getAttachedToModel"), type = try(item, "getAttachedSlotType")}
+        record.attached = {index = state.attached, slot = Safe.call(item, "getAttachedToModel"), type = Safe.call(item, "getAttachedSlotType")}
     end
     return record
 end
@@ -677,10 +670,10 @@ function Firearms.capture(ctx, setup, previous)
     local s = survey(ctx)
     local record = previous or {v = 1, startedAt = ctx.now, guns = {}, mags = {}, keys = {}, rounds = {}}
     if not record.hands then
-        record.hands = {primary = idOf(s.primary), secondary = idOf(s.secondary)}
+        record.hands = {primary = Chores.idOf(s.primary), secondary = Chores.idOf(s.secondary)}
     end
     for _, gun in ipairs(s.guns) do
-        local relevant = setup.gun and idOf(setup.gun) == gun.id
+        local relevant = setup.gun and Chores.idOf(setup.gun) == gun.id
         if relevant and not findById(record.guns, gun.id) then record.guns[#record.guns + 1] = gunRecord(gun, gun.item) end
     end
     -- A magazine that joined the plan after its calibre was captured (borrowed for "Train with this") is captured when it
@@ -736,7 +729,7 @@ function Firearms.capture(ctx, setup, previous)
     if not record.parkBag then
         for _, bag in ipairs(s.bags) do
             if bag.container:getOutermostContainer() == player:getInventory() then
-                record.parkBag = idOf(bag.item)
+                record.parkBag = Chores.idOf(bag.item)
                 break
             end
         end
@@ -752,7 +745,7 @@ end
 function Firearms.live(player, record)
     local s = Firearms.survey(player)
     local live = {guns = {}, mags = {}, rounds = {}, allGuns = {}, truncated = s.truncated,
-        hands = {primary = idOf(s.primary), secondary = idOf(s.secondary)}}
+        hands = {primary = Chores.idOf(s.primary), secondary = Chores.idOf(s.secondary)}}
     for _, now in ipairs(s.guns) do
         live.allGuns[#live.allGuns + 1] = {id = now.id, key = now.key, count = now.count, chambered = now.chambered}
     end
@@ -782,7 +775,7 @@ function Firearms.live(player, record)
         end
     end
     for _, bag in ipairs(s.bags) do
-        if idOf(bag.item) == record.parkBag then live.parkBag = bag.container end
+        if Chores.idOf(bag.item) == record.parkBag then live.parkBag = bag.container end
     end
     -- What was set aside, found where it was put, calibre by calibre: by the ids written down, never the square's or
     -- the bag's own.
@@ -794,7 +787,7 @@ function Firearms.live(player, record)
         live.parkedHere[key] = here
         if park.where == "bag" and live.parkBag then
             for _, entry in ipairs(live.rounds[key] and live.rounds[key].items or {}) do
-                if entry.holder == live.parkBag and aside[idOf(entry.ref)] then here[#here + 1] = entry end
+                if entry.holder == live.parkBag and aside[Chores.idOf(entry.ref)] then here[#here + 1] = entry end
             end
         elseif park.where == "floor" then
             -- Every drop wrote down its own square: a pile each, however far apart an interruption left them. Only what
@@ -804,18 +797,18 @@ function Firearms.live(player, record)
             for _, pile in ipairs(park.piles or {}) do
                 local square = cell and cell:getGridSquare(pile.x, pile.y, pile.z)
                 if square and Grid.reachable(player:getSquare(), square) then
-                    local objects = try(square, "getWorldObjects")
+                    local objects = Safe.call(square, "getWorldObjects")
                     for index = 0, objects and objects:size() - 1 or -1 do
                         local object = objects:get(index)
-                        local item = object and try(object, "getItem")
-                        if item and aside[idOf(item)] then here[#here + 1] = {ref = item, world = object} end
+                        local item = object and Safe.call(object, "getItem")
+                        if item and aside[Chores.idOf(item)] then here[#here + 1] = {ref = item, world = object} end
                     end
                 else
                     live.floor[key].reachable = false
                 end
             end
             local weight = 0
-            for _, entry in ipairs(here) do weight = weight + (tonumber(try(entry.ref, "getActualWeight")) or 0) end
+            for _, entry in ipairs(here) do weight = weight + (tonumber(Safe.call(entry.ref, "getActualWeight")) or 0) end
             live.floor[key].fits = require("SecondNature/Autopilot/Carry").fits(player, weight) == true
         end
     end
@@ -1097,7 +1090,7 @@ local function transferRounds(player, entries, destination, count, from)
             local action = ISInventoryTransferUtil.newInventoryTransferAction(player, entry.ref, entry.holder, destination)
             if not action.ignoreAction then
                 ISTimedActionQueue.add(action)
-                sent[#sent + 1] = idOf(entry.ref)
+                sent[#sent + 1] = Chores.idOf(entry.ref)
                 moved = moved + 1
             end
         end
@@ -1115,7 +1108,7 @@ local function dropRounds(player, entries, count, from)
             local action = ISDropWorldItemAction:new(player, entry.ref, square, 0.5, 0.5, 0, 0, false)
             if not action.ignoreAction then
                 ISTimedActionQueue.add(action)
-                sent[#sent + 1] = idOf(entry.ref)
+                sent[#sent + 1] = Chores.idOf(entry.ref)
                 moved = moved + 1
             end
         end
@@ -1126,13 +1119,13 @@ end
 -- The ids of everything loose in the main inventory, by one pass.
 local function mainIds(player)
     local ids, list = {}, player:getInventory():getItems()
-    for index = 0, list:size() - 1 do ids[idOf(list:get(index))] = list:get(index) end
+    for index = 0, list:size() - 1 do ids[Chores.idOf(list:get(index))] = list:get(index) end
     return ids
 end
 
 local function itemById(player, id)
     for _, entry in ipairs(Firearms.survey(player).items) do
-        if idOf(entry.item) == id then return entry.item end
+        if Chores.idOf(entry.item) == id then return entry.item end
     end
 end
 
@@ -1220,13 +1213,13 @@ function Firearms.restoreStep(ctx, record, options)
                 if moved >= (step.count or math.huge) then break end
                 if entry.world then
                     ISTimedActionQueue.add(Grid.grabAction(player, entry.ref, entry.world))
-                    sent[#sent + 1] = idOf(entry.ref)
+                    sent[#sent + 1] = Chores.idOf(entry.ref)
                     moved = moved + 1
                 else
                     local action = ISInventoryTransferUtil.newInventoryTransferAction(player, entry.ref, entry.holder, inventory)
                     if not action.ignoreAction then
                         ISTimedActionQueue.add(action)
-                        sent[#sent + 1] = idOf(entry.ref)
+                        sent[#sent + 1] = Chores.idOf(entry.ref)
                         moved = moved + 1
                     end
                 end
@@ -1253,7 +1246,7 @@ function Firearms.restoreStep(ctx, record, options)
             local hotbar = type(getPlayerHotbar) == "function" and getPlayerHotbar(player:getPlayerNum())
             local slot = hotbar and hotbar.availableSlot and hotbar.availableSlot[step.attached.index]
             local def = slot and slot.def
-            local model = def and def.attachments and def.attachments[try(step.gun, "getAttachmentType")]
+            local model = def and def.attachments and def.attachments[Safe.call(step.gun, "getAttachmentType")]
             if hotbar and def and model then
                 pcall(function() hotbar:attachItem(step.gun, model, step.attached.index, def, true) end)
             end
@@ -1343,15 +1336,14 @@ end
 -- "Train Reloading with this" on a gun or magazine: what the menu offers for an item, or nil.
 function Firearms.menu(player, item)
     if Firearms.isGun(item) then
-        return {title = "Train Reloading with this", pin = {gunId = idOf(item), gunType = try(item, "getFullType")}, item = item}
+        return {title = "Train Reloading with this", pin = {gunId = Chores.idOf(item), gunType = Safe.call(item, "getFullType")}, item = item}
     end
     if Firearms.isMagazine(item) then
-        return {title = "Train Reloading with this", pin = {magazineId = idOf(item), magazineType = try(item, "getFullType")}, item = item}
+        return {title = "Train Reloading with this", pin = {magazineId = Chores.idOf(item), magazineType = Safe.call(item, "getFullType")}, item = item}
     end
 end
 
 Firearms.typeName = typeName
 Firearms.displayName = displayName
-Firearms.idOf = idOf
 
 return Firearms

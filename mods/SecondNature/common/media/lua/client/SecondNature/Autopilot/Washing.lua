@@ -14,6 +14,8 @@
 local Chores = require "SecondNature/Autopilot/Chores"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Wants = require "SecondNature/Autopilot/Wants"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Washing = {}
 -- How far from the survivor water counts (tiles, its floor), and how long a look is kept (ms).
@@ -21,12 +23,10 @@ Washing.reach, Washing.lookMs = 10, 2000
 -- Litres left in the water it washes at (a rain barrel is drinking water too).
 Washing.reserve = 20
 
-local number, try = Chores.number, Chores.try
-
 -- What the wash menu lists: clothing, not hidden, with blood or dirt, not a kind that breaks when wet.
 function Washing.dirty(item)
-    if not instanceof(item, "Clothing") or try(item, "isHidden") == true then return false end
-    if try(item, "hasBlood") ~= true and try(item, "hasDirt") ~= true then return false end
+    if not instanceof(item, "Clothing") or Safe.call(item, "isHidden") == true then return false end
+    if Safe.call(item, "hasBlood") ~= true and Safe.call(item, "hasDirt") ~= true then return false end
     return not Chores.tag(item, "BREAK_WHEN_WET")
 end
 
@@ -34,8 +34,8 @@ Wants.define{id = "wash-clothes", label = "clothes to wash", match = function(_,
 
 -- Not worn, in the hands or on the belt (a favourite is washed: washing takes nothing from it).
 local function free(item)
-    if try(item, "isWorn") == true or try(item, "isEquipped") == true then return false end
-    local slot = try(item, "getAttachedSlot")
+    if Safe.call(item, "isWorn") == true or Safe.call(item, "isEquipped") == true then return false end
+    local slot = Safe.call(item, "getAttachedSlot")
     return not (type(slot) == "number" and slot >= 0)
 end
 
@@ -51,7 +51,7 @@ end
 -- Litres the game's wash takes for an item.
 function Washing.water(item)
     local ok, value = pcall(function() return ISWashClothing.GetRequiredWater(item) end)
-    return ok and number(value) or 10
+    return ok and Num.of(value, 0) or 10
 end
 
 local function washerOrDryer(object)
@@ -67,17 +67,17 @@ function Washing.sources(player)
     local list = {}
     local cell, here = getCell and getCell(), player:getSquare()
     if cell and here then
-        local building = try(here, "getBuilding")
+        local building = Safe.call(here, "getBuilding")
         local px, py, pz = here:getX(), here:getY(), here:getZ()
         for x = px - Washing.reach, px + Washing.reach do
             for y = py - Washing.reach, py + Washing.reach do
                 local square = cell:getGridSquare(x, y, pz)
-                if square and try(square, "getBuilding") == building and Storage.permitted(player, square, true) then
-                    local objects = try(square, "getObjects")
-                    for index = 0, objects and number(try(objects, "size")) - 1 or -1 do
+                if square and Safe.call(square, "getBuilding") == building and Storage.permitted(player, square, true) then
+                    local objects = Safe.call(square, "getObjects")
+                    for index = 0, objects and Num.of(Safe.call(objects, "size"), 0) - 1 or -1 do
                         local object = objects:get(index)
-                        if try(object, "hasWater") == true and not washerOrDryer(object) and number(try(object, "getFluidAmount")) > 0 then
-                            list[#list + 1] = {object = object, square = square, x = x, y = y, liters = number(try(object, "getFluidAmount")),
+                        if Safe.call(object, "hasWater") == true and not washerOrDryer(object) and Num.of(Safe.call(object, "getFluidAmount"), 0) > 0 then
+                            list[#list + 1] = {object = object, square = square, x = x, y = y, liters = Num.of(Safe.call(object, "getFluidAmount"), 0),
                                 away = (x - px) ^ 2 + (y - py) ^ 2}
                             break
                         end
@@ -129,9 +129,9 @@ end
 -- The soap the wash may use: the game's own list, only when none of it is a favourite or in the hands (the game's wash picks from the
 -- list itself); else none, and the clothes are washed without soap, more slowly.
 function Washing.soaps(player)
-    local soaps = try(player:getInventory(), "getSoapList", nil, true)
-    if not soaps or number(try(soaps, "size")) == 0 then return nil end
-    for index = 0, number(try(soaps, "size")) - 1 do
+    local soaps = Safe.call(player:getInventory(), "getSoapList", nil, true)
+    if not soaps or Num.of(Safe.call(soaps, "size"), 0) == 0 then return nil end
+    for index = 0, Num.of(Safe.call(soaps, "size"), 0) - 1 do
         if Chores.inUse(soaps:get(index)) then return nil end
     end
     return soaps
@@ -148,7 +148,7 @@ function Washing.step(ctx, setup)
         queue = function()
             ISWorldObjectContextMenu.onWashClothing(player, setup.object, Washing.soaps(player), setup.items, nil)
         end,
-        progress = function() return math.floor(number(player:getX()) * 2) * 100000 + math.floor(number(player:getY()) * 2) + washed() * 1e11 end,
+        progress = function() return math.floor(Num.of(player:getX(), 0) * 2) * 100000 + math.floor(Num.of(player:getY(), 0) * 2) + washed() * 1e11 end,
         units = washed,
         done = function() Washing.seen = nil end,
         settled = function()

@@ -1,11 +1,11 @@
 -- Stock B42 inventory transfer and merge logic. Java handles, the actual
 -- inventory move, fluids, and Lifestyle are the existing controller doubles.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
-local T, C = AutoMindfulTest, AutoMindfulTest.controller
-local S = require "AutoMindful/Supplies"
-local Memory = require "AutoMindful/ScoutMemory"
+SecondNatureContractHarnessOnly = nil
+local T, C = SecondNatureTest, SecondNatureTest.controller
+local S = require "SecondNature/Autopilot/Supplies"
+local Memory = require "SecondNature/Autopilot/ScoutMemory"
 local function stock(path)
     if loadUpstream then return loadUpstream(path) end
     local media = assert(arg and arg[1], "Pass the installed game media directory")

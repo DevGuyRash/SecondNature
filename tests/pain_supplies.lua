@@ -3,13 +3,13 @@ for _, name in ipairs({"ISUI/ISInventoryPaneContextMenu","TimedActions/ISInvento
     package.loaded[name]=true
 end
 -- Supply tests exercise real discovery/ranking, with deliberately explicit game and stock classification boundaries.
-package.loaded["AutoMindful/PainCare"]={eligible=function(item) return item.medication==true and not item.empty end}
-package.loaded["AutoMindful/Consumables"]={inspect=function(_,item)
+package.loaded["SecondNature/Autopilot/PainCare"]={eligible=function(item) return item.medication==true and not item.empty end}
+package.loaded["SecondNature/Autopilot/Consumables"]={inspect=function(_,item)
     assert(not (item.medication and not item.empty), "A qualifying pain bottle is not edible food or fluid")
     return {food=item.food==true}
 end}
-package.loaded["AutoMindful/Fluids"]={container=function() end,emptyVessel=function() return false end}
-package.loaded["AutoMindful/WaterSources"]={scan=function() return {} end}
+package.loaded["SecondNature/Autopilot/Fluids"]={container=function() end,emptyVessel=function() return false end}
+package.loaded["SecondNature/Autopilot/WaterSources"]={scan=function() return {} end}
 local radiusSquares, areaContainers, clock, online = {}, {}, 1000, false
 local function list(v)
     return {size=function()return #v end,get=function(_,i)return v[i+1]end}
@@ -91,8 +91,8 @@ local far=put(known,"Drainable",true)
 put(cabinet,"Drainable",true,true)
 put(cabinet,"Food").food=true
 put(upstairs,"Drainable",true)
-local S=require "AutoMindful/Supplies"
-local N=require "AutoMindful/Nearby"
+local S=require "SecondNature/Autopilot/Supplies"
+local N=require "SecondNature/Autopilot/Nearby"
 assert(S.choose(p,"pain",false,{}).item==carried and S.choose(p,"pain",true,{}).item==carried)
 local rejected={[carried.id]=clock+100}
 assert(not S.choose(p,"pain",false,rejected) and S.choose(p,"pain",true,rejected).item==nearby)

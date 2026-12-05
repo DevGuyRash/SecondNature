@@ -1,12 +1,12 @@
 -- The kitchen: raw food is cooked on a powered stove, taken out once cooked
 -- (or before it burns), and the stove is always turned off again.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T=AutoMindfulTest
-local Kitchen=require "AutoMindful/Kitchen"
-local Fetch=require "AutoMindful/Fetch"
-local Options=require "AutoMindful/Options"
+SecondNatureContractHarnessOnly=nil
+local T=SecondNatureTest
+local Kitchen=require "SecondNature/Autopilot/Kitchen"
+local Fetch=require "SecondNature/Autopilot/Fetch"
+local Options=require "SecondNature/Autopilot/Options"
 local function passed(text) print("PASS "..text) end
 
 -- World -----------------------------------------------------------------------
@@ -20,7 +20,7 @@ local function square(x,y)
     return s
 end
 function getCell() return {getGridSquare=function(_,x,y,z) return z==0 and squares[x..":"..y] or nil end} end
-Storage=require "AutoMindful/Storage"
+Storage=require "SecondNature/Autopilot/Storage"
 Storage.permitted=function() return true end
 
 local function stove(x,y)
@@ -496,7 +496,7 @@ do
     local perk={getXpForLevel=function(_,level) return level*100 end,getTotalXpForLevel=function(_,level) return level*(level+1)*50 end}
     function p:getPerkLevel() return 2 end
     function p:getXp() return {getXP=function() return 400 end} end
-    local Progress=require "AutoMindful/Progress"
+    local Progress=require "SecondNature/Autopilot/Progress"
     local value=Progress.perk(p,perk)
     assert(value.level==2 and value.current==100 and value.required==300,"Level 2: 100 of 300 XP into level 3")
     assert(Progress.perk(p,nil)==nil)
@@ -527,7 +527,7 @@ do
     passed("cooking practice stops at level 10")
 end
 -- The game's evolved recipes, as the game would list them.
-local Dish=require "AutoMindful/Dish"
+local Dish=require "SecondNature/Autopilot/Dish"
 local recipes={}
 local function evolved(def)
     local r={def=def}
@@ -1008,7 +1008,7 @@ end
 do
     -- Tinder is never also burned as fuel; nothing is fed or lit without our dish
     -- inside; a fire someone else lit meanwhile is not ours.
-    local Fire=require "AutoMindful/Fire"
+    local Fire=require "SecondNature/Autopilot/Fire"
     squares={}
     local fp=fireplace(1,0,false,0)
     local twigs=material("Twigs"); local log=material("Log")
@@ -1163,7 +1163,7 @@ do
     -- because a pie then follows, and pie dough because a crust and then a pie
     -- follow; a sealed can is opened when nothing is ready to eat; a recipe the
     -- survivor has not learned is never tried; a planned input that changed is refused.
-    local Craft=require "AutoMindful/Craft"
+    local Craft=require "SecondNature/Autopilot/Craft"
     ResourceType={Item="Item"}
     local crafts={}
     local function names(list) local l={}; for _,n in ipairs(list) do l[#l+1]={getFullName=function() return n end} end; return T.list(l) end
@@ -1312,7 +1312,7 @@ end
 do
     -- A pot of pasta when the only pot is empty: fetched, filled at the sink,
     -- then the craft is made with the real pot, and the pasta dish follows.
-    local Craft=require "AutoMindful/Craft"
+    local Craft=require "SecondNature/Autopilot/Craft"
     ResourceType={Item="Item",Fluid="Fluid"}
     Fluid={Water="Water"}
     local saved=getScriptManager
@@ -1457,7 +1457,7 @@ end
 do
     -- Three crafts ahead: grain is ground to flour, flour makes dough, the dough
     -- and a pan make a crust, then the pie. The first of them is chosen now.
-    local Craft=require "AutoMindful/Craft"
+    local Craft=require "SecondNature/Autopilot/Craft"
     ResourceType={Item="Item",Fluid="Fluid"}
     local crafts={}
     local names=function(list) local l={}; for _,n in ipairs(list) do l[#l+1]={getFullName=function() return n end} end; return T.list(l) end
@@ -1525,7 +1525,7 @@ end
 do
     -- A tin opener taken from a shelf is borrowed for the craft and handed back
     -- to the loans once the can is open, so it returns to the shelf.
-    local Craft=require "AutoMindful/Craft"
+    local Craft=require "SecondNature/Autopilot/Craft"
     ResourceType={Item="Item",Fluid="Fluid"}
     local names=function(list) local l={}; for _,n in ipairs(list) do l[#l+1]={getFullName=function() return n end} end; return T.list(l) end
     local open={name="OpenCannedFood",known=true,ins={{"Base.TinOpener"},{"Base.TinnedBeans"}},outs={"Base.OpenBeans"}}

@@ -56,6 +56,6 @@ check("mining: the menu walks beside the deposit, equips a pickaxe, sledgehammer
     has(action, "o.maxTime = 300 - (character:getPerkLevel(Perks.Strength) * 10);")
 end)
 
-AutoMindfulStockMedia = media
+SecondNatureStockMedia = media
 assert(loadfile("tests/stations_craft.lua"))()
 print("PASS " .. checks .. " installed station and mining checks")

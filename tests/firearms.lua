@@ -3,20 +3,20 @@
 -- with the step lists worked out by hand. No game or Controller: plain tables in, plain steps out.
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
 next = nil
-package.loaded["AutoMindful/Grid"] = {favorite = function() return false end}
-package.loaded["AutoMindful/Saved"] = {set = function(player, key, value) player.data[key] = value; return true end}
-package.loaded["AutoMindful/ScoutMemory"] = {storageSuffix = function() return nil end}
-package.loaded["AutoMindful/Registry"] = {get = function() return nil end, isPlanned = function(id) return id == "reloading" end, isPlannable = function(id) return id == "reloading" end}
-package.loaded["AutoMindful/Supplies"] = {}
-package.loaded["AutoMindful/Options"] = {}
-package.loaded["AutoMindful/Coexist"] = {owner = function() return nil end}
-package.loaded["AutoMindful/Alerts"] = {notice = function() end}
-package.loaded["AutoMindful/Log"] = {event = function() end, error = function() end}
+package.loaded["SecondNature/Autopilot/Grid"] = {favorite = function() return false end}
+package.loaded["SecondNature/Autopilot/Saved"] = {set = function(player, key, value) player.data[key] = value; return true end}
+package.loaded["SecondNature/Autopilot/ScoutMemory"] = {storageSuffix = function() return nil end}
+package.loaded["SecondNature/Autopilot/Registry"] = {get = function() return nil end, isPlanned = function(id) return id == "reloading" end, isPlannable = function(id) return id == "reloading" end}
+package.loaded["SecondNature/Autopilot/Supplies"] = {}
+package.loaded["SecondNature/Autopilot/Options"] = {}
+package.loaded["SecondNature/Autopilot/Coexist"] = {owner = function() return nil end}
+package.loaded["SecondNature/Autopilot/Alerts"] = {notice = function() end}
+package.loaded["SecondNature/Autopilot/Log"] = {event = function() end, error = function() end}
 function instanceof() return false end
-local Firearms = require "AutoMindful/Firearms"
-local Runner = require "AutoMindful/Runner"
-local Receipt = require "AutoMindful/Receipt"
-local Wants = require "AutoMindful/Wants"
+local Firearms = require "SecondNature/Autopilot/Firearms"
+local Runner = require "SecondNature/Autopilot/Runner"
+local Receipt = require "SecondNature/Autopilot/Receipt"
+local Wants = require "SecondNature/Autopilot/Wants"
 local passes = 0
 local function test(name, fn) fn(); passes = passes + 1; print("PASS " .. name) end
 local function near(a, b) return math.abs(a - b) < 1e-9 end

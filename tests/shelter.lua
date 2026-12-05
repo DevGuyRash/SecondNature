@@ -1,12 +1,12 @@
 -- The safety ladder's table, the exposure classes and the banner. Expected cells are the plan's table
 -- (docs/research/plan.md 4.4), written out by hand; the end-to-end cases are in recovery_steward.lua.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T=AutoMindfulTest
-local Shelter,Presence,Registry,Runner=require "AutoMindful/Shelter",require "AutoMindful/Presence",require "AutoMindful/Registry",require "AutoMindful/Runner"
-local Banner=require "AutoMindful/ShelterBanner"
-local O=require "AutoMindful/Options"
+SecondNatureContractHarnessOnly=nil
+local T=SecondNatureTest
+local Shelter,Presence,Registry,Runner=require "SecondNature/Autopilot/Shelter",require "SecondNature/Autopilot/Presence",require "SecondNature/Autopilot/Registry",require "SecondNature/Autopilot/Runner"
+local Banner=require "SecondNature/Autopilot/ShelterBanner"
+local O=require "SecondNature/Autopilot/Options"
 local function passed(t) print("PASS "..t) end
 
 -- The table: level, presence, exposure, setting -> act.

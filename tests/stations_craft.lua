@@ -6,19 +6,19 @@
 -- copied beside each from media/scripts/generated; tests/stock_craft.lua reads the files). The pickaxe action is transcribed from
 -- shared/TimedActions/ISPickAxeGroundCoverItem.lua, or with the game's media directory given (tests/stock_stations_craft.lua) the
 -- installed file runs. Every expectation is worked out by hand from those numbers, never read back from the code under test.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
+SecondNatureContractHarnessOnly = nil
 local G = loadTest and loadTest("roam_game.lua") or assert(loadfile("tests/roam_game.lua"))()
 local CW = loadTest and loadTest("craft_world.lua") or assert(loadfile("tests/craft_world.lua"))()
-local T, C, Q = AutoMindfulTest, AutoMindfulTest.controller, ISTimedActionQueue
-local Options = require "AutoMindful/Options"
-local Presence = require "AutoMindful/Presence"
-local Recovery = require "AutoMindful/Recovery"
-local Receipt = require "AutoMindful/Receipt"
-local IdleTraining = require "AutoMindful/IdleTraining"
-local CraftKit = require "AutoMindful/CraftKit"
-local Stations = require "AutoMindful/Stations"
+local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
+local Options = require "SecondNature/Autopilot/Options"
+local Presence = require "SecondNature/Autopilot/Presence"
+local Recovery = require "SecondNature/Autopilot/Recovery"
+local Receipt = require "SecondNature/Autopilot/Receipt"
+local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
+local CraftKit = require "SecondNature/Autopilot/CraftKit"
+local Stations = require "SecondNature/Autopilot/Stations"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end
@@ -26,7 +26,7 @@ Options.chainedTraining = function() return false end
 Presence.policy.idle, Recovery.dangerQuietMs = 0, 0
 CharacterStat.STRESS, CharacterStat.UNHAPPINESS = "STRESS", "UNHAPPINESS"
 local W = {}
-G.install(T, W, AutoMindfulStockMedia)
+G.install(T, W, SecondNatureStockMedia)
 Options.roamDistance = function() return W.distance or 30 end
 local fuelChoice = 1
 -- The fuel allowance as Options.lua lists it: keep 5 (the default), 10, 20, or burn none.
@@ -194,8 +194,8 @@ local function reset()
     fuelChoice = 1
     W.distance, W.present, W.unreachable = nil, nil, nil
     W.squares, W.walked, G.loaded = {}, 0, 48
-    require("AutoMindful/Roam").forget("stations")
-    require("AutoMindful/Roam").forget("deposits")
+    require("SecondNature/Autopilot/Roam").forget("stations")
+    require("SecondNature/Autopilot/Roam").forget("deposits")
 end
 local function distance(p, object) return math.sqrt((object.square.x + 0.5 - p:getX()) ^ 2 + (object.square.y + 0.5 - p:getY()) ^ 2) end
 local function context(p, level) return {player = p, level = level, cache = {}, plan = {made = {}}, state = {loans = {}}} end
@@ -268,11 +268,11 @@ test("no forge in the circle: Smithing cannot start and says so; a forge beyond 
     local p = smith()
     add(p.inventory, CHARCOAL, 9)
     add(p.inventory, CHUNK, 8)
-    local entry = require("AutoMindful/Registry").get("smithing")
+    local entry = require("SecondNature/Autopilot/Registry").get("smithing")
     local ok, why = entry.admit(p)
     assert(ok == false and why:find("none within 10 tiles", 1, true), tostring(why))
     W.distance = 30
-    require("AutoMindful/Roam").forget("stations")
+    require("SecondNature/Autopilot/Roam").forget("stations")
     T.now = T.now + 6000
     assert(entry.admit(p) == true, "15 tiles is inside 30 (asked again after the five seconds an answer stands)")
     local other = {}
@@ -423,8 +423,8 @@ end}
 Metabolics = Metabolics or {}
 Metabolics.HeavyWork = Metabolics.HeavyWork or 5
 Perks.Strength = Perks.Strength or {id = "Strength", name = "Strength"}
-if AutoMindfulStockMedia then
-    local file = assert(io.open(AutoMindfulStockMedia .. "/lua/shared/TimedActions/ISPickAxeGroundCoverItem.lua", "rb"))
+if SecondNatureStockMedia then
+    local file = assert(io.open(SecondNatureStockMedia .. "/lua/shared/TimedActions/ISPickAxeGroundCoverItem.lua", "rb"))
     local text = file:read("*a")
     file:close()
     assert(loadstring(text, "@ISPickAxeGroundCoverItem.lua"))()
@@ -506,7 +506,7 @@ test("away from the controls nothing is mined, and the row says why; a favourite
     deposit(104, 100, "FlintBoulder")
     local p = survivor({})
     tool(p.inventory, "Base.PickAxe", {"PICK_AXE"}, {favorite = true})
-    local entry = require("AutoMindful/Registry").get("mining")
+    local entry = require("SecondNature/Autopilot/Registry").get("mining")
     local ok, why = entry.admit(p, true)
     assert(ok == false and why:find("at the controls", 1, true), tostring(why))
     Presence.touch(p, T.now)
@@ -620,7 +620,7 @@ test("mining waits for the player: an AFK click during the walk stops the queued
     local favourite = tool(p.inventory, "Base.PickAxe", {"PICK_AXE"}, {favorite = true})
     p.primary, favourite.held = favourite, true
     Presence.touch(p, T.now)
-    local ok, why = require("AutoMindful/Registry").get("mining").admit(p, true)
+    local ok, why = require("SecondNature/Autopilot/Registry").get("mining").admit(p, true)
     assert(ok == false and why:find("favourites", 1, true), "the favourite in the hand is left alone: " .. tostring(why))
     tool(p.inventory, "Base.Sledgehammer", {"SLEDGEHAMMER"}, {})
     W.present = true

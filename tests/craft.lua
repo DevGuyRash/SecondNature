@@ -3,18 +3,18 @@
 -- CraftRecipe does, the game's can-craft test over them, the craft action). The recipes are the installed Carving scripts (names,
 -- levels, XP, times, inputs and outputs copied from media/scripts/generated/recipes; tests/stock_craft.lua compares them with the
 -- files) and a test-only pair that nothing in the code knows. Every expectation is worked out by hand or from those numbers.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
+SecondNatureContractHarnessOnly = nil
 local W = loadTest and loadTest("craft_world.lua") or assert(loadfile("tests/craft_world.lua"))()
-local T, C, Q = AutoMindfulTest, AutoMindfulTest.controller, ISTimedActionQueue
-local Options = require "AutoMindful/Options"
-local Presence = require "AutoMindful/Presence"
-local Recovery = require "AutoMindful/Recovery"
-local Receipt = require "AutoMindful/Receipt"
-local Registry = require "AutoMindful/Registry"
-local IdleTraining = require "AutoMindful/IdleTraining"
-local CraftKit = require "AutoMindful/CraftKit"
+local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
+local Options = require "SecondNature/Autopilot/Options"
+local Presence = require "SecondNature/Autopilot/Presence"
+local Recovery = require "SecondNature/Autopilot/Recovery"
+local Receipt = require "SecondNature/Autopilot/Receipt"
+local Registry = require "SecondNature/Autopilot/Registry"
+local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
+local CraftKit = require "SecondNature/Autopilot/CraftKit"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end

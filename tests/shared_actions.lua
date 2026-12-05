@@ -1,4 +1,4 @@
--- The timed actions Second Nature adds for doors and cars (common/media/lua/shared/SecondNatureActions.lua), against
+-- The timed actions Second Nature adds for doors and cars (common/media/lua/shared/SecondNature/Actions.lua), against
 -- the game's own, whose Lua is copied here as it ships (Build 42.22.2, media/lua/shared):
 --   TimedActions/ISOpenCloseDoor.lua:30            complete: self.item:ToggleDoor(self.character)  (a toggle)
 --   Vehicles/TimedActions/ISOpenVehicleDoor.lua:61 complete: opens when not locked; then, for a car never entered, the
@@ -113,7 +113,7 @@ local function car(opts)
 end
 
 isClient, isServer = function() return false end, function() return true end   -- the server runs it
-loadShared("SecondNatureActions.lua")
+loadShared("SecondNature/Actions.lua")
 assert(SNCloseDoor and SNOpenVehicleDoor and SNUnlockVehicleDoor, "the three classes exist as globals (a server finds them by name)")
 
 -- What a server needs to rebuild an action: a global class of that Type with its own `new`, whose parameters are fields.

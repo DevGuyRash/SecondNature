@@ -1,5 +1,5 @@
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. (package.path or "")
-local Progress = require "AutoMindful/Progress"
+local Progress = require "SecondNature/Autopilot/Progress"
 
 local perk = {}
 local costs = {50,100,200,500,1000,2000,3000,4000,5000,6000}

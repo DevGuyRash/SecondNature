@@ -1,7 +1,7 @@
 -- The HUD's body figures: every body part the game has a mask for, in both
 -- figures, each box inside the canvas, and the image files shipped.
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
-local Regions = require "AutoMindful/Hud/BodyRegions"
+local Regions = require "SecondNature/Autopilot/Hud/BodyRegions"
 -- The game's BodyPartType values a survivor can be hurt on (front view).
 local parts = {"Head", "Neck", "Torso_Upper", "Torso_Lower", "Groin", "UpperArm_R", "ForeArm_R", "Hand_R",
     "UpperArm_L", "ForeArm_L", "Hand_L", "UpperLeg_R", "LowerLeg_R", "Foot_R", "UpperLeg_L", "LowerLeg_L", "Foot_L"}
@@ -11,7 +11,7 @@ local function exists(path)
     if not (io and io.open) then return true end
     local f = io.open(path, "rb"); if f then f:close(); return true end return false
 end
-local base = "mods/SecondNature/common/media/ui/AutoMindful/hud/"
+local base = "mods/SecondNature/common/media/ui/SecondNature/hud/"
 for _, figure in ipairs({"male", "female"}) do
     local boxes = Regions[figure]
     assert(boxes, figure)

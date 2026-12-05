@@ -7,12 +7,12 @@ for _, name in ipairs({"ISApplyBandage", "ISRemoveGlass", "ISRemoveBullet", "ISD
         "ISCleanBurn", "ISComfreyCataplasm", "ISGarlicCataplasm", "ISPlantainCataplasm"}) do
     package.loaded["TimedActions/" .. name] = true
 end
-package.loaded["AutoMindful/Fluids"] = {isWater = function() return true end}
-package.loaded["AutoMindful/Log"] = {event = function() end}
-package.loaded["AutoMindful/Snapshot"] = {item = tostring, object = tostring}
-package.loaded["AutoMindful/Alerts"] = {raise = function() end}
-package.loaded["AutoMindful/Supplies"] = {transfer = function() return true end}
-package.loaded["AutoMindful/Fire"] = {plan = function() return nil end}
+package.loaded["SecondNature/Autopilot/Fluids"] = {isWater = function() return true end}
+package.loaded["SecondNature/Autopilot/Log"] = {event = function() end}
+package.loaded["SecondNature/Autopilot/Snapshot"] = {item = tostring, object = tostring}
+package.loaded["SecondNature/Autopilot/Alerts"] = {raise = function() end}
+package.loaded["SecondNature/Autopilot/Supplies"] = {transfer = function() return true end}
+package.loaded["SecondNature/Autopilot/Fire"] = {plan = function() return nil end}
 function getTimestampMs() return 0 end
 function instanceof(value, kind) return type(value) == "table" and value.kind == kind end
 ItemTag, ComponentType, Perks, Fluid = {COOKABLE = "cookable", PETROL = "petrol"}, {FluidContainer = "fluid"}, {}, {Water = "water"}
@@ -22,8 +22,8 @@ ISInventoryTransferUtil = {newInventoryTransferAction = function(_, item, from, 
 ISTakeWaterAction = {new = function(_, _, item) return {Type = "fill", item = item} end}
 luautils = {walkAdj = function() queued[#queued + 1] = {Type = "walk"}; return true end}
 
-local Boil = require "AutoMindful/Boil"
-local Dressings = require "AutoMindful/Dressings"
+local Boil = require "SecondNature/Autopilot/Boil"
+local Dressings = require "SecondNature/Autopilot/Dressings"
 
 local function container()
     local c = {items = {}}
@@ -66,7 +66,7 @@ local P = {loanFor = function(_, state) local loan = {}; state.loans[#state.loan
 Boil.bind(K, P)
 local player = {getInventory = function() return inventory end, getSquare = function() return square end}
 Grid = nil
-package.loaded["AutoMindful/Grid"].reachable = function() return true end
+package.loaded["SecondNature/Autopilot/Grid"].reachable = function() return true end
 getCell = function() return {getGridSquare = function() return {getObjects = function()
     return {size = function() return 1 end, get = function() return {} end} end} end} end
 local crafted = 0

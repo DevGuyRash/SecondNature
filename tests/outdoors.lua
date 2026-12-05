@@ -4,18 +4,18 @@
 -- policy are explicit doubles, as in tests/nearby.lua.
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
 next = nil
-package.loaded["AutoMindful/Consumables"] = {inspect = function(_, item)
+package.loaded["SecondNature/Autopilot/Consumables"] = {inspect = function(_, item)
     return {food = item.food == true, water = item.water == true, reason = item.reason}
 end}
-package.loaded["AutoMindful/Supplies"] = {scoutProbe = function()
+package.loaded["SecondNature/Autopilot/Supplies"] = {scoutProbe = function()
     return function(entry) return entry.item and not entry.item.unsafe end
 end, literatureInfo = function() return false end}
-package.loaded["AutoMindful/Fluids"] = {inspect = function() return {} end}
+package.loaded["SecondNature/Autopilot/Fluids"] = {inspect = function() return {} end}
 local away = true
-package.loaded["AutoMindful/Presence"] = {away = function() return away end}
+package.loaded["SecondNature/Autopilot/Presence"] = {away = function() return away end}
 local setting = {trips = "quiet", quietly = true, vehicles = 10, buildings = false, distance = 15, area = "rooms",
     scope = "building", up = nil, down = nil}
-package.loaded["AutoMindful/Options"] = {
+package.loaded["SecondNature/Autopilot/Options"] = {
     outdoorTrips = function() return setting.trips end, moveQuietly = function() return setting.quietly end,
     vehicleDistance = function() return setting.vehicles end, searchBuildings = function() return setting.buildings end,
     buildingDistance = function() return setting.distance end, searchArea = function() return setting.area end,
@@ -28,8 +28,8 @@ function instanceof(object, kind) return object and object.kind == kind end
 SafeHouse = {isSafehouseAllowInteract = function() return true end, isSafehouseAllowLoot = function() return true end}
 Fluid = {Water = "water"}
 local W = loadTest and loadTest("place_world.lua") or assert(loadfile("tests/place_world.lua"))()
-local Nearby, Places, Outdoors = require "AutoMindful/Nearby", require "AutoMindful/Places", require "AutoMindful/Outdoors"
-local ScoutMemory = require "AutoMindful/ScoutMemory"
+local Nearby, Places, Outdoors = require "SecondNature/Autopilot/Nearby", require "SecondNature/Autopilot/Places", require "SecondNature/Autopilot/Outdoors"
+local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
 
 local zombies, daylight = {}, 0.9
 local function world()
@@ -750,7 +750,7 @@ do
     p.zombiesSeen = 0
     -- What a failed approach has put aside does not count either.
     local rejected = {}
-    local SurvivalRoute = require "AutoMindful/SurvivalRoute"
+    local SurvivalRoute = require "SecondNature/Autopilot/SurvivalRoute"
     for _, entry in ipairs(scan.food) do
         if not entry.vehicle then
             local target = {}
@@ -771,7 +771,7 @@ do
     assert(#scan.neighbours == 1 and #Nearby.fetchable(p, scan).neighbours == 1)
     setting.trips = "never"
     assert(#Nearby.fetchable(p, scan).neighbours == 0, "going out is never: the next building is not searched")
-    local label = require("AutoMindful/Supplies").place
+    local label = require("SecondNature/Autopilot/Supplies").place
     setting.trips = "quiet"
     local named = label and label(Nearby.fetchable(p, scan))
     setting.buildings = false
@@ -921,7 +921,7 @@ do
     local door = W.square(9, 7, 0):getDoorTo(W.square(10, 7, 0))
     door.open = true
     Outdoors.noteDoor(p, {x = 9, y = 7, z = 0}, {x = 10, y = 7, z = 0}, {x = 7, y = 7, z = 0})
-    assert(writes == 1 and sent == 0 and p.data.AutoMindfulOpened == nil, "written, not sent, and nothing put in the survivor's data")
+    assert(writes == 1 and sent == 0 and p.data.SecondNatureOpened == nil, "written, not sent, and nothing put in the survivor's data")
     assert(files[Outdoors.ledgerFile]:find("someone else", 1, true), "another survivor's line is kept")
     for _ = 1, 5 do assert(Outdoors.settle(p) == 1) end
     Outdoors.dropDoor(p, "no such door")
@@ -1032,7 +1032,7 @@ do
     assert(seen.unusable == "needs a can opener", "with the key it is")
     p.getInventory = function() return {haveThisKeyId = function() return nil end} end
     -- A room that approaches failed on is left alone by the forecast as by the search.
-    local SurvivalRoute = require "AutoMindful/SurvivalRoute"
+    local SurvivalRoute = require "SecondNature/Autopilot/SurvivalRoute"
     world()
     p = person(7, 7)
     local a = W.furniture(6, 1, 0, {W.item({food = true})})

@@ -3,24 +3,24 @@
 -- actions are tests/roam_game.lua's doubles; with the game's media directory given (tests/stock_roaming.lua) the same scenarios run
 -- on the installed net and trap actions, FishingNet.lua and TrapDefinition.lua. Every expectation is worked out by hand from the
 -- game's numbers (see roam_game.lua) and the plan's section 4.9, never read back from the code under test.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
+SecondNatureContractHarnessOnly = nil
 local G = loadTest and loadTest("roam_game.lua") or assert(loadfile("tests/roam_game.lua"))()
-local T, C, Q = AutoMindfulTest, AutoMindfulTest.controller, ISTimedActionQueue
-local Options = require "AutoMindful/Options"
-local Presence = require "AutoMindful/Presence"
-local Recovery = require "AutoMindful/Recovery"
-local Receipt = require "AutoMindful/Receipt"
-local IdleTraining = require "AutoMindful/IdleTraining"
-local Shelter = require "AutoMindful/Shelter"
+local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
+local Options = require "SecondNature/Autopilot/Options"
+local Presence = require "SecondNature/Autopilot/Presence"
+local Recovery = require "SecondNature/Autopilot/Recovery"
+local Receipt = require "SecondNature/Autopilot/Receipt"
+local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
+local Shelter = require "SecondNature/Autopilot/Shelter"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end
 Presence.policy.idle, Recovery.dangerQuietMs = 0, 0
 CharacterStat.STRESS, CharacterStat.UNHAPPINESS = "STRESS", "UNHAPPINESS"
 local W = {}
-G.install(T, W, AutoMindfulStockMedia)
+G.install(T, W, SecondNatureStockMedia)
 Options.roamDistance = function() return W.distance or 30 end
 local passes = 0
 local function test(name, fn) fn(); passes = passes + 1; print("PASS " .. name) end
@@ -103,8 +103,8 @@ local function reset()
     T.client = false
     for index = #CTrapSystem.instance.sent, 1, -1 do CTrapSystem.instance.sent[index] = nil end
     W.sent = CTrapSystem.instance.sent
-    require("AutoMindful/Hauling").seen = nil
-    require("AutoMindful/FishingNets").seen = nil
+    require("SecondNature/Autopilot/Hauling").seen = nil
+    require("SecondNature/Autopilot/FishingNets").seen = nil
 end
 
 local function start(p, spec)

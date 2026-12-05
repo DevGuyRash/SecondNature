@@ -1,12 +1,12 @@
--- Real Controller admission and owned queue. The fixture, not AutoMindful,
+-- Real Controller admission and owned queue. The fixture, not Second Nature,
 -- delivers each native boredom/hunger effect.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
+SecondNatureContractHarnessOnly=nil
 
-local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
-local Options=require "AutoMindful/Options"
-local Facts=require "AutoMindful/WellnessFacts"
+local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
+local Options=require "SecondNature/Autopilot/Options"
+local Facts=require "SecondNature/Autopilot/WellnessFacts"
 local enabled=true
 Options.practiceCare=function() return enabled end
 function getModInfoByID(id) if id=="LifestyleHobbies" then return {getModVersion=function() return Facts.version end} end end
@@ -57,7 +57,7 @@ local function noCredit(p)
 end
 local function confirmNative(p)
     local m=untilHead(p,"Meditation")
-    assert(C.status(p).phase=="practice-care" and m.autoMindfulOwner and p.values.HUNGER==.8)
+    assert(C.status(p).phase=="practice-care" and m.secondNatureOwner and p.values.HUNGER==.8)
     p.data.LSMoodles.MindfulState.Value=.4
     step(p)
     assert(m.stopped and not head(p) and p.values.HUNGER==.8)
@@ -127,7 +127,7 @@ do
     p.values.THIRST,p.thirstMoodle=.6,4
     T.add(p.inventory,T.water({thirst=-.8}))
     local drink=untilHead(p,"drink")
-    assert(yoga.stopped and drink.autoMindfulOwner and p.values.BOREDOM==38)
+    assert(yoga.stopped and drink.secondNatureOwner and p.values.BOREDOM==38)
     C.stop(p)
 end
 print("PASS newly critical thirst preempts hunger-prerequisite Yoga")

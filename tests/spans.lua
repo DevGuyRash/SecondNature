@@ -15,7 +15,7 @@ end
 function getTextManager()
     return {getFontHeight = function() return 16 end, MeasureStringX = function(_, _, text) return measure(text) end}
 end
-local Theme = require "AutoMindful/Theme"
+local Theme = require "SecondNature/Autopilot/Theme"
 local c = Theme.colors
 
 do
@@ -53,7 +53,7 @@ end
 print("PASS layouts are kept with their spans")
 do
     -- A notice naming where a bag lies: the place stands out, the rest keeps its colour.
-    local Theme = require "AutoMindful/Theme"
+    local Theme = require "SecondNature/Autopilot/Theme"
     local warn = Theme.colors.warn
     local spans = Theme.placeSpans("Your bag is still on the floor at 7186, 8336. Placed items are not cleaned up.", warn)
     assert(#spans == 3 and spans[1][1] == "Your bag is still on the floor at " and spans[1][2] == warn)

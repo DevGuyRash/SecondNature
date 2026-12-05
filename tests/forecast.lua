@@ -8,15 +8,15 @@
 --   0.0072 x 41 = 0.2952.
 --   Disciplined at rank 6: effect 2.2, so -0.0088 a minute; a tier lasts 60 minutes: 26 x 0.0088 = 0.2288.
 --   Rank 10: effect 3, so -0.012 a minute; a tier lasts 180 minutes, about six game hours over two tiers.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C=AutoMindfulTest,AutoMindfulTest.controller
-local Facts=require "AutoMindful/WellnessFacts"
-local Outlook=require "AutoMindful/Outlook"
-local Info=require "AutoMindful/WellnessInfo"
-local Nearby=require "AutoMindful/Nearby"
-local Recovery=require "AutoMindful/Recovery"
+SecondNatureContractHarnessOnly=nil
+local T,C=SecondNatureTest,SecondNatureTest.controller
+local Facts=require "SecondNature/Autopilot/WellnessFacts"
+local Outlook=require "SecondNature/Autopilot/Outlook"
+local Info=require "SecondNature/Autopilot/WellnessInfo"
+local Nearby=require "SecondNature/Autopilot/Nearby"
+local Recovery=require "SecondNature/Autopilot/Recovery"
 local function near(a,b,tolerance) return math.abs(a-b)<=(tolerance or 1e-6) end
 function getModInfoByID() return {getModVersion=function() return Facts.version end} end
 SandboxVars.Text={DividerMeditationNew=true}

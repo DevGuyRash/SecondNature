@@ -6,7 +6,7 @@
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
 next = nil
 local media = assert(arg and arg[1], "Pass the installed game media directory")
-AutoMindfulStockMedia = media
+SecondNatureStockMedia = media
 local G = assert(loadfile("tests/vehicle_game.lua"))()
 local checks = 0
 local function check(name, fn) fn(); checks = checks + 1; print("PASS " .. name) end

@@ -1,9 +1,9 @@
 -- The log as a reader gets it: the file's own text after real scheduler runs.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
-local Log=require "AutoMindful/Log"
+SecondNatureContractHarnessOnly=nil
+local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
+local Log=require "SecondNature/Autopilot/Log"
 local files,console,writes={},{},{}
 function getFileReader(name)
     if not files[name] then return nil end
@@ -61,7 +61,7 @@ local yieldTo=T.action(p,"SomeoneElsesWork")
 Q.add(yieldTo); step(p,2); yieldTo:perform(); step(p,10)
 need(" yield ","cause=current-action","SomeoneElsesWork")
 need(" resume ","waitedMs=")
-need(" action%.stopped ","Meditation","by=automindful-release","ranMs=")
+need(" action%.stopped ","Meditation","by=secondnature-release","ranMs=")
 C.stop(p,"You stopped Second Nature.")
 need(" job%.stop ","reason=","tally=","yields:1")
 passed("who interrupted, what it was doing, and how the job ended")
@@ -85,7 +85,7 @@ passed("a job that would not start says why")
 
 -- The console carries only what matters when there is no file to look at.
 local noisy=0
-for _,row in ipairs(console) do if row:find("[AutoMindful]",1,true) and not row:find("job.",1,true) then noisy=noisy+1 end end
+for _,row in ipairs(console) do if row:find("[SecondNature]",1,true) and not row:find("job.",1,true) then noisy=noisy+1 end end
 assert(noisy==0,"Unexpected console chatter")
 passed("console.txt gets job boundaries, not the running commentary")
 
@@ -170,8 +170,8 @@ for _,file in ipairs({full,nextFile}) do
 end
 assert(n==2400)
 local previous=files[nextFile]
-package.loaded["AutoMindful/Log"]=nil
-local restarted=require "AutoMindful/Log"
+package.loaded["SecondNature/Autopilot/Log"]=nil
+local restarted=require "SecondNature/Autopilot/Log"
 restarted.start("fresh","none")
 restarted.event(nil,"fresh.test")
 restarted.flush()
@@ -217,7 +217,7 @@ getFileWriter=function() error("disk full") end
 for _=1,3 do T.now=T.now+2000; Log.event(p,"failing.test") end
 local broken={}
 setmetatable(broken,{__index=function() return function() error("native refused") end end})
-assert(type(require("AutoMindful/Snapshot").item(broken))=="string")
+assert(type(require("SecondNature/Autopilot/Snapshot").item(broken))=="string")
 passed("levels are honored and a failing file or object never reaches the caller")
 
 -- Two survivors, and two sessions, never end up in one report.

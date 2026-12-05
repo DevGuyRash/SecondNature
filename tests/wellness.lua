@@ -31,7 +31,7 @@ local player={
     isTimedActionInstant=function() return instant end,
 }
 local other={hasModData=function() return false end, getModData=function() error("Must not initialize player mod data") end}
-local Info=require "AutoMindful/WellnessInfo"
+local Info=require "SecondNature/Autopilot/WellnessInfo"
 
 local function guide(p, rank, yoga)
     local lines={}

@@ -52,7 +52,7 @@ else
     end
 end
 package.loaded["PZAPI/ModOptions"]=true
-local Options=require "AutoMindful/Options"
+local Options=require "SecondNature/Autopilot/Options"
 local modes=PZAPI.ModOptions:getOptions("AutoMindful")
 local away=modes:getOption("recoveryAway")
 assert(away:getValue()==2 and Options.awayMs()==15000 and Options.awayLabel()=="15 seconds")

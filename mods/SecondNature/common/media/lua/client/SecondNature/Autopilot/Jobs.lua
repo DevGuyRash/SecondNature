@@ -1,0 +1,293 @@
+-- What Second Nature can do for this survivor right now. The window and the
+-- right-click menu both read this list, so a job that makes no sense in the
+-- current situation is missing from both, and a blocked one says why in both.
+local Handles = require "SecondNature/Autopilot/Handles"
+local Controller = require "SecondNature/Autopilot/Controller"
+local Preferences = require "SecondNature/Autopilot/Preferences"
+local Progress = require "SecondNature/Autopilot/Progress"
+local Registry = require "SecondNature/Autopilot/Registry"
+local Tiers = require "SecondNature/Autopilot/TierTargets"
+local Theme = require "SecondNature/Autopilot/Theme"
+local Log = require "SecondNature/Autopilot/Log"
+local Books = require "SecondNature/Autopilot/Books"
+local Icons = require "SecondNature/Autopilot/MenuIcons"
+
+local Jobs = {}
+
+-- How a plan chooses the next activity, in the order the editor offers them.
+Jobs.policies = {
+    {id="alternate", label="Take turns", help="Switches after each turn, in the order you ticked them."},
+    {id="lowest", label="Behind first", help="Trains whichever is at the lowest level, counting progress to the next."},
+    {id="closest", label="Nearest to done first", help="Trains whichever is closest to level 10, counting progress to the next."},
+    {id="sequential", label="One after another", help="Finishes the first before starting the next."},
+}
+
+function Jobs.policyLabel(id)
+    for _, policy in ipairs(Jobs.policies) do if policy.id == id then return policy.label end end
+end
+
+-- The activities a plan can hold, each with whether it could start now and why not.
+function Jobs.plannable(player)
+    local list = {}
+    for _, entry in ipairs(Registry.all("training")) do
+        if Registry.isPlannable(entry.id) then
+            local ok, reason = Controller.check(player, "plan", entry.id)
+            list[#list + 1] = {entry=entry, ok=ok == true, reason=Theme.plain(reason)}
+        end
+    end
+    return list
+end
+
+-- Starts what the editor built: the ticked activities, their goal levels and the policy.
+function Jobs.startPlan(player, draft)
+    if #draft.ids == 0 then return false, "Tick at least one activity." end
+    -- The plan's resume string (Runner.spec): entries, each with =level when it is not 10, then the policy.
+    local items = {}
+    for _, id in ipairs(draft.ids) do items[#items + 1] = id .. (draft.goals[id] and ("=" .. draft.goals[id]) or "") end
+    return Jobs.launch(player, "plan", table.concat(items, ",") .. "|" .. draft.policy)
+end
+
+function Jobs.title(status)
+    local goal = status.tierGoal
+    if Registry.tierKind(status.mode) then
+        return "Reach " .. (goal and Tiers.label(goal.kind, goal.target) or "a moodle tier")
+    end
+    local name = Registry.title(status.cooking and "cooking" or status.mode) or Theme.brand
+    if status.plan and status.plan.ids and status.plan.explicit ~= false then
+        local names = {}
+        for _, id in ipairs(status.plan.ids) do names[#names + 1] = Registry.title(id) or id end
+        name = table.concat(names, " and ")
+    end
+    return status.backgroundPractice and (name .. " practice") or name
+end
+
+local needs = {
+    -- Each need, its moodle, and the stat the moodle reads.
+    {"water","THIRST","THIRST"}, {"food","HUNGRY","HUNGER"}, {"fatigue","TIRED","FATIGUE"}, {"endurance","ENDURANCE","ENDURANCE"},
+    {"boredom","BORED","BOREDOM"}, {"pain","PAIN","PAIN"}, {"stress","STRESS","STRESS"}, {"unhappiness","UNHAPPY","UNHAPPINESS"},
+    {"panic","PANIC","PANIC"},
+}
+
+-- Only moodles the game is showing. Labels are the game's own, so they are
+-- translated and always agree with the icons on the right of the screen.
+function Jobs.needs(player)
+    local result, moodles = {}, player.getMoodles and player:getMoodles()
+    if not moodles or not MoodleType then return result end
+    for _, row in ipairs(needs) do
+        local kind = MoodleType[row[2]]
+        local level = kind and moodles:getMoodleLevel(kind) or 0
+        if level > 0 then
+            local label = moodles.getMoodleDisplayString and Theme.plain(moodles:getMoodleDisplayString(kind)) or row[1]
+            result[#result + 1] = {id=row[1], level=level, label=label, kind=kind, stat=row[3]}
+        end
+    end
+    return result
+end
+
+-- A menu option's tooltip: what the job does, or in amber why it cannot start.
+function Jobs.tip(menu, option, title, text, blocked)
+    if not option or not text then return end
+    local tooltip = ISToolTip:new()
+    tooltip:initialise()
+    tooltip:setName(title)
+    tooltip.description = blocked and Theme.rich({{{text, Theme.colors.warn}}}) or text
+    if menu then tooltip:setContextMenu(menu) end
+    option.toolTip = tooltip
+end
+
+-- A tier is offered only when it is unlocked and not already active.
+function Jobs.tiers(player, status, kind)
+    local result, mode = {}, Registry.tierMode(kind)
+    if not mode then return result end
+    if not Tiers.providerCompatible() or not Tiers.wellnessEnabled() then return result end
+    local current, skill = Tiers.current(player, kind), tonumber(status[kind])
+    if current == nil or skill == nil then return result end
+    for _, entry in ipairs(Tiers.choices(kind)) do
+        if entry.tier > current and Tiers.clamp(kind, entry.tier, skill) == entry.tier then
+            result[#result + 1] = {mode=mode.id, kind=kind, tier=entry.tier, label=entry.label}
+        end
+    end
+    return result
+end
+
+-- The level and XP, as text and as spans (the level in the text colour).
+local function skillText(status, kind)
+    local progress = status.progress and status.progress[kind]
+    local colors = Theme.colors
+    if not progress then
+        local level = "Level " .. tostring(status[kind] or 0)
+        return level, nil, {{level, colors.text}}
+    end
+    if progress.capped then return "Level 10. Practises while you are idle", nil, {{"Level 10", colors.text}, {". Practises while you are idle", colors.muted}} end
+    local level = "Level " .. progress.level
+    local xp = string.format(", %s of %s XP", Progress.number(math.floor(progress.current)), Progress.number(progress.required))
+    return level .. xp, nil, {{level, colors.text}, {xp, colors.muted}}
+end
+
+-- ok and reason are the Controller's answer for this job, when already asked.
+local function add(list, player, status, job, ok, reason)
+    if ok == nil then ok, reason = Controller.check(player, job.mode or job.id, job.tier) end
+    if not ok and job.id ~= "tier" then job.disabled, job.reason = true, Theme.plain(reason) end
+    job.color = job.color or Registry.color(job.id)
+    job.icon = job.icon or Registry.icon(job.id)
+    -- A plan is Autopilot with chosen activities: they are what is running, and Autopilot alone stays a way to switch to.
+    local planned = false
+    for _, id in ipairs(status.plan and status.plan.ids or {}) do if id == job.id then planned = true end end
+    -- Cooking is Autopilot asked to cook: it is the running job, and Autopilot a way to switch back to.
+    job.running = status.active and (planned or job.id == "cooking" and status.cooking
+        or status.mode == job.id and not status.plan and not status.cooking) or nil
+    list[#list + 1] = job
+end
+
+-- Autopilot's row: the needs showing now, as words and as coloured spans.
+function Jobs.recoveryRow(player, status)
+    local present, words = Jobs.needs(player), {}
+    local colors = Theme.colors
+    local spans = {{"Looks after: ", colors.muted}}
+    local shown = math.min(3, #present)
+    for index = 1, shown do
+        local need = present[index]
+        words[#words + 1] = need.label
+        -- Each moodle in the colour its chip has; the comma with its word, so
+        -- the two are measured as one.
+        spans[#spans + 1] = {need.label:lower() .. (index < shown and "," or ""), need.level >= 3 and colors.bad or need.level == 2 and colors.warn or colors.text}
+        if index < shown then spans[#spans + 1] = {" ", colors.muted} end
+    end
+    return {sub=#words > 0 and ("Looks after: " .. table.concat(words, ", "):lower()) or "Looks after the survivor while you play or are away",
+        subSpans=#words > 0 and spans or nil}
+end
+
+-- A Start row's text, colour and bar from its entry: its own describe, else
+-- its level and XP, held back by Lifestyle's verdict where there is one.
+local function describe(player, status, entry, gate)
+    if entry.describe then return entry.describe(player, status) end
+    if not entry.skills then return {sub=entry.summary} end
+    local sub, tone, subSpans = skillText(status, entry.id)
+    local progress = status.progress and status.progress[entry.id]
+    if gate and not gate.ready then
+        local word = gate.temporary and "Rests first: " or entry.readsFirst and gate.kind == "boredom" and "Reads first: " or "Blocked: "
+        local reason = Theme.plain(gate.reason) or "Lifestyle's requirements are not met"
+        sub = sub .. ". " .. word .. reason
+        subSpans[#subSpans + 1] = {". ", Theme.colors.muted}
+        subSpans[#subSpans + 1] = {word, word == "Blocked: " and Theme.colors.bad or Theme.colors.warn}
+        subSpans[#subSpans + 1] = {reason, Theme.colors.muted}
+        tone = "warn"
+    end
+    return {sub=sub, subSpans=subSpans, tone=tone, fraction=progress and not progress.capped and progress.fraction or nil}
+end
+
+local function addEntry(list, player, status, row, gate)
+    local entry = row.entry
+    local job = describe(player, status, entry, gate)
+    -- What the skill's book is doing for it: "Vol 2 read, x2.5 until level 4", "Reads Vol 3 next (upstairs)".
+    local book = entry.skills and Books.line(player, entry.skills[1])
+    if book then
+        job.sub = ((job.sub and job.sub ~= "") and (job.sub .. ". ") or "") .. book.text
+        if job.subSpans then
+            job.subSpans[#job.subSpans + 1] = {". ", Theme.colors.muted}
+            for _, span in ipairs(book.spans) do job.subSpans[#job.subSpans + 1] = span end
+        end
+    end
+    job.id, job.mode, job.title = entry.id, entry.id, entry.title
+    job.chore = entry.kind == "chore" or nil
+    add(list, player, status, job, row.ok, row.reason)
+end
+
+-- Chores sit after everything else, under their own heading: the same rows, the same list, in the order they were declared.
+local function choresLast(list)
+    local first, chores = {}, {}
+    for _, job in ipairs(list) do
+        if job.chore then chores[#chores + 1] = job else first[#first + 1] = job end
+    end
+    for _, job in ipairs(chores) do first[#first + 1] = job end
+    return first
+end
+
+function Jobs.list(player, status)
+    local list = {}
+    local gates = Controller.gates(player)
+    local rows = Registry.startable(player)
+    if not gates then
+        -- Lifestyle is missing, still loading, or its Wellness is off: say that once.
+        local missing, wellness
+        for _, row in ipairs(rows) do
+            if row.entry.needs == "lifestyle" then
+                if wellness == nil then wellness = row.reason end
+            elseif row.ok then addEntry(list, player, status, row)
+            -- Cooking's own refusal (its setting, level 10) is not the missing-Lifestyle sentence.
+            elseif not missing and row.entry.id ~= "cooking" then missing = row.reason end
+        end
+        local notice = wellness and missing and missing ~= wellness and (wellness .. " " .. missing) or wellness or missing
+        return choresLast(list), Theme.plain(notice)
+    end
+    for _, row in ipairs(rows) do
+        local entry = row.entry
+        if entry.kind ~= "job" and (not entry.offer or entry.offer(status)) then addEntry(list, player, status, row, gates[entry.id]) end
+    end
+    local tiers, reachable = {}, {}
+    for _, entry in ipairs(Registry.tierModes()) do
+        local kind = entry.tierKind
+        tiers[kind] = Jobs.tiers(player, status, kind)
+        local best = tiers[kind][#tiers[kind]]
+        if best then reachable[#reachable + 1] = best.label end
+    end
+    if #reachable > 0 then
+        add(list, player, status, {id="tier", mode="recovery", title="Reach a moodle tier", tiers=tiers, menu=true,
+            color=Theme.colors.tier, icon=Theme.defaultIcon,
+            sub="Practise, then stop. Up to " .. table.concat(reachable, " or ")})
+    end
+    for _, row in ipairs(rows) do
+        if row.entry.kind == "job" then addEntry(list, player, status, row) end
+    end
+    return choresLast(list)
+end
+
+-- Returns whether it started; the reason is shown where the player clicked.
+function Jobs.launch(player, mode, tier, options)
+    local started, message = Controller.launch(player, mode, Preferences.collectNearby(player), tier, options)
+    local window = Handles.UI and Handles.UI.windows[player:getPlayerNum()]
+    if not started and Handles.UI then window = Handles.UI.open(player) end
+    if window then
+        window.startError = not started and message or nil
+        window:invalidate()
+    end
+    return started, message
+end
+
+function Jobs.stop(player, source)
+    Log.event(player, "ui.stop", "source", source)
+    Controller.stop(player, "You stopped Second Nature.", "player")
+    local window = Handles.UI and Handles.UI.windows[player:getPlayerNum()]
+    if window then window.startError = nil; window:invalidate() end
+end
+
+-- Fill a context menu with the tiers that can be reached, grouped by practice.
+function Jobs.fillTiers(menu, player, tiers)
+    local function leaf(parent, entry)
+        local option = parent:addOption(entry.label, player, Jobs.launch, entry.mode, entry.tier)
+        if option then
+            -- The moodle's picture, tinted by tier: Lifestyle has one picture, so the tint tells the tiers apart.
+            option.iconTexture, option.color = Tiers.texture(entry.kind, entry.tier)
+            if not option.iconTexture then option.color = nil; Icons.give(parent, option) end
+        end
+    end
+    local groups = {}
+    for _, entry in ipairs(Registry.tierModes()) do
+        if #(tiers[entry.tierKind] or {}) > 0 then groups[#groups + 1] = entry end
+    end
+    for _, entry in ipairs(groups) do
+        local kind = entry.tierKind
+        local parent = menu
+        if #groups > 1 then
+            local group = menu:addOption(entry.family, nil, nil)
+            if group then
+                Icons.give(menu, group, Theme.icon(entry.icon))
+                parent = ISContextMenu:getNew(menu)
+                menu:addSubMenu(group, parent)
+            end
+        end
+        for _, choice in ipairs(tiers[kind]) do leaf(parent, choice) end
+    end
+end
+
+return Jobs

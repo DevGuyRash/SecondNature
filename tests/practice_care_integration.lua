@@ -1,11 +1,11 @@
 -- Exercise Controller with the real PracticeCare policy and explicit game-boundary doubles.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
-local T, C = AutoMindfulTest, AutoMindfulTest.controller
-local Options = require "AutoMindful/Options"
-local Facts = require "AutoMindful/WellnessFacts"
-local PracticeCare = require "AutoMindful/PracticeCare"
+SecondNatureContractHarnessOnly = nil
+local T, C = SecondNatureTest, SecondNatureTest.controller
+local Options = require "SecondNature/Autopilot/Options"
+local Facts = require "SecondNature/Autopilot/WellnessFacts"
+local PracticeCare = require "SecondNature/Autopilot/PracticeCare"
 local Q = ISTimedActionQueue
 local originalProvider, originalOption = getModInfoByID, Options.practiceCare
 local enabled, version = true, Facts.version
@@ -59,7 +59,7 @@ end
 local function startYogaCare(p)
     start(p)
     local action = awaitHead(p, "Yoga")
-    assert(C.status(p).phase == "practice-care" and action.autoMindfulOwner and p.nativeHead == action.action)
+    assert(C.status(p).phase == "practice-care" and action.secondNatureOwner and p.nativeHead == action.action)
     assert(action.begins == 1 and #p.cards == 0)
     unchangedYogaCycle(p)
     return action
@@ -127,7 +127,7 @@ local function workingSupply(p, kind, item)
     local amount = kind == "water" and item.fluid:getAmount() or -item:getHungerChange()
     local calories = p.calories
     local action = awaitHead(p, kind == "water" and "drink" or "eat")
-    assert(action.autoMindfulOwner and head(p) == action)
+    assert(action.secondNatureOwner and head(p) == action)
     action:perform()
     local after = kind == "water" and p.values.THIRST or p.values.HUNGER
     local afterAmount = kind == "water" and item.fluid:getAmount() or -item:getHungerChange()
@@ -140,7 +140,7 @@ for _, kind in ipairs({"water", "food"}) do
     local yoga = startYogaCare(p)
     requestSurvivalCare(p, kind, true)
     workingSupply(p, kind, item)
-    assert(yoga.stopped and not yoga.autoMindfulFinished and not p.fixtureYogaEffects)
+    assert(yoga.stopped and not yoga.secondNatureFinished and not p.fixtureYogaEffects)
     assert(C.status(p).cycle.due == "meditation" and count(p, "Yoga") == 1)
     unchangedYogaCycle(p)
     C.stop(p)
@@ -157,12 +157,12 @@ do
     Q.add(workout)
     requestSurvivalCare(p, "food", true)
     step(p)
-    assert(yoga.stopped and not yoga.autoMindfulFinished and not p.fixtureYogaEffects)
+    assert(yoga.stopped and not yoga.secondNatureFinished and not p.fixtureYogaEffects)
     local native = workout.action
     for _ = 1, 5 do
         step(p)
         assert(head(p) == workout and p.nativeHead == native and native and workout.begins == 1)
-        assert(not workout.autoMindfulOwner and not workout.stopped and not workout.forceStopped and not workout.cancelled)
+        assert(not workout.secondNatureOwner and not workout.stopped and not workout.forceStopped and not workout.cancelled)
         assert(count(p, "eat") == 0 and treatments == 0 and C.status(p).active)
     end
     workout:perform()

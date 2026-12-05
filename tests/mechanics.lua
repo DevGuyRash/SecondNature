@@ -4,19 +4,19 @@
 -- run on the installed Vehicles.lua, ISVehiclePartMenu.lua and the installed install, uninstall, repair and switch actions.
 -- Every expectation is worked out by hand from the game's scripts and bytecode (see vehicle_game.lua), never read back from the code
 -- under test.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
+SecondNatureContractHarnessOnly = nil
 local G = loadTest and loadTest("vehicle_game.lua") or assert(loadfile("tests/vehicle_game.lua"))()
-local T, C, Q = AutoMindfulTest, AutoMindfulTest.controller, ISTimedActionQueue
-local Options = require "AutoMindful/Options"
-local Presence = require "AutoMindful/Presence"
-local Recovery = require "AutoMindful/Recovery"
-local Receipt = require "AutoMindful/Receipt"
-local Registry = require "AutoMindful/Registry"
-local IdleTraining = require "AutoMindful/IdleTraining"
-local VehicleWork = require "AutoMindful/VehicleWork"
-local Saved = require "AutoMindful/Saved"
+local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
+local Options = require "SecondNature/Autopilot/Options"
+local Presence = require "SecondNature/Autopilot/Presence"
+local Recovery = require "SecondNature/Autopilot/Recovery"
+local Receipt = require "SecondNature/Autopilot/Receipt"
+local Registry = require "SecondNature/Autopilot/Registry"
+local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
+local VehicleWork = require "SecondNature/Autopilot/VehicleWork"
+local Saved = require "SecondNature/Autopilot/Saved"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end
@@ -29,7 +29,7 @@ function getGameSpeed() return 1 end
 Presence.policy.idle, Recovery.dangerQuietMs = 0, 0
 CharacterStat.STRESS, CharacterStat.UNHAPPINESS = "STRESS", "UNHAPPINESS"
 local W = {cars = {}}
-G.install(T, W, AutoMindfulStockMedia)
+G.install(T, W, SecondNatureStockMedia)
 local passes = 0
 local function test(name, fn) fn(); passes = passes + 1; print("PASS " .. name) end
 
@@ -907,13 +907,13 @@ test("the Start list and the Chores list name both, each with an icon of its own
     assert(ids.generator and ids.generator.entry.kind == "chore" and ids.generator.entry.icon == "Generator")
     local seen = {}
     for _, entry in ipairs(Registry.all()) do
-        local texture = require("AutoMindful/Theme").stock[entry.icon]
+        local texture = require("SecondNature/Autopilot/Theme").stock[entry.icon]
         if entry.id ~= "tier" and texture and entry.kind == "chore" then
             assert(not seen[texture], "two chores share the icon " .. texture)
             seen[texture] = entry.id
         end
     end
-    assert(require("AutoMindful/Theme").stock.Mechanics == "Item_Wrench" and require("AutoMindful/Theme").stock.Generator == "Item_Generator")
+    assert(require("SecondNature/Autopilot/Theme").stock.Mechanics == "Item_Wrench" and require("SecondNature/Autopilot/Theme").stock.Generator == "Item_Generator")
 end)
 
 -- Generators ----------------------------------------------------------------------------------------------------------------------
@@ -1140,7 +1140,7 @@ end)
 test("each piece asks again before it goes in: if the spare piece is gone, the last five stay", function()
     local p, generator = generatorFixture({condition = 96, on = true})
     scrap(p.inventory, 6)
-    assert(require("AutoMindful/Wants").get("scrap").bulk, "scrap is fetched a batch at a time")
+    assert(require("SecondNature/Autopilot/Wants").get("scrap").bulk, "scrap is fetched a batch at a time")
     start(p, "generator")
     assert(until_(p, function() return generator.activated == false end, 100), "switched off")
     -- The one spare piece goes elsewhere (the player uses it) after the work was chosen.

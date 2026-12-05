@@ -17,7 +17,7 @@ The player-facing behaviour is described in the [README](../../../README.md). De
 
 ## Code
 
-The module's Lua is under `mods/SecondNature/common/media/lua/client/AutoMindful/` until it moves to `SecondNature/Autopilot/` (see the [merge status](../../architecture/index.md#status-of-the-merge)). The engine is `Controller.lua` (one state machine per survivor), `Recovery.lua` (the care chain), `Runner.lua` (plans), `Registry.lua` and `Activities/` (one declaration per activity).
+The module's Lua is under `mods/SecondNature/common/media/lua/client/SecondNature/Autopilot/` (its former name is gone from the code; see the [merge status](../../architecture/index.md#status-of-the-merge)). The engine is `Controller.lua` (one state machine per survivor), `Recovery.lua` (the care chain), `Runner.lua` (plans), `Registry.lua` and `Activities/` (one declaration per activity).
 
 ## Saved data
 

@@ -1,5 +1,5 @@
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
-local Tiers = require "AutoMindful/TierTargets"
+local Tiers = require "SecondNature/Autopilot/TierTargets"
 
 local function close(actual, expected)
     assert(math.abs(actual - expected) < .00001, tostring(actual) .. " vs " .. tostring(expected))
@@ -131,8 +131,8 @@ close(tint.r,.125); close(tint.g,.875); close(tint.b,.125)
 print("PASS appropriate Lifestyle asset, shared Zen glyph with exact native tint, and safe missing-art fallback")
 
 
-package.loaded["AutoMindful/TierTargets"] = nil
-local fresh = require "AutoMindful/TierTargets"
+package.loaded["SecondNature/Autopilot/TierTargets"] = nil
+local fresh = require "SecondNature/Autopilot/TierTargets"
 local fail = {getName=function() return "EngineErrorTexture" end}
 local bad = {isFailure=function() return true end}
 local art = {getName=function() return "Zen.png" end}

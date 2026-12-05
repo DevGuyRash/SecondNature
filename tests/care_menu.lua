@@ -17,7 +17,7 @@ local requests = {}
 local dressings = {}
 local allowed = true
 local plan = {count = 2, missing = {}, steps = {"Clean the wound", "Bandage it"}}
-package.loaded["AutoMindful/Treat"] = {
+package.loaded["SecondNature/Autopilot/Treat"] = {
     allowed = function() return allowed, "Not while zombies are near." end,
     plan = function() return plan end,
     cost = function() return "2 steps, uses a Bandage" end,
@@ -28,13 +28,13 @@ package.loaded["AutoMindful/Treat"] = {
     request = function(_, part, choice) requests[#requests + 1] = {part = part, choice = choice} end,
 }
 local wounds = 1
-package.loaded["AutoMindful/FirstAid"] = {
+package.loaded["SecondNature/Autopilot/FirstAid"] = {
     partName = function() return "Left Forearm" end,
     danger = function(_, part) return part.danger or 0 end,
 }
-package.loaded["AutoMindful/Theme"] = {brand = "Second Nature", game = function() end}
+package.loaded["SecondNature/Autopilot/Theme"] = {brand = "Second Nature", game = function() end}
 
-local CareMenu = require "AutoMindful/CareMenu"
+local CareMenu = require "SecondNature/Autopilot/CareMenu"
 
 local function part(fields)
     local p = fields or {}
@@ -50,7 +50,7 @@ end} end, getPlayerNum = function() return 0 end}
 
 local function names(m) local out = {} for _, o in ipairs(m.options) do out[#out + 1] = o.name end return table.concat(out, " | ") end
 -- The wounds the survivor has: each part with some danger (Wounds has its own tests).
-local Wounds = require "AutoMindful/Wounds"
+local Wounds = require "SecondNature/Autopilot/Wounds"
 Wounds.read = function()
     local out = {}
     for index, p in ipairs(parts) do

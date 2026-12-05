@@ -9,13 +9,13 @@ Second Nature (formerly AutoMindful) looks after your survivor in Project Zomboi
 
 1. Subscribe to [Second Nature](https://steamcommunity.com/sharedfiles/filedetails/?id=3847462147). For Yoga and Meditation, also subscribe to [Lifestyle: Hobbies](https://steamcommunity.com/sharedfiles/filedetails/?id=3403870858); Autopilot works without it.
 2. Enable **Second Nature** for your game and restart the client.
-3. For a manual installation, copy `mods/SecondNature` into your Zomboid user folder's `mods` directory. Linux normally uses `~/Zomboid/mods/SecondNature`.
+3. For a manual installation, delete any existing `mods/SecondNature` folder in your Zomboid user folder first (files left from an older version would load beside the new ones), then copy `mods/SecondNature` into its `mods` directory. Linux normally uses `~/Zomboid/mods/SecondNature`.
 
 **Mod ID:** `SecondNature`. Until 0.6.0 the mod was a different Workshop item with the ID `AutoMindful`; that item has been removed. For a save that used it, subscribe to Second Nature, then turn it on in that save's mods (**Load**, select the save, **More**, **Mods**) in place of the missing AutoMindful. Settings, logs and the survivor's progress carry over. Servers change `Mods=AutoMindful` to `Mods=SecondNature` and `WorkshopItems=` to Second Nature's item.
 
 If you already have a development copy under `~/Zomboid/Workshop/SecondNature/Contents/mods/SecondNature`, check which directory the game actually selects for mod ID `SecondNature`. A new copy in `mods` does not replace the files in that staging directory. Update the selected copy, check its `42/mod.info` version, and restart the client. Local installation does not update the public Workshop item.
 
-Second Nature is client Lua for Build 42.22 and later, plus one small shared file (`SecondNatureActions.lua`: three timed actions that subclass the game's door and car actions and look at the door or the car again when they complete). On a server that lists Second Nature among its mods the server builds those actions too and uses them; on a server that does not (a client that loads the mod through LuaBuddy, say) the client queues the game's own door and car actions instead, which cannot re-check. It has no server commands, events or data and needs no server setup. With Lifestyle, its normal gameplay requirements still apply. The mod does not bypass server checks.
+Second Nature is client Lua for Build 42.22 and later, plus one small shared file (`SecondNature/Actions.lua`: three timed actions that subclass the game's door and car actions and look at the door or the car again when they complete). On a server that lists Second Nature among its mods the server builds those actions too and uses them; on a server that does not (a client that loads the mod through LuaBuddy, say) the client queues the game's own door and car actions instead, which cannot re-check. It has no server commands, events or data and needs no server setup. With Lifestyle, its normal gameplay requirements still apply. The mod does not bypass server checks.
 
 ## Start a job
 

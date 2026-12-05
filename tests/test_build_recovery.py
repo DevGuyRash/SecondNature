@@ -30,7 +30,7 @@ class BuildRecovery(unittest.TestCase):
     def preserved(self):
         self.assertEqual({p.name: p.read_bytes() for p in (self.archive, self.manifest)}, self.old)
         self.assertEqual((self.output / 'unrelated').read_text(), 'keep')
-        self.assertEqual(list(self.output.glob('.automindful-build-*')), [])
+        self.assertEqual(list(self.output.glob('.secondnature-build-*')), [])
 
     def valid(self):
         manifest = json.loads(self.manifest.read_text())
@@ -105,7 +105,7 @@ class BuildRecovery(unittest.TestCase):
             return original(source, destination)
         with patch('build.os.replace', fail), patch('build.package_files', return_value=changed):
             with self.assertRaisesRegex(RuntimeError, 'preserve backups'): build.build(self.output)
-        retained, = self.output.glob('.automindful-build-*')
+        retained, = self.output.glob('.secondnature-build-*')
         for name, data in self.old.items():
             self.assertEqual((retained / (name + '.previous')).read_bytes(), data)
 

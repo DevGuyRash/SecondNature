@@ -3,10 +3,10 @@
 -- strip, the completion card and the Log tab's wording, and a bad declaration
 -- is logged and skipped without ever throwing. The Controller is the real one
 -- over the contract doubles; the widgets and settings are the ui test's.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
-local T, C = AutoMindfulTest, AutoMindfulTest.controller
+SecondNatureContractHarnessOnly = nil
+local T, C = SecondNatureTest, SecondNatureTest.controller
 for _, name in ipairs({"ISCollapsableWindow", "ISPanel", "ISButton", "ISContextMenu", "ISToolTip", "ISToolTipInv"}) do package.loaded["ISUI/" .. name] = true end
 package.loaded["PZAPI/ModOptions"] = true
 package.loaded["ISMeditation/ZenWellnessContextMenu"] = true
@@ -162,16 +162,16 @@ function Widget:drawRect(x, y, w, h, a, r, g, b)
     if rects then rects[#rects + 1] = {x=x, y=y, w=w, h=h, r=r, g=g, b=b} end
 end
 
-package.loaded["AutoMindful/Options"] = nil -- the window reads the real settings; the Controller keeps the contract stub
-local Registry = require "AutoMindful/Registry"
-local Log = require "AutoMindful/Log"
-local Decisions = require "AutoMindful/DecisionHistory"
-local Jobs = require "AutoMindful/Jobs"
-local Window = require "AutoMindful/Window"
-local WorldMenu = require "AutoMindful/WorldMenu"
-local Options = require "AutoMindful/Options"
-local Theme = require "AutoMindful/Theme"
-local Views = require "AutoMindful/Views"
+package.loaded["SecondNature/Autopilot/Options"] = nil -- the window reads the real settings; the Controller keeps the contract stub
+local Registry = require "SecondNature/Autopilot/Registry"
+local Log = require "SecondNature/Autopilot/Log"
+local Decisions = require "SecondNature/Autopilot/DecisionHistory"
+local Jobs = require "SecondNature/Autopilot/Jobs"
+local Window = require "SecondNature/Autopilot/Window"
+local WorldMenu = require "SecondNature/Autopilot/WorldMenu"
+local Options = require "SecondNature/Autopilot/Options"
+local Theme = require "SecondNature/Autopilot/Theme"
+local Views = require "SecondNature/Autopilot/Views"
 
 -- What the screen drew: rectangles with the colour they used (set by each check).
 local function same(c, r, g, b, a) return c and c.r == r and c.g == g and c.b == b and (a == nil or c.a == a) end
@@ -486,7 +486,7 @@ end
 
 -- The Moodles card and the Guide tab ------------------------------------------------
 do
-    local Card = require "AutoMindful/Cards/Moodles"
+    local Card = require "SecondNature/Autopilot/Cards/Moodles"
     local list = {}
     Card.rows(window, {{label="Mindfulness", timer={held=true, left=60, next=1}}}, list)
     assert(same(list[1].color, 0.45, 0.76, 0.68) and same(list[1].rightSpans[1][2], 0.45, 0.76, 0.68), "the held bar is Meditation's colour")
@@ -499,7 +499,7 @@ do
     for _, rect in ipairs(drawn) do if same(rect, 0.45, 0.76, 0.68) then painted = true end end
     assert(painted, "the card draws with a held tier")
 
-    local Wellness = require "AutoMindful/WellnessInfo"
+    local Wellness = require "SecondNature/Autopilot/WellnessInfo"
     local guide = Wellness.guide
     local titles = {"Meditation", "Mindfulness", "Yoga", "Zen", "Lessons"}
     local sections = {}
@@ -541,16 +541,16 @@ end
 
 -- The Log tab's own codes are reserved even when its module has not loaded yet -----------
 do
-    local registry, history = package.loaded["AutoMindful/Registry"], package.loaded["AutoMindful/DecisionHistory"]
-    package.loaded["AutoMindful/Registry"], package.loaded["AutoMindful/DecisionHistory"] = nil, nil
+    local registry, history = package.loaded["SecondNature/Autopilot/Registry"], package.loaded["SecondNature/Autopilot/DecisionHistory"]
+    package.loaded["SecondNature/Autopilot/Registry"], package.loaded["SecondNature/Autopilot/DecisionHistory"] = nil, nil
     Log.setLevelSource(function() return 1 end) -- logging Off
-    local fresh = require "AutoMindful/Registry"
-    assert(package.loaded["AutoMindful/DecisionHistory"] == nil, "the Log tab's module is not loaded yet")
+    local fresh = require "SecondNature/Autopilot/Registry"
+    assert(package.loaded["SecondNature/Autopilot/DecisionHistory"] == nil, "the Log tab's module is not loaded yet")
     local refused = fresh.define({id="late", kind="job", title="Late", phases={sleeping="Napping"}})
     local problem = fresh.rejected[#fresh.rejected].problem
     local worked = fresh.define({id="later", kind="job", title="Later", phases={["later-step"]="Later"}})
     Log.setLevelSource(function() return 3 end)
-    package.loaded["AutoMindful/Registry"], package.loaded["AutoMindful/DecisionHistory"] = registry, history
+    package.loaded["SecondNature/Autopilot/Registry"], package.loaded["SecondNature/Autopilot/DecisionHistory"] = registry, history
     assert(refused == false and problem == "phase code sleeping is already worded" and worked, tostring(problem))
     passed("define knows the Log tab's codes without the Log tab loaded first, with logging Off")
 end
@@ -617,25 +617,25 @@ do
     -- The registry loaded again on its own: the Log tab's codes are still reserved, for the built-in
     -- declarations too, and what reads the registry follows the new one.
     local keep = {}
-    for _, name in ipairs({"AutoMindful/Registry", "AutoMindful/Activities/Yoga"}) do keep[name] = package.loaded[name] end
-    package.loaded["AutoMindful/Registry"] = nil
-    package.loaded["AutoMindful/Activities/Yoga"] = nil
-    package.preload["AutoMindful/Activities/Yoga"] = function()
+    for _, name in ipairs({"SecondNature/Autopilot/Registry", "SecondNature/Autopilot/Activities/Yoga"}) do keep[name] = package.loaded[name] end
+    package.loaded["SecondNature/Autopilot/Registry"] = nil
+    package.loaded["SecondNature/Autopilot/Activities/Yoga"] = nil
+    package.preload["SecondNature/Autopilot/Activities/Yoga"] = function()
         return {id="yoga", kind="training", title="Yoga", skills={"Yoga"}, phases={sleeping="Napping"}}
     end
     local printed = print
     print = function() end
-    local fresh = require "AutoMindful/Registry"
+    local fresh = require "SecondNature/Autopilot/Registry"
     print = printed
-    package.preload["AutoMindful/Activities/Yoga"] = nil
+    package.preload["SecondNature/Autopilot/Activities/Yoga"] = nil
     local problem
     for _, refusal in ipairs(fresh.rejected) do if refusal.id == "yoga" then problem = refusal.problem end end
     assert(fresh.get("yoga") == nil and problem == "phase code sleeping is already worded", "a built-in declaration is held to the Log tab's codes: " .. tostring(problem))
     assert(fresh.get("recovery") and fresh.isMode("recovery"), "the rest still load")
     assert(Theme.colors.recovery == fresh.color("recovery") and fresh.color("yoga") == nil and Theme.colors.yoga == nil,
         "Theme reads the registry that is loaded now, not the first one")
-    package.loaded["AutoMindful/Registry"] = keep["AutoMindful/Registry"]
-    package.loaded["AutoMindful/Activities/Yoga"] = keep["AutoMindful/Activities/Yoga"]
+    package.loaded["SecondNature/Autopilot/Registry"] = keep["SecondNature/Autopilot/Registry"]
+    package.loaded["SecondNature/Autopilot/Activities/Yoga"] = keep["SecondNature/Autopilot/Activities/Yoga"]
     assert(Theme.colors.yoga ~= nil, "and follows it back")
     passed("a Registry-only reload keeps the reserved codes for built-ins and Theme follows the reload")
 end

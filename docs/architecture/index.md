@@ -124,6 +124,7 @@ The design above is being built in small slices, each landing on `main` with pas
 |---|---|
 | Histories of the former repositories imported under `imports/` | landed |
 | Architecture and docs index | landed |
+| Autopilot Lua under `SecondNature/Autopilot/`, old name dropped from code | landed |
 | Lua moved to `SecondNature/`, feature registry, switches, hooks | not yet |
 | Core Lang, Runtime, Data | not yet |
 | Core UI | not yet |

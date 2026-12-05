@@ -1,4 +1,4 @@
-local T = assert(AutoMindfulTest)
+local T = assert(SecondNatureTest)
 local C = T.controller
 local noop = function() end
 HaloTextHelper = {addTextWithArrow=noop, addBadText=noop, addGoodText=noop}
@@ -137,7 +137,7 @@ for _,v in ipairs({{"both","LSMeditateAction"},{"both","LSYogaAction"},{"meditat
     if med then p.data.IsMeditationDisturbed=true; p.values.BOREDOM=10
     else p.sitting=true; p.values.BOREDOM=0 end
     original:update()
-    assert(original.autoMindfulStopped and not original.autoMindfulFinished,"Upstream did not cancel its action")
+    assert(original.secondNatureStopped and not original.secondNatureFinished,"Upstream did not cancel its action")
     if med then assert(not p.data.IsMeditationDisturbed,"Native stop did not clear its disturbance") else p.sitting=false end
     for i=1,8 do T.tick(p,false); if q.queue[1] then break end end
     assert(q.queue[1] and q.queue[1]~=original and q.queue[1].Type==target
@@ -205,7 +205,7 @@ do
             if q.queue[1] then break end
         end
         local a=assert(q.queue[1],C.status(p).message)
-        assert(a.Type=="LSYogaAction" and a.autoMindfulOwner)
+        assert(a.Type=="LSYogaAction" and a.secondNatureOwner)
         a:waitToStart(); a:start(); a.testStarted=true
         T.now=T.now+250; C.update(p)
         for _=1,32 do
@@ -220,14 +220,14 @@ do
         ISTimedActionQueue.add(foreign)
         T.now=T.now+250; C.update(p)
         local retained=HiddenSkills.getSkill(p,"Yoga")[2]
-        assert(a.autoMindfulStopped and not a.autoMindfulFinished and retained<=prior)
+        assert(a.secondNatureStopped and not a.secondNatureFinished and retained<=prior)
         prior,rounds=retained,n
         local handle=foreign.action
         p.hours=p.hours+12
         for _=1,6 do
             T.now=T.now+250; C.update(p)
             assert(q.queue[1]==foreign and p.nativeHead==handle and foreign.begins==1 and not foreign.stopped
-                and not foreign.cancelled and not foreign.autoMindfulOwner)
+                and not foreign.cancelled and not foreign.secondNatureOwner)
         end
         assert(C.status(p).active==(n<12),"Foreign hours and provisional pose gains must not own the clock")
         foreign:perform()

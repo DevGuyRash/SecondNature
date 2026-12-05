@@ -4,9 +4,9 @@
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
 package.loaded["ISUI/ISPanel"], package.loaded["ISUI/ISToolTip"] = true, true
 -- The figure's wound and treatment rules have their own tests; stand-ins here.
-package.loaded["AutoMindful/Wounds"] = {read = function() return {} end}
-package.loaded["AutoMindful/FirstAid"] = {partName = function(part) return part.name end, danger = function() return 0 end}
-package.loaded["AutoMindful/Treat"] = {plan = function() return {count = 0, steps = {}, missing = {}, items = {}} end,
+package.loaded["SecondNature/Autopilot/Wounds"] = {read = function() return {} end}
+package.loaded["SecondNature/Autopilot/FirstAid"] = {partName = function(part) return part.name end, danger = function() return 0 end}
+package.loaded["SecondNature/Autopilot/Treat"] = {plan = function() return {count = 0, steps = {}, missing = {}, items = {}} end,
     cost = function() return nil end, tip = function() return "" end}
 
 local D = {now = 1000, mouseX = 0, mouseY = 0, button = false, drawn = {}, drawnAt = {}, recording = true, files = {}, menus = {}}

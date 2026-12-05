@@ -15,7 +15,7 @@ UIFont = {Small = 1, Medium = 2, Large = 3}
 function getTextManager()
     return {getFontHeight = function() return 16 end, MeasureStringX = function(_, _, text) return #tostring(text) * 7 end}
 end
-local Clock = require "AutoMindful/Clock"
+local Clock = require "SecondNature/Autopilot/Clock"
 
 -- --------------------------------------------------------------- the clock
 do
@@ -34,7 +34,7 @@ print("PASS game time turns into real time from the day length")
 function getModInfoByID() return {getModVersion = function() return "0.4.0.3" end} end
 SandboxVars = {Text = {DividerMeditationNew = true}, Meditation = {MindfulnessDuration = 2}}
 Perks = {Meditation = "meditation"}
-local Info = require "AutoMindful/WellnessInfo"
+local Info = require "SecondNature/Autopilot/WellnessInfo"
 local data = {LSMoodles = {Zen = {Value = 1}, MindfulState = {Value = 0}}}
 local rank, disciplined = 6, false
 local survivor = {hasModData = function() return true end, getModData = function() return data end,
@@ -100,7 +100,7 @@ print("PASS Mindfulness counts down a minute at a time, then a tier at a time, a
 do
     -- On a server the client's clock is set back to the server's now and then.
     -- Zen 0.25 is tier I with three ticks left (0.23, 0.21, then 0.19 clears it).
-    local Moodle = require "AutoMindful/ZenMoodle"
+    local Moodle = require "SecondNature/Autopilot/ZenMoodle"
     data.LSMoodles.Zen.Value = 0.25
     timeOfDay = 9 + 37 / 60 -- 3 minutes to the 09:40 tick: 3 + 2 x 10 = 23
     local _, t = Moodle.countdown(survivor, "Zen")
@@ -162,7 +162,7 @@ print("PASS a countdown never goes up while its moodle is unchanged")
 do
     -- Two times on a tier above the first: when it drops a tier, and when every
     -- tier has run out, said as such so the two are not read as the same thing.
-    local Moodle = require "AutoMindful/ZenMoodle"
+    local Moodle = require "SecondNature/Autopilot/ZenMoodle"
     data.LSMoodles.Zen.Value = 0.65
     local rows = Moodle.countdown(survivor, "Zen")
     local texts = {}
@@ -172,7 +172,7 @@ end
 print("PASS the moodle says when it drops a tier and when all of it is gone")
 
 do
-    local Theme = require "AutoMindful/Theme"
+    local Theme = require "SecondNature/Autopilot/Theme"
     local full, empty, half = Theme.timeLeft(1), Theme.timeLeft(0), Theme.timeLeft(0.5)
     assert(full.g > full.r and full.g > 0.7, "strong green when fresh")
     assert(empty.r > empty.g * 3 and empty.r < 0.7, "dark red when nearly gone")

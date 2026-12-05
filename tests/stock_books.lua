@@ -12,8 +12,8 @@ for _, name in ipairs({"TimedActions/ISTimedActionQueue", "TimedActions/ISDrinkF
         "Vehicles/TimedActions/ISPathFindAction", "TimedActions/WalkToTimedAction", "TimedActions/ISQueueActionsAction"}) do
     package.preload[name] = function() return true end
 end
-package.loaded["AutoMindful/WaterSources"] = {scan = function() return {} end, choose = function() return nil end}
-package.loaded["AutoMindful/Options"] = {searchRadius = function() return 10 end}
+package.loaded["SecondNature/Autopilot/WaterSources"] = {scan = function() return {} end, choose = function() return nil end}
+package.loaded["SecondNature/Autopilot/Options"] = {searchRadius = function() return 10 end}
 local passes = 0
 local function test(name, fn) fn(); passes = passes + 1; print("PASS " .. name) end
 
@@ -119,7 +119,7 @@ local function reset() multipliers = {} end
 
 -- The rules ---------------------------------------------------------------------------------------------------------
 test("the multipliers and pages Second Nature's volume rule reads are the installed game's", function()
-    local Supplies = require "AutoMindful/Supplies"
+    local Supplies = require "SecondNature/Autopilot/Supplies"
     reset()
     local expected = {1.5, 2.5, 4, 6, 8}
     for volume = 1, 5 do
@@ -135,7 +135,7 @@ test("the multipliers and pages Second Nature's volume rule reads are the instal
 end)
 
 test("a volume reads for the levels the game says: too hard above level + 1, obsolete below it, both reset the pages and stop", function()
-    local Supplies = require "AutoMindful/Supplies"
+    local Supplies = require "SecondNature/Autopilot/Supplies"
     reset()
     local item = newBook(3)
     local hard, past = newCharacter(3), newCharacter(7)
@@ -154,7 +154,7 @@ test("a volume reads for the levels the game says: too hard above level + 1, obs
 end)
 
 test("the multiplier steps with the pages, a tenth of the maximum per tenth of the book, and the receipt sees it", function()
-    local Books = require "AutoMindful/Books"
+    local Books = require "SecondNature/Autopilot/Books"
     reset()
     local ch, item = newCharacter(5), newBook(3)
     local study = {item = item, read = 0, pages = 300, perk = Perks.Reloading, fullType = item:getFullType(), multiplier = 1}
@@ -167,7 +167,7 @@ test("the multiplier steps with the pages, a tenth of the maximum per tenth of t
 end)
 
 test("finishing sets the volume's whole multiplier and every page; a re-read of a finished volume is not asked for", function()
-    local Supplies = require "AutoMindful/Supplies"
+    local Supplies = require "SecondNature/Autopilot/Supplies"
     reset()
     local ch, item = newCharacter(5), newBook(3)
     readTo(ch, item, 1.0)
@@ -193,8 +193,8 @@ test("a stop keeps the pages, and the next read starts from them and takes only 
 end)
 
 test("the reading time Second Nature works out is the game's: pages x 2 minutes, and the game's own modifiers", function()
-    local Books = require "AutoMindful/Books"
-    local Supplies = require "AutoMindful/Supplies"
+    local Books = require "SecondNature/Autopilot/Books"
+    local Supplies = require "SecondNature/Autopilot/Supplies"
     reset()
     local ch = newCharacter(5)
     local rec = {fullType = "Base.BookReloading3", skill = "Reloading", from = 5, to = 6, pages = 300}

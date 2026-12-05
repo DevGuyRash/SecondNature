@@ -2,7 +2,7 @@
 
 The HUD tints them at draw time and cuts them into quarters (drawSubTexture)
 for rounded corners and pill-shaped bars of any size, so these two cover every
-rounded shape it draws. Output: mods/SecondNature/common/media/ui/AutoMindful/hud/ui/.
+rounded shape it draws. Output: mods/SecondNature/common/media/ui/SecondNature/hud/ui/.
 
 Needs Pillow (a development tool; the results are committed).
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "mods/SecondNature/common/media/ui/AutoMindful/hud/ui"
+OUT = ROOT / "mods/SecondNature/common/media/ui/SecondNature/hud/ui"
 SIZE, SCALE = 64, 8
 
 

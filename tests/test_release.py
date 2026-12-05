@@ -28,7 +28,7 @@ def preview_png(parts, *, depth=8, interlaced=False):
 
 class PreviewTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix="automindful-preview-test-")
+        self.directory = tempfile.TemporaryDirectory(prefix="secondnature-preview-test-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         (self.root / "workshop").mkdir()
@@ -96,7 +96,7 @@ class ReleaseTests(unittest.TestCase):
             names = set(package.namelist())
             for figure in ("male", "female"):
                 for part in parts + ["body", "outline"]:
-                    name = f"Contents/mods/SecondNature/common/media/ui/AutoMindful/hud/{figure}/{part}.png"
+                    name = f"Contents/mods/SecondNature/common/media/ui/SecondNature/hud/{figure}/{part}.png"
                     self.assertIn(name, names)
                     data = package.read(name)
                     # A PNG with an alpha channel (colour type 6), 8 bits per channel.
@@ -105,7 +105,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_context_menu_art_in_the_actual_archive(self):
         with zipfile.ZipFile(self.archive) as package:
-            icons = {p for p in package.namelist() if p.endswith(".png") and "/AutoMindful/hud/" not in p}
+            icons = {p for p in package.namelist() if p.endswith(".png") and "/SecondNature/hud/" not in p}
             self.assertEqual(icons, {"Contents/" + name for name in build.MENU_ICONS})
             images = set()
             for name in icons:
@@ -124,7 +124,7 @@ class ReleaseTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.package_directory = tempfile.TemporaryDirectory(prefix="automindful-release-package-")
+        cls.package_directory = tempfile.TemporaryDirectory(prefix="secondnature-release-package-")
         cls.package = Path(cls.package_directory.name)
         cls.tag = "v" + build.version()
         cls.archive = build.build(cls.package, cls.tag)
@@ -135,7 +135,7 @@ class ReleaseTests(unittest.TestCase):
         cls.package_directory.cleanup()
 
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix="automindful-release-test-")
+        self.directory = tempfile.TemporaryDirectory(prefix="secondnature-release-test-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
 

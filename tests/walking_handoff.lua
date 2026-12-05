@@ -1,9 +1,9 @@
 -- Controller integration with explicit input, square, and native queue doubles.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
+SecondNatureContractHarnessOnly = nil
 
-local T, C = AutoMindfulTest, AutoMindfulTest.controller
+local T, C = SecondNatureTest, SecondNatureTest.controller
 local Q = ISTimedActionQueue
 local function queue(p) return Q.getTimedActionQueue(p).queue end
 local function head(p) return queue(p)[1] end
@@ -32,7 +32,7 @@ local function await(p, kind, mode)
         local a=head(p)
         if a then
             if a.Type==kind then return a end
-            assert(a.Type=="stand" and a.autoMindfulOwner and a:isStarted(),
+            assert(a.Type=="stand" and a.secondNatureOwner and a:isStarted(),
                 "Unexpected diversion before "..kind..": "..tostring(a.Type))
             a:perform()
         end
@@ -49,7 +49,7 @@ local function foreign(p,a)
     assert(head(p)==a and p.nativeHead==a.action and a:isStarted()
         and a.adds==1 and a.begins==1 and not a.removes,
         "This same native foreign head should run in order, with no requeue")
-    assert(not a.autoMindfulOwner and not a.stopped and not a.forceStopped and not a.cancelled,
+    assert(not a.secondNatureOwner and not a.stopped and not a.forceStopped and not a.cancelled,
         "Second Nature must neither own nor cancel foreign work")
 end
 local function walk(p,yes)
@@ -80,7 +80,7 @@ test("ordinary several-tile walking pauses and then resumes the selected trainin
         local origin=p:getSquare()
         walk(p,true)
         step(p) -- begin the walk before the first displacement
-        assert(old.stopped and not old.autoMindfulFinished and not head(p))
+        assert(old.stopped and not old.secondNatureFinished and not head(p))
         local destination
         for x=1,5 do
             destination=move(p,x,1,origin:getZ())
@@ -89,7 +89,7 @@ test("ordinary several-tile walking pauses and then resumes the selected trainin
         end
         walk(p,false)
         local resumed=await(p,kind,mode)
-        assert(resumed~=old and resumed.action~=old.action and resumed:isStarted() and resumed.autoMindfulOwner)
+        assert(resumed~=old and resumed.action~=old.action and resumed:isStarted() and resumed.secondNatureOwner)
         assert(p:getSquare()==destination and p:getZ()==origin:getZ() and count(p,kind)==2
             and count(p,"ISWalkToTimedAction")==0 and count(p,"ISPathFindAction")==0,
             "Resume at the adopted square, not by walking the survivor home")
@@ -114,7 +114,7 @@ test("persistent Autopilot pauses care during walking and drinks once after stop
     end
     walk(p,false)
     local drink=await(p,"drink","recovery")
-    assert(drink.autoMindfulOwner and drink:isStarted() and p:getSquare()==destination)
+    assert(drink.secondNatureOwner and drink:isStarted() and p:getSquare()==destination)
     drink:perform()
     p.thirstMoodle=0
     steps(p,16)
@@ -131,7 +131,7 @@ test("unknown third-party native movement and its successor are untouched before
     local job=T.action(p,"ThirdPartyCarryTimber",function() receipts[#receipts+1]="first" end)
     local follow=T.action(p,"ThirdPartyPutTimberAway",function() receipts[#receipts+1]="second" end)
     Q.add(job); Q.add(follow); step(p)
-    assert(old.stopped and not old.autoMindfulFinished)
+    assert(old.stopped and not old.secondNatureFinished)
     foreign(p,job)
     assert(queue(p)[2]==follow and not follow.begins)
     local destination
@@ -155,8 +155,8 @@ test("unknown third-party native movement and its successor are untouched before
 end)
 
 test("walking out of a planned care excursion cancels our old route and never walks back to its old anchor",function()
-    local options=require "AutoMindful/Options"
-    local nearby=require "AutoMindful/Nearby"
+    local options=require "SecondNature/Autopilot/Options"
+    local nearby=require "SecondNature/Autopilot/Nearby"
     local priorSearch,priorFind=options.searchNearby,nearby.find
     local priorSpeed,priorUtils,priorWalk=getGameSpeed,luautils,ISWalkToTimedAction
     local p=T.playerNew()
@@ -181,11 +181,11 @@ test("walking out of a planned care excursion cancels our old route and never wa
     end}
     start(p,"meditation")
     local outbound=await(p,"ISWalkToTimedAction","meditation")
-    assert(outbound.autoMindfulOwner and outbound:isStarted())
+    assert(outbound.secondNatureOwner and outbound:isStarted())
     walk(p,true); step(p)
     local destination=move(p,0,5,0)
     steps(p,4); active(p,"meditation")
-    assert(outbound.stopped and not outbound.autoMindfulFinished and not head(p))
+    assert(outbound.stopped and not outbound.secondNatureFinished and not head(p))
     walk(p,false)
     local fresh=await(p,"Meditation","meditation")
     assert(fresh:isStarted() and p:getSquare()==destination and shelf:contains(book)
@@ -253,7 +253,7 @@ test("unexpected displacement is not an ordinary walk and cannot piggyback on a 
         assert(not C.status(p).active and C.status(p).phase=="stopped" and #p.cards==1)
         if job then
             assert(head(p)==job and p.nativeHead==unknownNative and job.begins==1
-                and not job.autoMindfulOwner and not job.stopped and not job.cancelled)
+                and not job.secondNatureOwner and not job.stopped and not job.cancelled)
         else assert(not head(p)) end
     end
 end)
@@ -272,7 +272,7 @@ test("brief walk cancellations between updates never spend the unknown interrupt
         local destination=move(p,i*2,0,0)
         p:StopAllActionQueue() -- stock stop while walking; no controller tick yet
         walk(p,false)
-        assert(previous.stopped and not previous.autoMindfulFinished)
+        assert(previous.stopped and not previous.secondNatureFinished)
         local fresh=await(p,"Meditation","meditation")
         assert(fresh~=previous and p:getSquare()==destination)
         previous=fresh
@@ -282,7 +282,7 @@ end)
 
 
 test("crate egress uses a genuine adjacent indoor route, rechecks drinking, and never paths back onto the crate",function()
-    local options,nearby=require "AutoMindful/Options",require "AutoMindful/Nearby"
+    local options,nearby=require "SecondNature/Autopilot/Options",require "SecondNature/Autopilot/Nearby"
     local priorSearch,priorFind,priorBehavior=options.searchNearby,nearby.find,BehaviorResult
     BehaviorResult={Failed="Failed"}
     local priorSpeed,priorUtils,priorWalk,priorPath,priorCell=getGameSpeed,luautils,ISWalkToTimedAction,ISPathFindAction,getCell

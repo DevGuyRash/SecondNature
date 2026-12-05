@@ -4,16 +4,16 @@
 -- session: a rank 10 Yoga session lowers boredom by 48; Meditation starts at
 -- boredom 30 or less; hunger relief needs Meditation rank 6; the moodle levels
 -- 1 to 4 are the game's), never from Second Nature's own tables.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
+SecondNatureContractHarnessOnly=nil
 
-local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
-local Options=require "AutoMindful/Options"
-local Facts=require "AutoMindful/WellnessFacts"
-local Log=require "AutoMindful/Log"
-local Presence=require "AutoMindful/Presence"
-local SurvivalRoute=require "AutoMindful/SurvivalRoute"
+local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
+local Options=require "SecondNature/Autopilot/Options"
+local Facts=require "SecondNature/Autopilot/WellnessFacts"
+local Log=require "SecondNature/Autopilot/Log"
+local Presence=require "SecondNature/Autopilot/Presence"
+local SurvivalRoute=require "SecondNature/Autopilot/SurvivalRoute"
 local enabled=true
 Options.practiceCare=function() return enabled end
 local takeOverOn=true
@@ -702,7 +702,7 @@ test("a trip never starts while care bags lie on the floor: they go back on firs
     local p=parkAndBridge()
     local shelf=T.container(6,0)
     T.add(shelf,T.item("Food")); p.available={shelf}
-    local N=require "AutoMindful/Nearby"
+    local N=require "SecondNature/Autopilot/Nearby"
     local find=N.find
     getGameSpeed=getGameSpeed or function() return 1 end
     luautils=luautils or {}
@@ -728,7 +728,7 @@ end)
 
 test("the bridge does not hold back real food: an unopened container in reach is looked into before Yoga",function()
     local p=survivor({level=1,hunger=.2,boredom=100})
-    local N=require "AutoMindful/Nearby"
+    local N=require "SecondNature/Autopilot/Nearby"
     local find=N.find
     local crate=T.container(6,0)
     N.find=function(_,kind) if kind=="food" then return {unknown=true,square=crate:getSourceGrid(),key="unknown:6:0:0",container=crate} end end
@@ -749,7 +749,7 @@ test("no floor space for the bags: the bridge is not chosen, nothing is recorded
 end)
 
 -- ------------------------------------------------ third review: intake by behaviour, never by name
-local ActionYield=require "AutoMindful/ActionYield"
+local ActionYield=require "SecondNature/Autopilot/ActionYield"
 -- The queue the game's "Open and Eat" builds (tests/stock_takeover.lua checks this shape against the
 -- installed ISInventoryPaneContextMenu code): the item to the main inventory, a handcraft action that
 -- carries the eat percentage, the item back where it came from. And a pill: ISTakePillAction.
@@ -779,7 +779,7 @@ test("intake is told by what an action is and carries: an eat percentage, a stoc
         and ActionYield.intake({Type="ISDrinkFluidAction"}))
     assert(ActionYield.intake(chain("ISEatFoodAction")) and ActionYield.intake(chain("ISTakePillAction"))
         and ActionYield.intake(chain("ISDrinkFluidAction")),"a mod's own subclass of the stock action is intake whatever it is named")
-    assert(ActionYield.intake({autoMindfulIntake=true,Type="anything"}),"our own bite")
+    assert(ActionYield.intake({secondNatureIntake=true,Type="anything"}),"our own bite")
     assert(not ActionYield.intake({Type="ISHandcraftAction",eatPercentage=0}) and not ActionYield.intake({Type="ISHandcraftAction"}),
         "a craft that eats nothing is not intake")
     for _,kind in ipairs({"ISInventoryTransferAction","ISWalkToTimedAction","ISChopTreeAction","ISReadABook","chop","ISEquipWeaponAction"}) do
@@ -1156,7 +1156,7 @@ end)
 -- ------------------------------------------------ third review: a container nobody has opened
 -- A crate six squares away whose contents show once the survivor stands next to it (what the game
 -- does for an unlooked-into container); empty when food is false.
-local Nearby=require "AutoMindful/Nearby"
+local Nearby=require "SecondNature/Autopilot/Nearby"
 local function crateWorld(p,food)
     local crate=T.container(6,0)
     p.available={crate}
@@ -1296,7 +1296,7 @@ end)
 -- ------------------------------------------------ third review: other walks with bags parked
 test("a first aid walk waits for the bags set down for a practice to go back on",function()
     walkStub()
-    local FirstAid=require "AutoMindful/FirstAid"
+    local FirstAid=require "SecondNature/Autopilot/FirstAid"
     local p=parkAndBridge()
     local state=C.stateFor(p)
     local saved={plan=FirstAid.plan,describe=FirstAid.describe,partName=FirstAid.partName,dressable=FirstAid.dressable}
@@ -1353,7 +1353,7 @@ local function requeuing(p,seconds,onStep)
     for second=1,seconds do
         step(p,1000)
         local a=head(p)
-        if a and a.autoMindfulOwner and a:isValid() and not tostring(a.Type):find("chop",1,true) then a:perform() end
+        if a and a.secondNatureOwner and a:isValid() and not tostring(a.Type):find("chop",1,true) then a:perform() end
         if onStep then onStep(second) end
         if not head(p) then ISTimedActionQueue.add(T.action(p,"chop")) end -- the loop: the queue emptied, so queue the next one
     end
@@ -1557,7 +1557,7 @@ end)
 -- What "at the controls" means for maps, dialogs and menus: input in the last 15 seconds; after I am
 -- going AFK only deliberate input (a key, a click, a step), so a mouse nudge or jiggler does not count.
 test("attending: 15 seconds of input, and after I am going AFK only deliberate input",function()
-    local ActionYield=require "AutoMindful/ActionYield"
+    local ActionYield=require "SecondNature/Autopilot/ActionYield"
     local p=T.playerNew()
     local oldX,oldY,oldDown=getMouseX,getMouseY,isMouseButtonDown
     local mx=0

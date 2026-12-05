@@ -18,7 +18,7 @@ end
 function isClient() return true end
 function getServerIP() return "10.0.0.1" end
 function getServerPort() return 16261 end
-local Saved = require "AutoMindful/Saved"
+local Saved = require "SecondNature/Autopilot/Saved"
 
 local function person(name)
     local p = {data = {}, sent = 0}
@@ -39,8 +39,8 @@ Saved.set(p, "AutoMindfulReceipt", p.data.AutoMindfulReceipt)
 assert(writes == before, "a table that did not change writes nothing")
 
 -- A new session: the same survivor gets it back from the file, another survivor does not.
-package.loaded["AutoMindful/Saved"] = nil
-Saved = require "AutoMindful/Saved"
+package.loaded["SecondNature/Autopilot/Saved"] = nil
+Saved = require "SecondNature/Autopilot/Saved"
 local again = person("ann")
 Saved.restore(again)
 local r = again.data.AutoMindfulReceipt
@@ -54,22 +54,22 @@ assert(other.data.AutoMindfulReceipt == nil, "another survivor's values are not 
 -- Clearing removes it, and the other survivor's lines survive.
 Saved.set(other, "AutoMindfulKitchen", "recovery")
 Saved.set(again, "AutoMindfulReceipt", nil)
-package.loaded["AutoMindful/Saved"] = nil
-Saved = require "AutoMindful/Saved"
+package.loaded["SecondNature/Autopilot/Saved"] = nil
+Saved = require "SecondNature/Autopilot/Saved"
 local third, fourth = person("ann"), person("bob")
 Saved.restore(third); Saved.restore(fourth)
 assert(third.data.AutoMindfulReceipt == nil and third.data.AutoMindfulKitchen == "plan:fitness|alternate" and fourth.data.AutoMindfulKitchen == "recovery")
 
 -- What an older version left in the mod data is adopted, and nothing else of the mod data is.
 files[Saved.file] = nil
-package.loaded["AutoMindful/Saved"] = nil
-Saved = require "AutoMindful/Saved"
+package.loaded["SecondNature/Autopilot/Saved"] = nil
+Saved = require "SecondNature/Autopilot/Saved"
 local old = person("cat")
 old.data.AutoMindfulKitchen = {x = 1}
 old.data.fitnessUpTimer = 123
 Saved.restore(old)
-package.loaded["AutoMindful/Saved"] = nil
-Saved = require "AutoMindful/Saved"
+package.loaded["SecondNature/Autopilot/Saved"] = nil
+Saved = require "SecondNature/Autopilot/Saved"
 local fresh = person("cat")
 Saved.restore(fresh)
 assert(fresh.data.AutoMindfulKitchen and fresh.data.AutoMindfulKitchen.x == 1 and fresh.data.fitnessUpTimer == nil, "adopted into the file")

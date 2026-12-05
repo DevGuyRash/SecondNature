@@ -1,8 +1,8 @@
 -- Controller scheduling with explicit native queue, clock, and Lifestyle doubles.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
-local T, C = AutoMindfulTest, AutoMindfulTest.controller
+SecondNatureContractHarnessOnly = nil
+local T, C = SecondNatureTest, SecondNatureTest.controller
 
 local function queue(p)
     return ISTimedActionQueue.getTimedActionQueue(p).queue
@@ -69,7 +69,7 @@ end
 local function assertUntouchedFitness(p, action, native)
     assert(queue(p)[1] == action and p.nativeHead == native)
     assert(action.begins == 1 and not action.stopped and not action.cancelled and not action.forceStopped)
-    assert(not action.autoMindfulOwner, "The workout must never become Second Nature-owned")
+    assert(not action.secondNatureOwner, "The workout must never become Second Nature-owned")
 end
 
 -- Reproduce the live handoff: finished practice, a foreign set starts on the
@@ -314,7 +314,7 @@ do
     local map={playerNum=p:getPlayerNum(), isVisible=function() return true end}
     ISWorldMap_instance=map
     -- The player is using the map (input in the last 15 seconds: ActionYield.attending).
-    local Presence=require "AutoMindful/Presence"
+    local Presence=require "SecondNature/Autopilot/Presence"
     Presence.touch(p,T.now)
     step(p)
     assert(second.stopped and C.status(p).active)
@@ -433,7 +433,7 @@ do
     assert(C.status(p).cycle.skills.meditation.started==0 and C.status(p).cycle.skills.meditation.completed==0)
     p.values.ENDURANCE=.6001
     step(p)
-    assert(meditation.stopped and not meditation.autoMindfulFinished and p.xp==1000 and C.status(p).active,
+    assert(meditation.stopped and not meditation.secondNatureFinished and p.xp==1000 and C.status(p).active,
         "Release the owned interim action on the first eligible poll without forcing XP")
     await(p,"Yoga")
     assert(C.status(p).mode=="yoga" and p.values.ENDURANCE==.6001 and count(p,"Yoga")==1)
@@ -715,7 +715,7 @@ end
 do
     local p=yogaOnly(3,.24)
     p.yoga={10,0,0}
-    local options=require "AutoMindful/Options"
+    local options=require "SecondNature/Autopilot/Options"
     local original=options.minimumTier
     options.minimumTier=function() return 0 end
     assert(C.start(p,"both",false))
@@ -735,7 +735,7 @@ do
     local bridge=await(p,"Meditation")
     p.values.ENDURANCE=.61
     local yoga=await(p,"Yoga",bridge)
-    assert(bridge.stopped and not bridge.autoMindfulFinished and count(p,"Yoga")==1)
+    assert(bridge.stopped and not bridge.secondNatureFinished and count(p,"Yoga")==1)
     assert(not p.data.AutoMindfulLastCompleted and C.status(p).cycle.skills.yoga.completed==0)
     yoga:perform(); await(p,"Meditation")
     assert(p.data.AutoMindfulLastCompleted=="yoga")
@@ -759,7 +759,7 @@ do
         ISTimedActionQueue.add(workout)
         step(p)
         local handle=workout.action
-        assert(yoga.stopped and not yoga.autoMindfulFinished and not p.data.AutoMindfulLastCompleted)
+        assert(yoga.stopped and not yoga.secondNatureFinished and not p.data.AutoMindfulLastCompleted)
         assert(p.yoga[2]<=before,"Native-style early stop erased this pose")
         before=p.yoga[2]
         p.hours=p.hours+12
@@ -786,7 +786,7 @@ do
     for _=1,7 do p.hours=p.hours+1; p.yoga[2]=p.yoga[2]+3; step(p); assert(queue(p)[1]==yoga and C.status(p).active) end
     function yoga:onStop() self.character.yoga[2]=self.character.yoga[2]-4 end
     local other=T.action(p,"IndependentAction"); ISTimedActionQueue.add(other); step(p)
-    assert(yoga.stopped and p.yoga[2]==117 and queue(p)[1]==other and not other.autoMindfulOwner)
+    assert(yoga.stopped and p.yoga[2]==117 and queue(p)[1]==other and not other.secondNatureOwner)
     step(p)
     local s=C.status(p)
     assert(s.active and s.cycle.skills.yoga.positiveXPGains==1 and s.cycle.skills.yoga.hoursWithoutXP==0

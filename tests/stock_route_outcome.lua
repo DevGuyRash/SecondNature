@@ -1,10 +1,10 @@
 -- Run the unmodified B42 stock ISPathFindAction.lua against the controller's
 -- queue and a deferred Java boundary double. No game client/server is launched.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
-local T, Controller = AutoMindfulTest, AutoMindfulTest.controller
-local RouteOutcome = require "AutoMindful/RouteOutcome"
+SecondNatureContractHarnessOnly = nil
+local T, Controller = SecondNatureTest, SecondNatureTest.controller
+local RouteOutcome = require "SecondNature/Autopilot/RouteOutcome"
 local noop = function() end
 BehaviorResult = {Failed="Failed", Succeeded="Succeeded", Working="Working"}
 ISBaseTimedAction = {}
@@ -149,7 +149,7 @@ do
     a:perform()
 end
 
-local Nearby, Options = require "AutoMindful/Nearby", require "AutoMindful/Options"
+local Nearby, Options = require "SecondNature/Autopilot/Nearby", require "SecondNature/Autopilot/Options"
 local function first(p) return ISTimedActionQueue.getTimedActionQueue(p).queue[1] end
 local function has(p,kind)
     for _, entry in ipairs(p.history) do if entry==kind then return true end end
@@ -243,7 +243,7 @@ print("PASS: stock B42 path failure evidence, fallback and prior callback unchan
 -- Use the shipped path constructors and update(), not an invented 'successful
 -- fallback' action. Only the navmesh result and local map are boundary doubles.
 do
-    local Routes=require "AutoMindful/SurvivalRoute"
+    local Routes=require "SecondNature/Autopilot/SurvivalRoute"
     local p=player()
     function p:getCurrentSquare() return self:getSquare() end
     local geometry={}

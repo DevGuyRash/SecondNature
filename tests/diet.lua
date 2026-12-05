@@ -1,12 +1,12 @@
 -- The diet goal nudges food choice toward the survivor's goal, by a bounded
 -- amount, and Auto steers back toward a healthy weight.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T=AutoMindfulTest
-local Options=require "AutoMindful/Options"
-local Diet=require "AutoMindful/Diet"
-local Kitchen=require "AutoMindful/Kitchen"
+SecondNatureContractHarnessOnly=nil
+local T=SecondNatureTest
+local Options=require "SecondNature/Autopilot/Options"
+local Diet=require "SecondNature/Autopilot/Diet"
+local Kitchen=require "SecondNature/Autopilot/Kitchen"
 local function passed(text) print("PASS "..text) end
 local goal="auto"
 Options.dietGoal=function() return goal end

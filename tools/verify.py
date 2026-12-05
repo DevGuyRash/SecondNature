@@ -65,7 +65,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
     if lifestyle:
         checks.append(check(evidence, "lifestyle-wellness-source", [sys.executable, "tools/extract_wellness_facts.py",
             str(lifestyle.expanduser().resolve()), "--check",
-            "mods/SecondNature/common/media/lua/client/AutoMindful/WellnessFacts.lua"]))
+            "mods/SecondNature/common/media/lua/client/SecondNature/Autopilot/WellnessFacts.lua"]))
     for name, script in (("scout-memory", "scout_memory.lua"),
                          ("lifestyle-care-journey", "lifestyle_care_journey.lua"),
                          ("lifestyle-restroom", "restroom_care.lua"), ("lifestyle-hygiene", "hygiene_care.lua"),
@@ -136,7 +136,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
             raise RuntimeError("Native check requires the installed game JAR, bundled JVM and JDK 25 javac")
         # The nutrition rules Nutrition.lua runs forward, against the game's own bytecode.
         checks.append(check(evidence, "game-nutrition-rules", [sys.executable, "tools/game_rules.py", str(game)]))
-        with tempfile.TemporaryDirectory(prefix="automindful-kahlua-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="secondnature-kahlua-") as temporary:
             classes = Path(temporary)
             checks.append(check(evidence, "native-compile", [compiler, "--release", "25", "-cp", str(jar),
                 "-d", str(classes), str(ROOT / "tools/KahluaCheck.java"), str(ROOT / "tools/SteamWorkshopBootstrap.java"),
@@ -208,7 +208,7 @@ if __name__ == "__main__":
     parser.add_argument("--tag", help="Require the package version to match this stable release tag")
     parser.add_argument("--autoall", type=Path, help="Installed Auto All client Lua directory, for use with --game")
     parser.add_argument("--lifestyle", type=Path, help="Installed Lifestyle mod root; read without modification")
-    parser.add_argument("--evidence", type=Path, default=Path.home() / ".local/state/app-verification/AutoMindful" /
+    parser.add_argument("--evidence", type=Path, default=Path.home() / ".local/state/app-verification/SecondNature" /
                         time.strftime("verify-%Y%m%d-%H%M%S", time.gmtime()))
     args = parser.parse_args()
     if args.autoall and not args.game:

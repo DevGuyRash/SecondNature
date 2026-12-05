@@ -1,10 +1,10 @@
 -- Without Lifestyle: Hobbies, Autopilot still starts, drinks and eats, and
 -- Yoga and Meditation say what they need instead of breaking.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
-local Presence=require "AutoMindful/Presence"
+SecondNatureContractHarnessOnly=nil
+local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
+local Presence=require "SecondNature/Autopilot/Presence"
 for key,value in pairs(T.presencePolicy) do Presence.policy[key]=value end
 function getGameSpeed() return 1 end
 BehaviorResult={Failed="Failed",Succeeded="Succeeded"}

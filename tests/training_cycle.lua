@@ -1,5 +1,5 @@
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. (package.path or "")
-local Cycle = require "AutoMindful/TrainingCycle"
+local Cycle = require "SecondNature/Autopilot/TrainingCycle"
 
 local function entry(level, fraction, eligible, needs, rawXP)
     return {needed = needs ~= false, eligible = eligible == true,

@@ -1,17 +1,17 @@
 -- Unmodified Lifestyle 0.4.0.3 menu, Meditation action, Mindfulness effects
 -- and mood accumulator flush. Native player/clock/queue/network are doubles.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
+SecondNatureContractHarnessOnly=nil
 if not loadUpstream and arg and arg[1] then
     function loadUpstream(name) return assert(loadfile(arg[1].."/lua/"..name))() end
 end
 assert(loadUpstream,"The mindfulness-native fixture requires the installed Lifestyle media path")
-local T,C=AutoMindfulTest,AutoMindfulTest.controller
-local Facts=require "AutoMindful/WellnessFacts"
+local T,C=SecondNatureTest,SecondNatureTest.controller
+local Facts=require "SecondNature/Autopilot/WellnessFacts"
 local Q=ISTimedActionQueue
 local function noop() end
-require("AutoMindful/Options").practiceCare=function() return true end
+require("SecondNature/Autopilot/Options").practiceCare=function() return true end
 function getModInfoByID(id)
     if id=="LifestyleHobbies" then return {getModVersion=function() return Facts.version end} end
 end
@@ -120,7 +120,7 @@ end
 
 -- Compare read-only hover data directly with the official function's next
 -- contribution; compare before clamping and before the network flush.
-local Info=require "AutoMindful/WellnessInfo"
+local Info=require "SecondNature/Autopilot/WellnessInfo"
 do
     local function near(a,b)
         assert(math.abs(a-b)<1e-8, tostring(a).." ~= "..tostring(b))
@@ -218,7 +218,7 @@ for _, fixture in ipairs({{3,"PANIC",45,"panic ease",1},{6,"HUNGER",0.23,"hunger
         end
         if not acquiredAt and tier==wanted then
             acquiredAt=T.now
-            assert(pose and pose.autoMindfulStopped and not head(p) and p.values[stat]==before)
+            assert(pose and pose.secondNatureStopped and not head(p) and p.values[stat]==before)
             assert(not (C.status(p).careNotice or ""):find(label,1,true),"Tier acquisition is not a relief receipt")
         end
         if (C.status(p).careNotice or ""):find(label,1,true) then
@@ -263,7 +263,7 @@ end
 -- Meditation action, per-minute tier decay, mood accumulator and delayed receiver.
 -- It does not model ordinary metabolism or assert a guaranteed duration/meal.
 do
-    local nearby,opts=require "AutoMindful/Nearby",require "AutoMindful/Options"
+    local nearby,opts=require "SecondNature/Autopilot/Nearby",require "SecondNature/Autopilot/Options"
     local previous,search=nearby.find,opts.searchNearby
     opts.searchNearby=function() return true end
     for _,critical in ipairs({false,true}) do
@@ -273,7 +273,7 @@ do
         if critical then p.values.THIRST=.2 end -- ordinary thirst with no confirmed drink is not a competing survival action
         local unknown=T.container(1,0)
         local seen=0
-        local Routes=require "AutoMindful/SurvivalRoute"
+        local Routes=require "SecondNature/Autopilot/SurvivalRoute"
         nearby.find=function(_,kind,_,_,rejected)
             if kind=="food" or critical and kind=="water" then
                 -- Like the real search, a container the survivor has set aside is not offered again.
@@ -287,7 +287,7 @@ do
             pose=pose or head(p)
             if not acquired and p.data.LSMoodles.MindfulState.Value>=.4 then
                 acquired=T.now
-                assert(pose and pose.autoMindfulOwner and pose.autoMindfulStopped and not head(p) and p.values.HUNGER==before)
+                assert(pose and pose.secondNatureOwner and pose.secondNatureStopped and not head(p) and p.values.HUNGER==before)
             end
             if (C.status(p).careNotice or ""):find("hunger ease",1,true) then
                 observed=T.now
@@ -312,12 +312,12 @@ if not loadStockLua and arg and arg[2] then
     function loadStockLua(name) return assert(loadfile(arg[2].."/lua/"..name))() end
 end
 if loadStockLua then
-    local captured=require "AutoMindful/WaterSources"
-    package.loaded["AutoMindful/WaterSources"]=nil
+    local captured=require "SecondNature/Autopilot/WaterSources"
+    package.loaded["SecondNature/Autopilot/WaterSources"]=nil
     for _,name in ipairs({"TimedActions/ISTakeWaterAction","TimedActions/ISWearClothing"}) do package.loaded[name]=true end
-    local actual=require "AutoMindful/WaterSources"
+    local actual=require "SecondNature/Autopilot/WaterSources"
     for k,v in pairs(actual) do captured[k]=v end
-    package.loaded["AutoMindful/WaterSources"]=actual
+    package.loaded["SecondNature/Autopilot/WaterSources"]=actual
     function ISBaseTimedAction:new(character) return setmetatable({character=character},self) end
     function ISBaseTimedAction:setOverrideHandModels() end
     loadStockLua("shared/TimedActions/ISTakeWaterAction.lua")
@@ -325,7 +325,7 @@ if loadStockLua then
     SafeHouse={isSafehouseAllowInteract=function() return true end,isSafehouseAllowLoot=function() return true end}
     FluidContainer={DisposeContainer=function(sample) assert(sample.drunk);sample.disposed=true end}
     -- Keep the real native Yoga admission out of this scenario, without manufacturing a turn.
-    local opts=require "AutoMindful/Options"
+    local opts=require "SecondNature/Autopilot/Options"
     opts.searchNearby=function() return true end
     local function tapAt(p,sq,tainted)
         local tap={kind="IsoObject",refills=0}
@@ -386,7 +386,7 @@ if loadStockLua then
             if secondPose and p.data.LSMoodles.MindfulState.Value>=.4 then acquired=acquired or second end
             if (C.status(p).careNotice or ""):find("hunger ease",1,true) then observed=second;break end
         end
-        assert(interrupted and original.autoMindfulStopped and secondPose and secondPose.autoMindfulStopped and acquired and observed and observed>acquired,
+        assert(interrupted and original.secondNatureStopped and secondPose and secondPose.secondNatureStopped and acquired and observed and observed>acquired,
             mode.." did not resume real Strong acquisition: "..C.status(p).message)
         assert(C.status(p).active and count(p,"ISTakeWaterAction")==1 and count(p,"LSMeditateAction")==2 and not head(p))
         assert(p.values.THIRST==0 and tap.refills==1 and tap.sample.disposed and tap:getFluidAmount()==10000)

@@ -1,14 +1,14 @@
 -- Controller integration: the queue, stats and native effects are explicit
 -- game-boundary doubles. No live client or synthetic player-stat writes by
 -- the controller are needed to demonstrate the mode's decisions.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
+SecondNatureContractHarnessOnly = nil
 
-local T, C = AutoMindfulTest, AutoMindfulTest.controller
+local T, C = SecondNatureTest, SecondNatureTest.controller
 local Q = ISTimedActionQueue
-local Options = require "AutoMindful/Options"
-local Facts = require "AutoMindful/WellnessFacts"
+local Options = require "SecondNature/Autopilot/Options"
+local Facts = require "SecondNature/Autopilot/WellnessFacts"
 local previousInfo, previousCare = getModInfoByID, Options.practiceCare
 function getModInfoByID(id)
     if id == "LifestyleHobbies" then return {getModVersion=function() return Facts.version end} end
@@ -64,7 +64,7 @@ local function awaitHead(p, kind, extra)
             if a.Type == kind then return a end
             assert(a.Type == "stand" or extra and extra[a.Type],
                 "Expected " .. kind .. ", found " .. tostring(a.Type))
-            assert(a.autoMindfulOwner and a:isStarted() and a:isValid(), "Unexpected preparation")
+            assert(a.secondNatureOwner and a:isStarted() and a:isValid(), "Unexpected preparation")
             a:perform()
         end
     end
@@ -74,7 +74,7 @@ local function untouched(p, action)
     assert(head(p) == action and p.nativeHead == action.action and action:isStarted(),
         "Foreign job must retain its actual Lua and native handles")
     assert(action.adds == 1 and action.begins == 1 and not action.removes
-        and not action.autoMindfulOwner and not action.stopped and not action.forceStopped
+        and not action.secondNatureOwner and not action.stopped and not action.forceStopped
         and not action.cancelled, "Never cancel, requeue or claim foreign work")
 end
 local function food(p)
@@ -135,7 +135,7 @@ test("lifesaving drinking and ordinary meals run at rank zero and both caps with
         local calories = p.calories
         started(p, "recovery")
         local drink = awaitHead(p, "drink")
-        assert(drink.autoMindfulOwner and p.values.THIRST == 0.46 and bottle.fluid:getAmount() == 1)
+        assert(drink.secondNatureOwner and p.values.THIRST == 0.46 and bottle.fluid:getAmount() == 1)
         drink:perform()
         p.thirstMoodle = 0
         assert(p.values.THIRST < 0.46 and bottle.fluid:getAmount() < 1, "Only native drink produces the reading and source delta")
@@ -180,7 +180,7 @@ test("nearby literature is borrowed, used, and returned before optional Yoga", f
     for _ = 1, 24 do
         step(p)
         local a = head(p)
-        if a then assert(a.Type=="ISInventoryTransferAction" and a.autoMindfulOwner); a:perform() end
+        if a then assert(a.Type=="ISInventoryTransferAction" and a.secondNatureOwner); a:perform() end
         if shelf:contains(book) then break end
     end
     assert(shelf:contains(book) and not p.inventory:contains(book) and p:getSquare()==origin)
@@ -225,7 +225,7 @@ end)
 
 test("a permitted native Lifestyle restroom action is admitted and its receipt is not a training turn", function()
     local p = survivor(0)
-    local R = require "AutoMindful/RestroomCare"
+    local R = require "SecondNature/Autopilot/RestroomCare"
     local previous = {need=R.need, snapshot=R.snapshot, groundAllowed=R.groundAllowed, receipt=R.receipt, queueGround=R.queueGround}
     p.fixtureUrge = 0.6
     R.need = function(player) return player.fixtureUrge or 0 end
@@ -241,7 +241,7 @@ test("a permitted native Lifestyle restroom action is admitted and its receipt i
     end
     started(p,"recovery")
     local use = awaitHead(p,"LSUseToiletGround")
-    assert(use.autoMindfulOwner and p.fixtureUrge==0.6)
+    assert(use.secondNatureOwner and p.fixtureUrge==0.6)
     use:perform()
     steps(p,16)
     assert(C.status(p).active and p.fixtureUrge==0 and count(p,"LSUseToiletGround")==1)
@@ -340,7 +340,7 @@ test("Autopilot leaves sequential chopping, walks, and short empty gaps alone", 
     assert(C.status(p).active and not head(p) and count(p,"drink")==0)
     p.attacking=false
     local care=awaitHead(p,"drink")
-    assert(care.autoMindfulOwner and bottle.fluid:getAmount()==1)
+    assert(care.secondNatureOwner and bottle.fluid:getAmount()==1)
     p.aimInput=true -- raw aim is visible before actual aiming takes hold
     step(p)
     assert(C.status(p).active and care.stopped and not head(p))
@@ -406,7 +406,7 @@ test("arming Autopilot with controls held and dismissing a context menu never qu
     assert(C.status(p).active and not head(p))
     p.cancelInput=false
     local drink=awaitHead(p,"drink")
-    assert(drink.autoMindfulOwner)
+    assert(drink.secondNatureOwner)
     C.stop(p)
 end)
 
@@ -416,7 +416,7 @@ test("eligible Yoga is allowed at rank zero or cap, but relief is not credited a
         p.values.BOREDOM=43
         started(p,"recovery")
         local a=awaitHead(p,"Yoga")
-        assert(a.autoMindfulOwner and a:isStarted() and a.begins==1 and not a.stopped)
+        assert(a.secondNatureOwner and a:isStarted() and a.begins==1 and not a.stopped)
         assert(p.values.BOREDOM==43 and not p.fixturePracticesDone)
         -- This native pose helps before the whole course finishes.
         p.values.BOREDOM=36
@@ -439,7 +439,7 @@ test("urgent water interrupts only owned optional Yoga, then Autopilot remains a
     local a=awaitHead(p,"Yoga")
     p.values.THIRST,p.thirstMoodle=0.48,4
     local drink=awaitHead(p,"drink")
-    assert(a.stopped and not a.autoMindfulFinished and not p.fixturePracticesDone,
+    assert(a.stopped and not a.secondNatureFinished and not p.fixturePracticesDone,
         "Only the owned optional practice can be cut short for immediate survival care")
     drink:perform()
     p.thirstMoodle=0
@@ -461,7 +461,7 @@ test("an owned no-relief Yoga offer is bounded and fails without a retry loop", 
         step(p,1000)
         if a.stopped then break end
     end
-    assert(a.stopped and not a.autoMindfulFinished and not p.fixturePracticesDone, "Optional Yoga must relinquish without a native result")
+    assert(a.stopped and not a.secondNatureFinished and not p.fixturePracticesDone, "Optional Yoga must relinquish without a native result")
     steps(p,20)
     assert(C.status(p).active and not head(p) and p.values.BOREDOM==43)
     noTraining(p,1)
@@ -477,7 +477,7 @@ test("Strong Mindfulness opens the queue at its native tier without meal, calori
     local effect=p.data.LSMoodles.MindfulState
     started(p,"recovery")
     local meditation=awaitHead(p,"Meditation")
-    assert(C.status(p).phase=="practice-care" and meditation.autoMindfulOwner
+    assert(C.status(p).phase=="practice-care" and meditation.secondNatureOwner
         and meditation:isStarted() and p.nativeHead==meditation.action and effect.Value==0)
     assert(count(p,"eat")==0 and count(p,"Yoga")==0 and p.values.HUNGER==beforeHunger and p.calories==calories)
     -- A rank/unlock or the first native Mindfulness tier is not Strong.
@@ -488,7 +488,7 @@ test("Strong Mindfulness opens the queue at its native tier without meal, calori
     -- has not supplied a meal or changed hunger in this boundary fixture.
     effect.Value=0.4
     step(p)
-    assert(meditation.stopped and not meditation.autoMindfulFinished and not head(p) and not p.nativeHead)
+    assert(meditation.stopped and not meditation.secondNatureFinished and not head(p) and not p.nativeHead)
     steps(p,16)
     assert(C.status(p).active and #p.cards==0 and not head(p) and effect.Value==0.4)
     assert(count(p,"eat")==0 and p.values.HUNGER==beforeHunger and p.calories==calories and p.xp==xp
@@ -514,14 +514,14 @@ test("verified smoker withdrawal selects brief rank-zero care and waits for the 
     p.values.NICOTINE_WITHDRAWAL,p.values.STRESS=0.50,0.24
     started(p,"recovery")
     local meditation=awaitHead(p,"Meditation")
-    assert(C.status(p).phase=="practice-care" and p.nativeHead==meditation.action and meditation.autoMindfulOwner)
+    assert(C.status(p).phase=="practice-care" and p.nativeHead==meditation.action and meditation.secondNatureOwner)
     p.values.STRESS=0.10
     steps(p,4)
     assert(head(p)==meditation and not meditation.stopped,
         "An unrelated native mood reduction does not confirm withdrawal relief")
     p.values.NICOTINE_WITHDRAWAL=0.42
     step(p)
-    assert(meditation.stopped and not meditation.autoMindfulFinished and not head(p))
+    assert(meditation.stopped and not meditation.secondNatureFinished and not head(p))
     steps(p,16)
     assert(C.status(p).active and not head(p) and #p.cards==0 and p.meditation==0 and p.xp==0
         and p.values.NICOTINE_WITHDRAWAL==0.42,
@@ -601,7 +601,7 @@ test("foreign work and direct meals invalidate the passive symptom baseline with
         else
             food(p)
             action=awaitHead(p,"eat")
-            assert(action.autoMindfulOwner)
+            assert(action.secondNatureOwner)
         end
         action:perform()
         steps(p,10)

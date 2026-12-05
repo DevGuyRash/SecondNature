@@ -1,0 +1,3 @@
+name=Second Nature multiplayer verification fixture
+id=SecondNatureMPFixture
+description=Development-only fixture for a disposable loopback client.

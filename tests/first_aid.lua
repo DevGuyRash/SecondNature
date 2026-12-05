@@ -123,7 +123,7 @@ local function survivor(parts, fields)
     return p
 end
 
-local FirstAid = require "AutoMindful/FirstAid"
+local FirstAid = require "SecondNature/Autopilot/FirstAid"
 
 -- Plays steps the way the game would: each action changes the body as its
 -- complete() does, and items it uses up leave the inventory.
@@ -482,7 +482,7 @@ do
     -- factors (BodyPart.DamageUpdate: a cut heals 50 times faster dressed).
     -- A cut at 10 that falls to 9.99 in a quarter hour falls 0.04 an hour:
     -- 249.75 hours (14985 minutes) as it is, 299.7 minutes once dressed.
-    local Wounds = require "AutoMindful/Wounds"
+    local Wounds = require "SecondNature/Autopilot/Wounds"
     local hours = 100
     local realClock = getGameTime
     getGameTime = function() return {getWorldAgeHours = function() return hours end, getMinutesPerDay = function() return 90 end} end
@@ -549,7 +549,7 @@ do
     -- quarter hour mends in 29985 minutes as it is; at Doctor 0 (factor 0.5,
     -- 5 times) 5997 once splinted. A quarter hour later at 19.98, at Doctor 3
     -- (factor 2, 20 times): 29970 as it is, 1498.5 once splinted.
-    local Wounds = require "AutoMindful/Wounds"
+    local Wounds = require "SecondNature/Autopilot/Wounds"
     local hours = 300
     local realClock = getGameTime
     getGameTime = function() return {getWorldAgeHours = function() return hours end, getMinutesPerDay = function() return 90 end} end

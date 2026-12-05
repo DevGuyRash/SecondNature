@@ -8,16 +8,16 @@
 --   * XP to reach level n (docs/research/rules-physical-combat.md): 75, 225, 525, 1275, 2775, 5775, ...;
 --   * reading takes 2 game minutes a page (ISReadABook, sandbox MinutesPerPage), a 60-minute day makes a
 --     game minute 2.5 real seconds; no boost points make XP x0.25 (IsoGameCharacter.XP.AddXP).
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
-local T, C, Q = AutoMindfulTest, AutoMindfulTest.controller, ISTimedActionQueue
-local Options = require "AutoMindful/Options"
-local Presence = require "AutoMindful/Presence"
-local Recovery = require "AutoMindful/Recovery"
-local Supplies = require "AutoMindful/Supplies"
-local Books = require "AutoMindful/Books"
-local Wants = require "AutoMindful/Wants"
+SecondNatureContractHarnessOnly = nil
+local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
+local Options = require "SecondNature/Autopilot/Options"
+local Presence = require "SecondNature/Autopilot/Presence"
+local Recovery = require "SecondNature/Autopilot/Recovery"
+local Supplies = require "SecondNature/Autopilot/Supplies"
+local Books = require "SecondNature/Autopilot/Books"
+local Wants = require "SecondNature/Autopilot/Wants"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end
@@ -392,7 +392,7 @@ function luautils.walkAdj(p, square)
     return true
 end
 
-local Nearby = require "AutoMindful/Nearby"
+local Nearby = require "SecondNature/Autopilot/Nearby"
 local function known(squareOf, light)
     -- What a scan of the loaded place finds: the wanted books, by want id.
     Nearby.scan = function(_, _, _, _, ids)

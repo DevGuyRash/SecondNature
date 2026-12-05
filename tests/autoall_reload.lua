@@ -2,7 +2,7 @@
 -- Stock queue admission, Auto All scheduling, reload counters and options are real.
 local game, aa = assert(arg[1],"game media directory"), assert(arg[2],"Auto All client Lua directory")
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
-local Coexist = require "AutoMindful/Coexist"
+local Coexist = require "SecondNature/Autopilot/Coexist"
 package.path = aa .. "/?.lua;" .. game .. "/lua/client/?.lua;" .. package.path
 local function zero() return 0 end
 local function yes() return true end

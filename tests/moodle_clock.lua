@@ -5,7 +5,7 @@ package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.pat
 
 -- A day lasts an hour of real time (Clock's fallback): a game minute is 2.5 real seconds.
 local zen = {}
-package.loaded["AutoMindful/ZenMoodle"] = {countdown = function(_, name) return nil, zen[name] end}
+package.loaded["SecondNature/Autopilot/ZenMoodle"] = {countdown = function(_, name) return nil, zen[name] end}
 CharacterStat = {HUNGER = "HUNGER", THIRST = "THIRST", FATIGUE = "FATIGUE", ENDURANCE = "ENDURANCE", BOREDOM = "BOREDOM",
     UNHAPPINESS = "UNHAPPINESS", PANIC = "PANIC", PAIN = "PAIN", SICKNESS = "SICKNESS", WETNESS = "WETNESS", ANGER = "ANGER",
     INTOXICATION = "INTOXICATION"}
@@ -28,8 +28,8 @@ local player = {
     end,
 }
 
-local MoodleClock = require "AutoMindful/MoodleClock"
-local Card = require "AutoMindful/Cards/Moodles"
+local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
+local Card = require "SecondNature/Autopilot/Cards/Moodles"
 
 local function near(a, b) return a and math.abs(a - b) < 1e-6 end
 local function joined(spans) local out = {} for _, s in ipairs(spans or {}) do out[#out + 1] = s[1] end return table.concat(out) end

@@ -1,7 +1,7 @@
 -- Explicit world/adapter doubles only. Run in Lua 5.1 or the installed Kahlua
 -- verifier. Controller, stock pathfinding, safehouses and MP are not simulated.
 package.path="mods/SecondNature/common/media/lua/client/?.lua;"..package.path
-local M=require "AutoMindful/ScoutMemory"
+local M=require "SecondNature/Autopilot/ScoutMemory"
 local cells, reads, calls
 local function lookup(x,y,z) return x..":"..y..":"..z end
 function getCell()

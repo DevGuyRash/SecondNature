@@ -2,7 +2,7 @@
 next = nil
 local runtime = "mods/SecondNature/common/media/lua/client/"
 package.path = runtime .. "?.lua;" .. package.path
-package.loaded["AutoMindful/WaterSources"] = {scan=function() return {} end, choose=function() return nil end}
+package.loaded["SecondNature/Autopilot/WaterSources"] = {scan=function() return {} end, choose=function() return nil end}
 for _, name in ipairs({"TimedActions/ISTimedActionQueue", "TimedActions/ISReadABook", "TimedActions/ISDrinkFluidAction", "TimedActions/ISWaitWhileGettingUp", "ISUI/ISWorldObjectContextMenu", "ISUI/ISInventoryPaneContextMenu", "TimedActions/ISInventoryTransferUtil", "TimedActions/ISBaseTimedAction", "TimedActions/ISDropWorldItemAction", "Fluids/ISFluidContainer", "Fluids/ISFluidUtil", "Fluids/ISFluidTransferAction"}) do
     package.preload[name] = function() return true end
 end
@@ -16,7 +16,7 @@ local roaming = {enabled=false, radius=10}
 -- Recovery's waiting times have their own test; here every mechanism is on and
 -- prompt so a journey shows what it does rather than when.
 local on = function() return true end
-package.loaded["AutoMindful/Options"] = {awayMs=function() return 180000 end,careBetween=function() return false end,firstAid=on,refill=function() return false end,
+package.loaded["SecondNature/Autopilot/Options"] = {awayMs=function() return 180000 end,careBetween=function() return false end,firstAid=on,refill=function() return false end,
     useBeds=function() return false end,cookMeals=function() return false end,makeSoup=function() return false end,rottenRecipes=function() return false end,cookTraining=function() return "off" end,dietGoal=function() return "balanced" end,lastResort=function() return false end,alertSound=on,resumeRecovery=on,cyclePolicy=function() return "alternate" end,searchNearby=function() return roaming.enabled end,
     searchRadius=function() return roaming.radius end,
     -- Idle work has its own test (tests/idle.lua); elsewhere it stays out of the journeys.
@@ -24,7 +24,7 @@ package.loaded["AutoMindful/Options"] = {awayMs=function() return 180000 end,car
     -- Resting with Meditation while exercise recovers has its own tests (tests/exercise.lua); elsewhere it is off.
     restMeditation=function() return false end}
 local nearbyTarget, nearbyArea
-package.loaded["AutoMindful/Nearby"] = {find=function(_, _, _, _, rejected)
+package.loaded["SecondNature/Autopilot/Nearby"] = {find=function(_, _, _, _, rejected)
     local target=nearbyTarget
     while target and rejected and rejected[target.key] do target=target.next end
     return target
@@ -34,7 +34,7 @@ end,
 local T = {now = 0, nights = 50, client = false, sleepNeeded = true, sleepAllowed = true}
 local FluidFixtures = loadTest and loadTest("fluid_fixtures.lua") or assert(loadfile("tests/fluid_fixtures.lua"))()
 FluidCategory = FluidFixtures.categories
-AutoMindfulTest = T
+SecondNatureTest = T
 CharacterStat = {HUNGER="HUNGER", THIRST="THIRST", BOREDOM="BOREDOM", ENDURANCE="ENDURANCE", FATIGUE="FATIGUE", PAIN="PAIN", PANIC="PANIC"}
 CharacterTrait = {ILLITERATE="illiterate", DISCIPLINED="disciplined", COUCHPOTATO="couchpotato"}
 ItemTag = {UNINTERESTING="uninteresting", PICTUREBOOK="picturebook", PICTURE="picture"}
@@ -51,7 +51,7 @@ for _, name in ipairs({"OnPlayerUpdate", "OnPlayerDeath", "OnGameStart", "OnTick
 function getTimestampMs() return T.now end
 function getGameTime() return {getNightsSurvived=function() return T.nights end} end
 HaloTextHelper = {addBadText=function(player,text) player.halos[#player.halos+1]=text end}
-package.preload["AutoMindful/CompletionHUD"] = function()
+package.preload["SecondNature/Autopilot/CompletionHUD"] = function()
     PZActionCompletionHUD = {
         show=function(slot, card)
             assert(slot == T.player:getPlayerNum(), "Completion card must use the survivor's local slot")
@@ -460,10 +460,10 @@ for _, kind in ipairs({"Yoga", "Meditation"}) do
         end,
     }
 end
-local C = require "AutoMindful/Controller"
+local C = require "SecondNature/Autopilot/Controller"
 T.controller = C
 do
-    local policy = require("AutoMindful/Presence").policy
+    local policy = require("SecondNature/Autopilot/Presence").policy
     T.presencePolicy = {}
     for key, value in pairs(policy) do T.presencePolicy[key], policy[key] = value, key == "early" and 2000 or 0 end
 end
@@ -489,7 +489,7 @@ local passed = 0
 local function test(name, fn) fn(); passed=passed+1; print("PASS "..name) end
 local function hasHistory(p,kind) for _, entry in ipairs(p.history) do if entry == kind then return true end end return false end
 T.hasHistory = hasHistory
-if AutoMindfulContractHarnessOnly then return end
+if SecondNatureContractHarnessOnly then return end
 
 test("one terminal meditation card uses observed XP, elapsed time, and the local survivor slot",function()
     local p=T.playerNew(); p.slot=1; p.meditation=9; p.xp=912; p.sitting=true
@@ -689,7 +689,7 @@ test("critical hunger takes priority over ordinary thirst",function()
     C.stop(p)
 end)
 test("milk care finishes residual thirst from plain water before resuming",function()
-    local sources=require "AutoMindful/WaterSources"
+    local sources=require "SecondNature/Autopilot/WaterSources"
     local scan,drink=sources.scan,sources.drink
     local p=T.playerNew(); p.values.HUNGER=.15; p.values.THIRST=.2
     local milk=T.add(p.inventory,T.water({hunger=-.5,thirst=-.5}))
@@ -720,7 +720,7 @@ test("a drink that leaves no thirst meets the need: the game adding a little bac
     -- plumbed sink, which the mains refill so a drink never shows as a debit.
     -- One drink takes thirst to 0; the game adds a little back every tick
     -- (0.00003 here, between updates). One drink, not one every second.
-    local sources=require "AutoMindful/WaterSources"
+    local sources=require "SecondNature/Autopilot/WaterSources"
     local scan,drink=sources.scan,sources.drink
     -- As reported: a Yoga job with both skills at 10, practising in the background;
     -- and at fast-forward, where the creep by the next look (0.0006 a tick, two
@@ -806,7 +806,7 @@ test("confirmed final portion does not chase new metabolism with extra sips",fun
 end)
 
 test("infinite water completion uses hydration not constant advertised reserve",function()
-    local sources=require "AutoMindful/WaterSources"
+    local sources=require "SecondNature/Autopilot/WaterSources"
     local scan,drink=sources.scan,sources.drink
     local p=T.playerNew(); p.values.THIRST=.155
     local water={object={},remainingLiters=10000,directDrink=true,
@@ -830,7 +830,7 @@ test("infinite water completion uses hydration not constant advertised reserve",
 end)
 
 test("unconfirmed fixture intake has one delayed retry and rearms on real supply change",function()
-    local sources=require "AutoMindful/WaterSources"
+    local sources=require "SecondNature/Autopilot/WaterSources"
     local scan,drink=sources.scan,sources.drink
     local p=T.playerNew(); p.values.THIRST,p.thirstMoodle=.8,4
     local amount,attempts=10000,0
@@ -872,7 +872,7 @@ test("sleep follows server rules and resumes after waking",function()
     C.stop(p); T.client=false
 end)
 -- What the log was told, before formatting: "event key value key value".
-local Log=require "AutoMindful/Log"
+local Log=require "SecondNature/Autopilot/Log"
 local logOriginals={event=Log.event,headline=Log.headline,detail=Log.detail,state=Log.state}
 function captureLog(sink)
     for name,original in pairs(logOriginals) do
@@ -936,7 +936,7 @@ test("embarrassment recovery resumes yoga without literature",function()
     p.yogaBlocked=nil; T.tick(p); T.tick(p); assert(hasHistory(p,"Yoga")); C.stop(p)
 end)
 test("supplies reject unsafe food and useless or read literature",function()
-    local S=require "AutoMindful/Supplies"; local p=T.playerNew()
+    local S=require "SecondNature/Autopilot/Supplies"; local p=T.playerNew()
     for _, prop in ipairs({{rotten=true},{rawDanger=true},{poison=true},{sealed=true},{alcohol=true},{frozen=true},{sickness=1}}) do T.add(p.inventory,T.item("Food",prop)) end
     local good=T.add(p.inventory,T.item("Food"))
     T.add(p.inventory,T.item("Literature",{skill="Cooking"})); T.add(p.inventory,T.item("Literature",{tags={uninteresting=true}}))
@@ -946,14 +946,14 @@ test("supplies reject unsafe food and useless or read literature",function()
     local scan=S.scan(p,false); assert(#scan.food == 1 and scan.food[1].item == good and #scan.literature == 0 and #scan.water == 0)
 end)
 test("nearby collection is opt-in and respects adjacent range and capacity",function()
-    local S=require "AutoMindful/Supplies"; local p=T.playerNew(); local near=T.container(1,0); local far=T.container(2,0)
+    local S=require "SecondNature/Autopilot/Supplies"; local p=T.playerNew(); local near=T.container(1,0); local far=T.container(2,0)
     T.add(near,T.item("Food")); T.add(far,T.item("Food")); p.nearby={near,far}
     assert(#S.scan(p,false).food == 0 and #S.scan(p,true).food == 1)
     p.inventory.full=true; assert(not S.choose(p,"food",true,{}))
     p.inventory.full=false; assert(S.choose(p,"food",true,{}).item == near.items[1])
 end)
 test("nearby portable bags use their native world anchor when source grid is absent",function()
-    local S=require "AutoMindful/Supplies"; local p=T.playerNew()
+    local S=require "SecondNature/Autopilot/Supplies"; local p=T.playerNew()
     local source,far=T.container(1,0),T.container(2,0)
     for _,container in ipairs({source,far}) do
         local square=container.square; container.square=nil
@@ -971,7 +971,7 @@ test("nearby portable bags use their native world anchor when source grid is abs
     assert(source:contains(item) and not p.inventory:contains(item))
 end)
 test("floor provisions use each world item's square when the synthetic container has no grid",function()
-    local S=require "AutoMindful/Supplies"; local p=T.playerNew(); local floor=T.container(); floor.floor=true
+    local S=require "SecondNature/Autopilot/Supplies"; local p=T.playerNew(); local floor=T.container(); floor.floor=true
     p.values.THIRST=.2
     function floor:getSourceGrid() return nil end
     local function ground(x, z)
@@ -1097,7 +1097,7 @@ test("fully consumed borrowed food without a container settles on completion or 
     end
 end)
 test("missing declared replacement waits up to three seconds and never takes an existing can",function()
-    local S=require "AutoMindful/Supplies"
+    local S=require "SecondNature/Autopilot/Supplies"
     for _,arrives in ipairs({false,true}) do
         local p=T.playerNew(); local shelf=T.container(1,0)
         local used=T.add(shelf,T.item("Food",{replace="Base.EmptyTinCan"}))
@@ -1139,7 +1139,7 @@ test("an unavailable original container keeps the borrowed resource without stop
     C.stop(p)
 end)
 test("rereads use native cooldown and oldest native reading dates after unread titles",function()
-    local S=require "AutoMindful/Supplies"; local p=T.playerNew()
+    local S=require "SecondNature/Autopilot/Supplies"; local p=T.playerNew()
     local unread=T.add(p.inventory,T.item("Literature",{data={literatureTitle="unread"}}))
     local oldest=T.add(p.inventory,T.item("Literature",{data={literatureTitle="oldest"}}))
     local newer=T.add(p.inventory,T.item("Literature",{data={literatureTitle="newer"}}))
@@ -1174,7 +1174,7 @@ test("borrowed books return to their original floor square and carried bag",func
     end
 end)
 test("returned carried-bag items complete and manual bag moves return from the current container",function()
-    local S=require "AutoMindful/Supplies"; local p=T.playerNew()
+    local S=require "SecondNature/Autopilot/Supplies"; local p=T.playerNew()
     local origin, other=T.container(),T.container(); origin.root=p.inventory; other.root=p.inventory
     T.add(p.inventory,T.item("InventoryContainer",{inventory=origin}))
     T.add(p.inventory,T.item("InventoryContainer",{inventory=other}))
@@ -1297,7 +1297,7 @@ test("opening borrowed food returns the new empty can and borrowed opener to the
 end)
 test("known bulk scouting needs current safe stock and a compatible carried or same-holder empty vessel",function()
     local p=T.playerNew(); p.values.HUNGER,p.values.THIRST=.25,.25
-    local S=require "AutoMindful/Supplies"
+    local S=require "SecondNature/Autopilot/Supplies"
     local shelf=T.container(6,0)
     function shelf:isExplored() return false end -- positive listed stock is valid; missing contents are not
     local bulk=T.add(shelf,T.water({capacity=5,hunger=-.5,thirst=-.5})); bulk.fluid.amount=5
@@ -1475,7 +1475,7 @@ test("nearby care walks, borrows, reads, returns the book and returns home befor
 end)
 
 test("a single finite or mains drink on a scouting trip returns home and resumes meditation", function()
-    local sources=require "AutoMindful/WaterSources"
+    local sources=require "SecondNature/Autopilot/WaterSources"
     local scan, drink, choose=sources.scan, sources.drink, sources.choose
     roaming.enabled=true
     for _,initial in ipairs({5,10000}) do
@@ -1513,7 +1513,7 @@ test("a single finite or mains drink on a scouting trip returns home and resumes
 end)
 
 test("a stale or refused scouted tap does not consume other nearby hydration", function()
-    local sources=require "AutoMindful/WaterSources"
+    local sources=require "SecondNature/Autopilot/WaterSources"
     local scan,drink,choose=sources.scan,sources.drink,sources.choose
     roaming.enabled=true
     for _,refused in ipairs({false,true}) do
@@ -1562,10 +1562,10 @@ test("a scout checks stock again after pickup, skips failed intake and retries o
     candidate.fluid.amount,backup.fluid.amount=.5,0
     p.available={shelf}
     p.values.THIRST=.30
-    local N=require "AutoMindful/Nearby"
-    local S=require "AutoMindful/Supplies"
+    local N=require "SecondNature/Autopilot/Nearby"
+    local S=require "SecondNature/Autopilot/Supplies"
     local initialFind=N.find
-    local initialInspect=require("AutoMindful/Consumables").inspect
+    local initialInspect=require("SecondNature/Autopilot/Consumables").inspect
     local trace={}
     local probes=0
     captureLog(function(line) if line:find("^trip%.") or line:find("^supply%.") then trace[#trace+1]=line end end)
@@ -1577,7 +1577,7 @@ test("a scout checks stock again after pickup, skips failed intake and retries o
             if probe(t) then probes=probes+1; return t end
         end
     end
-    local O=require "AutoMindful/Consumables"
+    local O=require "SecondNature/Autopilot/Consumables"
     local refuse=true
     O.inspect=function(player,item,tools)
         if item==candidate and item:getContainer()==p.inventory and refuse then
@@ -1974,10 +1974,10 @@ test("an unacknowledged stopped native return gives stock queue handling back wi
     ISTimedActionQueue.add(foreign)
     p.nativeAdditional={walk.action}
     failHome(walk)
-    assert(q.tick~=previous and q.autoMindfulHandoff)
+    assert(q.tick~=previous and q.secondNatureHandoff)
     for i=1,6 do T.tick(p,false) end
     assert(C.status(p).message:find("did not settle",1,true) and not C.status(p).active and #p.cards==1)
-    assert(q.tick==previous and not q.autoMindfulHandoff and q.queue[1]==walk and q.queue[2]==foreign
+    assert(q.tick==previous and not q.secondNatureHandoff and q.queue[1]==walk and q.queue[2]==foreign
         and not foreign.begins and not foreign.cancelled and walkCount(p)==2)
     p.nativeAdditional={}
     stopBookTest(p)
@@ -2095,7 +2095,7 @@ test("walking that interrupts a native return abandons the old route without dis
     p.movementInput=true
     failHome(walk)
     p.square=here
-    p.movementInput=false -- input released before AutoMindful's next poll
+    p.movementInput=false -- input released before Second Nature's next poll
     p.values.BOREDOM=0
     for i=1,10 do T.tick(p,false); if hasHistory(p,"Meditation") then break end end
     assert(C.status(p).active and p:getSquare()==here and here~=origin and walkCount(p)==2
@@ -2431,7 +2431,7 @@ test("stationary but repositioned vehicle cannot pull a trip beyond its scanned 
 end)
 
 test("storage transfers recheck vehicle access and corpse safety while queued",function()
-    local S=require "AutoMindful/Supplies"; local p=T.playerNew(); local source,part,vehicle,area=vehicleSource(p)
+    local S=require "SecondNature/Autopilot/Supplies"; local p=T.playerNew(); local source,part,vehicle,area=vehicleSource(p)
     p.square=area; local book=T.add(source,T.item("Literature"))
     assert(S.transfer(p,book)); local q=ISTimedActionQueue.getTimedActionQueue(p).queue
     assert(q[1]:isValid()); vehicle.accessible=false; assert(not q[1]:isValid())
@@ -2468,7 +2468,7 @@ test("corpse care reads direct storage and returns its loan before going home",f
 end)
 
 test("refill: empty canteens, water bags and hydration packs, worn or on a belt; not a pot or a sprayer",function()
-    local Recovery=require "AutoMindful/Recovery"
+    local Recovery=require "SecondNature/Autopilot/Recovery"
     local function vessel(fullType, category, capacity, worn, slot)
         local item=T.water({capacity=capacity, worn=worn})
         item.fluid.amount=0
@@ -2518,7 +2518,7 @@ test("refill: empty canteens, water bags and hydration packs, worn or on a belt;
 end)
 
 test("refill: a vessel too heavy to fill gives way to one that fits",function()
-    local Recovery=require "AutoMindful/Recovery"
+    local Recovery=require "SecondNature/Autopilot/Recovery"
     local function vessel(fullType, capacity, worn)
         local item=T.water({capacity=capacity, worn=worn})
         item.fluid.amount=0

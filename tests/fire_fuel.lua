@@ -14,7 +14,7 @@ ISCampingMenu = {isValidFuel = function() return true end, isValidTinder = funct
     getFuelDurationForItem = function(item) return minutes[item:getType()] or 0 end}
 function getCampingFuelMax() return 480 end
 
-local Fire = require "AutoMindful/Fire"
+local Fire = require "SecondNature/Autopilot/Fire"
 
 local function item(kind, fields)
     local i = fields or {}

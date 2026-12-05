@@ -1,5 +1,5 @@
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. (package.path or "")
-local Care = require "AutoMindful/PracticeCare"
+local Care = require "SecondNature/Autopilot/PracticeCare"
 
 local count = 0
 local function test(name, run)

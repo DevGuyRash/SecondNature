@@ -5,16 +5,16 @@ package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.pat
 -- are HasStairs* squares whose flight lands beyond its top; ladders are never routes), from the
 -- facts measured in a multiplayer client (a world container arrives explored, with its contents)
 -- and from arithmetic done here by hand, never from Second Nature's own code.
-package.loaded["AutoMindful/Consumables"] = {inspect = function(_, item)
+package.loaded["SecondNature/Autopilot/Consumables"] = {inspect = function(_, item)
     return {food = item.food == true, water = item.water == true}
 end}
-package.loaded["AutoMindful/Supplies"] = {scoutProbe=function()
+package.loaded["SecondNature/Autopilot/Supplies"] = {scoutProbe=function()
     return function(entry) return entry.item ~= nil end
 end,literatureInfo = function(_, item)
     if not item.book then return false end
     return "unread"
 end}
-package.loaded["AutoMindful/Fluids"] = {inspect = function() return {} end}
+package.loaded["SecondNature/Autopilot/Fluids"] = {inspect = function() return {} end}
 local now, client = 1000, false
 function isClient() return client end
 function getTimestampMs() return now end
@@ -33,9 +33,9 @@ local player = World.player
 local W, H
 local function newWorld() World.newWorld(); W = World.world() end
 local function house() World.house(); W, H = World.world(), World.houseData(); return H end
-local Nearby = require "AutoMindful/Nearby"
-local Places = require "AutoMindful/Places"
-local ScoutMemory = require "AutoMindful/ScoutMemory"
+local Nearby = require "SecondNature/Autopilot/Nearby"
+local Places = require "SecondNature/Autopilot/Places"
+local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
 local function find(p, kind, rejected, memory, radius)
     Nearby.invalidate(p)
     return Nearby.find(p, kind, p:getSquare(), radius or 10, rejected, nil, nil, memory)
@@ -284,7 +284,7 @@ do
     for _ = 1, 80 do
         local next = find(p, "food", rejected, memory)
         if not next then break end
-        require("AutoMindful/SurvivalRoute").reject(rejected, next, "food", now)
+        require("SecondNature/Autopilot/SurvivalRoute").reject(rejected, next, "food", now)
         failures = failures + 1
     end
     local sc = Places.scope(p:getSquare(), {mode="building"})

@@ -1,13 +1,13 @@
 -- Controller journeys use explicit Lifestyle action/receipt doubles. Separately
 -- the adapters are exercised against installed stock/Lifestyle definitions.
 local R,H={},{}
-package.loaded["AutoMindful/RestroomCare"]=R
-package.loaded["AutoMindful/HygieneCare"]=H
-AutoMindfulContractHarnessOnly=true
+package.loaded["SecondNature/Autopilot/RestroomCare"]=R
+package.loaded["SecondNature/Autopilot/HygieneCare"]=H
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C=AutoMindfulTest,AutoMindfulTest.controller
-local options=require "AutoMindful/Options"
+SecondNatureContractHarnessOnly=nil
+local T,C=SecondNatureTest,SecondNatureTest.controller
+local options=require "SecondNature/Autopilot/Options"
 local scout=false
 options.searchNearby=function()return scout end
 options.searchRadius=function()return 6 end
@@ -151,7 +151,7 @@ do
             ISTimedActionQueue.add(foreign);fix:stop()
             -- Drain the original head via stock handoff, not a second native callback.
             T.tick(p,false)
-            assert(q(p)[1]==foreign and not q(p)[2] and not foreign.autoMindfulOwner and p.receipts==0)
+            assert(q(p)[1]==foreign and not q(p)[2] and not foreign.secondNatureOwner and p.receipts==0)
             foreign:perform()
         else
             q(p)[1]:perform()
@@ -204,7 +204,7 @@ for _,handoff in ipairs({"idle","foreign","draining","flag","need-gone"}) do
         assert(q(p)[1] and q(p)[1].Type=="LSUseToilet" and not p:isSitting(),
             "Restroom walk exposed an avoidable idle sit before native Use")
     elseif handoff=="foreign" then
-        assert(q(p)[1]==other and not q(p)[2] and not other.autoMindfulOwner,"Foreign work lost or claimed")
+        assert(q(p)[1]==other and not q(p)[2] and not other.secondNatureOwner,"Foreign work lost or claimed")
     elseif handoff=="draining" or handoff=="flag" then
         assert(not q(p)[1],"No use over a draining native head")
         T.now=T.now+35;C.update(p)
@@ -338,7 +338,7 @@ do
     local p=survivor(); local home=p.square
     fixture(p,"restroom",4,1,true)
     p.urge=.2
-    local memory=require "AutoMindful/ScoutMemory"
+    local memory=require "SecondNature/Autopilot/ScoutMemory"
     local remember=memory.remember
     local observed={}
     memory.remember=function(m,target,now,sample)
@@ -365,8 +365,8 @@ end
 do
     scout=true
     local p=survivor();local home=p.square
-    local nearby=require "AutoMindful/Nearby"
-    local memory=require "AutoMindful/ScoutMemory"
+    local nearby=require "SecondNature/Autopilot/Nearby"
+    local memory=require "SecondNature/Autopilot/ScoutMemory"
     local originalFind,originalWalk,originalRemember=nearby.find,luautils.walkAdj,memory.remember
     local a,b=fixture(p,"first-shelf",4,0,true),fixture(p,"other-shelf",4,1,true)
     local function bind(o)
@@ -544,7 +544,7 @@ do
     local foreign=T.action(p,"ForeignJob")
     ISTimedActionQueue.add(foreign)
     for _=1,6 do T.tick(p,false) end
-    assert(q(p)[1]==foreign and not foreign.autoMindfulOwner and not foreign.stopped)
+    assert(q(p)[1]==foreign and not foreign.secondNatureOwner and not foreign.stopped)
     walks(p,toilet.front)
     foreign:perform()
     untilRun(p,function()return q(p)[1] and q(p)[1].location==home end)

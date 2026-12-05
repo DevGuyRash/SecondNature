@@ -25,9 +25,9 @@ end
 function getCell() return {getGridSquare = function(_, x, y) return square(x, y) end} end
 -- As the game's: beside it and not walled off.
 local walled = {}
-package.loaded["AutoMindful/Grid"] = {reachable = function(from, target) return from:isAdjacentTo(target) and not walled[target] end}
+package.loaded["SecondNature/Autopilot/Grid"] = {reachable = function(from, target) return from:isAdjacentTo(target) and not walled[target] end}
 local picked
-package.loaded["AutoMindful/Fetch"] = {entry = function(item, container, world) return {item = item, world = world} end,
+package.loaded["SecondNature/Autopilot/Fetch"] = {entry = function(item, container, world) return {item = item, world = world} end,
     queue = function(_, entry) picked = entry end}
 ISWearClothing = {new = function(_, player, item) return {wear = item, isValid = function() return true end} end}
 ISTransferAction = {GetDropItemOffset = function() return 0.5, 0.5, 0 end}
@@ -39,7 +39,7 @@ ISTimedActionQueue = {add = function(action) queued[#queued + 1] = action end}
 local walked
 luautils = {walkAdj = function(_, target) walked = target end}
 
-local BagPark = require "AutoMindful/BagPark"
+local BagPark = require "SecondNature/Autopilot/BagPark"
 
 local id = 0
 local function item(kind, equipped, unequipped, fullType)
@@ -243,14 +243,14 @@ do
     local place = queued[2]
     player.worn = {}
     lay(pack, place.sq)
-    place.autoMindfulStopped, place.action = true, {getJobDelta = function() return 1 end}
+    place.secondNatureStopped, place.action = true, {getJobDelta = function() return 1 end}
     picked = nil
     assert(BagPark.settle(player, receipt) == nil and picked == nil and not receipt.bags[1].settling and receipt.notice == nil,
         "stopped at full progress: placed, not picked up again")
     -- Stopped part way (the player moved): not placed.
-    assert(not BagPark.finished({autoMindfulStopped = true, action = {getJobDelta = function() return 0.4 end}}))
+    assert(not BagPark.finished({secondNatureStopped = true, action = {getJobDelta = function() return 0.4 end}}))
     -- A fanny pack on a dextrous survivor places in under a tick: no progress to read.
-    assert(BagPark.finished({autoMindfulStopped = true, maxTime = 0, action = {getJobDelta = function() return 0 end}}))
+    assert(BagPark.finished({secondNatureStopped = true, maxTime = 0, action = {getJobDelta = function() return 0 end}}))
     place.sq.worlds = {}
 end
 print("PASS a placement the server finished counts, though the client's action was stopped")
@@ -290,7 +290,7 @@ do
     local place = queued[2]
     player.worn = {}
     lay(pack, place.sq)
-    place.autoMindfulFinished = true
+    place.secondNatureFinished = true
     assert(BagPark.settle(player, receipt) == nil and not receipt.bags[1].settling and receipt.notice == nil)
     -- Placed: the receipt says which bag and where, once, for the decision log.
     local placed = receipt.placed and receipt.placed[1]
@@ -302,7 +302,7 @@ do
     -- not where it was to be placed, and is picked back up.
     place.sq.worlds = {}
     receipt = BagPark.queuePlace(survivor(0, 10, {{item = pack, slot = "Back"}}), {bags = {{item = pack, slot = "Back"}}}, nil)
-    receipt.bags[1].place.autoMindfulFinished = true
+    receipt.bags[1].place.secondNatureFinished = true
     local world = lay(pack, player.here)
     picked = nil
     local again = BagPark.settle(player, receipt); again()
@@ -529,7 +529,7 @@ do
     local first, second = queued[2], queued[4]
     player.worn = {}
     lay(a, first.sq); lay(b, second.sq)
-    first.autoMindfulFinished, second.autoMindfulFinished = true, true
+    first.secondNatureFinished, second.secondNatureFinished = true, true
     assert(BagPark.settle(player, receipt) == nil)
     local placed = receipt.placed or {}
     assert(#placed == 2 and placed[1].name == "Large Backpack" and placed[2].name == "Satchel" and placed[1].at ~= placed[2].at,

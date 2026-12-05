@@ -1,11 +1,11 @@
 -- Exercise Controller with the real PracticeCare policy and explicit game-boundary doubles.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
-local T, C = AutoMindfulTest, AutoMindfulTest.controller
-local Options = require "AutoMindful/Options"
-local Facts = require "AutoMindful/WellnessFacts"
-local PracticeCare = require "AutoMindful/PracticeCare"
+SecondNatureContractHarnessOnly = nil
+local T, C = SecondNatureTest, SecondNatureTest.controller
+local Options = require "SecondNature/Autopilot/Options"
+local Facts = require "SecondNature/Autopilot/WellnessFacts"
+local PracticeCare = require "SecondNature/Autopilot/PracticeCare"
 local Q = ISTimedActionQueue
 local originalProvider, originalOption = getModInfoByID, Options.practiceCare
 local enabled, version = true, Facts.version
@@ -59,7 +59,7 @@ end
 local function startYogaCare(p)
     start(p)
     local action = awaitHead(p, "Yoga")
-    assert(C.status(p).phase == "practice-care" and action.autoMindfulOwner and p.nativeHead == action.action)
+    assert(C.status(p).phase == "practice-care" and action.secondNatureOwner and p.nativeHead == action.action)
     assert(action.begins == 1 and #p.cards == 0)
     unchangedYogaCycle(p)
     return action
@@ -122,7 +122,7 @@ do
     print("PASS relief Yoga stops at once when stopping is free")
 end
 do
-    local PC = require "AutoMindful/PracticeCare"
+    local PC = require "SecondNature/Autopilot/PracticeCare"
     assert(PC.endsWhenMet({kind="meditation", need="boredom"}, true) and PC.endsWhenMet({kind="yoga", need="stress"}, false))
     assert(not PC.endsWhenMet({kind="yoga", need="stress"}, true), "Yoga trained: finish the set")
     assert(not PC.endsWhenMet({kind="yoga", need="training"}, false) and not PC.endsWhenMet({kind="meditation", need="mindfulness"}, false)

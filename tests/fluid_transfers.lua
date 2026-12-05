@@ -126,7 +126,7 @@ else
         self.source:sync();self.target:sync();return true
     end
 end
-local Fluids = require "AutoMindful/Fluids"
+local Fluids = require "SecondNature/Autopilot/Fluids"
 local passed=0
 local function near(actual,expected) assert(math.abs(actual-expected)<0.000001,tostring(actual).." differs from "..tostring(expected)) end
 local function test(name,run) queue={};run();passed=passed+1;print("PASS fluid transfer "..name) end

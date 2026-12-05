@@ -80,8 +80,8 @@ EXPECTED = [
 # Prints every rule (and each band's upper weight) as one JSON object.
 DUMP = r'''
 package.path = "%s/?.lua;" .. package.path
-local Nutrition = require "AutoMindful/Nutrition"
-local Clock = require "AutoMindful/Clock"
+local Nutrition = require "SecondNature/Autopilot/Nutrition"
+local Clock = require "SecondNature/Autopilot/Clock"
 local out = {string.format('"clock.syncMs": %%.17g', Clock.syncMs)}
 for group, values in pairs(Nutrition.rules) do
     for key, value in pairs(values) do out[#out + 1] = string.format('"%%s.%%s": %%.17g', group, key, value) end
@@ -126,7 +126,7 @@ def ours(rules: dict, key: str) -> float:
 # MoodleClock's tier lines, one JSON object of name -> {lines, falling}.
 MOODLES = r'''
 package.path = "%s/?.lua;" .. package.path
-local MoodleClock = require "AutoMindful/MoodleClock"
+local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
 local out = {}
 for _, kind in ipairs(MoodleClock.kinds) do
     if kind.lines then
@@ -183,7 +183,7 @@ DECAY = {
 }
 DECAY_DUMP = r'''
 package.path = "%s/?.lua;" .. package.path
-local SkillDecay = require "AutoMindful/SkillDecay"
+local SkillDecay = require "SecondNature/Autopilot/SkillDecay"
 print(string.format('{"start": %%d, "every": %%d, "reset": %%d, "fresh": %%d, "trained": %%d}',
     SkillDecay.start, SkillDecay.every, SkillDecay.reset, SkillDecay.fresh, SkillDecay.trained))
 '''
@@ -207,7 +207,7 @@ def check_decay(game: Path, lua: str) -> tuple[int, list[str]]:
 HEAL_TIMERS = {"scratch": "Scratch", "cut": "Cut", "burn": "Burn", "bite": "Bite", "splint": "Fracture"}
 HEAL_DUMP = r'''
 package.path = "%s/?.lua;" .. package.path
-local HealRates = require "AutoMindful/HealRates"
+local HealRates = require "SecondNature/Autopilot/HealRates"
 local out = {}
 for kind, rates in pairs(HealRates) do
     -- A splint is the bone's dressing; its Doctor formula is printed apart.

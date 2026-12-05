@@ -1,11 +1,11 @@
 -- These receipts run the real controller. With game media, dispatch the
 -- unmodified stock floor sleep callbacks behind explicit engine doubles.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
-local Options=require "AutoMindful/Options"
-local Facts=require "AutoMindful/WellnessFacts"
+SecondNatureContractHarnessOnly=nil
+local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
+local Options=require "SecondNature/Autopilot/Options"
+local Facts=require "SecondNature/Autopilot/WellnessFacts"
 Options.practiceCare=function() return true end
 Options.minimumTier=function(group,kind) return group=="recovery" and kind=="meditation" and 1 or 0 end
 function getModInfoByID(id) if id=="LifestyleHobbies" then return {getModVersion=function() return Facts.version end} end end

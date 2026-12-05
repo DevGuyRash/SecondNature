@@ -2,18 +2,18 @@
 -- contract doubles (Lifestyle's Meditation and Yoga, the stock reload actions as in tests/reloading.lua). Every
 -- expectation is worked out from the roadmap's R5 section, the plan's scheduling rules (section 4.2), the five-minute
 -- turn (section 3.3, minTurnMs) or the game's own rules, never read back from the code under test.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
-local T, C, Q = AutoMindfulTest, AutoMindfulTest.controller, ISTimedActionQueue
-local Options = require "AutoMindful/Options"
-local Presence = require "AutoMindful/Presence"
-local Recovery = require "AutoMindful/Recovery"
-local Receipt = require "AutoMindful/Receipt"
-local Runner = require "AutoMindful/Runner"
-local Registry = require "AutoMindful/Registry"
-local Idle = require "AutoMindful/Idle"
-local IdleTraining = require "AutoMindful/IdleTraining"
+SecondNatureContractHarnessOnly = nil
+local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
+local Options = require "SecondNature/Autopilot/Options"
+local Presence = require "SecondNature/Autopilot/Presence"
+local Recovery = require "SecondNature/Autopilot/Recovery"
+local Receipt = require "SecondNature/Autopilot/Receipt"
+local Runner = require "SecondNature/Autopilot/Runner"
+local Registry = require "SecondNature/Autopilot/Registry"
+local Idle = require "SecondNature/Autopilot/Idle"
+local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end

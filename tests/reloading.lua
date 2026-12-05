@@ -4,18 +4,18 @@
 -- ISEjectMagazine, ISReloadWeaponAction, ISUnloadBulletsFromFirearm, ISRackFirearm: what each
 -- changes, read from the installed Lua; tests/stock_reload.lua runs the real ones). Every
 -- expectation is a count worked out by hand from the start state, not from the mod's code.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
-local T, C, Q = AutoMindfulTest, AutoMindfulTest.controller, ISTimedActionQueue
-local Options = require "AutoMindful/Options"
-local Presence = require "AutoMindful/Presence"
-local Recovery = require "AutoMindful/Recovery"
-local Receipt = require "AutoMindful/Receipt"
-local Runner = require "AutoMindful/Runner"
-local Firearms = require "AutoMindful/Firearms"
-local Wants = require "AutoMindful/Wants"
-local Nearby = require "AutoMindful/Nearby"
+SecondNatureContractHarnessOnly = nil
+local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
+local Options = require "SecondNature/Autopilot/Options"
+local Presence = require "SecondNature/Autopilot/Presence"
+local Recovery = require "SecondNature/Autopilot/Recovery"
+local Receipt = require "SecondNature/Autopilot/Receipt"
+local Runner = require "SecondNature/Autopilot/Runner"
+local Firearms = require "SecondNature/Autopilot/Firearms"
+local Wants = require "SecondNature/Autopilot/Wants"
+local Nearby = require "SecondNature/Autopilot/Nearby"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end
@@ -667,7 +667,7 @@ test("everything the insert set queues is the plan's own, so Stop and care break
         local a = head(p)
         if a and (a.Type == "ISEjectMagazine" or a.Type == "ISInsertMagazine" or a.Type == "ISQueueActionsAction") then
             seen = seen + 1
-            assert(a.autoMindfulOwner ~= nil, a.Type .. " is owned")
+            assert(a.secondNatureOwner ~= nil, a.Type .. " is owned")
         end
         if a then act(a) end
     end
@@ -912,7 +912,7 @@ test("a saved loan is written before anything moves, and never charged twice", f
     stop(p)
     until_(p, function() return not Receipt.owed(p) and #C.loans(p) == 0 end, 200)
     -- Stale saved count: the survivor owns 2 loose rounds of her own and the loan says 3, keep 2: nothing is sent.
-    local Supplies = require "AutoMindful/Supplies"
+    local Supplies = require "SecondNature/Autopilot/Supplies"
     local own = survivor(0)
     addRounds(own.inventory, "Base.Bullets38", 2)
     local shelf = T.container(1, 0)
@@ -1429,7 +1429,7 @@ test("rounds borrowed one at a time and cut by a Stop after the first: the one c
 end)
 
 test("a return with only the survivor's own spare magazine loose queues nothing and does not fail", function()
-    local Supplies = require "AutoMindful/Supplies"
+    local Supplies = require "SecondNature/Autopilot/Supplies"
     local p = survivor(0)
     local own = makeMag(p, {type = CLIP, max = 15, count = 0, key = M9})
     local shelf = T.container(1, 0)
@@ -1451,7 +1451,7 @@ test("a loan of rounds lying on the floor keeps the survivor's own magazines thr
         items = {}, floor = {square = square, x = 0.4, y = 0.6, z = 0}}
     local record = Receipt.loanRecord(p, loan, "reloading")
     assert(record and record.ownIds and #record.ownIds == 2 and record.ownIds[1] == 7, "saved with the floor loan")
-    local Supplies = require "AutoMindful/Supplies"
+    local Supplies = require "SecondNature/Autopilot/Supplies"
     local back = Receipt.liveLoan(p, copy(record), Supplies)
     assert(back and back.ownIds and back.ownIds[2] == 8 and back.count == 1, "and read back")
 end)
@@ -1489,7 +1489,7 @@ test("a magazine that hung on the hotbar is hung again as the hotbar's own menu 
 end)
 
 test("a magazine borrowed from a shelf and consumed by the insert goes back as the new one, never the survivor's own, even with the lower id", function()
-    local Supplies = require "AutoMindful/Supplies"
+    local Supplies = require "SecondNature/Autopilot/Supplies"
     local p = survivor(0)
     local own = makeMag(p, {type = CLIP, max = 15, count = 0, key = M9})
     local shelf = T.container(1, 0)

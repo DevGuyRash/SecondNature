@@ -1,12 +1,12 @@
 -- Recovery left in charge: who is at the controls, how dangerous it is, what
 -- may be done about which need, and that it never quietly gives up. Waiting
 -- times here are the production ones.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
-local N,O,Presence=require "AutoMindful/Nearby",require "AutoMindful/Options",require "AutoMindful/Presence"
-local Facts=require "AutoMindful/WellnessFacts"
+SecondNatureContractHarnessOnly=nil
+local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
+local N,O,Presence=require "SecondNature/Autopilot/Nearby",require "SecondNature/Autopilot/Options",require "SecondNature/Autopilot/Presence"
+local Facts=require "SecondNature/Autopilot/WellnessFacts"
 for key,value in pairs(T.presencePolicy) do Presence.policy[key]=value end
 function getModInfoByID() return {getModVersion=function() return Facts.version end} end
 function getGameSpeed() return 1 end
@@ -432,7 +432,7 @@ do
 end
 do
     scout=true
-    local find,known=N.find,require("AutoMindful/SurvivalRoute").known
+    local find,known=N.find,require("SecondNature/Autopilot/SurvivalRoute").known
     local n=0
     N.find=function(_,kind,_,_,rejected)
         if kind~="water" then return end
@@ -466,7 +466,7 @@ do
     local p=survivor(); p.values.HUNGER,p.hungerMoodle=.6,3
     local refused=T.add(p.inventory,T.item("Food",{hunger=-.6,baseHunger=-.6}))
     local other=T.add(p.inventory,T.item("Food",{hunger=-.3,baseHunger=-.3}))
-    local Consumables=require "AutoMindful/Consumables"
+    local Consumables=require "SecondNature/Autopilot/Consumables"
     local consume=Consumables.consume
     Consumables.consume=function(player,item,kind) if item==refused then return false end return consume(player,item,kind) end
     begin(p)
@@ -522,14 +522,14 @@ do
     assert(C.status(fresh).active and C.status(fresh).mode=="meditation", tostring(C.status(fresh).mode))
     C.stop(fresh); assert(fresh.data.SecondNatureResume==nil,"Stop ends it for good")
     -- A tier job keeps its tier.
-    local R=require "AutoMindful/Recovery"
+    local R=require "SecondNature/Autopilot/Recovery"
     local tiered=survivor(); R.rememberJob(tiered,"meditateTo",2)
     local mode,tier=R.rememberedJob(tiered)
     assert(tiered.data.SecondNatureResume=="meditateTo:2" and mode=="meditateTo" and tier==2)
     -- After an automatic rejoin with nothing left running, Autopilot takes over;
     -- after one the player made, nothing starts.
     local automatic=true
-    package.loaded["AutoMindful/Rejoin"]={takeAutomaticJoin=function() local was=automatic; automatic=false; return was end}
+    package.loaded["SecondNature/Autopilot/Rejoin"]={takeAutomaticJoin=function() local was=automatic; automatic=false; return was end}
     O.rejoinAutopilot=function() return true end
     local idle=survivor()
     for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(idle) end
@@ -543,7 +543,7 @@ do
     local off=survivor()
     for _=1,40 do T.now=T.now+250; Events.OnPlayerUpdate.callback(off) end
     assert(not C.status(off).active)
-    package.loaded["AutoMindful/Rejoin"]=nil
+    package.loaded["SecondNature/Autopilot/Rejoin"]=nil
     -- The player's own Stop during the wait before carrying on wins: nothing starts.
     local waiting=survivor(); waiting.data.SecondNatureResume="meditation"
     T.now=T.now+250; Events.OnPlayerUpdate.callback(waiting)
@@ -614,7 +614,7 @@ do
     -- crashed comes back with the job from its last save (or none), and the
     -- copy, written with every change, wins for the same survivor on the same
     -- server; another survivor's copy is not theirs.
-    local R=require "AutoMindful/Recovery"
+    local R=require "SecondNature/Autopilot/Recovery"
     local files={}
     local oldReader,oldWriter=getFileReader,getFileWriter
     function getFileWriter(name)
@@ -629,7 +629,7 @@ do
         local i=0
         return {readLine=function() i=i+1; return lines[i] end,close=function() end}
     end
-    package.loaded["AutoMindful/Rejoin"]={load=function() return {ip="10.0.0.5",port="16261",user="Doodle"} end,
+    package.loaded["SecondNature/Autopilot/Rejoin"]={load=function() return {ip="10.0.0.5",port="16261",user="Doodle"} end,
         takeAutomaticJoin=function() return true end}
     local function named(first)
         local p=survivor(); p.yoga={10,100,100}
@@ -679,7 +679,7 @@ do
     C.stop(other)
     getTimestamp=nil
     T.client=nil
-    package.loaded["AutoMindful/Rejoin"]=nil
+    package.loaded["SecondNature/Autopilot/Rejoin"]=nil
     getFileReader,getFileWriter=oldReader,oldWriter
 end
 passed("only Stop ends it; setbacks back off, are announced, and the job left running survives a reload or a rejoin")
@@ -687,7 +687,7 @@ passed("only Stop ends it; setbacks back off, are announced, and the job left ru
 do
     -- Each bag notice reaches the decision log once, as a warning, whichever job
     -- is running; putting the bags back on reports its own.
-    local D=require "AutoMindful/DecisionHistory"
+    local D=require "SecondNature/Autopilot/DecisionHistory"
     local state={bagPark={notices={"Your bag lies at 3, 4; Second Nature could not place it properly."}}}
     assert(C.logBagNotices(state,"bags-failed")==true and C.logBagNotices(state,"bags-failed")==false)
     state.bagPark.notices[2]="A bag could not be put back on."
@@ -742,7 +742,7 @@ passed("trouble is announced once, again while it lasts, and at the moment someo
 
 -- Looking ahead -------------------------------------------------------------
 do
-    local Outlook=require "AutoMindful/Outlook"
+    local Outlook=require "SecondNature/Autopilot/Outlook"
     local hours=100
     getGameTime=function() return {getWorldAgeHours=function() return hours end,getMinutesPerDay=function() return 120 end,
         getNightsSurvived=function() return 1 end,getTimeOfDay=function() return 12 end} end
@@ -768,7 +768,7 @@ passed("what is left is measured against this survivor and told in real time")
 
 -- Last resort ---------------------------------------------------------------
 do
-    local Fluids=require "AutoMindful/Fluids"
+    local Fluids=require "SecondNature/Autopilot/Fluids"
     local p=survivor(); p.values.THIRST,p.thirstMoodle=.9,4
     local allow=false
     O.lastResort=function() return allow end
@@ -795,7 +795,7 @@ do
     local before=issue(p,"food")
     assert(before and before.severity==3,"Nothing to eat at all is the worst")
     p:getModData().AutoMindfulKitchen={lit=true,stage="cooking",x=0,y=0,z=0,item=1}
-    local K=require "AutoMindful/Kitchen"
+    local K=require "SecondNature/Autopilot/Kitchen"
     T.now=T.now+11000
     local stale
     for _,i in ipairs(C.outlook(p).issues) do if i.id=="food" then stale=i end end
@@ -816,7 +816,7 @@ do
     begin(p); seconds(p,2)
     T.now=T.now+11000
     local before=C.outlook(p).foodHours
-    local K=require "AutoMindful/Kitchen"
+    local K=require "SecondNature/Autopilot/Kitchen"
     local scan=K.scan
     local raw=T.item("Food",{hunger=-.4,rawDanger=true})
     local cook=O.cookMeals
@@ -869,7 +869,7 @@ do
     local p=survivor()
     begin(p)
     local state=C.stateFor(p)
-    local coexist=require "AutoMindful/Coexist"
+    local coexist=require "SecondNature/Autopilot/Coexist"
     local actual,setting=coexist.finishReload,O.takeOver
     O.takeOver=function() return false end
     coexist.finishReload=function(who,owner,resume)
@@ -905,9 +905,9 @@ passed("stopped Autopilot hands a parked trainer back after manual work")
 -- while away, on shared servers too; engaged for 3 seconds before a still survivor leaves; a countdown of 15
 -- seconds for someone who may be there; a present player is never logged off.
 do
-    local okShelter,Shelter=pcall(require,"AutoMindful/Shelter")
-    local okBanner,Banner=pcall(require,"AutoMindful/ShelterBanner")
-    local Recovery=require "AutoMindful/Recovery"
+    local okShelter,Shelter=pcall(require,"SecondNature/Autopilot/Shelter")
+    local okBanner,Banner=pcall(require,"SecondNature/Autopilot/ShelterBanner")
+    local Recovery=require "SecondNature/Autopilot/Recovery"
     local files,quits,who={},0,nil
     function getFileWriter(name)
         local parts={}

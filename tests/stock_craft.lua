@@ -14,8 +14,8 @@ local defs, items = W.scripts(media)
 local T = {item = function(kind, properties) local i = properties or {}; i.kind = kind; return i end, container = function() return {items = {}} end}
 local world = W.install(T, defs, items)
 getTimestampMs = function() return 0 end
-local CraftKit = require "AutoMindful/CraftKit"
-local Chain = require "AutoMindful/Chain"
+local CraftKit = require "SecondNature/Autopilot/CraftKit"
+local Chain = require "SecondNature/Autopilot/Chain"
 CraftKit.reset()
 local kit = CraftKit.catalog()
 

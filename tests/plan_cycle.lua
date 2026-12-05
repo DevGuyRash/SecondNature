@@ -2,7 +2,7 @@
 -- plan's section 4.2: take turns (round robin after the last completed), behind first, nearest to done, one after
 -- another; and an entry whose gate is closed keeps its turn while another runs.
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. (package.path or "")
-local Cycle = require "AutoMindful/TrainingCycle"
+local Cycle = require "SecondNature/Autopilot/TrainingCycle"
 
 local function entry(id, level, fraction, eligible, needed)
     return {id = id, needed = needed ~= false, eligible = eligible ~= false, progress = {level = level, fraction = fraction}}

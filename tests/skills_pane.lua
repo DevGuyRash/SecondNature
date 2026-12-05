@@ -65,12 +65,12 @@ function H.pane(p)
  return w
 end
 local function row(w,name)local found;for _,d in ipairs(w.draws)do if d.txt==name then assert(not found,"duplicate label "..name);found=d end end;return found end
-local function bars(w)local found;for _,b in ipairs(w.progressBars)do if b.Type=="AutoMindfulYogaSkillBar" then assert(not found,"duplicate Yoga child");found=b end end;return found end
+local function bars(w)local found;for _,b in ipairs(w.progressBars)do if b.Type=="SecondNatureYogaSkillBar" then assert(not found,"duplicate Yoga child");found=b end end;return found end
 function H.render(w)w.draws={};return ISCharacterInfo.render(w)end
 function H.check(n,f)f();H.passed=H.passed+1;print("PASS "..n)end
 function H.run()
  package.preload["XpSystem/ISUI/ISSkillProgressBar"]=function()return ISSkillProgressBar end
- local Skills=require "AutoMindful/SkillsPane";local prior=ISCharacterInfo.render;Skills.install();local wrapper=ISCharacterInfo.render
+ local Skills=require "SecondNature/Autopilot/SkillsPane";local prior=ISCharacterInfo.render;Skills.install();local wrapper=ISCharacterInfo.render
  assert(wrapper~=prior);Skills.install();assert(wrapper==ISCharacterInfo.render)
  H.check("native slot below Meditation shifts Music/category/canvas exactly one row",function()
   local p=H.player(0);local plain=H.pane(p);prior(plain);local music,heading,height=row(plain,"Music"),row(plain,"Survival"),plain.scrollHeight
@@ -148,7 +148,7 @@ function H.run()
  end
  print("SKILLS SLOT PASS "..H.passed.." (explicit UI/player doubles)")
 end
-if AutoMindfulSkillsHarnessOnly then return H end
+if SecondNatureSkillsHarnessOnly then return H end
 -- Portable stock-shaped render. The separate replay uses the exact B42 code.
 ISSkillProgressBar=ISPanel:derive("ISSkillProgressBar")
 function ISSkillProgressBar:removeTooltip()self.message=nil;if self.tooltip then self.tooltip:setVisible(false);self.tooltip:removeFromUIManager();self.tooltip=nil end end

@@ -1,7 +1,7 @@
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
-local T = AutoMindfulTest
+SecondNatureContractHarnessOnly = nil
+local T = SecondNatureTest
 local C = T.controller
 CharacterStat.INTOXICATION = "INTOXICATION"
 
@@ -15,7 +15,7 @@ local function pill(container, uses, fullType)
     return T.add(container,item)
 end
 do
-    local pain = require "AutoMindful/PainCare"
+    local pain = require "SecondNature/Autopilot/PainCare"
     local calls=0
     local function item(kind, name)
         local i=T.item(kind,{fullType=name})
@@ -190,7 +190,7 @@ for _,abandon in ipairs({false,true}) do
     if abandon then
         local foreign=T.action(p,"NativeManualWork")
         ISTimedActionQueue.add(foreign);T.tick(p,false)
-        assert(queued(p)[1]==foreign and foreign.begins==1 and not foreign.stopped and not foreign.autoMindfulOwner)
+        assert(queued(p)[1]==foreign and foreign.begins==1 and not foreign.stopped and not foreign.secondNatureOwner)
         foreign:perform()
     else dose:perform() end
     for i=1,20 do T.tick(p,false) end
@@ -214,7 +214,7 @@ do
     p.values.PAIN=18
     T.tick(p,false)
     assert(queued(p)[1]==takesVitamin and p.nativeHead==takesVitamin.action and not takesVitamin.stopped
-        and not takesVitamin.autoMindfulOwner and p.pillRequests==0)
+        and not takesVitamin.secondNatureOwner and p.pillRequests==0)
     assert(p.data.AutoMindfulPainCare.phase=="initial","Plain vitamins are not an ambiguous analgesic episode")
     takesVitamin:perform()
     local action=nextPill(p)
@@ -240,7 +240,7 @@ for _,timing in ipairs({"immediate","delayed","too late"}) do
     local handle=foreign.action
     T.tick(p,false)
     assert(queued(p)[1]==foreign and queued(p)[2]==child and p.nativeHead==handle
-        and foreign.begins==1 and not foreign.autoMindfulOwner and not child.autoMindfulOwner)
+        and foreign.begins==1 and not foreign.secondNatureOwner and not child.secondNatureOwner)
     assert(p.pillRequests==1)
     if timing=="delayed" then
         for _=1,2 do T.tick(p,false) end
@@ -300,11 +300,11 @@ print("PASS restart retains attempted dose; only a newly observed clear period r
 
 do
     -- Use the actual Nearby scanner with a deliberately tiny loaded map.
-    local stub = package.loaded["AutoMindful/Nearby"]
-    package.loaded["AutoMindful/Nearby"] = nil
-    local real = require "AutoMindful/Nearby"
+    local stub = package.loaded["SecondNature/Autopilot/Nearby"]
+    package.loaded["SecondNature/Autopilot/Nearby"] = nil
+    local real = require "SecondNature/Autopilot/Nearby"
     stub.find, stub.scan, stub.invalidate = real.find, real.scan, real.invalidate
-    local options = require "AutoMindful/Options"
+    local options = require "SecondNature/Autopilot/Options"
     options.searchNearby = function() return true end
     function getGameSpeed() return 1 end
     BehaviorResult={Failed="Failed"}

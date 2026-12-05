@@ -1,0 +1,654 @@
+-- UI/Hud: the frame every HUD piece lives in. The game's ISUI classes are the doubles that keep the game's own rules
+-- (core/ui/doubles.lua: setX keeps a top-level element on the screen, the UI manager, the context menu, the pointer). Expected
+-- numbers are worked by hand from the contract in UI/Hud: a 16-high line and a 7-wide character (the doubles' Small font), so a
+-- titled frame's bar is 16 + 7 = 23 high; fractions are the share of the survivor's screen kept with six decimals.
+local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
+local game = S.game()
+local D = S.load("core/ui/doubles.lua")
+local eq, check = S.eq, S.check
+local clock = S.clock(500000)
+local events = S.events({ "OnCreatePlayer", "OnPlayerDeath", "OnGameStart", "OnTick" })
+S.fresh "SecondNature/Core/Runtime/Log"
+S.fresh "SecondNature/Core/Runtime/Clock"
+S.fresh "SecondNature/Core/Runtime/Work"
+S.fresh "SecondNature/Core/Runtime/Hooks"
+S.fresh "SecondNature/Core/UI/Theme"
+S.fresh "SecondNature/Core/UI/Menu"
+S.fresh "SecondNature/Core/Body/Body"
+
+local function survivor(num)
+    local p = { num = num, dead = false, aiming = false }
+    function p:getPlayerNum() return self.num end
+    function p:isLocalPlayer() return true end
+    function p:isDead() return self.dead end
+    function p:isAiming() return self.aiming end
+    return p
+end
+local players
+function getSpecificPlayer(num) return players[num] end
+
+-- Whether the engine was told a frame consumes the mouse.
+local consumed = {}
+function UIElement:setConsumeMouseEvents(value) consumed[self] = value end
+
+local Hud
+local saves, loads
+local passed = 0
+local function persistence(initial)
+    saves, loads = {}, {}
+    Hud.configure({
+        load = function(num) loads[#loads + 1] = num; return initial and initial[num] or nil end,
+        save = function(num, values)
+            local copy = {}
+            for k, v in pairs(values) do copy[k] = v end
+            saves[#saves + 1] = { num = num, values = copy }
+        end,
+    })
+end
+local function lastSave() return saves[#saves] and saves[#saves].values end
+
+local function fresh()
+    D.reset_all()
+    clock.ms = clock.ms + 100000
+    D.mouse.down = {}
+    consumed = {}
+    players = { [0] = survivor(0) }
+    -- The whole screen for one survivor.
+    function getPlayerScreenLeft() return 0 end
+    function getPlayerScreenTop() return 0 end
+    function getPlayerScreenWidth() return D.screen.width end
+    function getPlayerScreenHeight() return D.screen.height end
+    package.loaded["SecondNature/Core/UI/Hud"] = nil
+    Hud = require "SecondNature/Core/UI/Hud"
+    persistence()
+end
+local function test(name, run) fresh(); run(); passed = passed + 1; S.pass(name) end
+
+-- Pieces as modules register them: a vitals-like panel with a title, a grip and a click; a docking figure beside it.
+local clicks = {}
+local function vitals(extra)
+    local def = { title = "Vitals", size = { 200, 80 }, home = { 10, 20 }, dock = true, resize = { min = { 100, 40 }, max = { 400, 300 } },
+        draw = function(frame, character, x, y, w, h) frame.drawnWith = { character, x, y, w, h } end,
+        click = function(frame, character, x, y) clicks[#clicks + 1] = { frame, character, x, y } end }
+    for k, v in pairs(extra or {}) do def[k] = v end
+    return def
+end
+local function figure(extra)
+    local def = { title = "Body", size = { 150, 60 }, home = { 300, 20 }, dock = true }
+    for k, v in pairs(extra or {}) do def[k] = v end
+    return def
+end
+
+-- Where a frame is, to a hundredth of a pixel (a place is kept as a share of the screen, to six decimals).
+local function at(frame, x, y) return math.abs(frame.x - x) < 0.01 and (y == nil or math.abs(frame.y - y) < 0.01) end
+
+-- Driving the mouse like the game: press at a point inside the frame, hold, move, let go.
+local function press(frame, x, y)
+    D.pointAt(frame, x, y)
+    D.mouse.down[0] = true
+    return frame:onMouseDown(x, y)
+end
+local function moveBy(frame, dx, dy)
+    D.mouse.x, D.mouse.y = D.mouse.x + dx, D.mouse.y + dy
+    D.tick()
+end
+local function hold(ms) clock.ms = clock.ms + ms; D.tick() end
+local function release(frame)
+    D.mouse.down[0] = false
+    return frame:onMouseUp(D.mouse.x - frame:getAbsoluteX(), D.mouse.y - frame:getAbsoluteY())
+end
+-- A whole drag: press, hold the 400 ms, move, let go.
+local function drag(frame, fromX, fromY, dx, dy)
+    press(frame, fromX, fromY)
+    hold(400)
+    moveBy(frame, dx, dy)
+    release(frame)
+end
+
+test("nothing is made at load, and a piece makes frames only for local players it is wanted for", function()
+    eq(#D.ui, 0, "the module puts nothing in the UI manager at load")
+    local survivor0 = players[0]
+    players = {}
+    check(Hud.piece("mod", "vitals", vitals()), "registered")
+    eq(#D.ui, 0, "no survivor yet, no frame")
+    players[0] = survivor0
+    Hud.sync(players[0])
+    eq(#D.ui, 1, "a frame for the survivor")
+    local frame = Hud.frame(0, "mod.vitals")
+    check(frame and frame.player == players[0] and frame.num == 0, "it is that survivor's")
+    Hud.sync(players[0])
+    eq(#D.ui, 1, "syncing again makes no second frame")
+    check(Hud.unpiece("mod", "vitals"), "taken away")
+    eq(#D.ui, 0, "its frame is gone from the UI manager")
+    check(not Hud.unpiece("mod", "vitals"), "twice says so")
+end)
+
+test("a frame is placed by the piece's home, in the survivor's own part of the screen", function()
+    Hud.piece("mod", "a", vitals())
+    Hud.piece("mod", "right", vitals({ home = { -10, -20 }, dock = false }))
+    Hud.piece("mod", "centre", vitals({ home = function(num, screen, w, h)
+        eq(num, 0, "the home function gets the player number")
+        return screen.left + (screen.width - w) / 2, screen.top + 48
+    end, dock = false }))
+    Hud.sync(players[0])
+    D.tick()
+    local a, right, centre = Hud.frame(0, "mod.a"), Hud.frame(0, "mod.right"), Hud.frame(0, "mod.centre")
+    check(a.x == 10 and a.y == 20, "offsets from the top left")
+    eq(a.width, 200, "the content's width")
+    eq(a.height, 103, "the content's height and the 23-high title bar")
+    eq(right.x, 1920 - 200 - 10, "a negative offset counts from the right edge")
+    eq(right.y, 1036 - 103 - 20, "and from the bottom edge, the whole frame inside")
+    eq(centre.x, 860, "a function places it: centred (1920 - 200) / 2")
+    eq(centre.y, 48, "48 from the top")
+end)
+
+test("each local player has frames of their own, in their own part of a split screen, with settings of their own", function()
+    players[1] = survivor(1)
+    function getPlayerScreenLeft(num) return num == 1 and 960 or 0 end
+    function getPlayerScreenWidth() return 960 end
+    Hud.piece("mod", "a", vitals())
+    Hud.syncAll()
+    local one, two = Hud.frame(0, "mod.a"), Hud.frame(1, "mod.a")
+    check(one and two and one ~= two, "a frame each")
+    D.tick()
+    eq(one.x, 10, "player 0 at its home in the left half")
+    eq(two.x, 970, "player 1 at its home in the right half")
+    Hud.set(1, "lock", true)
+    eq(Hud.get(0, "lock"), false, "player 0's lock is its own")
+    eq(Hud.get(1, "lock"), true, "player 1 locked theirs")
+    -- Moved in the right half, kept as a share of that half.
+    Hud.set(1, "lock", false)
+    drag(two, 50, 50, 100, 0)
+    local values = lastSave()
+    eq(saves[#saves].num, 1, "saved for player 1")
+    eq(values["mod.a.x"], 0.114583, "(1070 - 960) / 960, six decimals")
+    eq(values["mod.a.y"], 0.019305, "20 / 1036")
+    eq(Hud.get(0, "mod.a.x"), nil, "nothing kept for player 0")
+    -- A survivor who leaves the slot takes their frames with them.
+    players[1] = survivor(1)
+    D.tick()
+    check(Hud.frame(1, "mod.a") == nil and Hud.frame(0, "mod.a") ~= nil, "only player 1's went")
+end)
+
+test("hold and drag moves a frame and remembers where it was left; a quick click never moves it and is handed to the piece", function()
+    Hud.piece("mod", "vitals", vitals())
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.vitals")
+    D.tick()
+    -- A click: pressed and let go inside 100 ms.
+    press(frame, 50, 50)
+    hold(100)
+    release(frame)
+    eq(#clicks, 1, "the piece hears the click")
+    check(clicks[1][1] == frame and clicks[1][2] == players[0], "with the frame and the survivor")
+    check(clicks[1][3] == 50 and clicks[1][4] == 27, "where, in the content's own coordinates (50, 50 - 23)")
+    check(frame.x == 10 and frame.y == 20 and #saves == 0, "nothing moved, nothing saved")
+    -- Moved too early: a wandering press is never a hold.
+    press(frame, 50, 50)
+    moveBy(frame, 20, 0)
+    hold(500)
+    moveBy(frame, 30, 0)
+    release(frame)
+    check(frame.x == 10 and #saves == 0, "wandered before the hold was up: it stays")
+    -- Hold 400 ms, then drag.
+    press(frame, 50, 10)
+    hold(399)
+    check(not frame.moving, "not yet after 399 ms")
+    check(frame:holdProgress() ~= nil, "the line along the top is filling")
+    hold(1)
+    check(frame.moving, "moving at 400 ms")
+    moveBy(frame, 100, 50)
+    check(frame.x == 110 and frame.y == 70, "follows the mouse")
+    release(frame)
+    check(not frame.moving, "let go")
+    eq(lastSave()["mod.vitals.x"], 0.057292, "110 / 1920 saved")
+    eq(lastSave()["mod.vitals.y"], 0.067568, "70 / 1036 saved")
+    eq(#clicks, 1, "a drag is not a click")
+    -- A new frame (a respawn) comes back where it was left.
+    Hud.remove(0)
+    Hud.sync(players[0])
+    D.tick()
+    local again = Hud.frame(0, "mod.vitals")
+    check(math.abs(again.x - 110) < 0.1 and math.abs(again.y - 70) < 0.1, "remembered: " .. again.x .. "," .. again.y)
+end)
+
+test("a frame is held inside the survivor's screen, and Instant moves it at once", function()
+    Hud.piece("mod", "vitals", vitals({ dock = false }))
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.vitals")
+    D.tick()
+    Hud.set(0, "hold", 0)
+    press(frame, 50, 10)
+    check(frame.moving, "hold 0: moving on the press")
+    moveBy(frame, 9000, 9000)
+    eq(frame.x, 1920 - 200, "kept inside on the right")
+    eq(frame.y, 1036 - 103, "and at the bottom")
+    release(frame)
+    eq(lastSave()["mod.vitals.x"], 0.895833, "(1920 - 200) / 1920")
+end)
+
+test("a locked frame cannot be moved or resized, and unlocking gives both back", function()
+    Hud.piece("mod", "vitals", vitals())
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.vitals")
+    D.tick()
+    Hud.set(0, "lock", true)
+    drag(frame, 50, 10, 100, 0)
+    eq(frame.x, 10, "locked: it stays")
+    press(frame, 195, 98)
+    check(not frame.resizing, "the grip does nothing while locked")
+    release(frame)
+    Hud.set(0, "lock", false)
+    drag(frame, 50, 10, 100, 0)
+    eq(frame.x, 110, "unlocked: it moves")
+end)
+
+test("the grip resizes within the piece's limits, saves on release, and a double-click gives the default size back", function()
+    Hud.piece("mod", "vitals", vitals({ size = function(frame, character, w, h) return w or 200, h or 80 end }))
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.vitals")
+    D.tick()
+    -- The grip is the 14-pixel corner: the content is 200 x 80 under the 23-high bar.
+    press(frame, 195, 98)
+    check(frame.resizing, "pressed on the grip")
+    moveBy(frame, 50, 30)
+    eq(Hud.get(0, "mod.vitals.w"), 250, "200 + 50")
+    eq(Hud.get(0, "mod.vitals.h"), 110, "80 + 30")
+    D.tick()
+    check(frame.width == 250 and frame.height == 110 + 23, "the frame follows: " .. frame.width .. "x" .. frame.height)
+    release(frame)
+    eq(lastSave()["mod.vitals.w"], 250, "saved on release")
+    eq(lastSave()["mod.vitals.h"], 110, "both")
+    -- Limits: 100 x 40 at least, 400 x 300 at most.
+    clock.ms = clock.ms + 1000
+    D.pointAt(frame, frame.width - 5, frame.height - 5)
+    press(frame, frame.width - 5, frame.height - 5)
+    moveBy(frame, 5000, 5000)
+    check(Hud.get(0, "mod.vitals.w") == 400 and Hud.get(0, "mod.vitals.h") == 300, "no larger than the piece's maximum")
+    moveBy(frame, -9000, -9000)
+    check(Hud.get(0, "mod.vitals.w") == 100 and Hud.get(0, "mod.vitals.h") == 40, "no smaller than its minimum")
+    release(frame)
+    -- Double-click the grip: back to the default.
+    D.tick()
+    clock.ms = clock.ms + 1000
+    press(frame, frame.width - 5, frame.height - 5)
+    release(frame)
+    clock.ms = clock.ms + 100
+    local took = press(frame, frame.width - 5, frame.height - 5)
+    check(took == true and not frame.resizing, "the second click is the reset, not a resize")
+    release(frame)
+    eq(Hud.get(0, "mod.vitals.w"), nil, "the size is forgotten")
+    eq(lastSave()["mod.vitals.w"], nil, "and saved so")
+    D.tick()
+    eq(frame.width, 200, "the default size again")
+    -- A piece with no grip has none.
+    Hud.piece("mod", "plain", vitals({ resize = false, home = { 300, 400 }, dock = false }))
+    Hud.sync(players[0])
+    local plain = Hud.frame(0, "mod.plain")
+    D.tick()
+    press(plain, plain.width - 5, plain.height - 5)
+    check(not plain.resizing, "no grip, no resize")
+    release(plain)
+end)
+
+test("clicks go through while the survivor aims, and come back when they stop", function()
+    Hud.piece("mod", "vitals", vitals())
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.vitals")
+    D.tick()
+    check(consumed[frame.javaObject] ~= false, "the frame takes the mouse (the engine's default)")
+    players[0].aiming = true
+    D.tick()
+    eq(consumed[frame.javaObject], false, "aiming: the engine is told the frame consumes nothing")
+    eq(press(frame, 50, 50), nil, "and a press that reaches it is the world's")
+    check(not frame.press, "it began nothing")
+    D.mouse.down[0] = false
+    players[0].aiming = false
+    D.tick()
+    eq(consumed[frame.javaObject], true, "aim let go: the frame takes the mouse again")
+    Hud.set(0, "clickThrough", false)
+    players[0].aiming = true
+    D.tick()
+    eq(consumed[frame.javaObject], true, "unless the player turned click-through off")
+end)
+
+test("a status line never takes the mouse and has no hit box, and is drawn at its own place from what the piece says", function()
+    local told = {}
+    Hud.piece("mod", "status", { passive = true, title = "ignored", background = false,
+        size = function() return 300, 20 end,
+        home = function(num, screen, w) return screen.left + (screen.width - w) / 2, screen.top + 48 end,
+        draw = function(frame, character, x, y, w, h) told[#told + 1] = { x, y, w, h } end })
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.status")
+    D.tick()
+    check(frame.width == 0 and frame.height == 0, "no hit box")
+    eq(consumed[frame.javaObject], false, "the engine is told it consumes nothing")
+    check(frame.x == 810 and frame.y == 48, "at its place, from its content size: (1920 - 300) / 2")
+    eq(frame.titleH, 0, "no title bar")
+    eq(press(frame, 0, 0), nil, "a press is not its own")
+    frame:prerender()
+    frame:render()
+    check(#told == 1 and told[1][1] == 0 and told[1][2] == 0 and told[1][3] == 300 and told[1][4] == 20, "drawn with the content box")
+    eq(#D.drawn, 0, "and no background of the frame's own")
+end)
+
+test("a piece that follows other UI is asked again each frame, until the player puts it somewhere", function()
+    local hotbar = 900
+    Hud.piece("mod", "strip", vitals({ dock = false, home = function(num, screen, w, h) return 400, hotbar - h end }))
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.strip")
+    D.tick()
+    eq(frame.y, 900 - 103, "above the hotbar")
+    hotbar = 700
+    D.tick()
+    eq(frame.y, 700 - 103, "the hotbar moved: so did it")
+    drag(frame, 50, 10, 0, -50)
+    local at = frame.y
+    hotbar = 500
+    D.tick()
+    check(math.abs(frame.y - at) < 0.1 and math.abs(frame.y - (597 - 50)) < 0.1, "moved by the player: the place is theirs now: " .. frame.y)
+end)
+
+test("two docking pieces dock when dropped beside each other, move as one, and separate on request", function()
+    local width = 200
+    Hud.piece("mod", "vitals", vitals({ resize = false, size = function() return width, 80 end }))
+    Hud.piece("mod", "figure", figure())
+    Hud.sync(players[0])
+    local a, b = Hud.frame(0, "mod.vitals"), Hud.frame(0, "mod.figure")
+    D.tick()
+    check(a.x == 10 and b.x == 300, "apart at first")
+    -- Dropped far from the side: no dock.
+    drag(b, 20, 10, 10, 0)
+    eq(Hud.get(0, "mod.figure.dock"), nil, "310 is 100 from the side of the other: not docked")
+    -- From 310 to 215: 5 from the other's right side (10 + 200), level with it.
+    drag(b, 20, 10, -95, 0)
+    eq(Hud.get(0, "mod.figure.dock"), "mod.vitals|right", "docked on its right")
+    check(at(b, 214, a.y), "flush: 10 + 200 + the 4-pixel gap, level")
+    eq(lastSave()["mod.figure.dock"], "mod.vitals|right", "the dock is saved")
+    check(lastSave()["mod.vitals.x"] ~= nil and lastSave()["mod.figure.x"] ~= nil, "and the place of both")
+    -- Either one moves both, and the other does not slip back to where it was while the mouse is still down.
+    press(b, 20, 10)
+    hold(400)
+    moveBy(b, 0, 30)
+    D.tick()
+    D.tick()
+    check(at(a, 10, 50) and at(b, 214, 50), "dragging the figure carries the vitals panel through every frame: " .. a.y .. "," .. b.y)
+    moveBy(b, 0, -30)
+    release(b)
+    check(at(a, 10, 20) and at(b, 214, 20), "and back to where they were")
+    drag(a, 50, 10, 100, 40)
+    check(at(a, 110, 60) and at(b, 314, 60), "moved as one: " .. a.x .. "," .. b.x)
+    drag(b, 20, 10, -60, -20)
+    check(at(a, 50, 40) and at(b, 254, 40), "moved from the other one too: " .. a.x .. "," .. b.x)
+    -- The pair stays on the screen as one box: 200 + 4 + 150 wide.
+    drag(a, 50, 10, 9000, 0)
+    check(at(a, 1920 - 354) and at(b, 1920 - 150), "the pair's right edge is the screen's")
+    -- A piece that grows keeps the one beside it flush.
+    width = 260
+    D.tick()
+    check(at(b, a.x + 260 + 4), "the figure follows its anchor's new width")
+    -- Separated from the menu.
+    local menu = Hud.menu(a)
+    check(menu and D.option(menu, "Separate the panels"), "the menu offers to separate a docked piece")
+    menu:select(D.option(menu, "Separate the panels"))
+    eq(Hud.get(0, "mod.figure.dock"), nil, "separated")
+    eq(lastSave()["mod.figure.dock"], nil, "and saved so")
+    local y = a.y
+    drag(b, 20, 10, 0, 200)
+    check(b.y ~= y and at(a, a.x, y), "now they move apart")
+    check(D.option(Hud.menu(a), "Separate the panels") == nil, "nothing to separate any more")
+end)
+
+test("a piece dropped beside another's left side docks on the left, flush, whichever frame the game updates first", function()
+    -- The figure is registered (and so updated) before the panel it docks to.
+    Hud.piece("mod", "figure", figure({ home = { 600, 20 } }))
+    Hud.piece("mod", "vitals", vitals({ resize = false }))
+    Hud.sync(players[0])
+    local a, b = Hud.frame(0, "mod.vitals"), Hud.frame(0, "mod.figure")
+    D.tick()
+    drag(a, 50, 10, 350, 0)
+    check(at(a, 360) and Hud.get(0, "mod.figure.dock") == nil, "the vitals panel moved to 360, 40 from the figure: no dock")
+    -- The figure (150 wide) dropped so that its right side is 3 pixels short of the vitals panel's left side.
+    drag(b, 20, 10, 207 - 600, 0)
+    eq(Hud.get(0, "mod.figure.dock"), "mod.vitals|left", "docked on its left")
+    check(at(b, 360 - 150 - 4, a.y), "flush on the left, 4 off")
+    -- Dragging the one that is updated first carries the other through every frame, not only the one that ends the pass.
+    press(b, 20, 10)
+    hold(400)
+    moveBy(b, 0, 30)
+    D.tick()
+    D.tick()
+    check(at(a, 360, 50) and at(b, 206, 50), "both at 50: " .. a.y .. "," .. b.y)
+    release(b)
+    check(at(a, 360, 50) and at(b, 206, 50), "and still there after the drop")
+end)
+
+test("a piece that is not wanted has no frame, and the HUD key hides and shows every piece of a survivor", function()
+    local flag = false
+    Hud.piece("mod", "vitals", vitals({ wanted = function(character) check(character == players[0], "asked about the survivor"); return flag end }))
+    Hud.piece("mod", "figure", figure())
+    Hud.sync(players[0])
+    check(Hud.frame(0, "mod.vitals") == nil and Hud.frame(0, "mod.figure") ~= nil, "only the wanted one")
+    flag = true
+    Hud.syncAll()
+    check(Hud.frame(0, "mod.vitals") ~= nil, "wanted now: its frame")
+    eq(#Hud.frames(0), 2, "both, in the order registered")
+    eq(Hud.frames(0)[1].key, "mod.vitals", "the first registered first")
+    Hud.toggle(players[0])
+    eq(#D.ui, 0, "hidden: no frames")
+    eq(lastSave().hidden, true, "and kept")
+    Hud.toggle(players[0])
+    eq(#Hud.frames(0), 2, "shown again")
+    eq(lastSave().hidden, nil, "back to the default, kept as nothing")
+    players[0].dead = true
+    Hud.sync(players[0])
+    eq(#D.ui, 0, "a dead survivor has no HUD")
+    players[0].dead = false
+    -- A piece whose wanted fails is logged and left out; the others stay.
+    Hud.piece("mod", "broken", figure({ wanted = function() error("broken piece") end, home = { 700, 700 } }))
+    Hud.syncAll()
+    check(Hud.frame(0, "mod.broken") == nil and Hud.frame(0, "mod.figure") ~= nil, "a failing piece shows nothing, the rest show")
+end)
+
+test("the right-click menu locks, hides, resets and carries the piece's own entries, each with an icon of its own", function()
+    local chosen = {}
+    Hud.piece("mod", "vitals", vitals({ menu = function(character, frame)
+        return { { id = "settings", label = "HUD settings...", icon = "settings", run = function(ctx) chosen[#chosen + 1] = ctx.player end } }
+    end }))
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.vitals")
+    D.tick()
+    -- Right-click the way the engine does it: pressed and let go on the frame.
+    check(frame:onRightMouseDown(5, 5), "the press is the frame's")
+    D.pointAt(frame, 5, 5)
+    check(frame:onRightMouseUp(5, 5), "and so is the release")
+    local menu = getPlayerContextMenu(0)
+    local names = D.optionNames(menu)
+    eq(table.concat(names, "|"), "Lock in place|Hide this panel|HUD settings...|Reset position", "what a fresh, undocked, unresized frame offers")
+    local seen = {}
+    for _, option in ipairs(menu.options) do
+        check(option.iconTexture, option.name .. " has an icon")
+        local name = option.iconTexture:getName()
+        check(not seen[name], option.name .. " has an icon of its own")
+        seen[name] = true
+    end
+    menu:select(D.option(menu, "HUD settings..."))
+    eq(chosen[1], players[0], "the piece's entry gets the survivor")
+    menu:select(D.option(menu, "Lock in place"))
+    eq(Hud.get(0, "lock"), true, "locked")
+    eq(lastSave().lock, true, "and kept")
+    local again = Hud.menu(frame)
+    check(D.option(again, "Lock in place").checkMark == true, "the lock shows as checked")
+    -- Reset size is offered once there is a size to reset.
+    Hud.set(0, "lock", false)
+    Hud.set(0, "mod.vitals.w", 300)
+    check(D.option(Hud.menu(frame), "Reset size"), "a resized piece offers its default size back")
+    -- A right-click that began elsewhere opens nothing.
+    getPlayerContextMenu(0):clear()
+    check(frame:onRightMouseUp(5, 5) == nil, "no press, no menu")
+    -- Hide.
+    menu = Hud.menu(frame)
+    menu:select(D.option(menu, "Hide this panel"))
+    check(Hud.frame(0, "mod.vitals") == nil, "hidden: its frame is gone")
+    eq(lastSave()["mod.vitals.hidden"], true, "and kept")
+    -- A piece may say what hiding does (it has a setting of its own).
+    local hid
+    Hud.piece("mod", "own", figure({ hide = function(character) hid = character end, home = { 700, 700 } }))
+    Hud.sync(players[0])
+    local own = Hud.frame(0, "mod.own")
+    menu = Hud.menu(own)
+    menu:select(D.option(menu, "Hide this panel"))
+    eq(hid, players[0], "the piece's own hide is called with the survivor")
+    check(Hud.frame(0, "mod.own") ~= nil, "and the frame stays until the piece says so")
+end)
+
+test("the frame draws its background at the survivor's opacity, its title, and the right-click hint while pointed at", function()
+    Hud.piece("mod", "vitals", vitals())
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.vitals")
+    D.tick()
+    local function background()
+        D.reset()
+        frame:prerender()
+        for _, e in ipairs(D.drawn) do
+            if e.kind == "rect" and e.w == 200 and e.h == 103 then return e end
+        end
+    end
+    -- The window colour's own 0.97 alpha times the default opacity 0.72.
+    check(math.abs(background().color.a - 0.97 * 0.72) < 1e-9, "default opacity")
+    Hud.set(0, "opacity", 0.5)
+    check(math.abs(background().color.a - 0.97 * 0.5) < 1e-9, "the player's opacity")
+    Hud.set(0, "mod.vitals.opacity", 1)
+    check(math.abs(background().color.a - 0.97) < 1e-9, "a piece's own opacity")
+    local title = D.find("Vitals")
+    check(title and title.x == 8 and title.y == 3, "the title at 8, 3")
+    check(D.find("Right-click") == nil, "no hint until pointed at")
+    D.pointAt(frame, 100, 50)
+    D.reset()
+    frame:prerender()
+    -- 200 - 26 - the title's 6 x 7 = 132 left: the full hint (23 x 7 = 161) does not fit, the short one (77) does.
+    check(D.find("Right-click") and not D.find("Right-click for options"), "the shorter hint while pointed at, where the long one does not fit")
+    Hud.set(0, "mod.vitals.w", 400)
+    D.tick()
+    D.pointAt(frame, 100, 50)
+    D.reset()
+    frame:prerender()
+    check(D.find("Right-click for options"), "the longer hint where it fits")
+    Hud.set(0, "mod.vitals.w", nil)
+    D.tick()
+    Hud.set(0, "hint", false)
+    D.reset()
+    frame:prerender()
+    check(D.find("Right-click") == nil, "unless turned off")
+    Hud.set(0, "title", false)
+    D.tick()
+    eq(frame.titleH, 0, "no title bar when the player does not want it")
+    eq(frame.height, 80, "and the frame is only the content")
+    -- The piece's content is drawn in the box under the bar.
+    frame:render()
+    check(frame.drawnWith[2] == 0 and frame.drawnWith[3] == 0 and frame.drawnWith[4] == 200, "content box without a bar")
+    Hud.set(0, "title", true)
+    D.tick()
+    frame:render()
+    check(frame.drawnWith[1] == players[0] and frame.drawnWith[3] == 23 and frame.drawnWith[5] == 80, "content box under the bar")
+end)
+
+test("a piece that fails to draw is logged once and drawn blank; the frame lives on", function()
+    Hud.piece("mod", "vitals", vitals({ draw = function() error("piece failed") end }))
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.vitals")
+    D.tick()
+    for _ = 1, 3 do frame:prerender(); frame:render() end
+    check(Hud.frame(0, "mod.vitals") == frame, "the frame is still there")
+    local faults = 0
+    for _, line in ipairs(require("SecondNature/Core/Runtime/Log").module("core"):recent(100, "hud.mod.vitals.draw")) do
+        if line:find(" guard.fault ", 1, true) then faults = faults + 1 end
+    end
+    eq(faults, 1, "one fault logged for three failures")
+end)
+
+test("settings come through the caller's load once per survivor and go out through its save; junk is dropped", function()
+    persistence({ [0] = { lock = true, ["mod.vitals.x"] = 0.25, ["mod.vitals.y"] = 0.5, junk = {}, [7] = "number key", fn = print } })
+    Hud.piece("mod", "vitals", vitals({ dock = false }))
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.vitals")
+    D.tick()
+    eq(Hud.get(0, "lock"), true, "a loaded setting")
+    eq(Hud.get(0, "junk"), nil, "a table is not a setting")
+    eq(Hud.get(0, "fn"), nil, "nor is a function")
+    check(frame.x == 480 and frame.y == 518, "placed from the loaded share: 0.25 * 1920, 0.5 * 1036")
+    eq(#loads, 1, "loaded once")
+    Hud.get(0, "hold")
+    Hud.get(0, "lock")
+    eq(#loads, 1, "and not again")
+    eq(Hud.get(0, "hold"), 400, "an unset setting is its default")
+    Hud.set(0, "hold", 250)
+    eq(lastSave().hold, 250, "a change is saved with everything else")
+    eq(lastSave().lock, true, "the rest as it was")
+    Hud.set(0, "hold", 400)
+    eq(lastSave().hold, nil, "a setting put back to its default is saved as nothing")
+    Hud.set(0, "opacity", 0.72)
+    eq(lastSave().opacity, nil, "the default opacity too")
+    -- A caller whose callbacks fail costs the HUD nothing.
+    Hud.configure({ load = function() error("no file") end, save = function() error("disk full") end })
+    Hud.clear()
+    Hud.piece("mod", "vitals", vitals({ dock = false }))
+    Hud.sync(players[0])
+    check(Hud.frame(0, "mod.vitals") ~= nil, "a frame without settings")
+    Hud.set(0, "lock", true)
+    eq(Hud.get(0, "lock"), true, "the setting holds in memory")
+end)
+
+test("the caller's look changes the frame's colours, and Hud.refresh makes frames read it again", function()
+    local look = { bg = { r = 0.1, g = 0.2, b = 0.3, a = 0.5 } }
+    Hud.configure({ look = function() return look end })
+    Hud.piece("mod", "vitals", vitals())
+    Hud.sync(players[0])
+    local frame = Hud.frame(0, "mod.vitals")
+    D.tick()
+    D.reset()
+    frame:prerender()
+    local box
+    for _, e in ipairs(D.drawn) do if e.kind == "rect" and e.w == 200 and e.h == 103 then box = e end end
+    check(box.color.r == 0.1 and math.abs(box.color.a - 0.5 * 0.72) < 1e-9, "the caller's background at the default opacity")
+    look.bg = { r = 0.9, g = 0.9, b = 0.9, a = 1 }
+    D.tick()
+    D.reset()
+    frame:prerender()
+    for _, e in ipairs(D.drawn) do if e.kind == "rect" and e.w == 200 and e.h == 103 then box = e end end
+    eq(box.color.r, 0.1, "read once, until told")
+    Hud.refresh()
+    D.tick()
+    D.reset()
+    frame:prerender()
+    for _, e in ipairs(D.drawn) do if e.kind == "rect" and e.w == 200 and e.h == 103 then box = e end end
+    eq(box.color.r, 0.9, "told: read again")
+end)
+
+test("install puts the events in once: frames come with a player, go with their death, and the tick follows the pieces", function()
+    check(Hud.install(), "installed")
+    check(Hud.install(), "again, harmlessly")
+    eq(events.count("OnCreatePlayer"), 1, "one handler per event")
+    eq(events.count("OnTick"), 1, "one tick handler")
+    local flag = false
+    Hud.piece("mod", "vitals", vitals({ wanted = function() return flag end }))
+    eq(#D.ui, 0, "no frame yet")
+    events.fire("OnCreatePlayer", 0, players[0])
+    eq(#D.ui, 0, "the piece is not wanted")
+    flag = true
+    events.fire("OnTick")
+    check(Hud.frame(0, "mod.vitals"), "a tick later it is wanted: its frame")
+    flag = false
+    events.fire("OnTick")
+    check(Hud.frame(0, "mod.vitals"), "not asked again within 250 ms")
+    clock.ms = clock.ms + 250
+    events.fire("OnTick")
+    check(Hud.frame(0, "mod.vitals") == nil, "asked at 250 ms: gone")
+    flag = true
+    events.fire("OnGameStart")
+    check(Hud.frame(0, "mod.vitals"), "a new game: the frames are made")
+    events.fire("OnPlayerDeath", players[0])
+    eq(#D.ui, 0, "the dead survivor's frames go")
+end)
+
+S.pass(passed .. " hud cases")

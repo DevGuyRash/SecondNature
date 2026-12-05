@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -48,6 +49,143 @@ CORE_SUITES = tuple(("core-lang-" + name, "core/lang/" + name + ".lua")
     ("core-ui-" + name, "core/ui/" + name + ".lua") for name in ("theme", "menu", "toast", "kit", "rows", "dialog"))
 
 
+# UI part 2: the item card (the former item card's suites, at their new paths), the section API, the HUD frame and markers.
+CORE_SUITES += tuple(("core-ui-" + name.replace("_", "-"), "core/ui/" + name + ".lua") for name in (
+    "tooltip_card", "tooltip_card_fluids", "tooltip_card_food", "tooltip_card_independence", "tooltip_card_misc",
+    "tooltip_card_reading", "tooltip_card_rows", "tooltip_card_weapons", "tooltip_card_wearables", "tooltip_lines",
+    "tooltip_sections", "tooltip_hook", "tooltip_game", "hud", "marker"))
+
+# The item card reads the game and nothing else: its files name no other mod, ask which mods are active, or read a mod's
+# globals or text keys. tooltip_card_independence checks what the card shows; these check the source that could change it.
+# (The module's own paths, SecondNature/Core/..., are not another mod.)
+CARD_DIR = ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Core/UI"
+CARD_FILES = tuple(CARD_DIR / ("Tooltip/" + name + ".lua") for name in (
+    "Catalog", "Formulas", "Links", "Slots", "Stats", "Card", "Lines", "Sections")) + (CARD_DIR / "Tooltip.lua",)
+MOD_NAMES = [re.compile(pattern) for pattern in (
+    r"getActivatedMods", r"AllInfo", r"AutoMindful", r"ShelfAware", r"\bNH_", r"NutritionHelper", r"LootSense", r"SecondNature",
+    r"Second Nature", r"Shelf Aware", r"NeatInventory", r"NeatUI", r"NInv|Ninv", r"(?<![a-z])ninv")]
+OWN_PATHS = re.compile(r"SecondNature/Core/[A-Za-z/]*")
+
+
+def card_names_no_mod(evidence: Path) -> dict:
+    started = time.monotonic()
+    found = []
+    for path in CARD_FILES:
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if any(pattern.search(OWN_PATHS.sub("", line)) for pattern in MOD_NAMES):
+                found.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
+    log = evidence / "card-names-no-mod.log"
+    log.write_text("\n".join(found or [f"No other mod is named in the {len(CARD_FILES)} item card files."]) + "\n", encoding="utf-8")
+    print(f"card-names-no-mod: {'PASS' if not found else 'FAIL'}", flush=True)
+    return {"name": "card-names-no-mod", "passed": not found, "exitCode": 1 if found else 0,
+            "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
+
+
+# Every text key the card asks the game for must be one the game has. A key is a string given to one of the card's text
+# functions, in any quotes or long brackets, or any string that starts like the game's own keys; a key built with ".." can
+# only have its prefix checked, which must begin at least one game key. A key from another mod's translation files is in
+# neither place. Lua is read by a small lexer so that comments are skipped and every kind of string is seen.
+TEXT_CALLERS = {"getText", "getTextOrNull", "text", "localized", "readingText", "message"}
+KEY_SHAPE = re.compile(r"^[A-Za-z]+_[A-Za-z0-9_]*$")
+
+
+def lua_tokens(text: str) -> list:
+    """Strings, names and the .. operator of Lua source with its line, comments dropped."""
+    tokens, i, line = [], 0, 1
+    while i < len(text):
+        c = text[i]
+        if c == "\n":
+            line += 1
+            i += 1
+        elif c.isspace():
+            i += 1
+        elif text.startswith("--", i):
+            long = re.match(r"--\[(=*)\[", text[i:])
+            if long:
+                end = text.find("]" + long.group(1) + "]", i)
+                end = len(text) if end < 0 else end + len(long.group(1)) + 2
+                line += text.count("\n", i, end)
+                i = end
+            else:
+                end = text.find("\n", i)
+                i = len(text) if end < 0 else end
+        elif c in "\"'":
+            j, value = i + 1, []
+            while j < len(text) and text[j] != c:
+                if text[j] == "\\":
+                    value.append(text[j + 1:j + 2])
+                    j += 2
+                else:
+                    value.append(text[j])
+                    j += 1
+            tokens.append(("str", "".join(value), line))
+            i = j + 1
+        elif c == "[" and re.match(r"\[=*\[", text[i:]):
+            equals = re.match(r"\[(=*)\[", text[i:]).group(1)
+            start = i + len(equals) + 2
+            end = text.find("]" + equals + "]", start)
+            end = len(text) if end < 0 else end
+            tokens.append(("str", text[start:end], line))
+            line += text.count("\n", i, end)
+            i = end + len(equals) + 2
+        elif text.startswith("..", i):
+            tokens.append(("op", "..", line))
+            i += 2
+        elif c.isalpha() or c == "_":
+            j = i
+            while j < len(text) and (text[j].isalnum() or text[j] == "_"):
+                j += 1
+            tokens.append(("name", text[i:j], line))
+            i = j
+        else:
+            tokens.append(("op", c, line))
+            i += 1
+    return tokens
+
+
+def card_text_keys(evidence: Path, game: Path) -> dict:
+    started = time.monotonic()
+    translations = game / "media/lua/shared/Translate/EN"
+    keys = set()
+    for path in translations.rglob("*"):
+        if path.is_file():
+            keys.update(re.findall(r'^\s*"([^"]+)"\s*:', path.read_text(encoding="utf-8", errors="replace"), re.M))
+    # The game's own families of keys (Tooltip_, IGUI_, ...), not a lone word that happens to start one.
+    sizes = {}
+    for key in keys:
+        sizes[key.split("_")[0]] = sizes.get(key.split("_")[0], 0) + 1
+    families = {prefix for prefix, size in sizes.items() if size >= 50}
+    missing, unchecked = [], []
+    for path in CARD_FILES:
+        tokens = lua_tokens(path.read_text(encoding="utf-8"))
+        for index, (kind, value, line) in enumerate(tokens):
+            if kind != "str":
+                continue
+            # Any string given to a text function is a key, whether it is called f("x"), f 'x', f "x" or f [[x]];
+            # elsewhere only a string that starts like the game's own keys is taken for one.
+            before = tokens[index - 2:index]
+            called = (index >= 1 and tokens[index - 1][0] == "name" and tokens[index - 1][1] in TEXT_CALLERS) or (
+                len(before) == 2 and before[1][:2] == ("op", "(") and before[0][0] == "name" and before[0][1] in TEXT_CALLERS)
+            if not called and not (KEY_SHAPE.match(value) and value.split("_")[0] in families):
+                continue
+            built = index + 1 < len(tokens) and tokens[index + 1][:2] == ("op", "..")
+            where = f"{path.relative_to(ROOT)}:{line}: {value}"
+            if built:
+                unchecked.append(where)
+                if not any(known.startswith(value) for known in keys):
+                    missing.append(where + " (no game key begins with it)")
+            elif value not in keys:
+                missing.append(where)
+    log = evidence / "card-text-keys.log"
+    lines = [f"{len(keys)} game keys read from {translations}"]
+    lines += ["MISSING " + entry for entry in missing]
+    lines += ["PREFIX (built with .., each begins a game key) " + entry for entry in unchecked]
+    log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"card-text-keys: {'PASS' if not missing else 'FAIL'}", flush=True)
+    return {"name": "card-text-keys", "passed": not missing, "exitCode": 1 if missing else 0,
+            "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
+
+
 def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str | None = None,
            autoall: Path | None = None) -> bool:
     evidence = evidence.expanduser().resolve()
@@ -69,6 +207,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
     if reference_root:
         command.append(str(reference_root))
     checks = [check(evidence, "portable-contracts", command)]
+    checks.append(card_names_no_mod(evidence))
     if lifestyle:
         checks.append(check(evidence, "lifestyle-wellness-source", [sys.executable, "tools/extract_wellness_facts.py",
             str(lifestyle.expanduser().resolve()), "--check",
@@ -112,6 +251,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
     native_scope = "not requested"
     if game:
         game = game.expanduser().resolve()
+        checks.append(card_text_keys(evidence, game))
         checks.append(check(evidence, "stock-queue-handoff", [lua, "tests/stock_queue.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-queue-kahlua-lookup",
                             [lua, "tests/stock_queue.lua", str(game / "media"), "--kahlua-queue-lookup"]))

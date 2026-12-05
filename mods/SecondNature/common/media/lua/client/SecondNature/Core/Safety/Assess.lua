@@ -1,4 +1,4 @@
--- The pure half of the threat picture (from ZedWatch's Assess): assessment over the snapshot tables Sense produces.
+-- The pure half of the threat picture (from Defense's Assess): assessment over the snapshot tables Sense produces.
 -- Safety/Assess is the per-body service that senses, assesses and keeps the memory. Pure Lua: no game API.
 --
 -- A zombie snapshot entry: { id, x, y, z, vx, vy, class, walk, dist, approach, targetsMe, sees, down }
@@ -29,7 +29,7 @@ Assess.MAX_CONSIDERED = 60     -- planning looks at the nearest zombies only (bi
 Assess.STAIRS_DETOUR = 6       -- extra tiles for a pursuer one floor away (find the stairs)
 Assess.WATCH_GAP = 1           -- seconds a zombie may go unwatched and still be timed from when it was last seen
 Assess.SECTORS = 16            -- bearings the horde count is split into (matches the planner)
--- Seconds an idle zombie is taken to need to notice the survivor and turn to come: ZedWatch's estimate, the one every
+-- Seconds an idle zombie is taken to need to notice the survivor and turn to come: Defense's estimate, the one every
 -- module that times arrivals uses (the engine's own `seen`, the time a zombie must have watched its target before it
 -- may bite, is Rules').
 Assess.NOTICE = 1.2
@@ -268,7 +268,7 @@ function Assess.assess(snap, model, memory, armProof, arming)
             memory.engagedUntil[track] = now + span
         elseif z.otherTarget or (not z.remote and z.activity and not z.targetsMe and not z.pathToMe and not z.hears) then
             -- (One this client runs reports its target as it is: once it has none of the survivor, it has forgotten it,
-            -- and so does ZedWatch, rather than going on after it for the rest of the memory span.)
+            -- and so does Defense, rather than going on after it for the rest of the memory span.)
             memory.engagedUntil[track] = nil
         end
         z.hunting = (memory.engagedUntil[track] or -1) > now

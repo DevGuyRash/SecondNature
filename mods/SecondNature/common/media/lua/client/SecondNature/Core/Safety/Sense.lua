@@ -1,15 +1,15 @@
--- Safety perception (from ZedWatch's Sense): what the threat picture reads of the game world. It turns live objects
+-- Safety perception (from Defense's Sense): what the threat picture reads of the game world. It turns live objects
 -- into the plain tables Assess consumes: the snapshot of the survivor and the zombies that matter, pursuit evidence,
 -- sight and hearing, the room the survivor is shut in, its car.
 -- `ctl`, taken by the snapshot and the helpers around it, is the per-body memory Threat keeps: { model, memory,
 -- watched, prevZeds, armour, shutMemo, unread, fight }. A caller with its own record of those fields can pass it.
 -- Time is seconds of wall clock (Clock.wallMs). Nothing here runs at load.
 -- The readers only the Defense planner uses (the planner's world over the cell, hide sight, weapon profiles, climbs,
--- throwables, the survivor's character table, recoil and strike timing, building entries) are not here: they stay in
--- imports/ZedWatch/.../Sense.lua until the Defense module's port places them in that module (building entries are
--- World/Access's).
+-- throwables, the survivor's character table, recoil and strike timing, building entries) are not here: they are in
+-- Defense/Readers.lua (building entries move to World/Access when that lands).
 
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Model = require "SecondNature/Core/Safety/Model"
@@ -239,58 +239,84 @@ end
 Sense.SHUT_REACH = 12   -- tiles to each side (as far as the survivor's ways are flooded: Route.RADIUS)
 Sense.SHUT_EVERY = 0.5
 local sides4
-function Sense.shutIn(ctl, player, t)
+
+-- The room as a resumable job: `step(over)` walks squares until `over()` says the time is up and returns true once it knows
+-- (the room in `job.shut`, nil for not shut in), reading nothing more once it has. A room already looked at lately is
+-- answered at once.
+function Sense.shutJob(ctl, player, t)
     local start = player:getCurrentSquare()
-    if not start or not start:getBuilding() then return nil end
+    local job = { shut = nil }
+    if not start or not start:getBuilding() then
+        function job.step() return true end
+        return job
+    end
     local memo = ctl.shutMemo
-    if memo and memo.sq == start and t - memo.t < Sense.SHUT_EVERY then return memo.shut end
+    if memo and memo.sq == start and t - memo.t < Sense.SHUT_EVERY then
+        job.shut = memo.shut
+        function job.step() return true end
+        return job
+    end
     sides4 = sides4 or { IsoDirections.N, IsoDirections.S, IsoDirections.E, IsoDirections.W }
     local x0, y0 = start:getX(), start:getY()
     local squares, queue, head, entries, met = { [x0 .. "," .. y0] = true }, { start }, 1, {}, {}
     local shut = { squares = squares, entries = entries, lore = Sense.lore() }
-    while shut and queue[head] do
-        local sq = queue[head]
-        head = head + 1
-        local x, y = sq:getX(), sq:getY()
-        if sq:HasStairs() or not sq:getBuilding() or math.abs(x - x0) >= Sense.SHUT_REACH or math.abs(y - y0) >= Sense.SHUT_REACH then
-            shut = nil
-            break
+    local function finish()
+        if shut then
+            function shut.inside(x, y) return squares[math.floor(x) .. "," .. math.floor(y)] == true end
         end
-        for _, side in ipairs(sides4) do
-            local o = sq:getAdjacentSquare(side)
-            local key = o and (o:getX() .. "," .. o:getY())
-            -- (A stair up to this floor comes up through the squares above it: runs p38 and p39, a room upstairs taken
-            -- for shut in with its stair in it.)
-            local under = o and not squares[key] and getCell():getGridSquare(o:getX(), o:getY(), o:getZ() - 1)
-            if under and under:HasStairs() then
+        ctl.shutMemo = { sq = start, t = t, shut = shut }
+        job.shut = shut
+        return true
+    end
+    function job.step(over)
+        while shut and queue[head] do
+            local sq = queue[head]
+            head = head + 1
+            local x, y = sq:getX(), sq:getY()
+            if sq:HasStairs() or not sq:getBuilding() or math.abs(x - x0) >= Sense.SHUT_REACH or math.abs(y - y0) >= Sense.SHUT_REACH then
                 shut = nil
                 break
             end
-            if o and not squares[key] then
-                local door = sq:getDoorTo(o)
-                local window = not door and sq:getWindowTo(o) or nil
-                local bar = door or window
-                local barred = window and window:isBarricaded()
-                local open = (door and door:IsOpen()) or (window and not barred and (window:IsOpen() or window:isSmashed()))
-                if bar and not open then
-                    if not met[bar] and Sense.open(o) then
-                        met[bar] = true
-                        entries[#entries + 1] = { kind = door and "door" or "window", obj = bar, x = x + 0.5, y = y + 0.5,
-                            outX = o:getX() + 0.5, outY = o:getY() + 0.5, health = Sense.entryHealth(bar),
-                            locked = (door and (door:isLocked() or door:isLockedByKey())) or (window and window:isLocked()) or false }
+            for _, side in ipairs(sides4) do
+                local o = sq:getAdjacentSquare(side)
+                local key = o and (o:getX() .. "," .. o:getY())
+                -- (A stair up to this floor comes up through the squares above it: runs p38 and p39, a room upstairs taken
+                -- for shut in with its stair in it.)
+                local under = o and not squares[key] and getCell():getGridSquare(o:getX(), o:getY(), o:getZ() - 1)
+                if under and under:HasStairs() then
+                    shut = nil
+                    break
+                end
+                if o and not squares[key] then
+                    local door = sq:getDoorTo(o)
+                    local window = not door and sq:getWindowTo(o) or nil
+                    local bar = door or window
+                    local barred = window and window:isBarricaded()
+                    local open = (door and door:IsOpen()) or (window and not barred and (window:IsOpen() or window:isSmashed()))
+                    if bar and not open then
+                        if not met[bar] and Sense.open(o) then
+                            met[bar] = true
+                            entries[#entries + 1] = { kind = door and "door" or "window", obj = bar, x = x + 0.5, y = y + 0.5,
+                                outX = o:getX() + 0.5, outY = o:getY() + 0.5, health = Sense.entryHealth(bar),
+                                locked = (door and (door:isLocked() or door:isLockedByKey())) or (window and window:isLocked()) or false }
+                        end
+                    elseif (bar or not sq:isBlockedTo(o) or sq:getHoppableTo(o)) and Sense.open(o) then
+                        squares[key] = true
+                        queue[#queue + 1] = o
                     end
-                elseif (bar or not sq:isBlockedTo(o) or sq:getHoppableTo(o)) and Sense.open(o) then
-                    squares[key] = true
-                    queue[#queue + 1] = o
                 end
             end
+            if over and over() and queue[head] and shut then return false end
         end
+        return finish()
     end
-    if shut then
-        function shut.inside(x, y) return squares[math.floor(x) .. "," .. math.floor(y)] == true end
-    end
-    ctl.shutMemo = { sq = start, t = t, shut = shut }
-    return shut
+    return job
+end
+
+function Sense.shutIn(ctl, player, t)
+    local job = Sense.shutJob(ctl, player, t)
+    job.step(nil)
+    return job.shut
 end
 
 -- Live reads the engine did not answer, by name (ctl.unread): what they would change then counts for nothing.
@@ -382,7 +408,9 @@ end
 -- multiplayer too, where the damage events are not raised on the client.
 function Sense.body(player)
     local body = player:getBodyDamage()
-    return body:getOverallBodyHealth(), body:getNumPartsScratched() + body:getNumPartsBitten() + body:getNumPartsBleeding()
+    -- (A Java Integer is no number to Lua: the counts are converted, as everything read from the engine is.)
+    return Num.of(body:getOverallBodyHealth(), 100),
+        Num.of(body:getNumPartsScratched(), 0) + Num.of(body:getNumPartsBitten(), 0) + Num.of(body:getNumPartsBleeding(), 0)
 end
 
 -- What a zombie's target is, in words for the decision log: a player by name, another zombie, an animal, or something.
@@ -660,7 +688,6 @@ function Sense.snapshotJob(player, ctl)
         far = { count = 0, otherFloor = 0, nearest = math.huge, sectors = {} }, t = t }
     for k = 1, Sense.SECTORS do job.far.sectors[k] = 0 end
     local engaged = ctl.memory.engagedUntil
-    local size = job.list:size()
 
     local function far(zx, zy, zz, d)
         local f = job.far
@@ -673,10 +700,16 @@ function Sense.snapshotJob(player, ctl)
 
     -- Phase 1: look at each zombie: dead ones are forgotten, those that matter become candidates.
     local function look(over)
+        -- (The game's list changes between slices: its size is read again as one begins, and a place that is no longer there
+        -- is skipped.)
+        -- (Nothing changes the list inside one slice: its size is read once for each.)
+        local size = job.list:size()
         while job.at < size do
             local z = job.list:get(job.at)
             job.at = job.at + 1
-            if z:isDead() then
+            if z == nil then
+                -- nothing there any more
+            elseif z:isDead() then
                 local online = multiplayer and z:getOnlineID()
                 engaged[online and online >= 0 and online or z] = nil
             else
@@ -696,17 +729,21 @@ function Sense.snapshotJob(player, ctl)
         return true
     end
 
-    -- Phase 2: the nearest MAX_FULL are read in full; the others are counted.
-    local function choose()
+    -- Phase 2: the nearest MAX_FULL are read in full; the others are counted. (The sort is a job of its own, so no slice
+    -- carries all of it.)
+    local sorting
+    local function choose(over)
         local c = job.cands
         if #c > Sense.MAX_FULL then
-            Sort.sort(c, function(a, b) return a.d < b.d end)
+            sorting = sorting or Sort.job(c, function(a, b) return a.d < b.d end)
+            if not sorting(nil, over) then return false end
             for i = #c, Sense.MAX_FULL + 1, -1 do
                 far(c[i].x, c[i].y, c[i].zz, c[i].d)
                 c[i] = nil
             end
         end
         job.at = 1
+        return true
     end
 
     local function finish()
@@ -719,7 +756,19 @@ function Sense.snapshotJob(player, ctl)
     function job.step(over)
         if job.phase == "look" then
             if not look(over) then return false end
-            choose()
+            job.phase = "choose"
+        end
+        if job.phase == "choose" then
+            if not choose(over) then return false end
+            job.phase = "room"
+            -- (The room the survivor is shut in, before any zombie is read: what is outside it is priced by what holds it.)
+            job.shutJob = not me.vehicle and Sense.shutJob(ctl, player, t) or nil
+        end
+        if job.phase == "room" then
+            if job.shutJob then
+                if not job.shutJob.step(over) then return false end
+                me.shut = job.shutJob.shut
+            end
             job.phase = "read"
         end
         if job.phase == "read" then

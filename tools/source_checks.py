@@ -51,6 +51,12 @@ RANDOM_OWNER = "SecondNature/Map/Random"
 NON_ASCII_KNOWN = {"SecondNature/Autopilot/Controller", "SecondNature/Autopilot/WellnessInfo"}
 
 
+# The one use of coroutines: Defense's planner is put down between its stages and taken up a frame later, the only way to
+# hold the 200-zombie plans of issue 264 under a frame budget (a plan is deep recursive code; a step function would be a
+# rewrite). Its resume guards against the game's behaviour (an error leaves `resume` itself): Tactics.planStep, Tactics.sliced.
+COROUTINE_FILES = {"SecondNature/Defense/Budget", "SecondNature/Defense/Fight", "SecondNature/Defense/Tactics"}
+
+
 def syntax_problems(files=None, root: Path = ROOT) -> list[str]:
     out = []
     for path in files if files is not None else src.lua_files():
@@ -65,7 +71,7 @@ def syntax_problems(files=None, root: Path = ROOT) -> list[str]:
         for number, line in enumerate(src.strip(text).splitlines(), 1):
             if re.search(r"(?<![\w.:])next\s*\(", line):
                 out.append(f"{name}:{number}: Kahlua has no next()")
-            if re.search(r"\bcoroutine\b", line):
+            if re.search(r"\bcoroutine\b", line) and src.module_name(path) not in COROUTINE_FILES:
                 out.append(f"{name}:{number}: a Java error inside a coroutine corrupts pcall")
             if re.search(r"\bgoto\b", line):
                 out.append(f"{name}:{number}: goto is not Lua 5.1")
@@ -104,6 +110,7 @@ def created_problems(files=None, root: Path = ROOT, shared_dir: Path = src.SHARE
 LUA_GLOBALS = {
     "_G assert error getfenv getmetatable ipairs math os pairs pcall print rawget rawset require select setfenv setmetatable "
     "string table tonumber tostring type unpack": "Lua 5.1's own (and Kahlua's) globals; next, loadstring, io, debug and coroutine are not Kahlua's",
+    "coroutine": "Kahlua has it, and a Java error inside a coroutine corrupts pcall: only Defense's sliced planner reads it (COROUTINE_FILES)",
     "rawequal": "a Lua 5.1 built-in Kahlua has too (Logistics' object menu compares scopes without a metamethod)",
 }
 # The game's Java globals (functions of LuaManager$GlobalObject), found with javap; `--game` checks each is still there.
@@ -171,6 +178,22 @@ GAME_LUA = {
     "ISLootWindowContainerControls_HandlerList ISObjectClickHandler ISRecipeTooltip ISSwitchVehicleSeat ISVehicleMenu forageData forageSystem getJoypadFocus":
         "defined by the game's own Lua (media/lua), read by Logistics",
 }
+# Game names Defense reads (its close combat, windows, climbs and ring), by what they are; `--game` checks the functions and
+# classes are still there.
+DEFENSE_FUNCTIONS = {
+    "getCombatConfig getItemTransactionDuration getMPStatus isoToScreenX isoToScreenY":
+        "Java globals of LuaManager$GlobalObject read by Defense (the combat configuration, a transfer's granted duration, the "
+        "multiplayer status, the ring's iso-to-screen mapping)",
+}
+DEFENSE_CLASSES = {
+    "CombatConfigKey IsoWindow LosUtil WeaponType":
+        "Java classes the game exposes to Lua, read by Defense (combat configuration keys, windows, line of sight, weapon types)",
+}
+DEFENSE_LUA = {
+    "ISAddSheetRope ISClimbLadderAction ISClimbSheetRopeAction ISClimbThroughWindow ISLockDoor ISOpenCloseWindow ISRemoveBrokenGlass ISSitOnGround ISSmashWindow":
+        "timed actions the game's own Lua defines, which Defense queues as the game's own actions (windows, climbs, doors, sitting)",
+}
+
 # Game names that the two lists above cannot show: judged by hand against the game's Lua.
 GAME_OTHER = {
     "Events": "the table of the game's events, made by LuaManager (every vanilla file reads it)",
@@ -199,6 +222,9 @@ OWN = {
     "SNCloseDoor SNOpenVehicleDoor SNUnlockVehicleDoor": "the shared server-checked actions (shared/SecondNature/Actions.lua)",
     "PZActionCompletionHUD": "the completion bar table Autopilot shares with other mods (see CREATED)",
 }
+GAME_FUNCTIONS.update(DEFENSE_FUNCTIONS)
+GAME_CLASSES.update(DEFENSE_CLASSES)
+GAME_LUA.update(DEFENSE_LUA)
 GROUPS = {"Lua": LUA_GLOBALS, "game function": GAME_FUNCTIONS, "game class": GAME_CLASSES, "game Lua": GAME_LUA,
           "game other": GAME_OTHER, "other mod or undefined": OTHER_MODS, "the mod": OWN}
 

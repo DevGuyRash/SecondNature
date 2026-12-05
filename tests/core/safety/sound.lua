@@ -1,4 +1,4 @@
--- What zombies hear of the survivor: Safety/Rules, ported from ZedWatch's test_sound.lua with its expected values.
+-- What zombies hear of the survivor: Safety/Rules, ported from Defense's test_sound.lua with its expected values.
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
 local T = (loadTest and loadTest("core/safety/helper.lua")) or assert(loadfile("tests/core/safety/helper.lua"))()
 local Rules = require "SecondNature/Core/Safety/Rules"

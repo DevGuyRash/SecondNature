@@ -1,4 +1,4 @@
--- Safety/Model, ported from ZedWatch's test_model.lua with its expected values (they came from the game's animations).
+-- Safety/Model, ported from Defense's test_model.lua with its expected values (they came from the game's animations).
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
 local T = (loadTest and loadTest("core/safety/helper.lua")) or assert(loadfile("tests/core/safety/helper.lua"))()
 local Model = require "SecondNature/Core/Safety/Model"

@@ -105,7 +105,8 @@ class ReleaseTests(unittest.TestCase):
 
     def test_context_menu_art_in_the_actual_archive(self):
         with zipfile.ZipFile(self.archive) as package:
-            icons = {p for p in package.namelist() if p.endswith(".png") and "/SecondNature/hud/" not in p}
+            icons = {p for p in package.namelist() if p.endswith(".png") and "/SecondNature/hud/" not in p
+                     and "/media/textures/SecondNature/" not in p}
             self.assertEqual(icons, {"Contents/" + name for name in build.MENU_ICONS})
             images = set()
             for name in icons:

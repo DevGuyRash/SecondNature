@@ -1,5 +1,5 @@
--- Safety movement model (from ZedWatch's Model): the single source of truth for speeds, reach and gait ordering.
--- Values are starting priors in tiles per second. ZedWatch recalibrates them online from
+-- Safety movement model (from Defense's Model): the single source of truth for speeds, reach and gait ordering.
+-- Values are starting priors in tiles per second. Defense recalibrates them online from
 -- observed motion (see Model.observe), so traits, injuries, encumbrance and sandbox speed
 -- settings are reflected without per-case tuning. Pure Lua: no game API.
 

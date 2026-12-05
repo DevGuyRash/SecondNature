@@ -1,0 +1,5 @@
+name=Defense Lab Server (test fixture)
+id=DefenseLabServer
+description=Development-only server fixture that places zombies for Defense scenarios. Never shipped.
+modversion=0.1.0
+versionMin=42.22

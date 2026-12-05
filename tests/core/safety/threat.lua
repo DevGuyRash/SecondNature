@@ -285,4 +285,60 @@ do
     S.pass("per-body memory")
 end
 
+-- The game's list changes between slices (a zombie dies, one is unloaded): the scan reads its size again each look and is not
+-- lost; its sorting and its room are slices of the job too (the second review: an out-of-bounds abort, a sort in one go, and
+-- a pursuer behind a shut door priced as adjacent).
+do
+    local Sense = require "SecondNature/Core/Safety/Sense"
+    local w = D.world()
+    for i = 1, 90 do w.zombies[#w.zombies + 1] = D.zombie({ x = 3 + i * 0.2, y = 2, state = "ZombieIdleState" }) end
+    local body = Body.of(w.player)
+    local job = Sense.snapshotJob(w.player, Threat.memory(body))
+    local steps, done, shrunk = 0, false, false
+    local phases = {}
+    while not done and steps < 5000 do
+        steps = steps + 1
+        done = job.step(function() return true end)    -- one unit a slice
+        phases[job.phase] = true
+        if steps == 3 and not shrunk then
+            shrunk = true
+            while #w.zombies > 10 do table.remove(w.zombies) end   -- the list the job holds is the same table
+        end
+    end
+    check(done, "the job finishes after the list shrank")
+    check(job.result and #job.result.zeds <= 10, "what is no longer there is not read: " .. tostring(job.result and #job.result.zeds))
+    check(phases.choose or phases.room or phases.read, "it went on through its phases")
+
+    -- A crowd past MAX_FULL sorts in slices (no slice does all of it): the sort is its own phase.
+    local w2 = D.world()
+    for i = 1, 150 do w2.zombies[#w2.zombies + 1] = D.zombie({ x = 3 + i * 0.1, y = 2, state = "ZombieIdleState" }) end
+    local job2 = Sense.snapshotJob(w2.player, Threat.memory(Body.of(w2.player)))
+    local sawChoose, total = false, 0
+    repeat
+        total = total + 1
+        local finished = job2.step(function() return true end)
+        if job2.phase == "choose" then sawChoose = true end
+        if finished then break end
+    until total > 20000
+    check(sawChoose, "choosing the nearest is a phase of its own")
+    check(total > 60 + 150, "and the job took many slices: " .. total)
+
+    -- The room: the job asks Sense.shutJob before it reads a zombie, so one outside a shut room is priced by what holds it.
+    local w3 = D.world()
+    w3.zombies = { D.zombie({ x = 3, y = 0, target = w3.player }) }
+    local asked = false
+    local original = Sense.shutJob
+    Sense.shutJob = function()
+        asked = true
+        return { shut = { inside = function() return false end, entries = {}, squares = {} }, step = function() return true end }
+    end
+    local job3 = Sense.snapshotJob(w3.player, Threat.memory(Body.of(w3.player)))
+    job3.step(nil)
+    Sense.shutJob = original
+    check(asked, "the room was looked at")
+    eq(job3.result.me.shut ~= nil, true, "the survivor is shut in")
+    eq(job3.result.zeds[1].shutOut, true, "and the zombie outside it is shut out")
+    S.pass("the scan survives a changing list and reads the room")
+end
+
 S.pass("core/safety/threat")

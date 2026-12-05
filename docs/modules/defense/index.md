@@ -1,9 +1,62 @@
 # Defense
 
-Defense keeps the survivor unbitten. It watches every zombie the client knows about, and when it takes over (on a key, or as a rung of the safety ladder when the player is away, busy or asleep and danger comes) it fights, runs, hides, shelters, climbs, uses windows and doors, and tends to its weapon and wounds. It plays every option forward under worst-case and usual rules and picks the safest.
+Defense keeps the survivor unbitten. It watches every zombie the client knows about, and when it takes over (on a key, or when the player is away, busy or asleep and danger comes) it fights, runs, hides, shelters, climbs, uses windows and doors, and tends to its weapon and wounds. It plays every option forward under worst-case and usual rules and picks the safest. Zombies that are far and have not noticed the survivor are counted, not simulated.
 
-Its picture of the zombies is the core's [threat picture](../../core/index.md#safety-zombies-and-the-ladder), which every module reads.
+Its picture of the zombies is the core's [threat picture](../../core/index.md#safety-zombies-and-the-ladder), which every module reads. Fight or flee as a rung of the safety ladder (so jobs hand the survivor to Defense instead of only stopping) is the next slice; until then Defense takes the survivor on its own trigger.
+
+## What the player sees
+
+- The key (`defense.toggleKey`, Insert by default) takes control at once and gives it back. Holding a movement key (1.5 s by default) or aiming gives it back too. The status line at the top of the screen says what Defense is doing and how to take control back; the threat ring on the ground shows where the zombies are.
+- Automatic takeover: never, when the player is asleep or away, when busy, sitting or idle (the default), or on any danger. It never takes over while the player drives.
+- Fight back: never, only when cornered, winnable fights (the default), or clear the area.
+
+## Not stalling the game
+
+An earlier version could freeze the game's thread for a second or more with a couple of hundred known zombies (issue 264: 106 s of stalls in twenty-five minutes, and 13,466 of 32,666 log lines were its console prints). Defense now keeps these rules:
+
+- **One time allowance for the whole frame** (`Defense/Budget`). `Controller.step` begins each frame's allowance from the smoothed frame time: a quarter of it, at least 1.5 ms and at most 5 ms (a plan in a hurry, one with no plan to keep or contact within 6 s, gets 60 percent of a frame and at most 10 ms). The picture's think, the plan's slice, the weapon search, the chores and close combat's choosing all draw on it; 1.2 ms stays back for what a frame cannot put down. Work that cannot yield polls the deadline (`Budget.over`, close combat stops refining at the cap).
+- **Every plan is made in slices**, the first and one asked for "now" included. A plan is a coroutine that puts itself down when its slice is spent. Reading the ground and the offers (windows, climbs, ropes, throwables, the bag scans), the rollouts and each play put themselves down too, and the chores that read the world at length (a part to go back for, loose items to pack) are jobs of their own. A frame whose allowance is spent leaves the plan to the next frame, and a plan that has waited three is given a sliver, so nothing starves it.
+- **While a plan is made** the survivor keeps its last plan; with none, close combat's survival fight at arm's length, or a run away from the pursuers (`Defense/Advice`'s bearing, a straight line that is clear), and a seated survivor gets up. A plan that completes after the survivor has moved six tiles, taken five seconds, or on a seat with a pursuer now known is thrown away, and an old plan is dropped. A plan that keeps failing is logged once (`Log.guardSteady`) and left alone for two seconds after three in a row.
+- **A stale picture is not acted on.** The core picture is asked to refresh at once when close combat leaves a moment to the planner (`Threat.hurry`, still the same bounded job); when none has come for 1.5 s the plan is dropped and the survivor holds, and at 4 s Defense lets go.
+- **Only the zombies that matter are played** (`Defense/Relevance`): near ones (within 12 tiles), those coming at the survivor, targeting it, doing something about it, or inside the sight radius where they stand, at most 32, the soonest two of every one of sixteen bearings first, so a crowd on one side never pushes out the one zombie on the other. The rest are counted by bearing in the log (`unplayed`); the picture itself reads the 60 nearest within 30 tiles in full and counts the others.
+- **Nothing heavy while not engaged.** The module asks the core for the picture only when something needs it (an automatic takeover, the warnings, the ring; the settings are read twice a second, so turning one back on takes effect), reads each new one once, and shows a direction away from the pursuers in the warnings (a bearing, not a route) from a cheap estimate, never a plan. A broken weapon's parts are looked for only while threatened.
+- **Logging through the core only** (`Defense/Journal`, module `defense` of `Core/Runtime/Log`): control taken and given back are events; at the detailed level a plan is one summary line (what it chose, over how many zombies of how many known, in how many milliseconds and slices), the weapon search one line, and the roster of zombies that matter one change-detected line. There is no `print`, no file of its own and no line per option, offer or zombie; `tools/verify.py` checks the source for it.
+
+Measured in the game's own interpreter (`tests/defense/budget.lua` and `frame.lua`), on 200 known zombies (one coming) and a survivor cornered with 14 window offers: the whole plan in one frame took 150 to 370 ms; sliced the slices run past their budget by under a pause granule (2 ms) at the 95th percentile, and a whole frame of Defense stays within the cap and a granule. The real-game numbers are in the change's report.
+
+## One owner of the survivor
+
+Defense claims the survivor through `Core/Body/Control` at its own priority (above Autopilot's care and the jobs). Autopilot queues a batch only as the owner at the care priority (`Controller.holdsBody`, a short claim that lapses by itself) and its walks check it every frame, so a survivor Defense holds is neither queued for nor walked by Autopilot, and Autopilot is admitted again as soon as Defense lets go (`tests/module_contract.lua` boots both).
 
 ## Code
 
-Not yet on the core. Until its slice lands, the former code waits, unbuilt, under `imports/ZedWatch/` (see the [merge status](../../architecture/index.md#status-of-the-merge)).
+`mods/SecondNature/common/media/lua/client/SecondNature/Defense/`, one `Feature.lua` that declares the module and installs through `Hooks` only. Nothing runs at load.
+
+| File | Does | Built from |
+|---|---|---|
+| `Feature.lua`, `Options.lua` | the declaration and install; the settings schema and the per-think read of the values | the former entry file and `Options` |
+| `Controller.lua` | one controller per local survivor: takes and gives back control (`Core/Body/Control`), reclaim by the player's input (`Core/Body/Presence`), the think step on each new picture, the engaged frame | `Controller` |
+| `Tactics.lua`, `Fight.lua`, `Motor.lua` | carrying out the plan: evade, hide, window, climb, tie, throw, shelter, car, chores; close combat and the weapon search; moving and queueing through `Control` and `Actions` | same names |
+| `Planner.lua`, `Rollout.lua`, `Brain.lua`, `Sim.lua`, `Combat.lua`, `Route.lua`, `Climb.lua`, `Gait.lua`, `Trigger.lua`, `Score.lua`, `Tuned.lua` | the pure decision code, played forward in a coarse world and a fine one | same names |
+| `Readers.lua` | what the planner reads of the game that the threat picture does not: the ground, hide sight, weapon profiles, climbs, throwables, strike timing | the rest of `Sense` |
+| `Budget.lua`, `Relevance.lua`, `Advice.lua`, `Journal.lua` | the per-frame budget, the zombies that matter, the cheap advice, the log | new |
+| `Status.lua`, `Ring.lua` | the status line's text (a passive piece of `Core/UI/Hud`); the threat ring drawn on the ground (Defense's own element, made through `Hooks`) | `Hud` |
+| `Lab.lua` | dev-only: `SecondNature.defense.lab(player, args)` (on, off, opt, reset, dump) for the test lab's fixture | `labCommand` |
+
+What the core now does for it: the threat picture and its rules (`Core/Safety`), sorting (`Lang/Sort`), distances and bearings (`Lang/Geom`), taking and giving back the survivor, gait and auto-walk (`Body/Control`), queued actions, their stamp, timing and capture (`Body/Actions`), the player's input and activity (`Body/Presence`), drop markers (`UI/Marker`), the status line's frame (`UI/Hud`), the log (`Runtime/Log`), time (`Runtime/Clock`). The status the lab and other mods read is `SecondNature.status(character)`.
+
+## Settings
+
+Page `SecondNature`, section Defense, ids `defense.<id>`: `toggleKey`, `autoLevel`, `combatLevel`, `rest`, `logLevel`, `swapWeapons`, `salvage`, `markDrops`, `dropBroken`, `holdRelease`, `aimRelease`, `fightTakeover`, `assist`, `hud`, `threatRing`, `allowSprint`, `minSprintEndurance`, `allowSneak`, `closeDoors`, `climb`, `throw`, `windows`, `glassEmergency`, `organize`, `afkSeconds`. The schema is in `Options.lua` and handed over by `Feature.settings`; values are read through `Settings.get` where the settings service exists, and from the defaults until it does. The exact names are in [saved data](../../data/index.md#defense).
+
+## Saved data
+
+None: Defense saves no file, no mod data and no per-character value. Its log is `Zomboid/Lua/SecondNature/log/defense/`.
+
+## Known open bugs
+
+Not fixed by this change: the fight flip-flop, the weapon re-search, and resting with a wound stay issues.
+
+## Testing
+
+`tests/defense/` has the former unit suites on the module, `budget.lua` (the 200-zombie scene), `controller.lua` and `module.lua` (the contract); `tests/defense/arena/` the arena (whole fights in a hermetic model of the engine's combat, every scenario at or above its recorded survival: LuaJIT in the portable lane when `luajit` is installed, the game's interpreter in the native lane); `tools/lab/` the Rust lab (`sn-lab`: the game's facts, calibration, tuning, scenarios and real-game sessions). See [testing](../../testing/index.md).

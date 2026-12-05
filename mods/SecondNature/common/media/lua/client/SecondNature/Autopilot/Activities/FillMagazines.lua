@@ -6,6 +6,7 @@ local Firearms = require "SecondNature/Autopilot/Firearms"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Num = require "SecondNature/Core/Lang/Num"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 -- The magazines with room and rounds of their kind to put in, the emptiest first, rounds shared out among them.
 local function fillable(ctx)
@@ -23,7 +24,7 @@ local function fillable(ctx)
     for _, mag in ipairs(s.mags) do
         if mag.max > 0 and mag.count < mag.max and not blocked[mag.key] then mags[#mags + 1] = mag end
     end
-    table.sort(mags, function(a, b) return (a.max - a.count) > (b.max - b.count) end)
+    Sort.sort(mags, function(a, b) return (a.max - a.count) > (b.max - b.count) end)
     local left, list = {}, {}
     for _, mag in ipairs(mags) do
         local rounds = left[mag.key]

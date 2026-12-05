@@ -10,6 +10,7 @@ local Wants = require "SecondNature/Autopilot/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local GeneratorWork = {}
 -- How far from the survivor a generator counts (tiles), and how long a look at the surroundings is kept (ms).
@@ -50,7 +51,7 @@ function GeneratorWork.scan(player)
             end
         end
     end
-    table.sort(list, function(a, b) return a.away < b.away end)
+    Sort.sort(list, function(a, b) return a.away < b.away end)
     GeneratorWork.seen = {player = player, at = at, list = list}
     return list
 end

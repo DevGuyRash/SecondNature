@@ -8,6 +8,7 @@ local Theme = require "SecondNature/Autopilot/Theme"
 local Registry = require "SecondNature/Autopilot/Registry"
 local ZenMoodle = require "SecondNature/Autopilot/ZenMoodle"
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
+local Sort = require "SecondNature/Core/Lang/Sort"
 local colors = Theme.colors
 
 local Card = {id = "moodles", title = "Moodles", order = 30}
@@ -62,7 +63,7 @@ function Card.events(m)
             else game[#game + 1] = {text = entry.label .. " clears", minutes = entry.gone, tone = "muted"} end
         end
     end
-    table.sort(game, function(a, b)
+    Sort.sort(game, function(a, b)
         if a.worse ~= b.worse then return a.worse == true end
         return a.minutes < b.minutes
     end)

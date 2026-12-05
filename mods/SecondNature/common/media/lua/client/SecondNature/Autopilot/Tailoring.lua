@@ -17,6 +17,7 @@ local Chores = require "SecondNature/Autopilot/Chores"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Tailoring = {}
 
@@ -97,7 +98,7 @@ function Tailoring.survey(player)
             s.garments[#s.garments + 1] = garment
         end
     end
-    table.sort(s.threads, function(a, b) return a.uses > b.uses end)
+    Sort.sort(s.threads, function(a, b) return a.uses > b.uses end)
     return s
 end
 

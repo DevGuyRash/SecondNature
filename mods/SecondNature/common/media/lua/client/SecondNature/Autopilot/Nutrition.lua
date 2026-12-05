@@ -3,6 +3,7 @@
 -- the game's own (zombie.characters.BodyDamage.Nutrition, B42), so the
 -- projection runs them forward instead of guessing a trend. Reads only.
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Sort = require "SecondNature/Core/Lang/Sort"
 local Nutrition = {}
 
 -- The game's constants. Rates are per in-game second.
@@ -252,7 +253,7 @@ function Nutrition.project(s, days)
             break
         end
     end
-    table.sort(events, function(a, b) return a.minutes < b.minutes end)
+    Sort.sort(events, function(a, b) return a.minutes < b.minutes end)
     return events, week or w
 end
 

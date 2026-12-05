@@ -19,6 +19,7 @@ local Craft = require "SecondNature/Autopilot/Craft"
 local Boil = require "SecondNature/Autopilot/Boil"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 local Fire = require "SecondNature/Autopilot/Fire"
 local Alerts = require "SecondNature/Autopilot/Alerts"
 
@@ -346,15 +347,15 @@ function Kitchen.scan(player, rejected, now, fridgesOnly)
     end
     result.stoves = usable
     -- A stove indoors before a grill outside, then the nearest.
-    table.sort(result.stoves, function(a, b)
+    Sort.sort(result.stoves, function(a, b)
         if a.rank ~= b.rank then return a.rank < b.rank end
         return a.distance < b.distance
     end)
-    table.sort(result.fridges, function(a, b) return a.distance < b.distance end)
-    table.sort(result.freezers, function(a, b) return a.distance < b.distance end)
-    table.sort(result.taps, function(a, b) return a.distance < b.distance end)
+    Sort.sort(result.fridges, function(a, b) return a.distance < b.distance end)
+    Sort.sort(result.freezers, function(a, b) return a.distance < b.distance end)
+    Sort.sort(result.taps, function(a, b) return a.distance < b.distance end)
     -- A base already carried first.
-    table.sort(result.bases, function(a, b) return (a.carried and 1 or 0) > (b.carried and 1 or 0) end)
+    Sort.sort(result.bases, function(a, b) return (a.carried and 1 or 0) > (b.carried and 1 or 0) end)
     return result
 end
 
@@ -739,7 +740,7 @@ function Kitchen.makeRoom(player, state, weight, found, keep)
             candidates[#candidates + 1] = item
         end
     end
-    table.sort(candidates, function(a, b) return a:getActualWeight() > b:getActualWeight() end)
+    Sort.sort(candidates, function(a, b) return a:getActualWeight() > b:getActualWeight() end)
     -- The nearest cupboard or counter (not a fridge or freezer) that is not carried.
     local here = player:getSquare()
     local target, targetSquare, best
@@ -1419,7 +1420,7 @@ function Kitchen.summary(player, now)
         result.heats[#result.heats + 1] = {name = Kitchen.heatName(object), state = state, tone = tone,
             fueled = heat.fueled == true, tiles = math.floor(math.sqrt(seen.distance) + 0.5)}
     end
-    table.sort(result.heats, function(a, b) return a.tiles < b.tiles end)
+    Sort.sort(result.heats, function(a, b) return a.tiles < b.tiles end)
     for _, item in ipairs(found.food) do
         if rotHours(item.item) <= Kitchen.policy.soonHours then result.soon = result.soon + 1 end
     end

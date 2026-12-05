@@ -17,6 +17,7 @@ local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Hauling = {}
 Hauling.types = {["Base.Log"] = true, ["Base.LogStacks2"] = true, ["Base.LogStacks3"] = true, ["Base.LogStacks4"] = true}
@@ -166,7 +167,7 @@ function Hauling.choose(ctx)
     local carried = Hauling.carried(player)
     local logs = open(ctx.plan, Hauling.scan(player, origin))
     local px, py = Num.of(player:getX(), 0), Num.of(player:getY(), 0)
-    table.sort(logs, function(a, b) return Geom.dist2(px, py, a.x, a.y) < Geom.dist2(px, py, b.x, b.y) end)
+    Sort.sort(logs, function(a, b) return Geom.dist2(px, py, a.x, a.y) < Geom.dist2(px, py, b.x, b.y) end)
     -- The nearest square with a log that still fits: every log there that fits, one after another.
     local heaviest
     for _, row in ipairs(logs) do

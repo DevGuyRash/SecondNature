@@ -10,6 +10,7 @@ local Nearby = require "SecondNature/Autopilot/Nearby"
 local Options = require "SecondNature/Autopilot/Options"
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local Fluids = require "SecondNature/Autopilot/Fluids"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Outlook = {}
 local endlessLiters = 9999
@@ -230,7 +231,7 @@ function Outlook.read(player, range, state)
     result.food, result.carriedFood = Outlook.duration(food), Outlook.duration(result.carriedFoodHours)
     result.cook = result.cookHours and Outlook.duration(result.cookHours) or nil
     result.water, result.carriedWater = Outlook.duration(water), Outlook.duration(result.carriedWaterHours)
-    table.sort(result.issues, function(a, b) return a.severity > b.severity end)
+    Sort.sort(result.issues, function(a, b) return a.severity > b.severity end)
     return result
 end
 

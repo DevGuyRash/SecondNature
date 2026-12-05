@@ -36,6 +36,7 @@ local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 -- The settings, read when asked (a lighter module that only lists the activities never loads Options with them).
 local Options = setmetatable({}, {__index = function(_, key) return require("SecondNature/Autopilot/Options")[key] end})
 
@@ -388,7 +389,7 @@ local function surveyNow(player, level, vehicle)
         end
     end
     -- By the XP a unit is expected to pay for its time (below 100% a failure pays next to nothing).
-    table.sort(units, function(a, b) return a.xp * a.chance / a.ms > b.xp * b.chance / b.ms end)
+    Sort.sort(units, function(a, b) return a.xp * a.chance / a.ms > b.xp * b.chance / b.ms end)
     return units
 end
 

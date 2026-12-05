@@ -19,6 +19,7 @@ local Keys = require "SecondNature/Autopilot/Keys"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Trapping = {}
 -- Game hours between visits to traps out of the ground the game keeps loaded around the origin.
@@ -206,7 +207,7 @@ function Trapping.choose(ctx)
     local player = ctx.player
     local found = Trapping.look(ctx)
     local px, py = Num.of(player:getX(), 0), Num.of(player:getY(), 0)
-    table.sort(found.due, function(a, b) return Geom.dist2(px, py, a.x, a.y) < Geom.dist2(px, py, b.x, b.y) end)
+    Sort.sort(found.due, function(a, b) return Geom.dist2(px, py, a.x, a.y) < Geom.dist2(px, py, b.x, b.y) end)
     local trap = found.due[1]
     if not trap then return nil, Trapping.nothing(player) end
     local at = trap.x .. ", " .. trap.y

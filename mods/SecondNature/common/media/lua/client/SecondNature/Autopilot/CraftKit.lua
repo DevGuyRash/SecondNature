@@ -32,6 +32,7 @@ local Chores = require "SecondNature/Autopilot/Chores"
 local Wants = require "SecondNature/Autopilot/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local CraftKit = {}
 
@@ -981,7 +982,7 @@ local function craftNow(ctx, s, rec, leave, loop, perk, spare, rider, lead)
                 kinds = fit
             end
             local first = not lead
-            table.sort(kinds, function(a, b)
+            Sort.sort(kinds, function(a, b)
                 if (gives[a] or false) ~= (gives[b] or false) then return (gives[a] or false) == first end
                 return (have[a] or 0) > (have[b] or 0)
             end)
@@ -1651,7 +1652,7 @@ function CraftKit.need(ctx, perk, options)
     end
     -- The tool before the stuff (a tool is one item, and the stuff is wanted only once it can be used), then the recipe whose chain
     -- pays most for each unit.
-    table.sort(list, function(a, b)
+    Sort.sort(list, function(a, b)
         if a.weight ~= b.weight then return a.weight < b.weight end
         if a.value ~= b.value then return a.value > b.value end
         return a.rec.name < b.rec.name

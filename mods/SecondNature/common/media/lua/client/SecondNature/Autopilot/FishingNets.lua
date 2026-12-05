@@ -19,6 +19,7 @@ local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local FishingNets = {}
 FishingNets.net, FishingNets.chum = "Base.FishingNet", "Base.Chum"
@@ -81,7 +82,7 @@ local function shoreFor(cell, origin, x, y, z, range)
             end
         end
     end
-    table.sort(found, function(a, b) return a.away < b.away end)
+    Sort.sort(found, function(a, b) return a.away < b.away end)
     return found
 end
 
@@ -125,7 +126,7 @@ function FishingNets.scan(player, origin)
                 if not noFish then result.water[#result.water + 1] = {square = square, x = x, y = y, shores = shores, key = key} end
             end
         end, Roam.distance() + FishingNets.shore)
-        table.sort(result.water, function(a, b) return Geom.dist2(origin.x, origin.y, a.x, a.y) < Geom.dist2(origin.x, origin.y, b.x, b.y) end)
+        Sort.sort(result.water, function(a, b) return Geom.dist2(origin.x, origin.y, a.x, a.y) < Geom.dist2(origin.x, origin.y, b.x, b.y) end)
         return result
     end)
 end

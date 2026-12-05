@@ -25,6 +25,7 @@ local Wants = require "SecondNature/Autopilot/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Crops = {}
 Crops.lookMs = 3000
@@ -223,7 +224,7 @@ function Crops.look(ctx)
             end
         end
     end
-    table.sort(result.due, function(a, b) return a.away < b.away end)
+    Sort.sort(result.due, function(a, b) return a.away < b.away end)
     result.heavy = ctx.cache.heavy
     ctx.cache.crops = result
     return result

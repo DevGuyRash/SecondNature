@@ -17,6 +17,7 @@ local Storage = require "SecondNature/Autopilot/Storage"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Media = {}
 -- How far from the survivor a device counts (tiles, its floor), how long a look is kept (ms), the volume a silent device plays at,
@@ -114,7 +115,7 @@ function Media.devices(player)
             end
         end
     end
-    table.sort(list, function(a, b) return a.away < b.away end)
+    Sort.sort(list, function(a, b) return a.away < b.away end)
     Media.seen = {player = player, at = at, list = list}
     return list
 end

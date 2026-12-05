@@ -7,6 +7,7 @@ local Clock = require "SecondNature/Autopilot/Clock"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
 local HealRates = require "SecondNature/Autopilot/HealRates"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Sort = require "SecondNature/Core/Lang/Sort"
 local Wounds = {}
 
 -- Where each part sits on the body map: column, row, width, height in a
@@ -55,7 +56,7 @@ function Wounds.tags(player, part)
     if Safe.read(function() return part:getPlantainFactor() > 0 or part:getComfreyFactor() > 0 or part:getGarlicFactor() > 0 end, false) then
         tag("Poultice", "good")
     end
-    table.sort(tags, function(a, b) return rank[a.tone] > rank[b.tone] end)
+    Sort.sort(tags, function(a, b) return rank[a.tone] > rank[b.tone] end)
     return tags
 end
 
@@ -154,7 +155,7 @@ function Wounds.read(player)
                 health = Safe.read(function() return part:getHealth() end, 100)}
         end
     end
-    table.sort(list, function(a, b)
+    Sort.sort(list, function(a, b)
         if a.danger ~= b.danger then return a.danger > b.danger end
         return rank[a.tone] > rank[b.tone]
     end)

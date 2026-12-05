@@ -19,6 +19,7 @@ local Storage = require "SecondNature/Autopilot/Storage"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Mining = {}
 Mining.lookMs = 3000
@@ -82,7 +83,7 @@ function Mining.deposits(player, state)
             out[#out + 1] = row
         end
     end
-    table.sort(out, function(a, b) return a.away < b.away end)
+    Sort.sort(out, function(a, b) return a.away < b.away end)
     return out
 end
 

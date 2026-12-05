@@ -12,6 +12,7 @@ local Wants = require "SecondNature/Autopilot/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Tending = {}
 Tending.can = "Base.WateredCan"
@@ -45,7 +46,7 @@ function Tending.cans(player)
             rows[#rows + 1] = {item = entry.item, holder = entry.holder, liters = Tending.liters(entry.item)}
         end
     end
-    table.sort(rows, function(a, b) return a.liters > b.liters end)
+    Sort.sort(rows, function(a, b) return a.liters > b.liters end)
     return rows
 end
 

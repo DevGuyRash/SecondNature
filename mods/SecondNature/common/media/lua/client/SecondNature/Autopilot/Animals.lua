@@ -30,6 +30,7 @@ local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Animals = {}
 Animals.lookMs = 3000
@@ -283,7 +284,7 @@ function Animals.look(ctx)
         local items = carry and not Roam.failed(ctx.plan, row.key) and goodsOn(row.square) or {}
         if #items > 0 then add({kind = "goods", items = items}, row) end
     end
-    table.sort(result.due, function(a, b) return a.away < b.away end)
+    Sort.sort(result.due, function(a, b) return a.away < b.away end)
     ctx.cache.animals = result
     return result
 end

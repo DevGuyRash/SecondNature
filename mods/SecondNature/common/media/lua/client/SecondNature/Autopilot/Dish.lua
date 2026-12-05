@@ -14,6 +14,7 @@ local Log = require "SecondNature/Autopilot/Log"
 local Options = require "SecondNature/Autopilot/Options"
 local State = require "SecondNature/Core/Data/State"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Sort = require "SecondNature/Core/Lang/Sort"
 local Keys = require "SecondNature/Autopilot/Keys"
 local Snap = require "SecondNature/Autopilot/Snapshot"
 
@@ -257,7 +258,7 @@ local function pick(player, def, base, pool, reason, level, skipped, now, cook)
             end
         end
     end
-    table.sort(candidates, function(a, b)
+    Sort.sort(candidates, function(a, b)
         if a.day ~= b.day then return a.day < b.day end
         return a.value > b.value
     end)

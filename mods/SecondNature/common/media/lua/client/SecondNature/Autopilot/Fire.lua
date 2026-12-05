@@ -10,6 +10,7 @@
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local BagPark = require "SecondNature/Autopilot/BagPark"
 local Grid = require "SecondNature/Autopilot/Grid"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Fire = {policy = {margin = 30, kindleTries = 3}}
 
@@ -209,7 +210,7 @@ function Fire.plan(object, minutes, materials)
     -- needed, the longest-burning first instead, worth or not.
     local start = have
     local function fill(order)
-        table.sort(fuel, order)
+        Sort.sort(fuel, order)
         local chosen, total = {}, start
         for _, piece in ipairs(fuel) do
             if total >= need then break end

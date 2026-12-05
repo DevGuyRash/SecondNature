@@ -23,6 +23,7 @@ local Grid = require "SecondNature/Autopilot/Grid"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 -- goodStitch: the stitch time at which the health panel calls stitches good
 -- and taking them out no longer opens the wound. scanMs: how long a look
@@ -293,7 +294,7 @@ local function picker(player, found, rejected, now, prefer)
             end
         end
         if all then
-            table.sort(all, function(a, b) return before(a.key, b.key) end)
+            Sort.sort(all, function(a, b) return before(a.key, b.key) end)
             local out = {}
             for _, candidate in ipairs(all) do out[#out + 1] = candidate.entry end
             return out
@@ -452,7 +453,7 @@ function FirstAid.plan(player, options)
         end
     end
     if #list == 0 then return nil end
-    table.sort(list, function(a, b) return a.danger > b.danger end)
+    Sort.sort(list, function(a, b) return a.danger > b.danger end)
     local found = collect(player, options.radius or 0)
     local function chosen(part) return part and options.choice and options.choice(part) or nil end
     local function fresh(part)

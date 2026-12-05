@@ -16,6 +16,7 @@
 local BagPark = require "SecondNature/Autopilot/BagPark"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Carry = {}
 
@@ -51,7 +52,7 @@ function Carry.plan(player, weight, heavy)
     if Carry.fits(player, weight, heavy) then return {bags = {}, keep = {}} end
     local bags = BagPark.wornBags(player)
     local function equipped(bag) return tonumber(Safe.read(function() return bag.item:getEquippedWeight() end, 0)) or 0 end
-    table.sort(bags, function(a, b) return equipped(a) > equipped(b) end)
+    Sort.sort(bags, function(a, b) return equipped(a) > equipped(b) end)
     local carried = tonumber(Safe.read(function() return player:getInventoryWeight() end, 0)) or 0
     local chosen, freed = {}, 0
     for _, bag in ipairs(bags) do

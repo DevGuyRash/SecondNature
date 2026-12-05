@@ -21,6 +21,7 @@ local Receipt = require "SecondNature/Autopilot/Receipt"
 local Wants = require "SecondNature/Autopilot/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Sort = require "SecondNature/Core/Lang/Sort"
 
 local BandagePractice = {}
 BandagePractice.id = "firstaid"
@@ -79,7 +80,7 @@ function BandagePractice.spares(player)
         end
     end
     for _, item in ipairs(Chores.surplus(player, items)) do rows[#rows + 1] = byItem[item] end
-    table.sort(rows, function(a, b)
+    Sort.sort(rows, function(a, b)
         local mainA, mainB = a.holder == inventory, b.holder == inventory
         if mainA ~= mainB then return mainA end
         return grade(a.item) < grade(b.item)

@@ -6,6 +6,7 @@
 -- copied here because the game does not expose that table to Lua.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Sort = require "SecondNature/Core/Lang/Sort"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Theme = require "SecondNature/Autopilot/Theme"
 
@@ -202,7 +203,7 @@ function MoodleClock.read(player)
             out[#out + 1] = entry
         end
     end
-    table.sort(out, function(a, b)
+    Sort.sort(out, function(a, b)
         if a.level ~= b.level then return a.level > b.level end
         return a.severity > b.severity
     end)

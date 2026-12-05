@@ -34,7 +34,7 @@ if not loadUpstream and arg and arg[2] == "--kahlua-queue-lookup" then
     end
 end
 package.path="mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
-local Y=require "AutoMindful/ActionYield"
+local Y=require "SecondNature/Autopilot/ActionYield"
 local owner={}
 local function player()
     local p={}
@@ -73,8 +73,8 @@ local function checkBinding(q, name, localOverride)
     ISTimedActionQueue[name] = original
     assert(observed == (localOverride or later), "Queue did not restore its original binding for " .. name)
 end
-local p=player(); local head=action(p,"Meditate"); head.autoMindfulOwner=owner
-local ownTail=action(p,"Stand"); ownTail.autoMindfulOwner=owner
+local p=player(); local head=action(p,"Meditate"); head.secondNatureOwner=owner
+local ownTail=action(p,"Stand"); ownTail.secondNatureOwner=owner
 local first=action(p,"Workout"); local second=action(p,"Drink"); local appended=action(p,"ReentrantWork")
 function head:stop()
     self.stops=(self.stops or 0)+1
@@ -102,18 +102,18 @@ p.native=nil; appended:perform()
 assert(#q.queue==0 and q.current==nil)
 print("stock ordered handoff / reentrant append / no retrigger / foreign-only release PASS")
 
-p=player(); head=action(p,"Meditate"); head.autoMindfulOwner=owner; first=action(p,"Workout")
+p=player(); head=action(p,"Meditate"); head.secondNatureOwner=owner; first=action(p,"Workout")
 add(head); add(first); q=ISTimedActionQueue.getTimedActionQueue(p)
 p.afterClear={}
 assert(not Y.release(p,owner) and q.queue[1]==head and not first.starts)
-q:tick(); assert(not first.starts and q.autoMindfulHandoff)
+q:tick(); assert(not first.starts and q.secondNatureHandoff)
 p.native=nil; q:tick()
 assert(first.starts==1 and q.current==first and q.queue[1]==first)
 checkBinding(q, "tick")
 q:tick(); assert(first.starts==1 and p.native==first.action)
 print("stock tick defers successor until native-only work drains PASS")
 
-p=player(); head=action(p,"Meditate"); head.autoMindfulOwner=owner; first=action(p,"Workout")
+p=player(); head=action(p,"Meditate"); head.secondNatureOwner=owner; first=action(p,"Workout")
 add(head); add(first); q=ISTimedActionQueue.getTimedActionQueue(p)
 local unexpected={}; p.native=unexpected
 assert(not Y.release(p,owner) and p.native==unexpected and q.queue[1]==head and not first.starts)
@@ -121,7 +121,7 @@ print("unrecognized native ownership fails closed PASS")
 
 -- An explicitly instance-owned method can even be equal to the class method.
 -- Do not remove real local overrides when cleaning up our temporary wrappers.
-p=player(); head=action(p,"Meditate"); head.autoMindfulOwner=owner; first=action(p,"Workout")
+p=player(); head=action(p,"Meditate"); head.secondNatureOwner=owner; first=action(p,"Workout")
 add(head); add(first); q=ISTimedActionQueue.getTimedActionQueue(p)
 local instanceReset = ISTimedActionQueue.resetQueue
 local instanceClear = function(self) return ISTimedActionQueue.clearQueue(self) end
@@ -156,11 +156,11 @@ local function failedHome()
         cancel=function() p.cancelledRoute=true end}
     function p:getPathFindBehavior2() return route end
     local location={getX=function() return 2 end,getY=function() return 3 end,getZ=function() return 1 end}
-    local walk=ISWalkToTimedAction:new(p,location); walk.autoMindfulOwner=owner
+    local walk=ISWalkToTimedAction:new(p,location); walk.secondNatureOwner=owner
     local original=walk.stop
     function walk:stop()
         assert(self.result==BehaviorResult.Failed)
-        self.autoMindfulHandoffTimeout=5000
+        self.secondNatureHandoffTimeout=5000
         Y.nativeStop(p,owner,self,original)
     end
     local first,second=action(p,"ForeignWorkout"),action(p,"ForeignDrink")
@@ -168,7 +168,7 @@ local function failedHome()
     local q=ISTimedActionQueue.getTimedActionQueue(p)
     local expectTick=q.tick
     walk:update()
-    assert(p.cancelledRoute and q.autoMindfulHandoff and q.tick~=expectTick)
+    assert(p.cancelledRoute and q.secondNatureHandoff and q.tick~=expectTick)
     assert(q.queue[1]==walk and q.queue[2]==first and q.queue[3]==second and p.native==walk.action)
     assert(not first.starts and not second.starts and not first.cancels and not second.cancels)
     return p,q,walk,first,second,expectTick
@@ -191,7 +191,7 @@ elapsed=0
 local expectTick
 p,q,walk,first,second,expectTick=failedHome()
 elapsed=5000; q:tick()
-assert(q.tick==expectTick and not q.autoMindfulHandoff and walk.autoMindfulNativeHandoffExpired)
+assert(q.tick==expectTick and not q.secondNatureHandoff and walk.secondNatureNativeHandoffExpired)
 assert(q.queue[1]==walk and q.queue[2]==first and q.queue[3]==second and p.native==walk.action)
 assert(Y.release(p,owner) and p.native==walk.action and not first.starts and not second.starts)
 assert(not first.cancels and not second.cancels)

@@ -1,9 +1,9 @@
 -- Product Controller integration with explicit game boundaries. Test the
 -- published status/decision feed, not the controller's private state.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
-local T, C, Q = AutoMindfulTest, AutoMindfulTest.controller, ISTimedActionQueue
+SecondNatureContractHarnessOnly = nil
+local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
 local function step(p, duration)
     T.now=T.now+(duration or 250)
     C.update(p)
@@ -31,7 +31,7 @@ local revision=state.decisionRevision
 for _=1,48 do step(p) end
 assert(C.status(p).decisionRevision==revision and latest(p).code=="current-action",
     "Repeated polls never record a new event for a stable wait")
-assert(not foreign.stopped and not foreign.autoMindfulOwner and Q.getTimedActionQueue(p).queue[1]==foreign)
+assert(not foreign.stopped and not foreign.secondNatureOwner and Q.getTimedActionQueue(p).queue[1]==foreign)
 foreign:perform()
 advance(p,function(s) return s.phase=="meditation" end)
 assert(latest(p).code=="meditation")

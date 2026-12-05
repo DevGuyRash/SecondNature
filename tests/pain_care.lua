@@ -1,6 +1,6 @@
 next=nil -- shipped Kahlua compatibility
 package.path='mods/SecondNature/common/media/lua/client/?.lua;'..package.path
-local P=require 'AutoMindful/PainCare'
+local P=require 'SecondNature/Autopilot/PainCare'
 CharacterStat={PAIN='pain',INTOXICATION='intox'}
 function instanceof(i,k) return i.kind==k end
 
@@ -48,13 +48,13 @@ local function fixture(pain)
     end
     function f:queue(now)
         local ok,reason=P.queue(p,self.state,item,now)
-        if ok then self.q.current.autoMindfulOwner=self.state end -- Controller.ownBatch
+        if ok then self.q.current.secondNatureOwner=self.state end -- Controller.ownBatch
         return ok,reason
     end
     function f:finish(stopped)
         local a=assert(self.q.current)
-        a.autoMindfulFinished=not stopped
-        a.autoMindfulStopped=stopped
+        a.secondNatureFinished=not stopped
+        a.secondNatureStopped=stopped
         self.q.current=nil; self.q.queue={}
     end
     function f:receipt(now) return P.receipt(p,self.state,now) end

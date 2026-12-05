@@ -4,10 +4,10 @@
 -- graph, per-need stat readings, active badge or cause of death. The two room graphs below
 -- deliberately differ by one legal exit. They are inputs, not reconstructions of map data.
 return function(prepare,step,head,count,tapAt,stockDrinker)
-    local T,C=AutoMindfulTest,AutoMindfulTest.controller
-    local nearby=require "AutoMindful/Nearby"
-    package.loaded["AutoMindful/Nearby"]=nil
-    for k,v in pairs(require "AutoMindful/Nearby") do nearby[k]=v end
+    local T,C=SecondNatureTest,SecondNatureTest.controller
+    local nearby=require "SecondNature/Autopilot/Nearby"
+    package.loaded["SecondNature/Autopilot/Nearby"]=nil
+    for k,v in pairs(require "SecondNature/Autopilot/Nearby") do nearby[k]=v end
 
     loadStockLua("shared/luautils.lua")
     loadStockLua("client/Vehicles/TimedActions/ISPathFindAction.lua")

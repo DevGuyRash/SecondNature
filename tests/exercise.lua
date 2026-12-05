@@ -3,18 +3,18 @@
 -- installed one): it starts, ends and costs endurance by the game's rules, which tests/exercise_game.lua holds as numbers
 -- read from the game's files and bytecode. Every expectation is worked out from those numbers, from the plan's R7 section
 -- or by hand, never read back from the code under test.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
+SecondNatureContractHarnessOnly = nil
 local G = loadTest and loadTest("exercise_game.lua") or assert(loadfile("tests/exercise_game.lua"))()
-local T, C, Q = AutoMindfulTest, AutoMindfulTest.controller, ISTimedActionQueue
-local Options = require "AutoMindful/Options"
-local Presence = require "AutoMindful/Presence"
-local Recovery = require "AutoMindful/Recovery"
-local Receipt = require "AutoMindful/Receipt"
-local Registry = require "AutoMindful/Registry"
-local IdleTraining = require "AutoMindful/IdleTraining"
-local Theme = require "AutoMindful/Theme"
+local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
+local Options = require "SecondNature/Autopilot/Options"
+local Presence = require "SecondNature/Autopilot/Presence"
+local Recovery = require "SecondNature/Autopilot/Recovery"
+local Receipt = require "SecondNature/Autopilot/Receipt"
+local Registry = require "SecondNature/Autopilot/Registry"
+local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
+local Theme = require "SecondNature/Autopilot/Theme"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end
@@ -413,7 +413,7 @@ test("a zombie coming into view does not queue the hands restore under the magaz
     start(p, "fitness")
     assert(until_(p, function() local a = head(p); return a and a.Type == "ISFitnessAction" and a.action end, 60, 0))
     assert(Receipt.owed(p, "fitness"))
-    assert(require("AutoMindful/Runner").reseat(p, C.stateFor(p), T.now) == false, "nothing is queued: the hands are not urgent")
+    assert(require("SecondNature/Autopilot/Runner").reseat(p, C.stateFor(p), T.now) == false, "nothing is queued: the hands are not urgent")
     stopAll(p)
 end)
 
@@ -732,7 +732,7 @@ end)
 
 test("Body and mind: the plan it starts, by what the survivor has", function()
     reset()
-    local Runner = require "AutoMindful/Runner"
+    local Runner = require "SecondNature/Autopilot/Runner"
     local p = lifestyleSurvivor({sitting = false})
     assert(Registry.preset("bodymind", p) == "yoga,nimble,fitness,strength,sprinting,meditation|alternate", Registry.preset("bodymind", p))
     p.yoga = {9, 0, 100}

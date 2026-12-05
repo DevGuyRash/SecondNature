@@ -3,17 +3,17 @@
 -- base are tests/roam_game.lua's; the plants, animals, water, wash, devices and media XP are tests/chores_world.lua's. With the game's
 -- media directory given (tests/stock_stations_chores.lua) the installed ISRadioInteractions.lua pays the media XP. Every expectation
 -- is worked out by hand from the game's numbers (see chores_world.lua) and the plan, never read back from the code under test.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
+SecondNatureContractHarnessOnly = nil
 local G = loadTest and loadTest("roam_game.lua") or assert(loadfile("tests/roam_game.lua"))()
 local CW = loadTest and loadTest("chores_world.lua") or assert(loadfile("tests/chores_world.lua"))()
-local T, C, Q = AutoMindfulTest, AutoMindfulTest.controller, ISTimedActionQueue
-local Options = require "AutoMindful/Options"
-local Presence = require "AutoMindful/Presence"
-local Recovery = require "AutoMindful/Recovery"
-local Receipt = require "AutoMindful/Receipt"
-local IdleTraining = require "AutoMindful/IdleTraining"
+local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
+local Options = require "SecondNature/Autopilot/Options"
+local Presence = require "SecondNature/Autopilot/Presence"
+local Recovery = require "SecondNature/Autopilot/Recovery"
+local Receipt = require "SecondNature/Autopilot/Receipt"
+local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end
@@ -21,7 +21,7 @@ Presence.policy.idle, Recovery.dangerQuietMs = 0, 0
 CharacterStat.STRESS, CharacterStat.UNHAPPINESS = "STRESS", "UNHAPPINESS"
 local W = {}
 G.install(T, W, nil)
-CW.install(T, W, G, AutoMindfulStockMedia)
+CW.install(T, W, G, SecondNatureStockMedia)
 Options.roamDistance = function() return W.distance or 30 end
 local passes = 0
 local function test(name, fn) fn(); passes = passes + 1; print("PASS " .. name) end
@@ -119,8 +119,8 @@ local function reset()
     W.clock, W.hours, W.seasons, W.month, W.power, W.produce, W.milkStress = 1000000000, 100, false, 5, true, 3, 0
     W.unreachable, G.loaded = nil, 48
     T.client = false
-    require("AutoMindful/Washing").seen = nil
-    require("AutoMindful/Media").seen = nil
+    require("SecondNature/Autopilot/Washing").seen = nil
+    require("SecondNature/Autopilot/Media").seen = nil
 end
 
 local function start(p, spec)

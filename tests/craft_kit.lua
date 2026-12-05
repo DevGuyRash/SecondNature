@@ -10,9 +10,9 @@ local function test(name, fn) fn(); passes = passes + 1; print("PASS " .. name) 
 -- A harness just big enough for the game objects the modules read.
 local T = {item = function(kind, properties) local i = properties or {}; i.kind = kind; return i end,
     container = function() local c = {items = {}}; function c:getItems() return W.listOf(self.items) end; return c end}
-local Chores = require "AutoMindful/Chores"
-local CraftKit = require "AutoMindful/CraftKit"
-local Chain = require "AutoMindful/Chain"
+local Chores = require "SecondNature/Autopilot/Chores"
+local CraftKit = require "SecondNature/Autopilot/CraftKit"
+local Chain = require "SecondNature/Autopilot/Chain"
 getTimestampMs = function() return 0 end
 
 -- A plain recipe record, as CraftKit.read makes them: slots are {types, count, keep, uses}, outputs {type, count}.
@@ -163,13 +163,13 @@ test("loops are found among the loaded recipes, for any perk they award, and set
     assert(#loops == 1 and loops[1].key == "Join+Split" and loops[1].uses == 4 and loops[1].xp.MetalWelding == 50, keys(loops))
     assert(#CraftKit.loopsFor("Smithing") == 0, "a recipe that needs a furnace takes no part")
     local saved = {}
-    package.loaded["AutoMindful/Saved"] = {set = function(player, key, value) player:getModData()[key] = value; saved[#saved + 1] = key end}
+    package.loaded["SecondNature/Autopilot/Saved"] = {set = function(player, key, value) player:getModData()[key] = value; saved[#saved + 1] = key end}
     local player = {data = {}}
     function player:getModData() return self.data end
     assert(CraftKit.blocked(player, "Join+Split") == nil)
     CraftKit.block(player, "Join+Split", "its first cycle ended with 2 fewer Sheet than it began with")
     assert(CraftKit.blocked(player, "Join+Split"):find("2 fewer", 1, true) and saved[1] == "AutoMindfulLoops", "kept with the survivor")
-    package.loaded["AutoMindful/Saved"] = nil
+    package.loaded["SecondNature/Autopilot/Saved"] = nil
 end)
 
 -- ------------------------------------------------------------------ chains

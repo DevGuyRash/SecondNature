@@ -3,21 +3,21 @@
 -- contract harness's explicit double: a walk puts the survivor on its target square, so what this
 -- checks is the decision: where the trip goes, that it is allowed across floors, that the survivor
 -- is brought home to the floor it left, and what is remembered when a container turns out empty.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
+SecondNatureContractHarnessOnly=nil
+local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
 local World=loadTest and loadTest("place_world.lua") or assert(loadfile("tests/place_world.lua"))()
 -- The harness keeps a stand-in for Nearby; this suite wants the real one over its own world.
-local stub=require "AutoMindful/Nearby"
-package.loaded["AutoMindful/Nearby"]=nil
-local real=require "AutoMindful/Nearby"
+local stub=require "SecondNature/Autopilot/Nearby"
+package.loaded["SecondNature/Autopilot/Nearby"]=nil
+local real=require "SecondNature/Autopilot/Nearby"
 for key,value in pairs(real) do stub[key]=value end
-package.loaded["AutoMindful/Nearby"]=stub
-local Options=require "AutoMindful/Options"
-local Recovery=require "AutoMindful/Recovery"
-local Places=require "AutoMindful/Places"
-local ScoutMemory=require "AutoMindful/ScoutMemory"
+package.loaded["SecondNature/Autopilot/Nearby"]=stub
+local Options=require "SecondNature/Autopilot/Options"
+local Recovery=require "SecondNature/Autopilot/Recovery"
+local Places=require "SecondNature/Autopilot/Places"
+local ScoutMemory=require "SecondNature/Autopilot/ScoutMemory"
 Options.searchNearby=function() return true end
 Options.searchRadius=function() return 10 end
 SafeHouse={isSafehouseAllowInteract=function() return true end,isSafehouseAllowLoot=function() return true end}
@@ -603,7 +603,7 @@ print("PASS the Supplies tab names the place it searches indoors, and the radius
 
 -- The column heading names only what is counted: "This building" does not stand for a rain barrel or a shop next door.
 do
-    local Supplies=require "AutoMindful/Supplies"
+    local Supplies=require "SecondNature/Autopilot/Supplies"
     local area={radius=10,scope={mode="building",floors={0,1}},food={},water={},literature={},pain={},waterSources={},unknownTargets={}}
     assert(Supplies.place(area).short=="This building" and Supplies.place(area).phrase=="in this building, on 2 floors")
     area.food={{}}
@@ -630,7 +630,7 @@ print("PASS the Supplies heading names the yard, cars and other buildings only w
 -- Unloaded ground outside is not warned about when the survivor is indoors and never goes out.
 do
     newHouse()
-    local Supplies=require "AutoMindful/Supplies"
+    local Supplies=require "SecondNature/Autopilot/Supplies"
     local p=survivor(1,1,0)
     local area={radius=10,scope={mode="building",floors={0}},food={},water={},literature={},pain={},waterSources={},
         unknownTargets={},unloadedSquares=3,unloadedOutside=3,potentialBulk=0,cooldownLiterature=0,containerCount=0}

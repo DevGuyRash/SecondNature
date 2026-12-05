@@ -6,7 +6,7 @@ package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.pat
 next = nil
 local media = assert(arg and arg[1], "Pass the installed game media directory")
 local G = assert(loadfile("tests/exercise_game.lua"))()
-local Exercise = require "AutoMindful/Exercise"
+local Exercise = require "SecondNature/Autopilot/Exercise"
 
 local function read(path)
     local file = assert(io.open(media .. "/lua/" .. path, "rb"), path)

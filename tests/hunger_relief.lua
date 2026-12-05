@@ -1,11 +1,11 @@
 -- The real scheduler and supply policy; the game owns every stat, action and badge.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
-local Options=require "AutoMindful/Options"
-local Nearby=require "AutoMindful/Nearby"
-local Facts=require "AutoMindful/WellnessFacts"
+SecondNatureContractHarnessOnly=nil
+local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
+local Options=require "SecondNature/Autopilot/Options"
+local Nearby=require "SecondNature/Autopilot/Nearby"
+local Facts=require "SecondNature/Autopilot/WellnessFacts"
 local enabled=true
 Options.practiceCare=function() return enabled end
 Options.minimumTier=function(group,kind) return group=="recovery" and kind=="meditation" and 1 or 0 end
@@ -63,10 +63,10 @@ for _,mode in ipairs({"recovery","both","yoga","meditation"}) do
     local p=new(6,.31)
     begin(p,mode)
     local a=untilHead(p,"Meditation")
-    assert(C.status(p).phase=="practice-care" and a.autoMindfulOwner)
+    assert(C.status(p).phase=="practice-care" and a.secondNatureOwner)
     step(p); assert(head(p)==a,"The default tier minimum cannot terminate hunger care above 30%")
     badge(p,.4); step(p)
-    assert(a.stopped and not a.autoMindfulFinished and not head(p) and p.values.HUNGER==.31)
+    assert(a.stopped and not a.secondNatureFinished and not head(p) and p.values.HUNGER==.31)
     noCredit(p)
     if mode=="recovery" then waitEmpty(p)
     elseif mode=="meditation" then
@@ -154,7 +154,7 @@ for _,when in ipairs({"initial","mid","foreign","water"}) do
         if when=="foreign" then
             local job=T.action(p,"ForeignWorkout")
             Q.add(job); meal(p); step(p); steps(p,5)
-            assert(head(p)==job and job.begins==1 and job.action==p.nativeHead and not job.autoMindfulOwner and not job.stopped)
+            assert(head(p)==job and job.begins==1 and job.action==p.nativeHead and not job.secondNatureOwner and not job.stopped)
             job:perform()
         elseif when=="water" then
             T.add(p.inventory,T.water({thirst=-.8})); p.values.THIRST,p.thirstMoodle=.8,4
@@ -174,7 +174,7 @@ do
     begin(p,"recovery")
     local a=untilHead(p,"Meditation"); steps(p,4); assert(head(p)==a)
     p.values.PAIN=40; steps(p,3)
-    assert(a.stopped and not a.autoMindfulFinished); C.stop(p)
+    assert(a.stopped and not a.secondNatureFinished); C.stop(p)
 end
 print("PASS live native eligibility above old calm comfort bounds, with observed deterioration guard")
 
@@ -265,10 +265,10 @@ for _,mode in ipairs({"both","recovery"}) do
     local calories=p.calories
     local foreign=T.action(p,"PlayerTakingAction")
     Q.add(foreign); meal(p); steps(p,6)
-    assert(head(p)==foreign and not foreign.stopped and not foreign.autoMindfulOwner)
+    assert(head(p)==foreign and not foreign.stopped and not foreign.secondNatureOwner)
     foreign:perform()
     local eat=untilHead(p,"eat")
-    assert(eat.autoMindfulOwner and p.calories==calories and p.values.HUNGER==.92)
+    assert(eat.secondNatureOwner and p.calories==calories and p.values.HUNGER==.92)
     p.hp=.2; steps(p,6)
     assert(head(p)==eat and not eat.stopped)
     eat:perform(); assert(p.calories>calories and p.values.HUNGER<.92)
@@ -338,7 +338,7 @@ for _,which in ipairs({"med-only","yoga-only","both-one-med","both-one-yoga","bo
     if which=="both-same-tick" then
         local dose=T.action(p,"ForeignPainkiller")
         Q.add(dose); step(p)
-        assert(head(p)==dose and dose.begins==1 and not dose.stopped and not dose.autoMindfulOwner)
+        assert(head(p)==dose and dose.begins==1 and not dose.stopped and not dose.secondNatureOwner)
         dose:perform()
         med=untilHead(p,"Meditation")
         assert(C.status(p).mode=="recovery" and C.status(p).phase=="practice-care" and #p.cards==1)

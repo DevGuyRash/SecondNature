@@ -75,7 +75,7 @@ check("the definitions hold the numbers the transcription uses: box and cage cha
 end)
 
 -- The scenarios, on the installed actions (roaming.lua loads them from `media`).
-AutoMindfulStockMedia = media
+SecondNatureStockMedia = media
 assert(loadfile("tests/roaming.lua"))()
 
 print("PASS " .. checks .. " stock roaming cases")

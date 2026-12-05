@@ -206,8 +206,8 @@ local roamCalls = {}
 function Controller.setRoamOrigin(_, square) roamCalls[#roamCalls + 1] = {set = square}; state.roamChosen = true end
 function Controller.resetRoamOrigin() roamCalls[#roamCalls + 1] = {reset = true}; state.roamChosen = false end
 function Controller.roamChosen() return state.roamChosen == true end
-package.loaded["AutoMindful/Controller"] = Controller
-Controller.realTiers = require "AutoMindful/TierTargets"
+package.loaded["SecondNature/Autopilot/Controller"] = Controller
+Controller.realTiers = require "SecondNature/Autopilot/TierTargets"
 local tierNow = {meditation=0, yoga=0}
 Controller.realTiers.current = function(_, kind) return tierNow[kind] end
 
@@ -264,24 +264,24 @@ local function event()
     return e
 end
 Events = {OnFillWorldObjectContextMenu=event(), OnKeyPressed=event(), OnMouseWheel=event(), OnGameStart=event(), OnCreatePlayer=event(), OnSave=event(), EveryOneMinute=event()}
-package.loaded["AutoMindful/SkillsPane"] = {install=function() end}
+package.loaded["SecondNature/Autopilot/SkillsPane"] = {install=function() end}
 local zenWatched = false
-package.loaded["AutoMindful/ZenMoodle"] = {install=function() end, watch=function() zenWatched = true end, onPlayerReady=function() end}
+package.loaded["SecondNature/Autopilot/ZenMoodle"] = {install=function() end, watch=function() zenWatched = true end, onPlayerReady=function() end}
 Clipboard = {setClipboard=function(text) Clipboard.text = text end}
 
 local summaries = 0
 local kitchenSummary = {radius=10, soonDays=3, crafts={"Prepare Omelette"},
     dishes={{name="Soup", base="Cooking Pot", count=3, heat="stove"}, {name="Salad", base="Bowl", count=1}}, raw=3, ready=1, frozen=2, soon=1, fridges=1, freezers=0, wood=4, tinder=1, starters=0,
     heats={{name="stove", state="No power", tone="bad", tiles=2}, {name="fireplace", state="Not lit: needs a lighter or matches", tone="warn", tiles=5, fueled=true}}}
-package.loaded["AutoMindful/Kitchen"] = {summary=function() summaries = summaries + 1; return kitchenSummary end, lookAgain=function() end}
-require "AutoMindful_Main"
+package.loaded["SecondNature/Autopilot/Kitchen"] = {summary=function() summaries = summaries + 1; return kitchenSummary end, lookAgain=function() end}
+require "SecondNature/Autopilot/Main"
 assert(zenWatched, "The Zen hover watch starts when the file loads, not only when a player is created")
-if not AutoMindful.UI then error("window did not load") end
-local Window, WorldMenu, Options = AutoMindful.UI, AutoMindful.WorldMenu, require "AutoMindful/Options"
-local Preferences = require "AutoMindful/Preferences"
+if not SecondNature.autopilot.UI then error("window did not load") end
+local Window, WorldMenu, Options = SecondNature.autopilot.UI, SecondNature.autopilot.WorldMenu, require "SecondNature/Autopilot/Options"
+local Preferences = require "SecondNature/Autopilot/Preferences"
 
 do
-    local presence=require "AutoMindful/Presence"
+    local presence=require "SecondNature/Autopilot/Presence"
     presence.touch(player,now-15000)
     assert(presence.away(player,now),"the normal away delay elapsed")
     for _,handle in ipairs(Events.OnMouseWheel.handlers) do handle(1) end
@@ -344,7 +344,7 @@ CharacterStat = {THIRST = {getMaximumValue = function() return 1 end}}
 player.getStats = function() return {get = function(_, stat) return stat == CharacterStat.THIRST and 0.42 or 0 end} end
 window:invalidate()
 local thirstTip = rows(window, "chips")[1].chips[1].tip
-local plainChip = require("AutoMindful/Theme").plain(thirstTip)
+local plainChip = require("SecondNature/Autopilot/Theme").plain(thirstTip)
 assert(plainChip:find("Thirsty level 2 of 4", 1, true) and plainChip:find("Could do with a drink.", 1, true)
     and plainChip:find("Endurance regen -20%", 1, true) and plainChip:find("Thirst 42%", 1, true), plainChip)
 assert(thirstTip:find("Could do with a drink. <LINE>", 1, true), "the description's own line break is kept")
@@ -471,7 +471,7 @@ assert(rows(window, "entry")[1].clock == "08:41" and rows(window, "entry")[1].de
 -- Coloured by level, with a stripe: an ordinary step in text colour, a stop as a
 -- warning, a placed bag as a success, an error in red, waiting faded.
 do
-    local Theme = require "AutoMindful/Theme"
+    local Theme = require "SecondNature/Autopilot/Theme"
     local c = Theme.colors
     decisions = {{clock="08:45", code="error", label="Stopped after an internal error"}, {clock="08:44", code="bags-placed", label="Bag set down"},
         {clock="08:43", code="between", label="Leaving an opening for other actions"}, {clock="08:41", code="drinking", label="Drinking"},
@@ -494,7 +494,7 @@ passed("supplies, log and report show live facts and scan only when looked at")
 do
     -- The HUD tab: the HUD settings window, and the few settings worth having
     -- at hand, from their one declaration; a click changes the setting at once.
-    local HudSettings = require "AutoMindful/Hud/HudSettings"
+    local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
     window:show("hud")
     local toggle = setting(window, "Only show problems")
     assert(toggle and toggle.toggle == false and setting(window, "Show the Vitals panel") and setting(window, "Body figure").value == "When hurt")
@@ -730,7 +730,7 @@ passed("text stays inside the window at every font size, in every tab, idle and 
 
 -- The Body tab: real card rows over survivor models, at every font size --------
 do
-    local Treat = require "AutoMindful/Treat"
+    local Treat = require "SecondNature/Autopilot/Treat"
     -- Paused, nothing is treated: every Treat all (the card's, the Health tab's,
     -- the HUD's) asks Treat.allowed and is greyed out with this reason.
     local speedWas = UIManager
@@ -765,9 +765,9 @@ do
         {part=bodyPart(false, false), name="Right Forearm", danger=40, tone="bad", covered=false, bone=40000, boneSplinted=2000,
             plan={steps={}, missing={}, items={}, count=0, danger=40}, tags={{text="Broken bone", tone="bad", glyph="/"}}},
     }}
-    require("AutoMindful/Cards/Wounds").read = function() return wounds end
-    local Nutrition = require "AutoMindful/Nutrition"
-    local colors = require("AutoMindful/Theme").colors
+    require("SecondNature/Autopilot/Cards/Wounds").read = function() return wounds end
+    local Nutrition = require "SecondNature/Autopilot/Nutrition"
+    local colors = require("SecondNature/Autopilot/Theme").colors
     local band = Nutrition.band(76.4)
     local nutrition = {weight=76.4, calories=-640, carbs=-120, fat=410, protein=30, lossLine=-30, gainLine=880, perDay=-0.4,
         band=band, bandIndex=4, goal="balanced", setGoal="auto", restHour=55, burnHour=55, activity="resting", warmth=1.2,
@@ -775,10 +775,10 @@ do
         hover={food={calories=720, carbs=72, fat=45, protein=5}},
         events={{id="band3", text="Underweight", minutes=2900, tone="warn"}, {id="penaltyStarts", text="Low protein starts slowing Strength XP", minutes=7000, tone="bad"},
             {id="band2", text="Very underweight", minutes=25000, tone="bad"}}}
-    require("AutoMindful/Cards/Nutrition").read = function() return nutrition end
+    require("SecondNature/Autopilot/Cards/Nutrition").read = function() return nutrition end
     -- Strength going untrained speaks only in Coming up, with no card of its own.
-    require("AutoMindful/SkillDecay").card.read = function() return {{text="Strength loses XP (untrained)", minutes=30, tone="muted"}} end
-    require("AutoMindful/Cards/Moodles").read = function()
+    require("SecondNature/Autopilot/SkillDecay").card.read = function() return {{text="Strength loses XP (untrained)", minutes=30, tone="muted"}} end
+    require("SecondNature/Autopilot/Cards/Moodles").read = function()
         return {{name="Zen", label="Zen III", timer={tier=3, left=40, gone=200, span=100, next=2}},
             {name="MindfulState", label="Strong Mindfulness", timer={tier=2, left=12, gone=42, span=31, next=1, name="Strong Mindfulness"}},
             {name="HUNGRY", label="Very Hungry", level=3, severity=0.6, clock=true, measured=true, worse=1250},
@@ -822,7 +822,7 @@ do
     assert(rows(window, "text")[1].text == "Health 41%, bleeding from 1 part.", "the whole body first")
     local leg = rows(window, "wound")[1]
     assert(leg.sub == "Next: Take the old dressing off, then 4 more" and leg.buttons[1].text == "Treat")
-    local plainTip = require("AutoMindful/Theme").plain
+    local plainTip = require("SecondNature/Autopilot/Theme").plain
     assert(plainTip(leg.buttons[1].tip):find("1. Take the old dressing off", 1, true) and plainTip(leg.tip):find("4 steps, uses Tweezers", 1, true))
     local hand = rows(window, "wound")[2]
     assert(hand.sub == "Needs a suture needle, or a needle and thread, none nearby." and hand.buttons[1].text == "Dressing")
@@ -837,7 +837,7 @@ do
     -- Its broken bone too: the time a splint would give, then as it is, and its own entry in Coming up.
     assert(plainTip(forearm.tip):find("Bone mends in about %S+ %S+ %(.+ real%) once splinted; %S+ %S+ unsplinted%."), plainTip(forearm.tip))
     local boneEvent
-    for _, event in ipairs(require("AutoMindful/Cards/Wounds").events(wounds)) do
+    for _, event in ipairs(require("SecondNature/Autopilot/Cards/Wounds").events(wounds)) do
         if event.text == "Bone in the left forearm mends" then boneEvent = event end
     end
     assert(boneEvent and boneEvent.minutes == 40000)
@@ -845,7 +845,7 @@ do
     for _, row in ipairs(rows(window, "wound")) do if (row.title or row.text or ""):find("Right Forearm", 1, true) then brokenOnly = row end end
     assert(brokenOnly and brokenOnly.sub:find("^Bone mends in about %S+ %S+ once splinted %(.+ real%)%.$"), brokenOnly and brokenOnly.sub)
     local woundsEvent
-    for _, event in ipairs(require("AutoMindful/Cards/Wounds").events(wounds)) do
+    for _, event in ipairs(require("SecondNature/Autopilot/Cards/Wounds").events(wounds)) do
         if event.text == "Wounds on the left forearm heal" then woundsEvent = event end
     end
     assert(woundsEvent and woundsEvent.minutes == 50000, "as things stand, named as the wounds'")
@@ -967,7 +967,7 @@ passed("the Body tab: every card's rows fit at every font size and say what to d
 do
     -- Coloured spans read like the sentence they make: spaces where the text has
     -- them, punctuation on its word, and a word never split from what sticks to it.
-    local Theme = require "AutoMindful/Theme"
+    local Theme = require "SecondNature/Autopilot/Theme"
     charWidth = 7
     local function line(spans, width)
         local out = {}
@@ -1017,7 +1017,7 @@ assert(named(ours, "Yoga").toolTip.description == "Level 5, 40 of 100 XP" and no
 refuse.meditation = "Not while zombies are nearby."
 context = worldMenu({far}); wellness = context:getSubMenu(context.options[1].subOption); ours = wellness:getSubMenu(wellness.options[2].subOption)
 -- Why not, in amber.
-assert(named(ours, "Meditation").notAvailable and require("AutoMindful/Theme").plain(named(ours, "Meditation").toolTip.description) == "Not while zombies are nearby."
+assert(named(ours, "Meditation").notAvailable and require("SecondNature/Autopilot/Theme").plain(named(ours, "Meditation").toolTip.description) == "Not while zombies are nearby."
     and named(ours, "Meditation").toolTip.description:find("<RGB:", 1, true))
 refuse.meditation = nil
 WorldMenu.attach(context, player); WorldMenu.attach(context, player)
@@ -1050,7 +1050,7 @@ end
 -- The glass loop's broken glass: offered on glass only while the loop is on, chosen on the clicked square, then forgotten again;
 -- each option with an icon of its own in this menu.
 do
-    local Options, GlassLoop = require "AutoMindful/Options", require "AutoMindful/GlassLoop"
+    local Options, GlassLoop = require "SecondNature/Autopilot/Options", require "SecondNature/Autopilot/GlassLoop"
     local glassOn = Options.glassLoop
     local glass = here:getSquare()
     glass.getBrokenGlass = function() return {} end
@@ -1224,7 +1224,7 @@ do
     end
     for _, group in ipairs({"rotation", "capped", "recovery"}) do opened(function() w:openMinimumMenu(group) end, "minimum " .. group) end
     -- The care entries and the HUD's right-click.
-    local CareMenu, Hud = require "AutoMindful/CareMenu", require "AutoMindful/Hud/Hud"
+    local CareMenu, Hud = require "SecondNature/Autopilot/CareMenu", require "SecondNature/Autopilot/Hud/Hud"
     local part = {bandaged=function() return true end, getBandageType=function() return "Base.Bandage" end, isBandageDirty=function() return true end}
     local function dressing(name, tex) return {name=name, where="carried", item={getTex=function() return tex end}} end
     local sameTex = {getName=function() return "Item_Rag" end}

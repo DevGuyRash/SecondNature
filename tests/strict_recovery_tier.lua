@@ -1,10 +1,10 @@
 -- The actual Recovery scheduler, with native action/clock/receipt boundaries doubled.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
-local Options=require "AutoMindful/Options"
-local Facts=require "AutoMindful/WellnessFacts"
+SecondNatureContractHarnessOnly=nil
+local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
+local Options=require "SecondNature/Autopilot/Options"
+local Facts=require "SecondNature/Autopilot/WellnessFacts"
 CharacterStat.STRESS,CharacterStat.INTOXICATION="STRESS","INTOXICATION"
 local enabled,select,provider,speed
 Options.strictRecoveryTier=function() return enabled end
@@ -59,7 +59,7 @@ local function target(p,kind,tier,current)
     assert(status.active and not status.cycle and p.data.AutoMindfulLastCompleted=="yoga")
 end
 local function untouched(p,a)
-    assert(head(p)==a and p.nativeHead==a.action and a.begins==1 and not a.autoMindfulOwner and not a.stopped and not a.cancelled)
+    assert(head(p)==a and p.nativeHead==a.action and a.begins==1 and not a.secondNatureOwner and not a.stopped and not a.cancelled)
 end
 for _,kind in ipairs({"Meditation","Yoga"}) do
     local menu=ZenWellnessContextMenu.Options[kind]
@@ -101,7 +101,7 @@ test("strict Meditation survives ordinary relief and stops on real Value, not HU
     badge(p,"meditation",.2)
     step(p); target(p,"meditation",2,1); assert(head(p)==a)
     badge(p,"meditation",.4)
-    step(p); assert(a.stopped and not a.autoMindfulFinished and not head(p) and not C.status(p).tierGoal)
+    step(p); assert(a.stopped and not a.secondNatureFinished and not head(p) and not C.status(p).tierGoal)
     badge(p,"meditation",0); steps(p,15,30000)
     assert(count(p,"Meditation")==1 and C.status(p).active and #p.cards==0)
     C.stop(p)
@@ -152,7 +152,7 @@ end)
 
 test("a distant book cannot churn a strict course; a readable local book takes priority",function()
     local p=survivor(); p.values.STRESS=.60
-    local nearby=require "AutoMindful/Nearby"
+    local nearby=require "SecondNature/Autopilot/Nearby"
     local previousFind,previousSearch=nearby.find,Options.searchNearby
     local shelf=T.container(6,0)
     local book=T.add(shelf,T.item("Literature",{boredom=-40,data={literatureTitle="StrictRemote"}}))

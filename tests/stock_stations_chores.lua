@@ -96,7 +96,7 @@ check("media XP is 50 x the amount, none at or above LevelForMediaXPCutoff (3 by
     has(lua("shared/Sandbox/Apocalypse.lua"), "LevelForMediaXPCutoff = 3,")
     local game = {}
     for code, perk in interactions:gmatch("Interactions%.(%u%u%u) = function%(_player, _amount%) doSkill%([^\n]-Perks%.(%a+)%); end") do game[code] = perk end
-    local source = readFile("mods/SecondNature/common/media/lua/client/AutoMindful/Media.lua")
+    local source = readFile("mods/SecondNature/common/media/lua/client/SecondNature/Autopilot/Media.lua")
     local codes = source:sub(source:find("Media.codes = ", 1, true), source:find("local number, try", 1, true))
     local ours, n = {}, 0
     for code, perk in codes:gmatch("(%u%u%u) = \"(%a+)\"") do ours[code] = perk; n = n + 1 end
@@ -110,7 +110,7 @@ check("media XP is 50 x the amount, none at or above LevelForMediaXPCutoff (3 by
 end)
 
 -- The scenarios, with the installed ISRadioInteractions paying the media XP.
-AutoMindfulStockMedia = media
+SecondNatureStockMedia = media
 assert(loadfile("tests/stations_chores.lua"))()
 
 print("PASS " .. checks .. " stock station chore cases")

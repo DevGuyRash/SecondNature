@@ -10,11 +10,11 @@
 local D = loadTest and loadTest("hud_doubles.lua") or assert(loadfile("tests/hud_doubles.lua"))()
 local player, values, close = D.player, D.values, D.close
 
-local Metrics = require "AutoMindful/Hud/Metrics"
-local HudSettings = require "AutoMindful/Hud/HudSettings"
-local Style = require "AutoMindful/Hud/Style"
-local Hud = require "AutoMindful/Hud/Hud"
-local Theme = require "AutoMindful/Theme"
+local Metrics = require "SecondNature/Autopilot/Hud/Metrics"
+local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
+local Style = require "SecondNature/Autopilot/Hud/Style"
+local Hud = require "SecondNature/Autopilot/Hud/Hud"
+local Theme = require "SecondNature/Autopilot/Theme"
 
 do
     -- Every stat the game registers is a metric, another mod's too (in Other,
@@ -57,7 +57,7 @@ do
     assert(Metrics.value(knox, player) == 0 and not knox.percent, "nothing to count down")
     -- A metric the game draws no picture for gets one of Second Nature's own
     -- (the Knox infection shares Infection's); one the game has keeps the game's.
-    local dir = "media/ui/AutoMindful/hud/icons/"
+    local dir = "media/ui/SecondNature/hud/icons/"
     assert(all.heat.icon == dir .. "heat.png" and all.knox.icon == dir .. "infection.png" and all.weight.icon == dir .. "weight.png")
     assert(all.HUNGER.icon == "media/ui/Moodles/48/Status_Hunger.png")
     -- (The game's Lua has no files to open: checked in standard Lua.)
@@ -120,7 +120,7 @@ do
     -- Carried: 6 of 12 is half, no problem; past what can be carried (the Heavy Load line, 1) it is.
     assert(not Metrics.problem(all.carry, 0.5) and Metrics.problem(all.carry, 1.1) and all.carry.format(0.5, player) == "6.0 / 12")
     -- Body weight in its band: 45 kg red, 80 healthy. Calories between the game's lines are fine.
-    local Nutrition = require "AutoMindful/Nutrition"
+    local Nutrition = require "SecondNature/Autopilot/Nutrition"
     assert(Metrics.tone(all.weight, 45) == "bad" and Nutrition.band(45).tone == "bad" and Metrics.tone(all.weight, 80) == "good")
     local gain, loss = Nutrition.lines(80, false, false)
     assert(not Metrics.problem(all.calories, (gain + loss) / 2, nil, player) and Metrics.problem(all.calories, loss - 100, nil, player))
@@ -492,7 +492,7 @@ do
     -- Segments: split at the moodle's lines as the bar reads (Hunger counts
     -- up: its lines 0.15, 0.25, 0.45, 0.7 where they are; counting down, the
     -- other way round, at 0.3, 0.55, 0.75, 0.85).
-    local clock = require "AutoMindful/MoodleClock"
+    local clock = require "SecondNature/Autopilot/MoodleClock"
     values.Hunger = 0.2
     clock.sample(player, 0)
     values.Hunger = 0.3
@@ -749,8 +749,8 @@ end
 do
     -- The body figure. Wounds come from Wounds.read (its own tests cover the
     -- rules); here a list stands in for it.
-    local Wounds = require "AutoMindful/Wounds"
-    local CareMenu = require "AutoMindful/CareMenu"
+    local Wounds = require "SecondNature/Autopilot/Wounds"
+    local CareMenu = require "SecondNature/Autopilot/CareMenu"
     local wounds = {}
     local realOpen = CareMenu.openGameMenu
     Wounds.read = function() return wounds end
@@ -878,7 +878,7 @@ do
     -- Treat all on the figure's menus: absent with nothing to treat, one request for every wound
     -- (a nil part, as the Wounds card's Treat all asks), greyed out with the reason when not allowed.
     do
-        local Treat = require "AutoMindful/Treat"
+        local Treat = require "SecondNature/Autopilot/Treat"
         local plan, allow, request = Treat.plan, Treat.allowed, Treat.request
         local requests, allowed = {}, true
         Treat.plan = function() return {count = 2, steps = {}, missing = {}, items = {}} end
@@ -904,7 +904,7 @@ do
         allowed = true
         -- On a part with no game menu to give: the part's care entries and Treat all.
         CareMenu.openGameMenu = function() return false end
-        local CareMenuReal = require "AutoMindful/CareMenu"
+        local CareMenuReal = require "SecondNature/Autopilot/CareMenu"
         local fill = CareMenuReal.fill
         CareMenuReal.fill = function() end
         D.menus = {}
@@ -1096,7 +1096,7 @@ do
     HudSettings.set(0, "body", "off")
     Hud.sync(player)
     local realTexture = getTexture
-    getTexture = function(path) if path == "media/ui/AutoMindful/hud/skills/Strength.png" then return {} end end
+    getTexture = function(path) if path == "media/ui/SecondNature/hud/skills/Strength.png" then return {} end end
     -- What the game ties to a skill, as Java lists: skill books (an item's
     -- SkillTrained; the lowest volume's icon), traits and professions (their
     -- XP boosts, as transformIntoKahluaTable makes them, and their icons).
@@ -1203,7 +1203,7 @@ do
     -- another skill's books share); else a good moodle of its name
     -- (the modded Feasting perk, FoodEaten: Well fed), never a bad one
     -- (Endurance: Exhausted); a mod or later art can name a texture for any metric.
-    assert(all["perk:Strength"].icon == "media/ui/AutoMindful/hud/skills/Strength.png")
+    assert(all["perk:Strength"].icon == "media/ui/SecondNature/hud/skills/Strength.png")
     assert(all["perk:Carpentry"].icon == "Item_BookCarpentry1", tostring(all["perk:Carpentry"].icon))
     assert(all["perk:Fitness"].icon == "trait_athletic", tostring(all["perk:Fitness"].icon))
     assert(all["perk:Sprinting"].icon == "trait_jogger", tostring(all["perk:Sprinting"].icon))

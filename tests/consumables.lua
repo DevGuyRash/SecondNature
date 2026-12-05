@@ -192,7 +192,7 @@ local function recipe(outputs, needsTool)
     return result
 end
 
-local C = require "AutoMindful/Consumables"
+local C = require "SecondNature/Autopilot/Consumables"
 local count = 0
 local function check(name, run)
     setup()

@@ -1,16 +1,16 @@
 -- Autopilot when nothing needs doing: the real scheduler, with native actions,
 -- clock and Lifestyle doubled. Expected values come from the game's and
 -- Lifestyle's own rules, cited where they are used.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
-local Options=require "AutoMindful/Options"
-local Presence=require "AutoMindful/Presence"
-local Facts=require "AutoMindful/WellnessFacts"
-local Supplies=require "AutoMindful/Supplies"
-local Idle=require "AutoMindful/Idle"
-local Recovery=require "AutoMindful/Recovery"
+SecondNatureContractHarnessOnly=nil
+local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
+local Options=require "SecondNature/Autopilot/Options"
+local Presence=require "SecondNature/Autopilot/Presence"
+local Facts=require "SecondNature/Autopilot/WellnessFacts"
+local Supplies=require "SecondNature/Autopilot/Supplies"
+local Idle=require "SecondNature/Autopilot/Idle"
+local Recovery=require "SecondNature/Autopilot/Recovery"
 CharacterStat.STRESS,CharacterStat.UNHAPPINESS="STRESS","UNHAPPINESS"
 local switches
 Options.idlePrepare=function() return switches.prepare end
@@ -446,10 +446,10 @@ end)
 -- The Cooking job: Autopilot asked to cook ------------------------------------
 
 test("Cooking starts as Autopilot asked to cook, ends into plain Autopilot, and stops like any job",function()
-    local Kitchen=require "AutoMindful/Kitchen"
-    local Jobs=require "AutoMindful/Jobs"
-    local Registry=require "AutoMindful/Registry"
-    local Alerts=require "AutoMindful/Alerts"
+    local Kitchen=require "SecondNature/Autopilot/Kitchen"
+    local Jobs=require "SecondNature/Autopilot/Jobs"
+    local Registry=require "SecondNature/Autopilot/Registry"
+    local Alerts=require "SecondNature/Autopilot/Alerts"
     local realNotice,notice=Alerts.notice,nil
     Alerts.notice=function(_,title,detail) notice=title..": "..detail end
     local keepGate=Presence.policy.explore

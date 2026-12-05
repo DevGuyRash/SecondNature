@@ -1,13 +1,13 @@
 -- The controller, supplies, and relief policy are real. Engine, queue and
 -- Lifestyle effects are explicit fixture boundaries. Never write a stat to
--- simulate an AutoMindful effect; fixture changes represent native readbacks.
-AutoMindfulContractHarnessOnly=true
+-- simulate a Second Nature effect; fixture changes represent native readbacks.
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
-local Options=require "AutoMindful/Options"
-local Facts=require "AutoMindful/WellnessFacts"
-local Nearby=require "AutoMindful/Nearby"
+SecondNatureContractHarnessOnly=nil
+local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
+local Options=require "SecondNature/Autopilot/Options"
+local Facts=require "SecondNature/Autopilot/WellnessFacts"
+local Nearby=require "SecondNature/Autopilot/Nearby"
 local provider=Facts.version
 Options.practiceCare=function() return true end
 function getModInfoByID(id) if id=="LifestyleHobbies" and provider then return {getModVersion=function() return provider end} end end
@@ -222,7 +222,7 @@ do
     assert(head(p)==relaxing and not relaxing.stopped,"Mild preventive water may not break a useful active practice")
     p.values.THIRST=.16
     local drink=await(p,"drink")
-    assert(relaxing.stopped and not relaxing.autoMindfulFinished)
+    assert(relaxing.stopped and not relaxing.secondNatureFinished)
     drink:perform(); C.stop(p)
 end
 print("PASS a small need is met before sleep but never breaks an ongoing relief action; ordinary water still wins")

@@ -4,19 +4,19 @@
 -- what this checks is the decision: when the survivor goes out and when it waits, that it crouches both
 -- ways and shuts the door behind it, takes what it needs in one visit, and what it does when something
 -- followed it back in (the player here, the player away).
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
+SecondNatureContractHarnessOnly=nil
+local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
 local World=loadTest and loadTest("place_world.lua") or assert(loadfile("tests/place_world.lua"))()
-local stub=require "AutoMindful/Nearby"
-package.loaded["AutoMindful/Nearby"]=nil
-local real=require "AutoMindful/Nearby"
+local stub=require "SecondNature/Autopilot/Nearby"
+package.loaded["SecondNature/Autopilot/Nearby"]=nil
+local real=require "SecondNature/Autopilot/Nearby"
 for key,value in pairs(real) do stub[key]=value end
-package.loaded["AutoMindful/Nearby"]=stub
-local Options=require "AutoMindful/Options"
-local Recovery=require "AutoMindful/Recovery"
-local Outdoors=require "AutoMindful/Outdoors"
+package.loaded["SecondNature/Autopilot/Nearby"]=stub
+local Options=require "SecondNature/Autopilot/Options"
+local Recovery=require "SecondNature/Autopilot/Recovery"
+local Outdoors=require "SecondNature/Autopilot/Outdoors"
 Options.searchNearby=function() return true end
 Options.searchRadius=function() return 10 end
 local setting={trips="quiet",quietly=true}
@@ -598,7 +598,7 @@ do
     T.add(crate,T.item("Food",{hunger=-.9,baseHunger=-.9,calories=600}))
     p.available={crate}
     Outdoors.forget(p)
-    local Log=require "AutoMindful/Log"
+    local Log=require "SecondNature/Autopilot/Log"
     local event,rejections,rejection=Log.event,0,nil
     Log.event=function(pl,name,...)
         if name=="trip.reject" then rejections=rejections+1; for i=1,select("#",...),2 do if select(i,...)=="reason" then rejection=select(i+1,...) end end end
@@ -636,7 +636,7 @@ end
 print("PASS a walk more than twice the search radius long puts the target out of reach")
 
 -- ======================================================================= after the reviews
-local ScoutMemory=require "AutoMindful/ScoutMemory"
+local ScoutMemory=require "SecondNature/Autopilot/ScoutMemory"
 local function doorBetween(x1,y1,x2,y2,z) return World.square(x1,y1,z or 0):getDoorTo(World.square(x2,y2,z or 0)) end
 
 -- A remembered yard crate is still outside: the setting, and the shutting of the door, apply to it as to one just found.
@@ -800,7 +800,7 @@ do
     assert(p:getSquare()==at and at:getX()>=10,"Stop leaves the survivor where it is, outside")
     local ledger=Outdoors.ledger(p)
     assert(ledger and #ledger.cars==1 and #ledger.doors==1,"the car and the front door are on the ledger")
-    assert(p.data.AutoMindfulOpened==nil,"nothing was put in the survivor's own data")
+    assert(p.data.SecondNatureOpened==nil,"nothing was put in the survivor's own data")
     assert(files[Outdoors.ledgerFile] and files[Outdoors.ledgerFile]:find("Base.CarNormal",1,true),"the ledger is in a file of its own")
     Outdoors.reloadLedger(p)
     assert(#Outdoors.ledger(p).cars==1 and #Outdoors.ledger(p).doors==1,"read back from it, as a new session does")
@@ -1078,7 +1078,7 @@ do
         if state.shelter then break end
     end
     assert(state.shelter,"sheltering")
-    local Supplies=require "AutoMindful/Supplies"
+    local Supplies=require "SecondNature/Autopilot/Supplies"
     local returnAction=Supplies.returnAction
     Supplies.returnAction=function(pl,loan) return T.action(pl,"returnLoan",function() loan.done=true end),nil,false end
     state.loans[#state.loans+1]={}
@@ -1396,7 +1396,7 @@ do
     begin(p,true)
     p.zombies=1; zombie(18,7)                          -- in the street, eleven tiles off, in view
     local state=C.stateFor(p)
-    local Recovery=require "AutoMindful/Recovery"
+    local Recovery=require "SecondNature/Autopilot/Recovery"
     for _=1,80 do T.tick(p); if count(p,"eat")>=1 then break end end
     assert(count(p,"ISWalkToTimedAction")>=1 and count(p,"eat")>=1,"it walked to the pantry and ate, with a zombie in view outside")
     assert(Recovery.readGuard(p,state)=="wary" and state.guard.window==true,"a zombie in the street is a guard that scouting and the forecast look past")
@@ -1587,10 +1587,10 @@ do
     Outdoors.forget(p,true)
     begin(p,true)
     p.zombies=1; zombie(18,7)
-    local Presence=require "AutoMindful/Presence"
+    local Presence=require "SecondNature/Autopilot/Presence"
     local state=C.stateFor(p)
     T.tick(p)
-    local Recov=require "AutoMindful/Recovery"
+    local Recov=require "SecondNature/Autopilot/Recovery"
     Recov.readGuard(p,state)
     assert(state.guard and state.guard.level=="wary" and state.guard.window,"the guard is there, marked as seen from inside")
     assert(not Recov.permit(p,state,"explore",T.now),"idle work and practice are held back by it as before")

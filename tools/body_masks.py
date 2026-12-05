@@ -3,13 +3,13 @@
 Input: one silhouette per figure (art/hud/male.png, art/hud/female.png), the
 shape in white on a transparent background (or white on black, read by
 brightness). Output, for each figure, under
-mods/SecondNature/common/media/ui/AutoMindful/hud/<figure>/:
+mods/SecondNature/common/media/ui/SecondNature/hud/<figure>/:
 
 - body.png: the whole silhouette, white with soft edges, on a fixed canvas;
 - outline.png: a soft ring along the silhouette's edge;
 - <BodyPartType>.png: that part of the silhouette, trimmed to its box;
 
-and AutoMindful/Hud/BodyRegions.lua with every part's box on the canvas, so
+and SecondNature/Autopilot/Hud/BodyRegions.lua with every part's box on the canvas, so
 the HUD draws each part exactly where it lies on body.png.
 
 The parts follow the game's BodyPartType and the mod's front-view grid
@@ -28,8 +28,8 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "mods/SecondNature/common/media/ui/AutoMindful/hud"
-LUA = ROOT / "mods/SecondNature/common/media/lua/client/AutoMindful/Hud/BodyRegions.lua"
+UI = ROOT / "mods/SecondNature/common/media/ui/SecondNature/hud"
+LUA = ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Autopilot/Hud/BodyRegions.lua"
 CANVAS = (400, 900)  # width, height: the figure fits inside with a margin
 MARGIN = 10
 PARTS = ["Head", "Neck", "Torso_Upper", "Torso_Lower", "Groin",

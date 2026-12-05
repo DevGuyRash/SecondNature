@@ -9,12 +9,12 @@
 local D = loadTest and loadTest("hud_doubles.lua") or assert(loadfile("tests/hud_doubles.lua"))()
 local player, close = D.player, D.close
 -- The mod's options have their own tests: the HUD key unset here.
-package.loaded["AutoMindful/Options"] = {hudKey = function() return 0 end}
+package.loaded["SecondNature/Autopilot/Options"] = {hudKey = function() return 0 end}
 
-local HudSettings = require "AutoMindful/Hud/HudSettings"
-local Metrics = require "AutoMindful/Hud/Metrics"
-local Hud = require "AutoMindful/Hud/Hud"
-local Studio = require "AutoMindful/Hud/Studio"
+local HudSettings = require "SecondNature/Autopilot/Hud/HudSettings"
+local Metrics = require "SecondNature/Autopilot/Hud/Metrics"
+local Hud = require "SecondNature/Autopilot/Hud/Hud"
+local Studio = require "SecondNature/Autopilot/Hud/Studio"
 
 -- Before any setting changes (a game just loaded), the revision caches are stamped with is already a number.
 assert(HudSettings.revision == 0, tostring(HudSettings.revision))

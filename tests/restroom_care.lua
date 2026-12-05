@@ -174,7 +174,7 @@ else
         m:addOptionOnTop(getText("ContextMenu_Toilet_Ground"),w,function(_,_,paper)a.toiletpaperItem=paper;ISTimedActionQueue.add(a)end,p,a.toiletpaperItem,"good")
     end}
 end
-local R=require "AutoMindful/RestroomCare"
+local R=require "SecondNature/Autopilot/RestroomCare"
 local function reset()
     p=player();client=false;reads=0;updates=0;zombies=nil;disturb=nil;area=nil;owner=nil;SandboxVars.Text.DividerHygiene=true
     SandboxVars.LSHygiene.NotEmbarrassed=false

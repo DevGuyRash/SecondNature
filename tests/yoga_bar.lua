@@ -57,8 +57,8 @@ local samples = {[survivor]={0,3,12}, [other]={10,nil,nil}}
 local calls={}
 HiddenSkills={getSkill=function(p,id) assert(id=="Yoga"); calls[p]=(calls[p] or 0)+1; return samples[p] end}
 getSpecificPlayer=forbidden -- display must use parent.char, not look up another local survivor
-local Bar=require "AutoMindful/YogaSkillBar"
-assert(Bar==AutoMindful.YogaSkillBar)
+local Bar=require "SecondNature/Autopilot/YogaSkillBar"
+assert(Bar==SecondNature.autopilot.YogaSkillBar)
 local pane={char=survivor,progressBars={}}
 local bar=Bar:new(12,80,0,0,1,{getType=forbidden},pane)
 pane.progressBars[1]=bar

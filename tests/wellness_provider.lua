@@ -1,9 +1,9 @@
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C=AutoMindfulTest,AutoMindfulTest.controller
-local Tiers=require "AutoMindful/TierTargets"
-local Facts=require "AutoMindful/WellnessFacts"
+SecondNatureContractHarnessOnly=nil
+local T,C=SecondNatureTest,SecondNatureTest.controller
+local Tiers=require "SecondNature/Autopilot/TierTargets"
+local Facts=require "SecondNature/Autopilot/WellnessFacts"
 local version=Facts.version
 function getModInfoByID(id)
     assert(id=="LifestyleHobbies")

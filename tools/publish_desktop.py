@@ -23,7 +23,7 @@ def publish(game: Path, stage: Path, item_id: str) -> None:
         "STEAM_USERNAME", "STEAM_CONFIG_VDF"}}
     environment.update(LD_LIBRARY_PATH=f"{game}:{game / 'natives'}:{game / 'jre64/lib'}",
         SteamAppId="108600", SteamGameId="108600")
-    with tempfile.TemporaryDirectory(prefix="automindful-desktop-publish-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="secondnature-desktop-publish-") as temporary:
         root = Path(temporary)
         notes = root / "notes.txt"
         notes.write_text(record["changeNote"], encoding="utf-8")

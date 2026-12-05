@@ -6,13 +6,13 @@
 -- With the 200 cushion the trigger is line + 200 and a top-up aims 300 past it:
 --   60 kg on More: trigger 400, so 100 calories asks for 400 + 300 - 100 = 600.
 --   80 kg inside the healthy band on Auto: trigger 200, so 100 asks for 200 + 300 - 100 = 400.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
-local Options=require "AutoMindful/Options"
-local Needs=require "AutoMindful/SurvivalNeeds"
-local Diet=require "AutoMindful/Diet"
+SecondNatureContractHarnessOnly=nil
+local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
+local Options=require "SecondNature/Autopilot/Options"
+local Needs=require "SecondNature/Autopilot/SurvivalNeeds"
+local Diet=require "SecondNature/Autopilot/Diet"
 local goal="auto"
 Options.dietGoal=function() return goal end
 Options.practiceCare=function() return false end
@@ -101,8 +101,8 @@ end
 print("PASS no meal when the game says the survivor cannot eat more")
 
 do -- The calorie target is the optional diet meal's alone: ordinary hunger plans portions as before.
-    local Consumables=require "AutoMindful/Consumables"
-    local Recovery=require "AutoMindful/Recovery"
+    local Consumables=require "SecondNature/Autopilot/Consumables"
+    local Recovery=require "SecondNature/Autopilot/Recovery"
     local p=new(80,-2000); p.values.HUNGER=.16
     local description={hungerEffect=.8,thirstEffect=0,calories=320}
     local plan=Consumables.plan(p,description,"food")

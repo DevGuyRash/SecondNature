@@ -14,7 +14,7 @@ local player = {getModData = function() return data end, getPerkLevel = function
     getXp = function() return {getXP = function() return xp end} end,
     getNutrition = function() return {canAddFitnessXp = function() return not fitnessHeld end} end}
 
-local SkillDecay = require "AutoMindful/SkillDecay"
+local SkillDecay = require "SecondNature/Autopilot/SkillDecay"
 local function plain(text) return (text:gsub(" <RGB:[%d%.,]+> ", "")) end
 
 do

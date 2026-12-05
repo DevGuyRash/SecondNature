@@ -136,11 +136,11 @@ test("stock entry is intentionally not a painkiller guard",function()
     -- Production selector must require Base.Pills; stock takePill alone cannot
     -- distinguish painkillers from other medicines or consumable substances.
 end)
--- Run the real stock menu, timed action and AutoMindful medication guard
+-- Run the real stock menu, timed action and Second Nature medication guard
 -- together. Model Java JustTookPill's separate vitamin/analgesic branches and
 -- the network arrival of the positive effect/delta explicitly.
 package.path='mods/SecondNature/common/media/lua/client/?.lua;'..package.path
-local PainCare=require "AutoMindful/PainCare"
+local PainCare=require "SecondNature/Autopilot/PainCare"
 CharacterStat={PAIN="pain",INTOXICATION="intox"}
 function instanceof(i,k) return i and i.drainable and k=="DrainableComboItem" end
 ISInventoryPaneContextMenu.transferIfNeeded=function() end
@@ -215,10 +215,10 @@ test("an exact stock MP pill can confirm after a foreign successor, then only re
     local p,_,bottle=medFixture()
     local state={}
     assert(tickPain(p,state,0) and PainCare.queue(p,state,bottle,0))
-    local a=p.queue[1]; native(a); a.autoMindfulOwner=state; a:start()
+    local a=p.queue[1]; native(a); a.secondNatureOwner=state; a:start()
     local successor={Type="NativePlayerAction"}
     ISTimedActionQueue.add(successor)
-    a:perform(); a.autoMindfulFinished=true
+    a:perform(); a.secondNatureFinished=true
     assert(p.queue[1]==successor and p.doseCalls==0 and bottle.uses==10)
     assert(not tickPain(p,state,250))
     PainCare.detach(p,state,250)
@@ -228,7 +228,7 @@ test("an exact stock MP pill can confirm after a foreign successor, then only re
     client,server=true,false
     p.netEffect,p.netDelta=p.pendingEffect,.45
     assert(not tickPain(p,state,1000) and p.data.AutoMindfulPainCare.phase=="active")
-    assert(p.queue[1]==successor and not successor.autoMindfulOwner and p.doseCalls==1 and bottle.uses==9)
+    assert(p.queue[1]==successor and not successor.secondNatureOwner and p.doseCalls==1 and bottle.uses==9)
     p.queue={}
     p.netEffect,p.netDelta=-.2,.45
     assert(not tickPain(p,state,1500) and not tickPain(p,state,2500))

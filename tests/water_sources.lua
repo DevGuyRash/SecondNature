@@ -55,7 +55,7 @@ else
     function ISTakeWaterAction:isValid() return self.waterObject:hasFluid() and not self.character:hasFullInventory() end
 end
 
-local Sources = require "AutoMindful/WaterSources"
+local Sources = require "SecondNature/Autopilot/WaterSources"
 local function square(x,y,z)
     local result = {x=x, y=y, z=z or 0, objects=list({}), world=list({})}
     function result:getX() return self.x end
@@ -291,11 +291,11 @@ test("nearby previews honor collection permission and avoid counting ground bott
     function getPlayerInventory() return {} end
     function getPlayerLoot() return {refreshBackpacks=function() end} end
     ISInventoryPaneContextMenu.getContainers = function() return list({inventory, floor}) end
-    package.loaded["AutoMindful/Consumables"] = {inspect=function(_, item)
+    package.loaded["SecondNature/Autopilot/Consumables"] = {inspect=function(_, item)
         return {food=false, water=item == bottle.item}
     end}
     SandboxVars = {Yoga={RequiresMat=false}}
-    local supplies = require "AutoMindful/Supplies"
+    local supplies = require "SecondNature/Autopilot/Supplies"
     local preview = supplies.report(p, true, false)
     assert(preview.water == 0 and preview.nearbyWater == 3 and preview.nearbyWaterSourceCount == 3)
     assert(table.concat(preview.warnings, " "):find("collection is off"))

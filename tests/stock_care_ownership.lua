@@ -1,9 +1,9 @@
 -- Real installed stock queue, path, drinking and clothing Lua. Only the
 -- Java action stack, replicated equipment, and item/world handles are doubles.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C=AutoMindfulTest,AutoMindfulTest.controller
+SecondNatureContractHarnessOnly=nil
+local T,C=SecondNatureTest,SecondNatureTest.controller
 local function stock(path)
     if loadUpstream then return loadUpstream(path) end
     return assert(loadfile(assert(arg[1],"Pass the installed game media directory").."/lua/"..path))()
@@ -119,7 +119,7 @@ local function perform(p,a,apply)
     a:perform()
 end
 local function tick(p,count) for _=1,count or 1 do T.tick(p,false) end end
-local nearby, options=require "AutoMindful/Nearby",require "AutoMindful/Options"
+local nearby, options=require "SecondNature/Autopilot/Nearby",require "SecondNature/Autopilot/Options"
 local function route(mode)
     local p=player(); p.values.THIRST=.35
     options.searchNearby=function() return true end
@@ -197,7 +197,7 @@ test("outbound native failure keeps foreign identities and order until Java drai
     local workout,map=action(p,"AutoAllExercise"),action(p,"ISReadWorldMap")
     ISTimedActionQueue.add(workout); ISTimedActionQueue.add(map)
     p.pathResult=BehaviorResult.Failed; walk:update()
-    assert(walk.nativeRequestedStop and walk.autoMindfulPathFailed)
+    assert(walk.nativeRequestedStop and walk.secondNaturePathFailed)
     local q=queue(p)
     walk:stop()
     assert(#q.queue==3 and q.queue[1]==walk and q.queue[2]==workout and q.queue[3]==map
@@ -206,7 +206,7 @@ test("outbound native failure keeps foreign identities and order until Java drai
     p.nativeHead=nil; q:tick()
     assert(head(p)==workout and workout.starts==1 and not map.starts)
     perform(p,workout); assert(head(p)==map and map.starts==1)
-    perform(p,map); assert(not head(p) and not q.autoMindfulHandoff)
+    perform(p,map); assert(not head(p) and not q.secondNatureHandoff)
 end)
 
 test("a waiter appended inside outbound stop survives; released world cancel stays canceled",function()
@@ -215,7 +215,7 @@ test("a waiter appended inside outbound stop survives; released world cancel sta
     p.onCancelRoute=function() ISTimedActionQueue.add(map) end
     p.cancelInput=true
     walk:update()
-    assert(walk.nativeRequestedStop and not walk.autoMindfulPathFailed)
+    assert(walk.nativeRequestedStop and not walk.secondNaturePathFailed)
     walk:stop(); p.cancelInput=false
     assert(head(p)==walk and queue(p).queue[2]==map and not map.starts)
     p.nativeHead=nil; tick(p)
@@ -228,14 +228,14 @@ test("manual movement interrupts a Autopilot route without an automatic walk bac
     local job=action(p,"UnrelatedWalkAndChop")
     ISTimedActionQueue.add(job)
     p.movementInput,p.running=true,true
-    walk:update(); assert(walk.nativeRequestedStop and not walk.autoMindfulPathFailed)
+    walk:update(); assert(walk.nativeRequestedStop and not walk.secondNaturePathFailed)
     walk:stop()
     p.movementInput,p.running=false,false
     p.square=T.square(5,2,1)
     local relocated=p.square
     p.values.THIRST=0
     p.nativeHead=nil; tick(p)
-    assert(C.status(p).active and head(p)==job and job.starts==1 and not job.autoMindfulOwner)
+    assert(C.status(p).active and head(p)==job and job.starts==1 and not job.secondNatureOwner)
     perform(p,job); tick(p,6)
     assert(C.status(p).active and not head(p) and p.square==relocated
         and C.status(p).phase=="recovery-idle" and #p.cards==0)
@@ -246,7 +246,7 @@ test("stock wear restores only the exact temporarily removed mask after a workou
     local p,mask,glasses=drinking()
     assert(not p:getWornItem(ItemBodyLocation.MASK))
     local workout=action(p,"AutoAllExercise"); ISTimedActionQueue.add(workout)
-    tick(p); assert(head(p)==workout and workout.starts==1 and workout.autoMindfulOwner==nil)
+    tick(p); assert(head(p)==workout and workout.starts==1 and workout.secondNatureOwner==nil)
     p.values.THIRST=0 -- no second drink needed while testing cleanup
     perform(p,workout)
     tick(p,4)
@@ -275,7 +275,7 @@ test("a manually chosen replacement mask stays on, with no automatic rewear",fun
     local replacement=clothing(p,ItemBodyLocation.MASK,"ReplacementRespirator")
     local manual=ISWearClothing:new(p,replacement)
     ISTimedActionQueue.add(manual)
-    tick(p); assert(head(p)==manual and not manual.autoMindfulOwner)
+    tick(p); assert(head(p)==manual and not manual.secondNatureOwner)
     p.values.THIRST=0
     perform(p,manual,true); tick(p,4)
     assert(p:getWornItem(ItemBodyLocation.MASK)==replacement and p.inventory:contains(old))
@@ -305,7 +305,7 @@ test("a server-delayed unequip and rewear both require observed equipment receip
     T.client=false
 end)
 
-local consumables=require "AutoMindful/Consumables"
+local consumables=require "SecondNature/Autopilot/Consumables"
 local function meal(p)
     function p.inventory:getFirstTagEvalRecurse() return nil end
     function p.inventory:getFirstTypeEvalRecurse() return nil end

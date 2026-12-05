@@ -40,16 +40,16 @@ CharacterStat={THIRST="THIRST",HUNGER="HUNGER"}
 local now=100000
 function getTimestampMs() return now end
 local entry,rejected,eaten
-package.loaded["AutoMindful/Log"]={event=function() end,change=function() end,error=function(_,where,message) error(where..": "..tostring(message)) end}
-package.loaded["AutoMindful/Snapshot"]={item=tostring,action=tostring}
+package.loaded["SecondNature/Autopilot/Log"]={event=function() end,change=function() end,error=function(_,where,message) error(where..": "..tostring(message)) end}
+package.loaded["SecondNature/Autopilot/Snapshot"]={item=tostring,action=tostring}
 local maskTracked
-package.loaded["AutoMindful/MaskRestore"]={capture=function(p) return p.mask end,track=function(mask,batch) maskTracked=#batch; return mask end}
-package.loaded["AutoMindful/Danger"]={read=function(p) return p.danger or "clear" end}
-package.loaded["AutoMindful/Supplies"]={choose=function(_,kind,nearby) assert(nearby==false,"Only what is carried"); return entry and entry.kind==kind and entry or nil end,
+package.loaded["SecondNature/Autopilot/MaskRestore"]={capture=function(p) return p.mask end,track=function(mask,batch) maskTracked=#batch; return mask end}
+package.loaded["SecondNature/Autopilot/Danger"]={read=function(p) return p.danger or "clear" end}
+package.loaded["SecondNature/Autopilot/Supplies"]={choose=function(_,kind,nearby) assert(nearby==false,"Only what is carried"); return entry and entry.kind==kind and entry or nil end,
     rejectScoutIntake=function(_,item) rejected=item end}
 local intake
-package.loaded["AutoMindful/Consumables"]={restoredThreshold=1e-6,consume=function(p) if intake then intake(p) end end}
-local Interject=require "AutoMindful/Interject"
+package.loaded["SecondNature/Autopilot/Consumables"]={restoredThreshold=1e-6,consume=function(p) if intake then intake(p) end end}
+local Interject=require "SecondNature/Autopilot/Interject"
 
 local function survivor()
     local p={stats={THIRST=.1,HUNGER=.1},moodles={}}
@@ -94,7 +94,7 @@ local function settle(p)
 end
 local function names(p)
     local out={}
-    for _,a in ipairs(ISTimedActionQueue.getTimedActionQueue(p).queue) do out[#out+1]=a.autoMindfulInterject and "chooser" or a.Type end
+    for _,a in ipairs(ISTimedActionQueue.getTimedActionQueue(p).queue) do out[#out+1]=a.secondNatureInterject and "chooser" or a.Type end
     return table.concat(out," ")
 end
 local function consider(p,state) return Interject.consider(p,state,ISTimedActionQueue.getTimedActionQueue(p).queue,now) end
@@ -199,7 +199,7 @@ do
     assert(consider(p,state)=="food"); finish(p); settle(p)
     assert(names(p)=="unmask eat mask chop2" and state.maskRestore==p.mask and maskTracked==3)
     local unmask=ISTimedActionQueue.getTimedActionQueue(p).queue[1]
-    finish(p); assert(unmask.autoMindfulFinished)
+    finish(p); assert(unmask.secondNatureFinished)
 end
 -- When not to.
 do

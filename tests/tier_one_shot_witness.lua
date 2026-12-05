@@ -1,9 +1,9 @@
 -- Independent lifecycle cases. All native players, actions and clock inputs
 -- are explicit doubles; this does not substitute for a live gameplay test.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
-local T, C = AutoMindfulTest, AutoMindfulTest.controller
+SecondNatureContractHarnessOnly = nil
+local T, C = SecondNatureTest, SecondNatureTest.controller
 
 local function queue(player)
     return ISTimedActionQueue.getTimedActionQueue(player).queue
@@ -47,7 +47,7 @@ do
     local handle = foreign.action
     step(player, 20)
     assert(queue(player)[1] == foreign and player.nativeHead == handle
-            and not foreign.stopped and not foreign.cancelled and not foreign.autoMindfulOwner,
+            and not foreign.stopped and not foreign.cancelled and not foreign.secondNatureOwner,
         "Preserve the foreign successor and its exact handle")
     assert(C.status(player).active, "Let admitted foreign work settle before completing")
     foreign:perform()

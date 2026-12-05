@@ -1,11 +1,11 @@
 -- Behaviors reported from real sessions or reproduced in review. Each block is
 -- the smallest situation that used to go wrong.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
-local N,R,O=require "AutoMindful/Nearby",require "AutoMindful/SurvivalRoute",require "AutoMindful/Options"
-local Facts=require "AutoMindful/WellnessFacts"
+SecondNatureContractHarnessOnly=nil
+local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
+local N,R,O=require "SecondNature/Autopilot/Nearby",require "SecondNature/Autopilot/SurvivalRoute",require "SecondNature/Autopilot/Options"
+local Facts=require "SecondNature/Autopilot/WellnessFacts"
 local function queue(p) return Q.getTimedActionQueue(p).queue end
 local function step(p,n) for _=1,n or 1 do T.now=T.now+250; C.update(p) end end
 local function count(p,kind) local n=0; for _,k in ipairs(p.history) do if k==kind then n=n+1 end end; return n end

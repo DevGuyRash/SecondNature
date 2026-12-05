@@ -6,12 +6,12 @@ for _, name in ipairs({"ISApplyBandage", "ISRemoveGlass", "ISRemoveBullet", "ISD
         "ISCleanBurn", "ISComfreyCataplasm", "ISGarlicCataplasm", "ISPlantainCataplasm"}) do
     package.loaded["TimedActions/" .. name] = true
 end
-package.loaded["AutoMindful/Fluids"] = {isWater = function(fluid) return fluid.water == true end}
+package.loaded["SecondNature/Autopilot/Fluids"] = {isWater = function(fluid) return fluid.water == true end}
 function getTimestampMs() return 0 end
 function instanceof(value, kind) return type(value) == "table" and value.kind == kind end
 ItemTag, ComponentType, Perks = {}, {FluidContainer = "fluid"}, {Doctor = "doctor"}
 
-local Dressings = require "AutoMindful/Dressings"
+local Dressings = require "SecondNature/Autopilot/Dressings"
 local roles = Dressings.roles
 
 local function item(kind, fluid)
@@ -117,7 +117,7 @@ print("PASS only dressings are washed, and never in the last drink")
 do
     -- What a recipe takes is read from the game's script: the dressings among
     -- its first item input (not tailoring material) and its fluid and amount.
-    local Dressings = require "AutoMindful/Dressings"
+    local Dressings = require "SecondNature/Autopilot/Dressings"
     ResourceType = {Item = "item", Fluid = "fluid"}
     local function script(name, bandage, category)
         return {getName = function() return name end, isCanBandage = function() return bandage end,

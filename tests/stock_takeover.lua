@@ -51,7 +51,7 @@ stock("client/TimedActions/ISInventoryTransferAction.lua")
 local RealTransfer = ISInventoryTransferAction
 ISInventoryTransferAction = DoubleTransfer
 stock("shared/TimedActions/ISDropWorldItemAction.lua")
-local ActionYield = assert(loadfile("mods/SecondNature/common/media/lua/client/AutoMindful/ActionYield.lua"))()
+local ActionYield = assert(loadfile("mods/SecondNature/common/media/lua/client/SecondNature/Autopilot/ActionYield.lua"))()
 
 -- ------------------------------------------------------------------ doubles
 local function list(values)

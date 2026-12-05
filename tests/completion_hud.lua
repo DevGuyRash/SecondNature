@@ -1,5 +1,5 @@
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
-local moduleName = "AutoMindful/CompletionHUD"
+local moduleName = "SecondNature/Autopilot/CompletionHUD"
 -- Observe only screen output and event registrations. No window/input API is mocked.
 local now, width, sm = 1000, 640, 16
 local players = {[0]={}, [1]={}}
@@ -54,10 +54,10 @@ local function find(name)
     for _, line in ipairs(drawn) do if line.text == name then return line end end
 end
 hud.show(0,card("LOOTBOX","Loot run complete","12 items moved"))
-hud.show(0,card("AUTOMINDFUL","Meditation session complete","6m 24s"))
+hud.show(0,card("SECOND NATURE","Meditation session complete","6m 24s"))
 paint(1150)
 assert(find("LOOTBOX") and find("Loot run complete").alpha == 1 and find("12 items moved"))
-assert(not find("AUTOMINDFUL") and #strokes == 2)
+assert(not find("SECOND NATURE") and #strokes == 2)
 local fullBar = blocks[#blocks].w
 paint(3000)
 assert(blocks[#blocks].w < fullBar and find("12 items moved").alpha == 1)
@@ -67,7 +67,7 @@ paint(5000); paint(5160)
 assert(not find("LOOTBOX") and find("Meditation session complete").alpha == 1 and #strokes > 2)
 hud.show(1,card("LOOTBOX","Loot run cancelled","0 items moved","stopped","Cancelled by you."))
 paint(5320)
-assert(find("AUTOMINDFUL").x < width and find("Cancelled by you.").x >= width)
+assert(find("SECOND NATURE").x < width and find("Cancelled by you.").x >= width)
 assert(find("Cancelled by you.").y + sm <= 510)
 print("PASS: per-survivor FIFO, distinct badges, four-second clock, meter and fade")
 -- Exercise wrap on a resized split viewport and at a larger font size.
@@ -86,7 +86,7 @@ paint(9001)
 assert(#drawn == 0 and #blocks == 0)
 hud.show(0,card("LOOTBOX","Other job",""))
 handlers.OnDisconnect(); paint(9020); assert(#drawn == 0)
-hud.show(0,card("AUTOMINDFUL","Other session",""))
+hud.show(0,card("SECOND NATURE","Other session",""))
 handlers.OnGameStart(); paint(9050); assert(#drawn == 0)
 hud.show(3,card("LOOTBOX","Missing player",""))
 paint(9110); assert(#drawn == 0)
@@ -96,7 +96,7 @@ print("PASS: resizes, dead slot cleanup, reconnect/world reset and click-through
 players[0]={}; width=640
 for _,fontSize in ipairs({16,21}) do
     sm=fontSize
-    for _,brand in ipairs({"AUTOMINDFUL","LOOTBOX"}) do
+    for _,brand in ipairs({"SECOND NATURE","LOOTBOX"}) do
         handlers.OnGameStart()
         hud.show(0,card(brand,"Session stopped","7m 56s | +91 Meditation XP","stopped"))
         paint(now+160)

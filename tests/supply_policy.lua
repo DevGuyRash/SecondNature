@@ -32,7 +32,7 @@ local function refreshSource(source)
     end
     return source
 end
-package.loaded["AutoMindful/WaterSources"] = {
+package.loaded["SecondNature/Autopilot/WaterSources"] = {
     scan=function()
         local result = {reason=sources.reason}
         for _, source in ipairs(sources) do if refreshSource(source) then result[#result + 1] = source end end
@@ -164,9 +164,9 @@ ISEatFoodAction={new=function(_,p,item,portion)
 end}
 ISTimedActionQueue={add=function(a) a:complete() end}
 function isClient() return false end
-local Supplies = require "AutoMindful/Supplies"
-local Consumables = require "AutoMindful/Consumables"
-Fluids = require "AutoMindful/Fluids"
+local Supplies = require "SecondNature/Autopilot/Supplies"
+local Consumables = require "SecondNature/Autopilot/Consumables"
+Fluids = require "SecondNature/Autopilot/Fluids"
 local function near(actual, expected) assert(math.abs(actual - expected) < 0.000001, tostring(actual) .. " differs from " .. tostring(expected)) end
 local passed = 0
 local function test(name, check) check(); passed=passed+1; print("PASS supply policy " .. name) end

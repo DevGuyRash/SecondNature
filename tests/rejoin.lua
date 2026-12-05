@@ -36,7 +36,7 @@ Events = {OnFETick = {Add = function() end}, OnGameStart = {Add = function() end
 
 local delayIndex, rejoinOn, intervalS, forMinutes, startOn = 3, true, 30, 60, true
 local seconds = {0, 5, 10, 15, 30, 60}
-package.loaded["AutoMindful/Options"] = {autoRejoin = function() return rejoinOn end, rejoinInstallMods = function() return true end,
+package.loaded["SecondNature/Autopilot/Options"] = {autoRejoin = function() return rejoinOn end, rejoinInstallMods = function() return true end,
     rejoinStart = function() return startOn end,
     rejoinDelayMs = function() return seconds[delayIndex] * 1000 end,
     rejoinIntervalMs = function() return intervalS * 1000 end,
@@ -104,8 +104,8 @@ local function reload()
     ConnectToServer.connect, ConnectToServer.OnConnected, ConnectToServer.secondNatureRejoin = originalConnect, originalOnConnected, nil
     ConnectToServer.onBackButton = originalBack
     ConnectToServer.OnConnectionStateChanged, ConnectToServer.OnConnectFailed = originalState, originalFailed
-    package.loaded["AutoMindful/Rejoin"] = nil
-    Rejoin = require "AutoMindful/Rejoin"
+    package.loaded["SecondNature/Autopilot/Rejoin"] = nil
+    Rejoin = require "SecondNature/Autopilot/Rejoin"
     Rejoin.install()
 end
 reload()
@@ -800,7 +800,7 @@ end
 print("PASS an automatic rejoin asks LuaBuddy to go past Click to Start, and nothing else does")
 
 do
-    local Log = require "AutoMindful/Log"
+    local Log = require "SecondNature/Autopilot/Log"
     Log.flush()
     Log.event(nil, "fixture.preDisconnect")
     assert(not (files[Log.fileName()] or ""):find("fixture.preDisconnect", 1, true))

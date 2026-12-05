@@ -10,18 +10,18 @@
 --     ISDisinfect pays nothing.
 -- What health does is this test world's own rule, so that every count can be worked out by hand: each shard wound takes 4 off
 -- overall health (100 - 4 x wounds).
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
+SecondNatureContractHarnessOnly = nil
 local G = loadTest and loadTest("roam_game.lua") or assert(loadfile("tests/roam_game.lua"))()
-local T, C, Q = AutoMindfulTest, AutoMindfulTest.controller, ISTimedActionQueue
-local Options = require "AutoMindful/Options"
-local Presence = require "AutoMindful/Presence"
-local Recovery = require "AutoMindful/Recovery"
-local Receipt = require "AutoMindful/Receipt"
-local IdleTraining = require "AutoMindful/IdleTraining"
-local GlassLoop = require "AutoMindful/GlassLoop"
-local Books = require "AutoMindful/Books"
+local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
+local Options = require "SecondNature/Autopilot/Options"
+local Presence = require "SecondNature/Autopilot/Presence"
+local Recovery = require "SecondNature/Autopilot/Recovery"
+local Receipt = require "SecondNature/Autopilot/Receipt"
+local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
+local GlassLoop = require "SecondNature/Autopilot/GlassLoop"
+local Books = require "SecondNature/Autopilot/Books"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end

@@ -2,7 +2,7 @@ if package.path then package.path="mods/SecondNature/common/media/lua/client/?.l
 if not loadUpstream and arg and arg[1] then
     function loadUpstream(name) return assert(loadfile(arg[1].."/lua/"..name))() end
 end
-local Zen = require "AutoMindful/ZenMoodle"
+local Zen = require "SecondNature/Autopilot/ZenMoodle"
 local function noop() end
 local supported = true
 function getModInfoByID(id)
@@ -139,15 +139,15 @@ do
     widgets[#widgets + 1] = {getTable=function() return orphan end}
     local list = UIManager.getUI
     UIManager.getUI = function() return nil end
-    package.loaded["AutoMindful/ZenMoodle"] = nil
-    local again = require "AutoMindful/ZenMoodle"
+    package.loaded["SecondNature/Autopilot/ZenMoodle"] = nil
+    local again = require "SecondNature/Autopilot/ZenMoodle"
     again.install(); again.watch()
     UIManager.getUI = list
     clock = clock + 5000; postDraw()
     painted = {}; orphan:render(); assert(painted[1] == "Zen I", "Adopted without onPlayerReady")
     local hover = orphan.mouseOverMoodle
-    package.loaded["AutoMindful/ZenMoodle"] = nil
-    local third = require "AutoMindful/ZenMoodle"
+    package.loaded["SecondNature/Autopilot/ZenMoodle"] = nil
+    local third = require "SecondNature/Autopilot/ZenMoodle"
     third.install(); third.watch()
     clock = clock + 5000; postDraw()
     assert(orphan.mouseOverMoodle == hover, "A reload does not wrap again")

@@ -23,8 +23,8 @@ function getTextManager()
     return {getFontHeight = function() return 16 end, MeasureStringX = function(_, _, text) return #tostring(text) * 7 end}
 end
 
-local Nutrition = require "AutoMindful/Nutrition"
-local Clock = require "AutoMindful/Clock"
+local Nutrition = require "SecondNature/Autopilot/Nutrition"
+local Clock = require "SecondNature/Autopilot/Clock"
 
 -- ------------------------------------------------------------- the lines
 do

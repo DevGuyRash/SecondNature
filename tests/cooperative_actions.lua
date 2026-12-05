@@ -9,7 +9,7 @@ return function(T, C, test, scoutTarget)
         return p,queue(p)[1]
     end
     local function untouched(action)
-        assert(not action.autoMindfulOwner and not action.stopped and not action.cancelled,
+        assert(not action.secondNatureOwner and not action.stopped and not action.cancelled,
             "Another action keeps its owner and is never stopped by Second Nature")
         assert((action.begins or 0)<=1, "Foreign actions begin at most once")
         assert(action.adds==1 and not action.removes, "Foreign actions are never removed and re-added")
@@ -63,7 +63,7 @@ return function(T, C, test, scoutTarget)
                     map:perform()
                     local count=#p.history
                     -- While the player is using the map (input in the last 15 seconds) the job waits, however long.
-                    local Presence=require "AutoMindful/Presence"
+                    local Presence=require "SecondNature/Autopilot/Presence"
                     for i=1,8 do
                         T.now=T.now+10000
                         Presence.touch(p,T.now)
@@ -115,12 +115,12 @@ return function(T, C, test, scoutTarget)
                     local panel={Type=kind,playerNum=p:getPlayerNum(),visible=true,isCollapsed=false}
                     function panel:isReallyVisible() return self.visible end
                     panels.items[#panels.items+1]=panels:java(panel)
-                    require("AutoMindful/Presence").touch(p,T.now)   -- the player is right there, even
+                    require("SecondNature/Autopilot/Presence").touch(p,T.now)   -- the player is right there, even
                     assert(C.start(p,mode,false))
                     for i=1,6 do T.tick(p,false); if C.status(p).phase==mode then break end end
                     assert(C.status(p).active and C.status(p).phase==mode and queue(p)[1],kind.." open: "..mode.." runs: "..tostring(C.status(p).phase))
                     local head=queue(p)[1]
-                    for i=1,4 do require("AutoMindful/Presence").touch(p,T.now); T.tick(p,false) end
+                    for i=1,4 do require("SecondNature/Autopilot/Presence").touch(p,T.now); T.tick(p,false) end
                     assert(queue(p)[1]==head and not head.stopped,kind.." open: the running "..mode.." is not stopped")
                     C.stop(p)
                 end
@@ -136,9 +136,9 @@ return function(T, C, test, scoutTarget)
             local dialog=setmetatable({player=p:getPlayerNum(),visible=true,isCollapsed=false},Dialog)
             function dialog:isReallyVisible() return self.visible end
             panels.items={panels:java(dialog)}
-            require("AutoMindful/Presence").touch(p,T.now)
+            require("SecondNature/Autopilot/Presence").touch(p,T.now)
             assert(C.start(p,"meditation",false))
-            for i=1,4 do require("AutoMindful/Presence").touch(p,T.now); T.tick(p,false) end
+            for i=1,4 do require("SecondNature/Autopilot/Presence").touch(p,T.now); T.tick(p,false) end
             assert(C.status(p).active and #queue(p)==0,"nothing is queued while the player answers the dialog")
             dialog.visible=false; panels.items={}
             for i=1,6 do T.tick(p,false); if C.status(p).phase=="meditation" then break end end
@@ -157,7 +157,7 @@ return function(T, C, test, scoutTarget)
                     ISTimedActionQueue.clear(p) -- foreign UI invalidates training, without queuing a replacement
                     local count=#p.history
                     -- In use: the player is at the controls (ActionYield.attending).
-                    for i=1,6 do require("AutoMindful/Presence").touch(p,T.now); T.tick(p,false); assert(C.status(p).active and #queue(p)==0 and #p.history==count and #p.cards==0) end
+                    for i=1,6 do require("SecondNature/Autopilot/Presence").touch(p,T.now); T.tick(p,false); assert(C.status(p).active and #queue(p)==0 and #p.history==count and #p.cards==0) end
                     panels.modal=nil
                     for i=1,6 do T.tick(p,false); if C.status(p).phase==mode then break end end
                     assert(C.status(p).phase==mode and #p.cards==0)
@@ -173,7 +173,7 @@ return function(T, C, test, scoutTarget)
                 assert(C.start(p,mode,false)); T.tick(p,false)
                 panels.modal=panels:java({visible=true})
                 ISTimedActionQueue.clear(p)
-                require("AutoMindful/Presence").touch(p,T.now)
+                require("SecondNature/Autopilot/Presence").touch(p,T.now)
                 T.tick(p,false); T.tick(p,false)
                 assert(C.status(p).active and #queue(p)==0 and #p.cards==0)
                 panels.modal=nil
@@ -281,7 +281,7 @@ return function(T, C, test, scoutTarget)
         p.contextOpen=true
         boredomBreak(p)
         -- While the player is choosing (input in the last 15 seconds) care waits, however long.
-        local Presence=require "AutoMindful/Presence"
+        local Presence=require "SecondNature/Autopilot/Presence"
         for _=1,3 do
             Presence.touch(p,T.now)
             local status=careTick(p,10000)
@@ -445,7 +445,7 @@ return function(T, C, test, scoutTarget)
             p.aimInput=true
             for i=1,6 do
                 -- The player is choosing in the menu (input in the last 15 seconds: ActionYield.attending).
-                T.now=T.now+10000; require("AutoMindful/Presence").touch(p,T.now); C.update(p)
+                T.now=T.now+10000; require("SecondNature/Autopilot/Presence").touch(p,T.now); C.update(p)
                 assert(C.status(p).active and #queue(p)==0 and #p.cards==0)
             end
             child.visible=false; p.aimInput=false
@@ -709,7 +709,7 @@ return function(T, C, test, scoutTarget)
         for _=1,4 do T.tick(p,false) end
         assert(#queue(p)==0,"Danger that has only just gone is still danger")
         for _=1,30 do T.tick(p,false); if queue(p)[1] then break end end
-        assert(queue(p)[1] and queue(p)[1].autoMindfulOwner)
+        assert(queue(p)[1] and queue(p)[1].secondNatureOwner)
         C.stop(p)
     end)
     test("explicit Stop preserves all queued foreign actions and forbids automatic restart",function()

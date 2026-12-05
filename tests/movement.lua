@@ -6,18 +6,18 @@
 -- the game's warning of 0.5 (XpUpdate, IsoPlayer.isRandXp). The double pays the expected XP, not a dice roll. Every expectation
 -- below is worked out from those numbers or from the plan's section 5.2 (legs of 6 to 10 tiles), never read back from the code
 -- under test.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
-local T, C, Q = AutoMindfulTest, AutoMindfulTest.controller, ISTimedActionQueue
-local Options = require "AutoMindful/Options"
-local Presence = require "AutoMindful/Presence"
-local Recovery = require "AutoMindful/Recovery"
-local Receipt = require "AutoMindful/Receipt"
-local Registry = require "AutoMindful/Registry"
-local Runner = require "AutoMindful/Runner"
-local Movement = require "AutoMindful/Movement"
-local IdleTraining = require "AutoMindful/IdleTraining"
+SecondNatureContractHarnessOnly = nil
+local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
+local Options = require "SecondNature/Autopilot/Options"
+local Presence = require "SecondNature/Autopilot/Presence"
+local Recovery = require "SecondNature/Autopilot/Recovery"
+local Receipt = require "SecondNature/Autopilot/Receipt"
+local Registry = require "SecondNature/Autopilot/Registry"
+local Runner = require "SecondNature/Autopilot/Runner"
+local Movement = require "SecondNature/Autopilot/Movement"
+local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end

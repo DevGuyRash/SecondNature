@@ -317,7 +317,7 @@ test("a patch costs a strip and a use of thread and pays 2; an unpick pays 2 and
 end)
 
 test("the mod's own Tailoring batch, run on the installed actions, patches each free part and unpicks it again", function()
-    local Tailoring = require "AutoMindful/Tailoring"
+    local Tailoring = require "SecondNature/Autopilot/Tailoring"
     local ch = character(0)
     local shirt = T.add(ch.inventory, G.clothing(T, {covered = {0, 1, 2, 3}, name = "Shirt"}))
     sewing(ch, 10)
@@ -338,7 +338,7 @@ test("the mod's own Tailoring batch, run on the installed actions, patches each 
 end)
 
 test("the mod's own Mend batch, run on the installed actions, patches the holes; from Tailoring 8 the garment's own fabric leaves no patch", function()
-    local Tailoring = require "AutoMindful/Tailoring"
+    local Tailoring = require "SecondNature/Autopilot/Tailoring"
     for _, level in ipairs({0, 8}) do
         local ch = character(level)
         local shirt = T.add(ch.inventory, G.clothing(T, {covered = {0, 1, 2}, holes = {0, 2}, name = "Shirt"}))

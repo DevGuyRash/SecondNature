@@ -1,16 +1,16 @@
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
 -- Explicit game-boundary doubles: discovery must never request/generate loot.
-package.loaded["AutoMindful/Consumables"] = {inspect = function(_, item)
+package.loaded["SecondNature/Autopilot/Consumables"] = {inspect = function(_, item)
     return {food = item.food == true and not item.unsafe, water = item.water == true and not item.unsafe}
 end}
-package.loaded["AutoMindful/Supplies"] = {scoutProbe=function()
+package.loaded["SecondNature/Autopilot/Supplies"] = {scoutProbe=function()
     return function(entry) return entry.item and not entry.item.unsafe and not entry.item.noUsableVessel end
 end,literatureInfo = function(_, item)
     if not item.book then return false end
     if item.cooldown then return "cooldown" end
     return item.lastRead and "reread" or "unread", item.lastRead
 end}
-package.loaded["AutoMindful/Fluids"] = {inspect = function(fluid) return not fluid.unsafe and {} or nil end}
+package.loaded["SecondNature/Autopilot/Fluids"] = {inspect = function(fluid) return not fluid.unsafe and {} or nil end}
 local cells, client, now, reads = {}, false, 1000, 0
 function isClient() return client end
 function getTimestampMs() return now end
@@ -75,7 +75,7 @@ local function item(props)
     function props:isSealed() return self.sealed == true end
     return props
 end
-local Nearby = require "AutoMindful/Nearby"
+local Nearby = require "SecondNature/Autopilot/Nearby"
 local origin, player
 local function reset()
     cells={}; client=false; now=1000; reads=0
@@ -325,7 +325,7 @@ print("Nearby discovery and snapshot contracts passed; no native network/pathfin
 -- turn the same disconnected rooms back into an opportunity to abandon care.
 do
     reset()
-    local Routes=require "AutoMindful/SurvivalRoute"
+    local Routes=require "SecondNature/Autopilot/SurvivalRoute"
     local first=object(square(3,0)); first.water=true
     local second=object(square(5,0)); second.water=true
     local gate=object(square(2,0)); gate.kind="IsoDoor"
@@ -354,8 +354,8 @@ print("PASS: exhausted known fixtures remain exhausted on unchanged terrain; new
 do
     reset()
     origin=square(7188,8335); player.square=origin
-    local Routes=require "AutoMindful/SurvivalRoute"
-    local pain=require "AutoMindful/PainCare"
+    local Routes=require "SecondNature/Autopilot/SurvivalRoute"
+    local pain=require "SecondNature/Autopilot/PainCare"
     local original=pain.eligible
     pain.eligible=function(candidate) return candidate.pain==true end
     local first=object(square(7194,8331),{item({pain=true})})
@@ -380,7 +380,7 @@ end
 do
     reset()
     client=true
-    local Route=require "AutoMindful/SurvivalRoute"
+    local Route=require "SecondNature/Autopilot/SurvivalRoute"
     local a=object(square(3,0),{}).containers[1]
     local b=object(square(4,0),{}).containers[1]
     a.explored,b.explored=false,false

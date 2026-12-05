@@ -22,13 +22,13 @@ function getTextManager()
     return {getFontHeight = function() return 16 end, MeasureStringX = function(_, _, text) return #tostring(text) * 7 end}
 end
 
-local Nutrition = require "AutoMindful/Nutrition"
-local Clock = require "AutoMindful/Clock"
+local Nutrition = require "SecondNature/Autopilot/Nutrition"
+local Clock = require "SecondNature/Autopilot/Clock"
 
 -- ------------------------------------------------------------ health panel
 do
     package.loaded["ISUI/ISButton"], package.loaded["ISUI/ISToolTip"] = true, true
-    local Theme = require "AutoMindful/Theme"
+    local Theme = require "SecondNature/Autopilot/Theme"
     local function widget(x, y, w, h)
         local b = {x = x, y = y, width = w, height = h, visible = true, Type = "ISButton"}
         function b:initialise() end
@@ -70,15 +70,15 @@ do
     -- The treatment side is Treat's (and the Controller's); the panel only asks it.
     -- Here it is a double: a plan of two steps for each wound, and every request kept.
     local requests, allowedNow, why = {}, true, "Waits: zombies are close."
-    package.loaded["AutoMindful/Treat"] = {
+    package.loaded["SecondNature/Autopilot/Treat"] = {
         allowed = function() return allowedNow, why end,
         plan = function() return {count = 2, steps = {}, missing = {}, items = {}} end,
         cost = function() return "2 steps, uses Bandage" end,
         request = function(player, part, choice) requests[#requests + 1] = {player = player, part = part, choice = choice} end,
     }
     local wounds = {}
-    require("AutoMindful/Wounds").read = function() return wounds end
-    local Panel = require "AutoMindful/HealthPanel"
+    require("SecondNature/Autopilot/Wounds").read = function() return wounds end
+    local Panel = require "SecondNature/Autopilot/HealthPanel"
     Panel.install()
     -- Another mod wraps render after us; ours is wrapped again at game start.
     local theirs = ISHealthPanel.render
@@ -145,7 +145,7 @@ do
     -- The right-click: the game's menu first, then Second Nature's shared care
     -- entries; a menu the game left empty is shown once ours is in it; nothing
     -- of ours on someone else's panel.
-    local CareMenu = require "AutoMindful/CareMenu"
+    local CareMenu = require "SecondNature/Autopilot/CareMenu"
     local filled, visible = 0, false
     local context = {isEmpty = function() return filled == 0 end, getIsVisible = function() return visible end,
         setVisible = function(_, v) visible = v end}

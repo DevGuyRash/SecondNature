@@ -1,11 +1,11 @@
 -- Controller contracts with explicit native action, clock and moodle doubles.
 -- Stock Meditation writes its Value during update; successful Yoga at perform.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
-local T,C,Q=AutoMindfulTest,AutoMindfulTest.controller,ISTimedActionQueue
-local Options=require "AutoMindful/Options"
-local Facts=require "AutoMindful/WellnessFacts"
+SecondNatureContractHarnessOnly = nil
+local T,C,Q=SecondNatureTest,SecondNatureTest.controller,ISTimedActionQueue
+local Options=require "SecondNature/Autopilot/Options"
+local Facts=require "SecondNature/Autopilot/WellnessFacts"
 local config
 Options.minimumTier=function(group,kind) return config[group][kind] or 0 end
 Options.practiceCare=function() return config.utility end
@@ -47,7 +47,7 @@ local function await(p,kind)
         local a=head(p)
         if a then
             if a.Type==kind then
-                assert(a.autoMindfulOwner and a:isStarted())
+                assert(a.secondNatureOwner and a:isStarted())
                 return a
             end
             assert(a.Type=="stand", "Wanted "..kind..", got "..tostring(a.Type))
@@ -113,7 +113,7 @@ test("Meditate To uses live tier, not displayed cache, XP or mere action complet
     nativeTier(p,"meditation",.4)
     local s=settles(p)
     assert(s.phase=="complete" and s.message:find("Strong Mindfulness",1,true))
-    assert(a.stopped and not a.autoMindfulFinished and count(p,"Meditation")==1 and #p.cards==1)
+    assert(a.stopped and not a.secondNatureFinished and count(p,"Meditation")==1 and #p.cards==1)
     -- Reached: nothing is carried on after the next load.
     assert(p:getModData().SecondNatureResume==nil, tostring(p:getModData().SecondNatureResume))
 end)
@@ -178,7 +178,7 @@ test("capped Both owes the same selected tier through native misses and foreign 
     local third=await(p,"Meditation")
     nativeTier(p,"meditation",.4)
     step(p)
-    assert(third.stopped and not third.autoMindfulFinished)
+    assert(third.stopped and not third.secondNatureFinished)
     assert(C.status(p).cycle.lastCompleted=="meditation")
     assert(C.status(p).cycle.skills.meditation.completed==1,"Only native perform counts as physical completion")
     await(p,"Yoga")
@@ -241,9 +241,9 @@ test("already-satisfied pins allow cooperative rotation in either direction, inc
             local native=foreign.action
             for _=1,6 do
                 step(p)
-                assert(head(p)==foreign and p.nativeHead==native and not foreign.autoMindfulOwner and foreign.begins==1 and not foreign.stopped)
+                assert(head(p)==foreign and p.nativeHead==native and not foreign.secondNatureOwner and foreign.begins==1 and not foreign.stopped)
             end
-            assert(practice.stopped and not practice.autoMindfulFinished)
+            assert(practice.stopped and not practice.secondNatureFinished)
             foreign:perform()
         end
         local due=kind=="Meditation" and "yoga" or "meditation"

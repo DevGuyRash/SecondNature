@@ -1,10 +1,10 @@
 -- Controller integration against UNMODIFIED external B42 queue/base Lua.
 -- Player/JVM native stack, training action and foreign action bodies are doubles;
 -- this proves callback/queue ordering, not real-game animation or UI behavior.
-AutoMindfulContractHarnessOnly=true
+SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly=nil
-local T,C=AutoMindfulTest,AutoMindfulTest.controller
+SecondNatureContractHarnessOnly=nil
+local T,C=SecondNatureTest,SecondNatureTest.controller
 package.preload.ISBaseObject=function()
     ISBaseObject={}
     function ISBaseObject:derive(kind) local o={Type=kind}; setmetatable(o,{__index=self}); return o end
@@ -172,7 +172,7 @@ for _,entry in ipairs({"update","stop","error"}) do
         end
         p.attacking=nil; step(p,3)
         assert(not C.status(p).active and #p.cards==1)
-        assert(q.tick==priorTick and not q.autoMindfulHandoff,"Deferred wrapper leaked after drain")
+        assert(q.tick==priorTick and not q.secondNatureHandoff,"Deferred wrapper leaked after drain")
         assert(q.queue[1]==first and q.queue[2]==second and #q.queue==2)
         assert(first.starts==1 and not second.starts and not first.cancels and not second.cancels)
         finish(p,first); finish(p,second); step(p,3)
@@ -318,7 +318,7 @@ for _,input in ipairs({"aim","run","cancel"}) do
         assert(C.start(p,"recovery",false)); step(p,4)
         local q=ISTimedActionQueue.getTimedActionQueue(p)
         local own=q.queue[1]
-        assert(own and own.Type=="drink" and own.autoMindfulOwner)
+        assert(own and own.Type=="drink" and own.secondNatureOwner)
         local first,second=T.action(p,"ISChopTreeAction"),T.action(p,"UnrelatedToolJob")
         ISTimedActionQueue.add(first); ISTimedActionQueue.add(second)
         if input=="aim" then p.aiming=true
@@ -329,7 +329,7 @@ for _,input in ipairs({"aim","run","cancel"}) do
         assert(q.queue[1]==own and q.queue[2]==first and q.queue[3]==second
             and not first.starts and not second.starts,"A stock stop erased or started someone else's work")
         p.nativeHead=nil; q:tick(); step(p)
-        assert(first.starts==1 and not second.starts and not first.autoMindfulOwner and not first.cancels)
+        assert(first.starts==1 and not second.starts and not first.secondNatureOwner and not first.cancels)
         assert(C.status(p).active and #p.cards==0,"Only Stop ends Autopilot; Escape steps back")
         finish(p,first); assert(q.queue[1]==second and second.starts==1 and not second.cancels)
         finish(p,second); step(p,5)

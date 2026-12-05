@@ -40,21 +40,21 @@ def launch(game: Path, lifestyle: Path, evidence: Path, client_mods: list[Path])
             raise ValueError(f"Advertised client mod has Lua outside client and shared: {mod}")
         shutil.copytree(mod, mods / mod.name)
         mod_ids.append(next(line[3:].strip() for line in (mod / "42/mod.info").read_text().splitlines() if line.startswith("id=")))
-    database = tempfile.TemporaryDirectory(prefix="automindful-server-db-", dir="/dev/shm")
+    database = tempfile.TemporaryDirectory(prefix="secondnature-server-db-", dir="/dev/shm")
     (cache / "db").symlink_to(database.name, target_is_directory=True)
     server_dir = cache / "Server"
     server_dir.mkdir()
     port, udp = free_port(), free_port()
     while port == udp:
         udp = free_port()
-    (server_dir / "AutoMindfulProbe.ini").write_text(
+    (server_dir / "SecondNatureProbe.ini").write_text(
         f"DefaultPort={port}\nUDPPort={udp}\nMods={';'.join(mod_ids)}\nWorkshopItems=\n"
         "DoLuaChecksum=false\nPublic=false\nUPnP=false\nOpen=true\nAutoCreateUserInWhiteList=true\n"
         "MaxPlayers=4\nPVP=false\nPauseEmpty=true\nMap=Muldraugh, KY\nRCONPassword=\nPassword=\n"
         "SleepAllowed=true\nSleepNeeded=false\nSpawnPoint=11778,6749,0\n"
         "BackupsOnStart=false\nBackupsOnVersionChange=false\n"
         "ItemNumbersLimitPerContainer=0\n", encoding="utf-8")
-    (server_dir / "AutoMindfulProbe_SandboxVars.lua").write_text(
+    (server_dir / "SecondNatureProbe_SandboxVars.lua").write_text(
         "SandboxVars = { VERSION=6, Zombies=6, StarterKit=true, ZombieConfig={"
         "PopulationMultiplier=0,PopulationStartMultiplier=0,PopulationPeakMultiplier=0} }\n")
     fifo = evidence / "server-console.in"
@@ -77,7 +77,7 @@ def launch(game: Path, lifestyle: Path, evidence: Path, client_mods: list[Path])
         process = subprocess.Popen([str(game / "jre64/bin/java"), "-Xms512m", "-Xmx2048m", "-XX:+UseZGC",
             "--enable-native-access=ALL-UNNAMED", "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
             "-Djava.awt.headless=true", "-Dzomboid.steam=0", "-Djava.library.path=.:natives", "-cp", ".:projectzomboid.jar",
-            "zombie.network.GameServer", f"-cachedir={cache}", "-nosteam", "-servername", "AutoMindfulProbe",
+            "zombie.network.GameServer", f"-cachedir={cache}", "-nosteam", "-servername", "SecondNatureProbe",
             "-ip", "127.0.0.1", "-port", str(port), "-udpport", str(udp), "-adminusername", admin,
             "-adminpassword", password], cwd=game, env=env, stdin=console, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
@@ -93,7 +93,7 @@ def launch(game: Path, lifestyle: Path, evidence: Path, client_mods: list[Path])
                         state["status"] = "ready"
                         save_state()
 
-        reader = threading.Thread(target=capture, name="automindful-server-log")
+        reader = threading.Thread(target=capture, name="secondnature-server-log")
         reader.start()
         print(json.dumps(state), flush=True)
         return process.wait()

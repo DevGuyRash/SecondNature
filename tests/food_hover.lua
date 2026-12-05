@@ -22,13 +22,13 @@ function getTextManager()
     return {getFontHeight = function() return 16 end, MeasureStringX = function(_, _, text) return #tostring(text) * 7 end}
 end
 
-local Nutrition = require "AutoMindful/Nutrition"
-local Clock = require "AutoMindful/Clock"
+local Nutrition = require "SecondNature/Autopilot/Nutrition"
+local Clock = require "SecondNature/Autopilot/Clock"
 
 -- ------------------------------------------------------------- food hover
 do
-    package.loaded["AutoMindful/Options"] = {foodHover = function() return "always" end, dietGoal = function() return "balanced" end}
-    local Hover = require "AutoMindful/FoodHover"
+    package.loaded["SecondNature/Autopilot/Options"] = {foodHover = function() return "always" end, dietGoal = function() return "balanced" end}
+    local Hover = require "SecondNature/Autopilot/FoodHover"
     local function body(calories, protein)
         return {getNutrition = function() return {getWeight = function() return 80 end, getCalories = function() return calories end,
                 getCarbohydrates = function() return 0 end, getLipids = function() return 0 end, getProteins = function() return protein end,
@@ -63,7 +63,7 @@ end
 print("PASS the food hover says what eating it does to this survivor now")
 -- ------------------------------------------------------------------ bait
 do
-    local Hover = require "AutoMindful/FoodHover"
+    local Hover = require "SecondNature/Autopilot/FoodHover"
     -- A small fishing table in the game's shape. With a bait on the hook the game
     -- picks among the fish it can land in that water, each by how much it likes
     -- the bait, so a fish's share is its liking over the sum of them.
@@ -105,8 +105,8 @@ end
 print("PASS a bait says which fish it brings in, by the game's own odds")
 -- --------------------------------------------------------- full tooltip
 do
-    local Hover = require "AutoMindful/FoodHover"
-    local Theme = require "AutoMindful/Theme"
+    local Hover = require "SecondNature/Autopilot/FoodHover"
+    local Theme = require "SecondNature/Autopilot/Theme"
     local hours = 200
     getGameTime = function()
         return {getMinutesPerDay = function() return 90 end, getTimeOfDay = function() return 9.5 end, getWorldAgeHours = function() return hours end}
@@ -167,13 +167,13 @@ do
     lines = Hover.fullLines({}, mouse)
     assert(find(lines, "Needs cooking: about 10m") and find(lines, "Dangerous uncooked: cook it before eating."))
     -- Ours replaces the game's for food unless the settings say otherwise.
-    package.loaded["AutoMindful/Options"].foodTooltip = function() return "full" end
+    package.loaded["SecondNature/Autopilot/Options"].foodTooltip = function() return "full" end
     assert(Hover.replaces(mouse) and not Hover.replaces({kind = "Normal"}))
     -- "Nutrition on food: Never" turns off only the nutrition rows, not the tooltip.
-    package.loaded["AutoMindful/Options"].foodHover = function() return "off" end
+    package.loaded["SecondNature/Autopilot/Options"].foodHover = function() return "off" end
     assert(Hover.replaces(mouse))
-    package.loaded["AutoMindful/Options"].foodHover = function() return "always" end
-    package.loaded["AutoMindful/Options"].foodTooltip = function() return "below" end
+    package.loaded["SecondNature/Autopilot/Options"].foodHover = function() return "always" end
+    package.loaded["SecondNature/Autopilot/Options"].foodTooltip = function() return "below" end
     assert(not Hover.replaces(mouse))
     -- Toast has nothing to cook (0 minutes) but burns at 20: at heat 3, 2 a minute,
     -- 10 done leaves 5 minutes, and no "Cooking" line.
@@ -249,7 +249,7 @@ do
     local hidden = food({hasTag = function(_, tag) return tag == "hide" end})
     assert(Hover.effects(hidden)[1] == nil or Hover.effects(hidden)[1].label ~= "Hunger")
     -- Drawn where the game draws its own: from a controller's menu, at that player's corner.
-    package.loaded["AutoMindful/Options"].foodTooltip = function() return "full" end
+    package.loaded["SecondNature/Autopilot/Options"].foodTooltip = function() return "full" end
     ISContextMenu = {}
     getMouseX, getMouseY = function() return 100 end, function() return 100 end
     getCore = function() return {getScreenWidth = function() return 1920 end, getScreenHeight = function() return 1080 end} end

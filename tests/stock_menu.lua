@@ -18,7 +18,7 @@ local function newMenu(player)
 end
 function getPlayerContextMenu(n) roots[n] = roots[n] or newMenu(n); return roots[n] end
 function ISContextMenu:new() return newMenu() end
-local WorldMenu = AutoMindful.WorldMenu
+local WorldMenu = SecondNature.autopilot.WorldMenu
 local function build(index, objects)
     local root, p = getPlayerContextMenu(index), getSpecificPlayer(index)
     root:clear()
@@ -47,10 +47,10 @@ for round = 1, 3 do
         end
         -- Pooled options must not leak our marks into the next menu.
         root:clear()
-        for _, option in ipairs(root.options) do assert(not option.autoMindful) end
+        for _, option in ipairs(root.options) do assert(not option.secondNature) end
     end
 end
 local root, player = getPlayerContextMenu(0), getSpecificPlayer(0)
 root:clear()
-for _ = 1, 3 do assert(root:addOption("Anything", nil, nil).autoMindful == nil, "A reused option starts clean") end
+for _ = 1, 3 do assert(root:addOption("Anything", nil, nil).secondNature == nil, "A reused option starts clean") end
 print("STOCK MENU PASS")

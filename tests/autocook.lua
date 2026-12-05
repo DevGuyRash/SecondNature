@@ -4,7 +4,7 @@
 -- cooking time grows by heat / 1.5 a minute, food heats to at most 3, and a
 -- setting's heat is (temperature + 100) / 100.
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
-for _, name in ipairs({"AutoMindful/Kitchen", "AutoMindful/Log", "AutoMindful/Storage"}) do package.loaded[name] = nil end
+for _, name in ipairs({"SecondNature/Autopilot/Kitchen", "SecondNature/Autopilot/Log", "SecondNature/Autopilot/Storage"}) do package.loaded[name] = nil end
 local now, worldHours, speed = 1000, 100, 1
 function getTimestampMs() return now end
 function getGameTime() return {getWorldAgeHours = function() return worldHours end} end
@@ -14,12 +14,12 @@ function isClient() return false end
 function instanceof(value, kind) return type(value) == "table" and value.kind == kind end
 UIFont = {Small = 1}
 function getTextManager() return {getFontHeight = function() return 16 end, MeasureStringX = function(_, _, t) return #t * 7 end} end
-package.loaded["AutoMindful/Kitchen"] = {metal = function(item) return item.metal == true end}
+package.loaded["SecondNature/Autopilot/Kitchen"] = {metal = function(item) return item.metal == true end}
 local logged = {}
-package.loaded["AutoMindful/Log"] = {event = function(_, name) logged[#logged + 1] = name end, error = function(_, _, failure) error(failure) end}
-package.loaded["AutoMindful/Storage"] = {permitted = function() return true end}
+package.loaded["SecondNature/Autopilot/Log"] = {event = function(_, name) logged[#logged + 1] = name end, error = function(_, _, failure) error(failure) end}
+package.loaded["SecondNature/Autopilot/Storage"] = {permitted = function() return true end}
 local guardOn = true
-package.loaded["AutoMindful/Options"] = {autocookGuard = function() return guardOn end}
+package.loaded["SecondNature/Autopilot/Options"] = {autocookGuard = function() return guardOn end}
 local said = {}
 HaloTextHelper = {addGoodText = function(_, text) said[#said + 1] = text end, addBadText = function(_, text) said[#said + 1] = text end}
 -- The game's settings windows, as they add their knob values.
@@ -38,7 +38,7 @@ ISInventoryTransferUtil = {newInventoryTransferAction = function(_, item, from, 
 ISToggleStoveAction = {new = function(_, _, stove) return {toggle = stove} end}
 luautils = {walkAdj = function() return true end, walkToContainer = function() return true end}
 
-local Autocook = require "AutoMindful/Autocook"
+local Autocook = require "SecondNature/Autopilot/Autocook"
 
 local function list(values) return {size = function() return #values end, get = function(_, i) return values[i + 1] end} end
 local id = 0

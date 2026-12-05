@@ -3,18 +3,18 @@
 -- numbers read from the installed scripts, the clothing rules of Clothing.addPatch and removePatch, and a crafting logic made
 -- from the installed recipes; tests/stock_chores.lua checks those against the installed files and runs the installed timed
 -- actions. Every expectation is worked out from those numbers or by hand, never read back from the code under test.
-AutoMindfulContractHarnessOnly = true
+SecondNatureContractHarnessOnly = true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
-AutoMindfulContractHarnessOnly = nil
+SecondNatureContractHarnessOnly = nil
 local G = loadTest and loadTest("chores_game.lua") or assert(loadfile("tests/chores_game.lua"))()
-local T, C, Q = AutoMindfulTest, AutoMindfulTest.controller, ISTimedActionQueue
-local Options = require "AutoMindful/Options"
-local Presence = require "AutoMindful/Presence"
-local Recovery = require "AutoMindful/Recovery"
-local Receipt = require "AutoMindful/Receipt"
-local Registry = require "AutoMindful/Registry"
-local IdleTraining = require "AutoMindful/IdleTraining"
-local Saved = require "AutoMindful/Saved"
+local T, C, Q = SecondNatureTest, SecondNatureTest.controller, ISTimedActionQueue
+local Options = require "SecondNature/Autopilot/Options"
+local Presence = require "SecondNature/Autopilot/Presence"
+local Recovery = require "SecondNature/Autopilot/Recovery"
+local Receipt = require "SecondNature/Autopilot/Receipt"
+local Registry = require "SecondNature/Autopilot/Registry"
+local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
+local Saved = require "SecondNature/Autopilot/Saved"
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end
@@ -588,7 +588,7 @@ test("Open opens ammunition boxes and cartons (not nails, not a favourite) into 
     assert(box9:getContainer() == nil and shells:getContainer() == nil and carton:getContainer() == nil)
     assert(count(p.inventory, "Base.Bullets45Box") == 5, "the last five boxes the carton gave stay shut")
     -- What it opens is what Reloading asks for: loose rounds of the gun's kind (the want its plan fetches them by).
-    local want = require("AutoMindful/Wants").bind("rounds", "Base.Bullets9mm")
+    local want = require("SecondNature/Autopilot/Wants").bind("rounds", "Base.Bullets9mm")
     local round
     for _, item in ipairs(p.inventory.items) do if item.fullType == "Base.Bullets9mm" then round = item; break end end
     assert(want and round and want.match(p, round), "the opened rounds satisfy the rounds want Reloading uses")
@@ -795,7 +795,7 @@ end)
 
 test("chores are listed after everything else, each with an icon of its own", function()
     reset()
-    local Jobs = require "AutoMindful/Jobs"
+    local Jobs = require "SecondNature/Autopilot/Jobs"
     local p = survivor()
     local ids = {}
     for _, entry in ipairs(Registry.all("chore")) do ids[#ids + 1] = entry.id end
@@ -989,7 +989,7 @@ test("a craft's output is weighed as the item its chosen input makes, not the re
     local output = {getPossibleResultItems = function() return T.list({nine, fortyFive}) end, getIntAmount = function() return 50 end,
         getIntMaxAmount = function() return 50 end, getItem = function(_, given) return given == data and fortyFive or nil end}
     data = {getRecipe = function() return {getOutputs = function() return T.list({output}) end} end}
-    local weight = require("AutoMindful/Carry").outputWeight({getRecipeData = function() return data end})
+    local weight = require("SecondNature/Autopilot/Carry").outputWeight({getRecipeData = function() return data end})
     assert(math.abs(weight - 1.25) < 1e-9, tostring(weight))
 end)
 

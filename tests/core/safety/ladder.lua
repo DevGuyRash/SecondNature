@@ -300,4 +300,28 @@ do
     S.pass("forget and registering again")
 end
 
+-- The work's own word (given.defend) reaches the rungs; available() says whether a rung of an order is there ----------------
+do
+    clearAll()
+    local w, body = scene()
+    Presence.pin(body, true)
+    eq(Ladder.available(Ladder.FIGHT), false, "nothing registered at the fight order")
+    local seen
+    rung("defense.fight", { order = Ladder.FIGHT, act = true, applies = function(r) seen = r.defend; return r.defend ~= false end })
+    eq(Ladder.FIGHT, 200, "the fight-or-flee order the docs give")
+    eq(Ladder.available(Ladder.FIGHT), true, "registered")
+    Hooks.off("defense")
+    eq(Ladder.available(Ladder.FIGHT), false, "a module switched off offers nothing")
+    Hooks.enable("defense")
+    rung("test.logoff", { order = 400, act = true })
+    w.stats = D.stats(1, 0, 0)
+    eq(select(2, Ladder.tick(body, game.now)), "defense.fight", "no word from the work: wanted")
+    eq(seen, nil, "(the reading carries none)")
+    Ladder.forget(body)
+    eq(select(2, Ladder.tick(body, game.now + 100, { defend = false })), "test.logoff", "the work does not want it: passed over")
+    eq(seen, false, "the rung read the work's word")
+    Ladder.forget(body)
+    S.pass("the work's word and available")
+end
+
 S.pass("core/safety/ladder")

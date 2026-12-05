@@ -32,7 +32,7 @@ Everything is on one page: **Options > Mods > Second Nature**.
 
 ## Autopilot
 
-Autopilot looks after needs while you play or are away: it eats, drinks, treats wounds, rests, sleeps, keeps warm and clean, cooks when only raw food is left, and fetches what it needs from nearby containers and returns what it borrowed. Danger comes in degrees: chased, touched or on fire, it stays hands off; a zombie only in view, it stays where it is but still eats, drinks and bandages. It never quietly gives up: only **Stop** or death ends it, and it carries on after you load in again.
+Autopilot looks after needs while you play or are away (the [Autopilot guide](docs/modules/autopilot/guide.md) has every detail): it eats, drinks, treats wounds, rests, sleeps, keeps warm and clean, cooks when only raw food is left, and fetches what it needs from nearby containers and returns what it borrowed. Danger comes in degrees: chased, touched or on fire, it stays hands off; a zombie only in view, it stays where it is but still eats, drinks and bandages. It never quietly gives up: only **Stop** or death ends it, and it carries on after you load in again.
 
 ### Start a job
 

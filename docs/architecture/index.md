@@ -130,7 +130,9 @@ The design above is being built in small slices, each landing on `main` with pas
 | Core UI | not yet |
 | Logistics on the core | landed: `Logistics/` (its places and item finding stay in the module until the next slice), no migration from the former mod |
 | Core Items and World shared by Autopilot and Logistics | not yet |
-| Core Safety; Defense on the core; fight or flee as a ladder rung | not yet |
+| Core Safety | landed |
+| Defense on the core: per-frame planning budget, relevant zombies only, core-only logging, the module contract | landed |
+| Fight or flee as a rung of the safety ladder | not yet |
 | Map on the core (search, routes and trips, its memory kept per world) | landed |
 | World memory with provenance and buildings and ways in shared with the other modules | not yet |
 | One tooltip | not yet |

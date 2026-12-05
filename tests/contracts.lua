@@ -498,8 +498,11 @@ do
     T.presencePolicy = {}
     for key, value in pairs(policy) do T.presencePolicy[key], policy[key] = value, key == "early" and 2000 or 0 end
 end
+-- The next frame: what the core keeps for one frame (Danger.first's zombie walk) is asked afresh.
+function T.frame() require("SecondNature/Core/Runtime/Work").endFrame() end
 function T.tick(p, finish, gameHours)
     T.now = T.now+1000
+    T.frame()
     p.hours = p.hours+(gameHours or 0.01)
     C.update(p)
     local action = ISTimedActionQueue.getTimedActionQueue(p).queue[1]

@@ -75,27 +75,18 @@ end
 function Outdoors.sightedFromInside(player)
     local here = Safe.call(player, "getSquare")
     if not here or not Places.at(here) then return false end
-    local cell = getCell and getCell()
-    local list = Safe.call(cell, "getZombieList")
-    local size = list and Num.of(Safe.call(list, "size")) or 0
     local px, py = Num.of(Safe.call(player, "getX")), Num.of(Safe.call(player, "getY"))
     if not px or not py then return false end
-    local listed = 0
-    for index = 0, math.min(size, 600) - 1 do
-        local zombie = Safe.call(list, "get", index)
-        if zombie and Safe.call(zombie, "isDead") ~= true then
-            local x, y, z = Num.of(Safe.call(zombie, "getX")), Num.of(Safe.call(zombie, "getY")), Num.of(Safe.call(zombie, "getZ"))
-            if x and y then
-                listed = listed + 1
-                local at = Safe.call(cell, "getGridSquare", math.floor(x), math.floor(y), math.floor(z or 0))
-                -- (A square that is not loaded is not in this building.)
-                if (at and Places.together(here, at)) or Geom.dist2(px, py, x, y) <= Outdoors.followTiles * Outdoors.followTiles then
-                    return false
-                end
-            end
-        end
-    end
-    return listed > 0
+    local cell = getCell and getCell()
+    local reach = Outdoors.followTiles * Outdoors.followTiles
+    -- The core's one walk over every loaded zombie, stopped at the first close one, once a frame.
+    local close, listed = Danger.first(Body.of(player), "autopilot.window", function(x, y, z)
+        if Geom.dist2(px, py, x, y) <= reach then return true end
+        -- (A square that is not loaded is not in this building.)
+        local at = Safe.call(cell, "getGridSquare", math.floor(x), math.floor(y), math.floor(z or 0))
+        return at ~= nil and Places.together(here, at)
+    end)
+    return listed and close == nil
 end
 
 -- Good light: nil when the game cannot say (the caller fails closed while nobody is watching).
@@ -138,7 +129,7 @@ function Outdoors.gate(player, now, purpose, critical)
         elseif urgent then
             -- Read fresh, not from the once-a-second watch: a zombie that came close a moment ago counts.
             Danger.quietFor(body, now)
-            if Danger.within(body, Danger.NEAR_TILES) > 0 then
+            if Danger.within(body, Danger.NEAR_TILES) then
                 Danger.near(body, true)
                 kind, reason = "near", "a zombie is close"
             end
@@ -832,7 +823,7 @@ function Outdoors.followed(player)
     local close = Num.of(Safe.call(stats, "getNumVeryCloseZombies")) or 0
     if chasing > 0 then return true, "zombies are after the survivor" end
     if close > 0 then return true, "a zombie is right behind the survivor" end
-    if Danger.within(Body.of(player), Outdoors.followTiles) > 0 then return true, "a zombie is close to the door" end
+    if Danger.within(Body.of(player), Outdoors.followTiles) then return true, "a zombie is close to the door" end
     return false
 end
 

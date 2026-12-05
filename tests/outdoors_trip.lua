@@ -1411,7 +1411,7 @@ do
     for _=1,80 do T.tick(p); if count(p,"eat")>=1 then break end end
     assert(count(p,"ISWalkToTimedAction")>=1 and count(p,"eat")>=1,"it walked to the pantry and ate, with a zombie in view outside")
     assert(Recovery.readGuard(p,state)=="wary" and state.guard.window==true,"a zombie in the street is a guard that scouting and the forecast look past")
-    zombies[1].x=6; zombies[1].y=6                      -- in the house with it
+    zombies[1].x=6; zombies[1].y=6; T.frame()           -- in the house with it, a frame later
     assert(Recovery.readGuard(p,state)=="wary" and not state.guard.window,"one in the building is a guard for everything")
     C.stop(p)
 end

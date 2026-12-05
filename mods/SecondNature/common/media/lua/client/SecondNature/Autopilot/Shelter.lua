@@ -151,11 +151,8 @@ function Shelter.canHide(player, state)
     local px, py = Num.of(Safe.call(player, "getX")), Num.of(Safe.call(player, "getY"))
     local d = plan.door
     if not px or not py or not d then return false end
-    local body = Body.of(player)
-    for _, at in ipairs({{px, py}, {(px + d.x) / 2, (py + d.y) / 2}, {d.x, d.y}}) do
-        if Danger.within(body, Shelter.hideTiles, at[1], at[2]) > 0 then return false end
-    end
-    return true
+    -- One walk over the loaded zombies for the three points, stopped at the first close one (Core/Safety/Danger).
+    return not Danger.within(Body.of(player), Shelter.hideTiles, px, py, (px + d.x) / 2, (py + d.y) / 2, d.x, d.y)
 end
 
 -- A shelter taken after something followed the survivor in, or by hiding. Present at the time: the old five

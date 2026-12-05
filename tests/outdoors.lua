@@ -63,7 +63,10 @@ local function world()
     Outdoors.forget(W)
     return h
 end
+-- The next frame: what the core keeps for one frame (Danger.first's zombie walk) is asked afresh.
+local function frame() require("SecondNature/Core/Runtime/Work").endFrame() end
 local function zombie(x, y)
+    frame()
     local z = {x = x, y = y, z = 0}
     function z:getX() return self.x end
     function z:getY() return self.y end
@@ -969,15 +972,19 @@ do
     assert(not Outdoors.sightedFromInside(p), "none listed: nothing says where the one in view is")
     zombie(20, 7)
     assert(Outdoors.sightedFromInside(p), "one in the street, 13 tiles off: seen from inside")
-    zombies[1].x = 60
+    zombies[1].x = 60; frame()
     assert(Outdoors.sightedFromInside(p), "a far one is no more reason to stop than a near one")
-    zombies[1].x = 11
+    zombies[1].x = 11; frame()
     assert(not Outdoors.sightedFromInside(p), "four tiles from the survivor, at the door: close")
-    zombies[1].x, zombies[1].y = 6, 7
+    zombies[1].x, zombies[1].y = 6, 7; frame()
     assert(not Outdoors.sightedFromInside(p), "in the house with it: not a window")
-    zombies[1].x = 20
+    zombies[1].x = 20; frame()
     local q = person(12, 7)
     assert(not Outdoors.sightedFromInside(q), "a survivor outside is not looking out of a window")
+    -- Every loaded zombie counts: 700 far off in the street, and the 650th is in the house with the survivor.
+    zombies = {}
+    for i = 1, 700 do zombie(i == 650 and 6 or 100 + i, 7) end
+    assert(not Outdoors.sightedFromInside(p), "the 650th loaded zombie, in the house: not a window")
 end
 print("PASS a zombie in the street is told from one in the building")
 

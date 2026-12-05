@@ -402,7 +402,7 @@ function SearchBox:showChips(job, text)
         for value, n in pairs(counts or {}) do list[#list + 1] = { value = value, n = n } end
         -- Only worth offering where it narrows things down.
         if #list < 2 then return end
-        Sort.sort(list, function(a, b) if a.n ~= b.n then return a.n > b.n end return tostring(a.value) < tostring(b.value) end)
+        Sort.sort(list, function(a, b) if a.n ~= b.n then return a.n > b.n end return tostring(a.value) < tostring(b.value) end, nil)
         for i = 1, math.min(most or SUGGEST, #list) do
             local value = list[i].value
             if type(value) == "number" then

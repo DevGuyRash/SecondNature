@@ -105,7 +105,7 @@ function Places.folders()
     for _, place in ipairs(Places.list) do
         if place.folder and not seen[place.folder] then seen[place.folder] = true out[#out + 1] = place.folder end
     end
-    Sort.sort(out, function(a, b) return string.lower(a) < string.lower(b) end)
+    Sort.sort(out, function(a, b) return string.lower(a) < string.lower(b) end, nil)
     return out
 end
 

@@ -1633,7 +1633,7 @@ function Actions.contentLines(items, limit)
         if a.n ~= b.n then return a.n > b.n end
         if a.name ~= b.name then return a.name < b.name end
         return a.item < b.item
-    end)
+    end, nil)
     local out = {}
     for i = 1, math.min(#rows, limit or 12) do out[i] = rows[i].name .. (rows[i].n > 1 and (" x" .. tostring(rows[i].n)) or "") end
     if #rows > (limit or 12) then out[#out + 1] = t("andMore", tostring(#rows - (limit or 12))) end
@@ -2095,7 +2095,7 @@ function Actions.sameMade(made)
     local a, b = {}, {}
     for i, m in ipairs(made.mods or {}) do a[i] = m end
     for i, m in ipairs(now.mods) do b[i] = m end
-    Sort.sort(a, Sort.lower) Sort.sort(b, Sort.lower)
+    Sort.sort(a, Sort.lower, nil) Sort.sort(b, Sort.lower, nil)
     return table.concat(a, ",") == table.concat(b, ",") and made.game == now.game and made.language == now.language
 end
 

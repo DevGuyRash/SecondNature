@@ -399,7 +399,7 @@ end
 function Access.rows()
     local rows = {}
     for id, s in pairs(Access.byId) do rows[#rows + 1] = rowOf(id, s) end
-    Sort.sort(rows, rowBefore)
+    Sort.sort(rows, rowBefore, nil)
     return rows
 end
 -- The same rows, in the same order, as a job for the periodic save (Files.rowsJob): step, and a table that then holds `rows`.

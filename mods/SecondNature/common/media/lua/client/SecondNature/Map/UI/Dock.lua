@@ -235,7 +235,7 @@ local function containerNames(containers)
     Sort.sort(rows, function(a, b)
         if a.chance ~= b.chance then return a.chance > b.chance end
         return a.name < b.name
-    end)
+    end, nil)
     local out = {}
     for i = 1, math.min(2, #rows) do out[i] = rows[i].name end
     return table.concat(out, ", ")
@@ -283,7 +283,7 @@ local function itemView(sel, who)
     if not Tables.isEmpty(w.sources.zombies) then
         local names = {}
         for outfit in pairs(w.sources.zombies) do names[#names + 1] = outfit == "any" and t("anyZombie") or string.gsub(outfit, "_", " ") end
-        Sort.sort(names, Sort.lower)
+        Sort.sort(names, Sort.lower, nil)
         for i = #names, 5, -1 do names[i] = nil end
         other[#other + 1] = t("onZombies", table.concat(names, ", "))
     end
@@ -294,7 +294,7 @@ local function itemView(sel, who)
     if not Tables.isEmpty(w.sources.bags) then
         local names = {}
         for bag in pairs(w.sources.bags) do names[#names + 1] = Items.name("Base." .. bag) end
-        Sort.sort(names, Sort.lower)
+        Sort.sort(names, Sort.lower, nil)
         for i = #names, 4, -1 do names[i] = nil end
         other[#other + 1] = t("inBags", table.concat(names, ", "))
     end
@@ -539,7 +539,7 @@ local function memoryView(sel)
         local list = {}
         for _, r in ipairs(Journal.reminders) do list[#list + 1] = r end
         -- Stable: reminders due at the same hour keep the order they were set in (table.sort left them in any order).
-        Sort.sort(list, function(a, b) return a.due < b.due end)
+        Sort.sort(list, function(a, b) return a.due < b.due end, nil)
         for _, r in ipairs(list) do
             local left = r.due - now
             local due = left <= 0 and t("reminderNow") or (left < 48 and t("reminderInHours", tostring(math.ceil(left))) or t("reminderInDays", tostring(math.ceil(left / 24))))

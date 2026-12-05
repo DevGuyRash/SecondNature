@@ -486,7 +486,7 @@ function World.near(x, y, reach)
     local step = World.nearJob(x, y, reach, math.huge, function(b, d) out[#out + 1] = { b = b, d = d } end)
     while not step() do end
     -- The stable merge sort (the game's table.sort is quadratic on ordered input); boxes as near keep the order found.
-    Sort.sort(out, function(a, c) return a.d < c.d end)
+    Sort.sort(out, function(a, c) return a.d < c.d end, nil)
     return out
 end
 

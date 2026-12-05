@@ -75,7 +75,7 @@ function Format.packCounts(map)
         out[#out + 1] = name .. "=" .. tostring(n)
     end
     if #out == 0 then return "" end
-    Sort.sort(out, Sort.lower)
+    Sort.sort(out, Sort.lower, nil)
     return "|" .. table.concat(out, "|") .. "|"
 end
 

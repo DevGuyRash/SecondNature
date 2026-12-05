@@ -148,7 +148,7 @@ end
 function Sightings.rows()
     local rows = {}
     for _, c in pairs(Sightings.cells) do rows[#rows + 1] = rowOf(nil, c) end
-    Sort.sort(rows, rowBefore)
+    Sort.sort(rows, rowBefore, nil)
     return rows
 end
 -- The same rows, in the same order, as a job for the periodic save (Files.rowsJob): step, and a table that then holds `rows`.

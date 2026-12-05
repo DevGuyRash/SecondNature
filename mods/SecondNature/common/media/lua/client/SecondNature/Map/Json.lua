@@ -27,11 +27,11 @@ local function sortKeys(keys, stepped)
     for i = 1, #keys do
         if type(keys[i]) ~= "string" then
             if stepped then return Sort.job(keys, keyLess) end
-            return Sort.sort(keys, keyLess)
+            return Sort.sort(keys, keyLess, nil)
         end
     end
     if stepped then return Sort.job(keys, Sort.lower) end
-    return Sort.sort(keys, Sort.lower)
+    return Sort.sort(keys, Sort.lower, nil)
 end
 
 local encode

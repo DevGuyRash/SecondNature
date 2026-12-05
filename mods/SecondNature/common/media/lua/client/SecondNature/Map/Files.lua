@@ -195,7 +195,7 @@ end
 -- The rows of what a module keeps in tables, made in steps (a table of thousands made into rows and put in order in one
 -- call is what a step must not be). Kahlua has no next(), so a table cannot be walked across steps: its keys are taken in
 -- one step, the rows a few hundred at a step, and `less`, if there is one, puts them in order by a stable merge sort
--- (Sort.job), so the order is the one Sort.sort(rows, less) gives when `less` is a total order, which a pair of keys makes of
+-- (Sort.job), so the order is the one Sort.sort(rows, less, nil) gives when `less` is a total order, which a pair of keys makes of
 -- it. A key whose value is let go before its turn, or that `make` answers nil for, is left out; what is added meanwhile is
 -- not taken (the module marks itself to be written again).
 --   parts: { { tbl = table, make = function(key, value) -> row or nil }, ... }, in the order of their rows before the sort

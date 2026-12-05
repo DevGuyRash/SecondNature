@@ -350,7 +350,9 @@ local function settle(self, starts, first)
             else list[#list + 1] = pc end
         end
     end
-    Sort.sort(list, Sort.lower, nil)
+    -- The engine's own sort: this runs inside the matcher's step budget, where a Lua merge sort costs far more than the one call; the
+    -- program counters in a set are distinct whole numbers, so stability does not matter.
+    table.sort(list)
     local key = table.concat(list, ",") .. (match and "!" or "")
     local state = self.states[key]
     if not state then

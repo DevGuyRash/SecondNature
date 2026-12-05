@@ -235,7 +235,7 @@ function Travel.proposals()
     for key, o in pairs(Travel.offs) do if o.n >= Travel.OFF_TIMES and not o.dismissed then out[#out + 1] = { key = key, x = o.x, y = o.y, n = o.n } end end
     -- The stable merge sort (the game's table.sort is quadratic on ordered input), and ties by key: the walk of a table
     -- gives no order of its own, so places left as often are listed the same way every time.
-    Sort.sort(out, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.key < b.key end)
+    Sort.sort(out, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.key < b.key end, nil)
     return out
 end
 
@@ -412,7 +412,7 @@ local function lastBefore(x, y) if x.last ~= y.last then return x.last < y.last 
 function RoadFuel.rows()
     local rows = {}
     for key, s in pairs(RoadFuel.stats) do rows[#rows + 1] = fuelRowOf(key, s) end
-    Sort.sort(rows, lastBefore)
+    Sort.sort(rows, lastBefore, nil)
     for _, row in ipairs(rows) do row.last = nil end
     return rows
 end

@@ -643,7 +643,7 @@ function Options.profilePlan(profile, scope)
     end
     local unknown = {}
     for id in pairs(values) do if type(id) ~= "string" or not Options.byId[id] then unknown[#unknown + 1] = tostring(id) end end
-    Sort.sort(unknown, function(a, b) return a < b end)
+    Sort.sort(unknown, function(a, b) return a < b end, nil)
     for _, id in ipairs(unknown) do plan.flagged[#plan.flagged + 1] = { id = id, value = values[id], why = "unknown" } end
     return plan
 end

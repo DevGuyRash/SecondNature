@@ -341,8 +341,11 @@ local function think(ctl, player, t, s, snap)
         }, ctl.opts)
         ctl.assist, ctl.reason = d.assist, d.reason
         -- (Not for an absent player whose safety ladder judged every option unsafe and moved on: Defense Rung. Until it is clear.)
-        local movedOn = ctl.rung and ctl.rung.gaveUp and (ctl.activity == "afk" or ctl.activity == "asleep")
-        if d.engage and not movedOn then Controller.engage(ctl, player, d.reason) end
+        local movedOn = ctl.rung and ctl.rung.gaveUp and Presence.level(ctl.body) ~= "present"
+        if d.engage and not movedOn and Controller.engage(ctl, player, d.reason) then
+            -- (An absent player's takeover is the safety ladder's to give back: Defense/Rung, set by its install.)
+            if Controller.adopt and Presence.level(ctl.body) ~= "present" then Controller.adopt(ctl) end
+        end
         -- The safest way, for the status line: a cheap estimate from who is after the survivor, never a plan (issue 264).
         if ctl.assist and ctl.opts.hud and t - (ctl.adviceT or -1e9) > 1.0 then
             ctl.advice = Advice.estimate(snap.me, s)

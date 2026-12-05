@@ -32,6 +32,9 @@
 --                given (optional): `presence`, `pinned` and `here` from a module that keeps its own record of who is at
 --                the controls; without them it is Core/Body/Presence (level, pinned, and a key observed)
 --                `defend` (false: the module does not want a fight-or-flee rung to act before it leaves)
+--   Ladder.hold(body, id)      a rung that took the survivor on its own, outside the ladder's tick (Defense on its own
+--                              trigger), says so: the ladder counts it as the rung holding the survivor, so that it is
+--                              given back (release "clear") when the danger is over. Not while another rung holds it
 --   Ladder.current(body)       the id of the rung holding the survivor, or nil
 --   Ladder.counting(body)      the countdown { at, rung, left (ms) } while one is on show, or nil
 --   Ladder.here(body)          somebody is there (a key, the banner's "I am here"): presence is told, the countdown ends
@@ -148,8 +151,9 @@ local function letGo(r, l, why)
     if rung then call(rung, "release", r, why) end
 end
 
-local function reading(body, l, now, given)
-    local level, reason = Danger.read(body)
+-- How long the danger has read engaged without a gap: kept up while a rung holds the survivor too (the ladder reads nothing
+-- else then), so that the moment it lets go the count is what the whole chase made it.
+local function track(l, now, level)
     -- Time nobody read it says nothing: the next chase starts its own count.
     if l.readAt and (now < l.readAt or now - l.readAt > Ladder.GAP_MS) then l.engagedAt, l.lastEngaged = nil, nil end
     l.readAt = now
@@ -159,6 +163,11 @@ local function reading(body, l, now, given)
     elseif l.lastEngaged and (now < l.lastEngaged or now - l.lastEngaged > Ladder.GAP_MS) then
         l.engagedAt, l.lastEngaged = nil, nil
     end
+end
+
+local function reading(body, l, now, given)
+    local level, reason = Danger.read(body)
+    track(l, now, level)
     local presence, pinned = given.presence, given.pinned
     if presence == nil then presence, pinned = Presence.level(body), Presence.pinned(body) end
     if l.countdown and presence == "away" and not pinned then presence = "unsure" end
@@ -217,6 +226,7 @@ function Ladder.tick(body, now, given)
     local holder = l.current and find(l.current)
     if holder and call(holder, "holding", { body = body, now = now }) then
         if holder.control then Control.renew(body, holder.owner) end
+        track(l, now, (Danger.read(body)))
         return true, holder.id
     end
     local r = reading(body, l, now, given)
@@ -261,6 +271,15 @@ function Ladder.tick(body, now, given)
         stopCountdown(body, l, r.presence == "present" and "present" or "danger eased")
     end
     return climb(r, l, list)
+end
+
+function Ladder.hold(body, id)
+    if not body or not find(id) then return false end
+    local l = state(body)
+    if l.current and l.current ~= id then return false end
+    l.current, l.claimed = id, false
+    l.used[id] = true
+    return true
 end
 
 function Ladder.current(body)

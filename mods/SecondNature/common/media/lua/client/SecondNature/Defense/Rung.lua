@@ -10,8 +10,9 @@
 -- ladder goes on to the next one (hide, log off); Defense then holds off its own takeover of an absent player until the
 -- danger is clear again, so that it does not take the survivor back from the rung that moved on.
 --
--- Engaged on its own trigger already (an absent player, danger coming) is the rung's too: it is adopted, so that the ladder
--- is the one that gives the survivor back. A takeover on the player's key is the player's and is never given back by it.
+-- Engaged on its own trigger (an absent player, danger coming) is the rung's too, whether the ladder has read danger yet or
+-- not (Rung.adopt, from Controller.think; Autopilot's work is already paused by the claim): the ladder is the one that gives
+-- the survivor back when it is over. A takeover on the player's key is the player's and is never given back by it.
 local Ladder = require "SecondNature/Core/Safety/Ladder"
 local Threat = require "SecondNature/Core/Safety/Threat"
 local Controller = require "SecondNature/Defense/Controller"
@@ -49,13 +50,18 @@ function Rung.unsafe(ctl)
     return plan ~= nil and not plan.provisional and not plan.hide and plan.safe == false
 end
 
+-- Unsafe for UNSAFE_S is the answer; a plan or two that finds a way is not a change of mind (they come and go as the zombies
+-- close in), only one that holds for as long.
 function Rung.hopeless(ctl, m, t)
-    if not Rung.unsafe(ctl) then
-        m.unsafeSince = nil
-        return false
+    if Rung.unsafe(ctl) then
+        m.unsafeSince, m.safeSince = m.unsafeSince or t, nil
+        return t - m.unsafeSince >= Rung.UNSAFE_S
     end
-    m.unsafeSince = m.unsafeSince or t
-    return t - m.unsafeSince >= Rung.UNSAFE_S
+    if m.unsafeSince then
+        m.safeSince = m.safeSince or t
+        if t - m.safeSince >= Rung.UNSAFE_S then m.unsafeSince, m.safeSince = nil, nil end
+    end
+    return false
 end
 
 -- Still a fight on, by Defense's own picture: what the ladder's reading (the game's counts) cannot tell it when a chase
@@ -107,12 +113,20 @@ function Rung.release(r, why)
         Controller.release(ctl, player, why == "clear" and "danger over: the ladder takes the survivor back"
             or why == "forget" and "the ladder let go" or "the ladder moved on")
     end
-    m.mine, m.unsafeSince = false, nil
+    m.mine, m.unsafeSince, m.safeSince = false, nil, nil
     -- A rung that gave up stays given up until the danger is clear (or the survivor is forgotten).
     if why == "clear" or why == "forget" then ctl.rung = nil end
 end
 
+-- Defense took the survivor on its own trigger while nobody was at the controls (Controller.think): the ladder holds it from
+-- now, so that it is given back when the danger is over, whoever's work was running.
+function Rung.adopt(ctl)
+    memory(ctl).mine = true
+    Ladder.hold(ctl.body, Rung.ID)
+end
+
 function Rung.install()
+    Controller.adopt = Rung.adopt
     Ladder.rung({ id = Rung.ID, owner = "defense", order = Ladder.FIGHT, control = "defense",
         applies = Rung.applies, act = Rung.act, holding = Rung.holding, release = Rung.release })
 end

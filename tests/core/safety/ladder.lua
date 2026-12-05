@@ -321,7 +321,45 @@ do
     eq(select(2, Ladder.tick(body, game.now + 100, { defend = false })), "test.logoff", "the work does not want it: passed over")
     eq(seen, false, "the rung read the work's word")
     Ladder.forget(body)
+    -- A rung that took the survivor outside the tick says so: it is the rung holding it, and is told when it is clear.
+    clearAll()
+    rung("defense.fight", { order = 200, act = true, holding = function() return false end })
+    eq(Ladder.hold(body, "nobody.here"), false, "no such rung")
+    eq(Ladder.hold(body, "defense.fight"), true, "the rung that took it")
+    eq(Ladder.current(body), "defense.fight", "holds it")
+    w.stats = D.stats(0, 0, 0)
+    calls = {}
+    eq(Ladder.tick(body, game.now + 200), false, "clear: back to the work")
+    eq(Ladder.current(body), nil, "no rung holds it")
+    eq(table.concat(calls, " "), "defense.fight.release.clear", "and the rung is told it is clear")
+    rung("test.logoff", { order = 400, act = true })
+    Ladder.hold(body, "test.logoff")
+    eq(Ladder.hold(body, "defense.fight"), false, "not while another rung holds it")
+    Ladder.forget(body)
     S.pass("the work's word and available")
+end
+
+-- The chase's count goes on while a rung holds the survivor (the ladder reads nothing else then) ---------------------------------
+do
+    clearAll()
+    local w, body = scene()
+    Presence.pin(body, true)
+    local holds = true
+    rung("defense.fight", { order = 200, act = true, holding = function() return holds end })
+    local seen
+    rung("test.logoff", { order = 400, act = true, applies = function(r) seen = r.engagedMs return true end })
+    w.stats = D.stats(1, 0, 0)
+    local t = game.now
+    Ladder.tick(body, t)
+    for ms = 500, 5000, 500 do Ladder.tick(body, t + ms) end
+    holds = false
+    -- The rung still applies and acts, so ask for the next one by making it unable.
+    Ladder.unrung("defense.fight")
+    rung("defense.fight", { order = 200, act = false })
+    Ladder.tick(body, t + 5500)
+    eq(seen, 5500, "engaged for the whole chase, not since the rung let go")
+    Ladder.forget(body)
+    S.pass("the chase's count goes on while a rung holds")
 end
 
 S.pass("core/safety/ladder")

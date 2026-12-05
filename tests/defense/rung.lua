@@ -253,18 +253,34 @@ do
     Ladder.forget(body)
 end
 
--- A safe plan found again after an unsafe one resets the count --------------------------------------------------------------
+-- A plan or two that finds a way is not a change of mind; a safe judgement that holds for a second is --------------------------
 do
     local p, ctl, body = scene()
     zombies(1, 0, 0)
     sees(ctl, Threat.THREAT)
+    tick(body, 50)             -- (engaged: an engagement starts with no plan)
+    ctl.plan = hordePlan
+    tick(body, 100)            -- unsafe since here
+    ctl.plan = lonePlan
+    tick(body, 400)            -- a safe plan comes (0.4 s)
+    ctl.plan = hordePlan
+    local _, id = tick(body, 700)   -- unsafe again, 1.2 s after it began: the flicker did not reset it
+    eq(id, "test.logoff", "unsafe, a safe plan in between for under a second, unsafe again: it has been a second")
+    Controller.all[body.num] = nil
+    Ladder.forget(body)
+    p, ctl, body = scene()
+    zombies(1, 0, 0)
+    sees(ctl, Threat.THREAT)
+    tick(body, 50)
     ctl.plan = hordePlan
     tick(body, 100)
     ctl.plan = lonePlan
-    tick(body, 900)
+    tick(body, 100)            -- safe from here
+    tick(body, 1200)           -- and still safe a second on: the unsafe judgement is over
     ctl.plan = hordePlan
-    local _, id = tick(body, 900)
-    eq(id, "defense.fight", "a second of unsafe plans that was broken by a safe one is not a second")
+    tick(body, 100)            -- unsafe afresh
+    _, id = tick(body, 700)
+    eq(id, "defense.fight", "a safe judgement that held for a second starts the count again")
     -- The provisional plan made while the real one is made, and a place to hide, are not the judgement.
     ctl.plan = { kind = "fight", safe = false, provisional = true }
     _, id = tick(body, 2000)
@@ -346,6 +362,50 @@ do
     tick(body)
     eq(ctl.mode, "engaged", "but it is the player's: never given back by the ladder")
     Control.release(body, "defense")
+    Controller.all[body.num] = nil
+    Ladder.forget(body)
+end
+
+-- Defense's own takeover of an absent player (before the ladder reads any danger) is the ladder's to give back -----------------
+do
+    local p, ctl, body = scene()
+    check(Control.claim(body, "autopilot", "care", "a job"), "Autopilot's job holds the survivor")
+    picture = { summary = { level = Assess.THREAT, minTtc = 3, engaged = {}, all = {}, population = {}, idle = {}, coverage = 0,
+        enclosure = 0, nearest = 7, nearestEngaged = 7 }, snap = { t = 1, me = { x = 0.5, y = 0.5, z = 0, endurance = 1 }, zeds = {} } }
+    Presence.activity = function() return "afk" end
+    zombies(0, 0, 0)   -- (the game's counts see nothing yet: the zombies are coming from afar)
+    clock.ms = clock.ms + 250
+    picture.snap = { t = clock.ms / 1000, me = picture.snap.me, zeds = {} }
+    Controller.step(ctl, p)
+    eq(ctl.mode, "engaged", "Defense took the absent survivor on its own trigger")
+    eq(Ladder.current(body), "defense.fight", "and the ladder holds it from now")
+    eq(Control.claim(body, "autopilot", "care", "a job"), false, "Autopilot's work is paused meanwhile")
+    -- Still a threat by its own picture: the ladder holds on whatever the counts say.
+    sees(ctl, Threat.THREAT)
+    eq(select(2, tick(body)), "defense.fight", "held while Defense sees a threat")
+    -- Over.
+    sees(ctl, Threat.CALM)
+    local took, id = tick(body)
+    eq(took, false, "over: the work's update again")
+    eq(id, nil, "no rung")
+    eq(ctl.mode, "armed", "Defense stood down")
+    eq(Control.owner(body), nil, "and the claim is gone")
+    eq(Control.claim(body, "autopilot", "care", "a job"), true, "Autopilot's job has the survivor back")
+    -- A takeover while the player is there is the player's: not the ladder's.
+    Control.release(body, "autopilot")
+    Controller.all[body.num] = nil
+    Ladder.forget(body)
+    p, ctl, body = scene()
+    Presence.pin(body, false)
+    Presence.observe(body, "key")
+    Presence.activity = function() return "busy" end
+    clock.ms = clock.ms + 250
+    picture.snap = { t = clock.ms / 1000, me = picture.snap.me, zeds = {} }
+    Controller.step(ctl, p)
+    eq(ctl.mode, "engaged", "Defense took a busy player's survivor")
+    eq(Ladder.current(body), nil, "the ladder does not hold that one")
+    Presence.activity = nil
+    picture = nil
     Controller.all[body.num] = nil
     Ladder.forget(body)
 end

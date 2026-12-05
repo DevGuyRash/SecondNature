@@ -240,6 +240,40 @@ eq(Actions.occupied(body, "autopilot", true), false, "unless finishing our own c
 player.s.native = { lua = {}, other = true }
 eq(Actions.occupied(body, "autopilot", true), true, "an engine action that is not our head is occupied either way")
 
+-- nativeBusy, canClear ------------------------------------------------------------------------------------------------------
+ISTimedActionQueue.resetQueue(timed)
+player.s.native = nil
+eq(Actions.nativeBusy(body), false, "the engine runs nothing")
+player.s.native = { lua = {} }
+eq(Actions.nativeBusy(body), true, "the engine runs an action, whoever's")
+player.s.native = nil
+local running = action()
+Actions.queue(body, "autopilot", running)
+eq(Actions.canClear(body, running), true, "the running head and only its own engine action: a clear stops just it")
+local behind = action()
+ISTimedActionQueue.add(behind)
+eq(Actions.canClear(body, behind), false, "a waiting action is not the running head")
+player.s.native = { lua = {}, other = true }
+eq(Actions.canClear(body, running), false, "an engine action that is not the head would be stopped with it")
+player.s.native = nil
+ISTimedActionQueue.resetQueue(timed)
+
+-- claim, mine ---------------------------------------------------------------------------------------------------------------
+do
+    local mineToAdd = action()
+    eq(Actions.claim(mineToAdd, "autopilot", "insert"), true, "an action the module adds itself is claimed first")
+    eq(Actions.mine(mineToAdd, "autopilot"), true, "it is the module's")
+    eq(Actions.mine(mineToAdd, "logistics"), false, "and nobody else's")
+    eq(Actions.mine(mineToAdd), true, "it is a Second Nature module's")
+    check(Actions.state(mineToAdd) ~= nil, "and watched")
+    eq(Actions.claim(mineToAdd, "logistics"), false, "a stamped action keeps its owner")
+    eq(mineToAdd.secondNatureOwner.module, "autopilot", "unchanged")
+    eq(Actions.mine(action()), false, "an unstamped action is nobody's")
+    ISTimedActionQueue.add(mineToAdd)
+    eq(Actions.foreign(body, "autopilot"), nil, "added afterwards, it is not foreign to the module")
+    ISTimedActionQueue.resetQueue(timed)
+end
+
 -- queue refuses another character's action -----------------------------------------------------------------------------
 do
     local stranger = D.player({ num = 1 })

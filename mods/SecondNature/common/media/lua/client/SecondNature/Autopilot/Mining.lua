@@ -53,8 +53,7 @@ function Mining.tool(player)
 end
 
 local function away(player)
-    local Presence = require "SecondNature/Autopilot/Presence"
-    return Presence.away(player, getTimestampMs())
+    return require("SecondNature/Core/Body/Presence").level(require("SecondNature/Core/Body/Body").of(player)) == "away"
 end
 
 local function key(x, y, z) return "mine:" .. x .. ":" .. y .. ":" .. z end

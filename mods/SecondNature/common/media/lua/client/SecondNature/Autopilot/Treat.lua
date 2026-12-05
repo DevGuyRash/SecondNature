@@ -3,7 +3,8 @@
 -- what it would use up, and the request itself. The planning is FirstAid's,
 -- the doing Recovery's; this only words it and asks.
 local Handles = require "SecondNature/Autopilot/Handles"
-local Coexist = require "SecondNature/Autopilot/Coexist"
+local Body = require "SecondNature/Core/Body/Body"
+local Control = require "SecondNature/Core/Body/Control"
 local Controller = require "SecondNature/Autopilot/Controller"
 local Danger = require "SecondNature/Autopilot/Danger"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
@@ -80,7 +81,7 @@ function Treat.allowed(player)
     -- Health menu offers nothing then either).
     local speed = UIManager and UIManager.getSpeedControls and UIManager.getSpeedControls()
     if speed and speed:getCurrentGameSpeed() == 0 and not (getDebug and getDebug()) then return false, "The game is paused." end
-    if Coexist.owner(player) then return false, "Auto All is looking after the survivor now." end
+    if Control.external(Body.of(player)) then return false, "Auto All is looking after the survivor now." end
     local level, reason = Danger.read(player)
     if level == "engaged" then return false, "Waits: " .. (reason or "danger is close") .. "." end
     return true, level == "wary" and "Zombies are in view: only a dressing where the survivor stands, until they are gone." or nil

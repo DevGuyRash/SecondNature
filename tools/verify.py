@@ -460,9 +460,6 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
     if game:
         game = game.expanduser().resolve()
         checks.append(card_text_keys(evidence, game))
-        checks.append(check(evidence, "stock-queue-handoff", [lua, "tests/stock_queue.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-queue-kahlua-lookup",
-                            [lua, "tests/stock_queue.lua", str(game / "media"), "--kahlua-queue-lookup"]))
         checks.append(check(evidence, "stock-native-aim-stop", [lua, "tests/stock_aim.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-scout-route-outcome", [lua, "tests/stock_route_outcome.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-interject", [lua, "tests/stock_interject.lua", str(game / "media")]))
@@ -486,6 +483,8 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
         checks.append(check(evidence, "stock-care-ownership", [lua, "tests/stock_care_ownership.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-skills-pane", [lua, "tests/stock_skills_pane.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-core-body-actions", [lua, "tests/core/body/stock_actions.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-core-body-actions-kahlua-lookup",
+                            [lua, "tests/core/body/stock_actions.lua", str(game / "media"), "--kahlua-queue-lookup"]))
         checks.append(check(evidence, "stock-logistics-pour-stacks", [lua, "tests/logistics/stock_pour_stacks.lua", str(game / "media")]))
         checks.append(check(evidence, "defense-weapon", [lua, "tests/defense/weapon.lua", str(game / "media")]))
         java, jar = game / "jre64/bin/java", game / "projectzomboid.jar"
@@ -525,7 +524,6 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-stock-skills-pane", "stock_skills_pane.lua"),
                                      ("native-stock-menu", "stock_menu.lua"),
                                      ("native-completion-hud-contracts", "completion_hud.lua"),
-                                     ("native-stock-queue-handoff", "stock_queue.lua"),
                                      ("native-stock-supply-loans", "stock_supply_loans.lua"),
                                      ("native-stock-care-ownership", "stock_care_ownership.lua"),
                                      ("native-stock-aim-stop", "stock_aim.lua"), ("native-stock-pain-action", "stock_pain.lua"),
@@ -546,7 +544,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                         ("native-defense-weapon", "defense/weapon.lua")):
                     if script in ("lifestyle_hygiene.lua", "mindfulness_native.lua") and not reference_root:
                         continue
-                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_queue.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua", "logistics/stock_pour_stacks.lua", "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua", "defense/weapon.lua") + LOGISTICS_GAME_MEDIA else reference_root
+                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua", "logistics/stock_pour_stacks.lua", "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua", "defense/weapon.lua") + LOGISTICS_GAME_MEDIA else reference_root
                     command = [str(java), "-Xmx512m", "-Djava.awt.headless=true", "-cp", os.pathsep.join((str(classes), str(jar))),
                                "KahluaCheck", str(ROOT), str(suite_reference) if suite_reference else "-", script]
                     if script == "mindfulness_native.lua":

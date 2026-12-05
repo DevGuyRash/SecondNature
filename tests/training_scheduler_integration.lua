@@ -313,8 +313,8 @@ do
     for i=1,30 do step(p); assert(queue(p)[1]==second and not second.stopped) end
     local map={playerNum=p:getPlayerNum(), isVisible=function() return true end}
     ISWorldMap_instance=map
-    -- The player is using the map (input in the last 15 seconds: ActionYield.attending).
-    local Presence=require "SecondNature/Autopilot/Presence"
+    -- The player is using the map (input in the last 15 seconds: Presence.attending).
+    local Presence=SecondNatureTest.presence
     Presence.touch(p,T.now)
     step(p)
     assert(second.stopped and C.status(p).active)

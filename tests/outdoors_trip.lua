@@ -1595,7 +1595,7 @@ do
     Outdoors.forget(p,true)
     begin(p,true)
     p.zombies=1; zombie(18,7)
-    local Presence=require "SecondNature/Autopilot/Presence"
+    local Presence=SecondNatureTest.presence
     local state=C.stateFor(p)
     T.tick(p)
     local Recov=require "SecondNature/Autopilot/Recovery"

@@ -3,7 +3,7 @@
 -- is, what may be done about which need, and when to ask for help. The survival
 -- parts (danger, first aid, last resort) also stand behind every training job.
 local Alerts = require "SecondNature/Autopilot/Alerts"
-local Coexist = require "SecondNature/Autopilot/Coexist"
+local Body = require "SecondNature/Core/Body/Body"
 local Kitchen = require "SecondNature/Autopilot/Kitchen"
 local Places = require "SecondNature/Autopilot/Places"
 local Grid = require "SecondNature/Autopilot/Grid"
@@ -28,7 +28,7 @@ local Options = require "SecondNature/Autopilot/Options"
 local Outlook = require "SecondNature/Autopilot/Outlook"
 local Outdoors = require "SecondNature/Autopilot/Outdoors"
 local Preferences = require "SecondNature/Autopilot/Preferences"
-local Presence = require "SecondNature/Autopilot/Presence"
+local Presence = require "SecondNature/Core/Body/Presence"
 local Receipt = require "SecondNature/Autopilot/Receipt"
 local Describe = require("SecondNature/Core/Runtime/Log").describe
 local Supplies = require "SecondNature/Autopilot/Supplies"
@@ -57,19 +57,20 @@ end
 
 -- How long nobody has used the controls and nothing else has used the body.
 function Recovery.aloneMs(player, state, now)
-    local alone = Presence.aloneMs(player, now)
-    if state.recoveryIdleAt and now >= state.recoveryIdleAt then return math.min(alone, now - state.recoveryIdleAt) end
-    return 0
+    if not (state.recoveryIdleAt and now >= state.recoveryIdleAt) then return 0 end
+    return math.min(Presence.aloneMs(Body.of(player)), now - state.recoveryIdleAt)
 end
 
-function Recovery.away(player, now) return Presence.away(player, now) end
+function Recovery.away(player) return Presence.level(Body.of(player)) == "away" end
+function Recovery.otherAutomation(player) return require("SecondNature/Core/Body/Control").external(Body.of(player)) end
 
--- How long optional work waits after the last danger: as long as after the player.
-Recovery.dangerQuietMs = Presence.policy.idle
+-- Milliseconds alone (Core/Body/Presence) before each kind of help may take over; supplies at hand and dying needs never wait.
+Recovery.waitMs = {posture = 10000, topUp = 10000, pressing = 5000, due = 15000, early = 30000, explore = 30000, sleep = 60000, idle = 120000}
+Recovery.dangerQuietMs = Recovery.waitMs.idle -- optional work waits as long after the last danger as after the player
 
 function Recovery.setAway(player, state, away)
-    Presence.pin(player, away)
-    if not away then Presence.touch(player, getTimestampMs()) end
+    Presence.pin(Body.of(player), away)
+    if not away then Presence.observe(Body.of(player), "key") end
     state.watchAt = nil -- say now what would go wrong, while there is someone to tell
     log:event("presence.pin", {"away", away}, player)
 end
@@ -79,8 +80,7 @@ end
 function Recovery.permit(player, state, what, now, scouting)
     if not state.recovery then return true end
     if state.guard and not (scouting and state.guard.window) then return false end
-    if Presence.away(player, now) then return true end
-    return Recovery.aloneMs(player, state, now) >= Presence.policy[what]
+    return Recovery.away(player) or Recovery.aloneMs(player, state, now) >= Recovery.waitMs[what]
 end
 
 -- Walking off with the survivor is the most intrusive thing Recovery does. How
@@ -97,7 +97,7 @@ function Recovery.mayTravel(player, state, kind, now)
         if level == 2 then return Recovery.permit(player, state, "pressing", now, true) end
         if level == 1 then return Recovery.permit(player, state, "due", now, true) end
         if Needs.due(player, kind) then return Recovery.permit(player, state, "early", now, true) end
-        return Presence.away(player, now)
+        return Recovery.away(player)
     end
     if kind == "restroom" then return Recovery.permit(player, state, "pressing", now, true) end
     if kind == "literature" then return Recovery.permit(player, state, "explore", now, true) end
@@ -255,7 +255,7 @@ function Recovery.remembered(player) return Recovery.rememberedJob(player) == "r
 function Recovery.ended(player)
     Fluids.allowTainted = false
     Alerts.forget(player)
-    Presence.forget(player)
+    Presence.pin(Body.of(player), false)
     Outdoors.forget(player)
     Shelter.forget(player)
 end
@@ -538,7 +538,7 @@ end
 function Recovery.firstAid(player, state, now, interrupt)
     -- Dressing work nobody carries on (Autopilot switched off, Auto All in
     -- charge, or no calm moment for a while): its borrowed things go home.
-    if state.dressBusy and (not state.recovery or Coexist.owner(player) or (not state.dressTry and (not state.dressSeen
+    if state.dressBusy and (not state.recovery or Recovery.otherAutomation(player) or (not state.dressTry and (not state.dressSeen
             or now < state.dressSeen or now - state.dressSeen > 15000))) then
         state.dressBusy = nil
         releaseAid(state, nil, "dressLoans")
@@ -561,7 +561,7 @@ function Recovery.firstAid(player, state, now, interrupt)
     if not aidSettled(player, state, now) then return false end
     state.aidNext = now + 1000
     local guarded = state.guard and state.guard.level ~= "bleeding"
-    local other = Coexist.owner(player)
+    local other = Recovery.otherAutomation(player)
     local medical = other and medicalJobs[other:match("%(([%w_]+)%)")]
     local step, missing = FirstAid.plan(player, {radius = reach(state) and Options.searchRadius() or 0,
         rejected = state.rejected, now = now, hurry = guarded or medical, only = focus and focus.parts,
@@ -696,7 +696,7 @@ end
 function Recovery.dressings(player, state, now)
     if not state.recovery or not Options.firstAid() then state.dressBusy = nil; releaseAid(state, nil, "dressLoans"); return false end
     -- Auto All in charge: its own Sterilize and Clean may be at it.
-    if Coexist.owner(player) then return false end
+    if Recovery.otherAutomation(player) then return false end
     if state.guard or state.excursion or not player:getBodyDamage().getBodyParts then return false end
     -- Never in the middle of a wound: only while first aid has nothing under way.
     if not state.aidIdle or state.aidTry then return false end
@@ -813,13 +813,13 @@ function Recovery.moodSevere(player, need)
 end
 
 function Recovery.awayMoodCare(player, now)
-    return Options.takeOver and Options.takeOver() and Presence.away(player, now) and Recovery.moodSevere(player)
+    return Options.takeOver and Options.takeOver() and Recovery.away(player) and Recovery.moodSevere(player)
 end
 
 -- Lifestyle is gone or still loading: nothing here works without it.
 function Recovery.unready(player, state, reason, now)
     state.unreadyAt = state.unreadyAt or now
-    if now - state.unreadyAt >= 60000 then Alerts.raise(player, "unready", reason, now, Presence.away(player, now)) end
+    if now - state.unreadyAt >= 60000 then Alerts.raise(player, "unready", reason, now, Recovery.away(player)) end
 end
 
 function Recovery.errorAlert(player, now, count)
@@ -1067,10 +1067,10 @@ function Recovery.watch(player, state, now)
     end
     if state.watchAt and now >= state.watchAt and now - state.watchAt < watchMs then return end
     state.watchAt = now
-    local away = Presence.away(player, now)
+    local away = Recovery.away(player)
     if away ~= (state.wasAway == true) then
         state.wasAway = away or nil
-        log:event("presence", {"away", away, "aloneS", math.floor(Presence.aloneMs(player, now) / 1000), "pinned", Presence.pinned(player)}, player)
+        log:event("presence", {"away", away, "aloneS", math.floor(Presence.aloneMs(Body.of(player)) / 1000), "pinned", Presence.pinned(Body.of(player))}, player)
         if away then state.farewell = true end
     end
     if player:isAsleep() then return end
@@ -1129,7 +1129,7 @@ end
 
 -- True when the safety ladder took this update (the survivor is leaving the game).
 function Recovery.observe(player, state, now)
-    Presence.observe(player, now)
+    Presence.sample(Body.of(player))
     Recovery.watch(player, state, now)
     return Shelter.tick(player, state, now)
 end
@@ -1207,7 +1207,7 @@ function Recovery.advance(player, state, now)
     if Kitchen.meal(player, state, now) or not state.active then return end
     -- Another automation owns the survivor (Auto All's exercise, for one): only
     -- what cannot wait from here on. Optional work would hold the queue it waits on.
-    local other = Coexist.owner(player)
+    local other = Recovery.otherAutomation(player)
     if other then
         if state.coexisting ~= other then log:event("coexist", {"owner", other}, player); state.coexisting = other end
         -- Short and needed: the toilet, leftovers kept cold, frozen food thawed, pain, sleep.
@@ -1228,7 +1228,7 @@ function Recovery.advance(player, state, now)
     if Kitchen.store(player, state, now) or not state.active then return end
     if Kitchen.reclaim(player, state, now) or not state.active then return end
     if Kitchen.thaw(player, state, now) or not state.active then return end
-    local away = Presence.away(player, now)
+    local away = Recovery.away(player)
     local calm = Recovery.permit(player, state, "posture", now)
     if P.lifestyleCare(player, state, P.lifestyleReady(player, state, now), now) then return end
     local pain = P.painAvailable(player, state, now)

@@ -4,7 +4,7 @@ SecondNatureContractHarnessOnly=true
 if loadTest then loadTest("contracts.lua") else assert(loadfile("tests/contracts.lua"))() end
 SecondNatureContractHarnessOnly=nil
 local T=SecondNatureTest
-local Shelter,Presence,Registry,Runner=require "SecondNature/Autopilot/Shelter",require "SecondNature/Autopilot/Presence",require "SecondNature/Autopilot/Registry",require "SecondNature/Autopilot/Runner"
+local Shelter,Presence,Registry,Runner=require "SecondNature/Autopilot/Shelter",SecondNatureTest.presence,require "SecondNature/Autopilot/Registry",require "SecondNature/Autopilot/Runner"
 local Banner=require "SecondNature/Autopilot/ShelterBanner"
 local O=require "SecondNature/Autopilot/Options"
 local function passed(t) print("PASS "..t) end

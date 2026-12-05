@@ -716,8 +716,7 @@ end
 
 -- Whether the player is away from the controls (a recipe that lights a fire waits for them).
 local function away(player)
-    local ok, Presence = pcall(require, "SecondNature/Autopilot/Presence")
-    return ok and type(Presence) == "table" and Presence.away(player, getTimestampMs()) == true
+    return require("SecondNature/Core/Body/Presence").level(require("SecondNature/Core/Body/Body").of(player)) == "away"
 end
 
 -- Whether a recipe can be made here at all now: in the hands or on a surface, or at a station in the circle; not one that burns fuel

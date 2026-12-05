@@ -310,6 +310,8 @@ function ISTimedActionQueue.getTimedActionQueue(player)
         function q:resetQueue() self.queue={}; self.current=nil end
         function q:clearQueue() self.queue={}; self.current=nil end
         function q:isCurrentActionAddingOtherActions() return false end
+        -- The stock queue's position lookup (ISTimedActionQueue:indexOf): -1 when absent.
+        function q:indexOf(action) for index, entry in ipairs(self.queue) do if entry == action then return index end end return -1 end
         ISTimedActionQueue.queues[player] = q
     end
     return ISTimedActionQueue.queues[player]
@@ -351,6 +353,8 @@ function T.action(player, kind, effect)
         if self.start then self:start() end
     end
     function a:isValid() return true end
+    -- The stock base action's admission check (ISBaseTimedAction:isValidStart): true unless a subclass says otherwise.
+    function a:isValidStart() return true end
     return a
 end
 FluidContainer = {CanTransfer=function(source,target)
@@ -465,8 +469,32 @@ T.controller = C
 -- A module registers nothing at load: the Controller subscribes its events when the module installs.
 -- (tests/module_contract.lua installs the whole module itself.)
 if not SecondNatureModuleContract then C.install() end
+-- Who is at the controls is the core's (Core/Body/Presence) on the wall clock, which is T.now here: a call "at" a time
+-- moves the clock there for that call. Its away threshold is Autopilot's setting, as Feature.install sets it.
 do
-    local policy = require("SecondNature/Autopilot/Presence").policy
+    local Presence, Body = require "SecondNature/Core/Body/Presence", require "SecondNature/Core/Body/Body"
+    Presence.config.awayMs = function() return require("SecondNature/Autopilot/Options").awayMs() end
+    getNumActivePlayers = getNumActivePlayers or function() return 1 end
+    local function at(ms, fn, ...)
+        local now = T.now
+        T.now = ms or now
+        local result = fn(...)
+        T.now = now
+        return result
+    end
+    T.presence = {policy = require("SecondNature/Autopilot/Recovery").waitMs,
+        touch = function(p, ms) return at(ms, Presence.observe, Body.of(p), "key") end,
+        observe = function(p, ms) return at(ms, Presence.sample, Body.of(p)) end,
+        paused = function(p) return Presence.paused(Body.of(p)) end,
+        pin = function(p, on) return Presence.pin(Body.of(p), on) end,
+        pinned = function(p) return Presence.pinned(Body.of(p)) end,
+        aloneMs = function(p, ms) return at(ms, Presence.aloneMs, Body.of(p)) end,
+        level = function(p, ms) return at(ms, Presence.level, Body.of(p)) end,
+        away = function(p, ms) return at(ms, Presence.level, Body.of(p)) == "away" end,
+        attending = function(p, ms) return at(ms, Presence.attending, Body.of(p)) end}
+end
+do
+    local policy = T.presence.policy
     T.presencePolicy = {}
     for key, value in pairs(policy) do T.presencePolicy[key], policy[key] = value, key == "early" and 2000 or 0 end
 end

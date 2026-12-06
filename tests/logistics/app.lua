@@ -87,9 +87,7 @@ local User = require "SecondNature/Core/World/Memory/User"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Log = require "SecondNature/Core/Runtime/Log"
 Log.module("logistics"):setLevel("detailed")
-local STATE = {version = 2, steps = {}}
--- The state as Logistics 1.0 kept it (labels, names and bins in the file itself), for the tests of what is taken over from it.
-local LEGACY_STATE = {version = 1, steps = {}}
+local STATE = {version = 1, steps = {}}
 local function same(actual, expected)
     assert(#actual == #expected, "List length differs")
     for index, value in ipairs(expected) do assert(actual[index] == value, "List value differs") end
@@ -294,43 +292,27 @@ test("one damaged saved value costs only itself", function()
     local app = assert(App.get(0))
     local path = app.path
     local data = assert(Schema.load(path .. "/state", STATE))
-    data.containerLabels = {["crate:ok"] = {"native:Food", "custom:99999"}, ["crate:bad"] = "Food"}
     data.vehicle = {id = "broken"}
-    assert(Schema.save(path .. "/state", data, LEGACY_STATE))
+    assert(Schema.save(path .. "/state", data, STATE))
+    local labels = app.store:field("labels")
+    labels["crate:ok"], labels["crate:bad"] = {"native:Food", "custom:99999"}, "Food"
+    assert(app.store:save())
     App.reset()
+    User.reset()
     app = assert(App.get(0))
     assert(app.state.vehicle == nil)
     same(app:labels({id = "crate:ok"}), {"native:Food"}); same(app:labels({id = "crate:bad"}), {})
 end)
 
-test("labels, names and bins a state kept itself are taken into World/Memory once, and the state lets go of them", function()
+test("labels set on containers live in the user store and not in the state file", function()
     App.reset()
+    User.reset()
     local app = assert(App.get(0))
     local path = app.path
-    local data = assert(Schema.load(path .. "/state", STATE))
-    data.containerLabels = {["crate:old"] = {"native:Food"}}
-    data.storage = {["crate:old"] = {name = "Pantry", order = "first"}}
-    data.trash = {["world:5:6:0:#0:bin:0:bin"] = 30}
-    assert(Schema.save(path .. "/state", data, LEGACY_STATE))
-    App.reset()
-    User.reset()
-    app = assert(App.get(0))
-    same(app:labels({id = "crate:old"}), {"native:Food"})
-    assert(app:storageDetails({id = "crate:old"}).name == "Pantry", "the name came over")
-    assert(app.state.trash["world:5:6:0:#0:bin:0:bin"] == 30, "the bin came over")
-    local record = app.store:get("crate:old")
-    assert(record.prov == "user" and record.labels[1] == "native:Food", "they are user records of the memory")
-    local saved = assert(Schema.load(path .. "/state", STATE))
-    assert(saved.legacy == nil, "the state no longer holds the old fields")
-    assert(saved.containerLabels == nil, "nor the labels")
-    -- A later session finds them in the store alone.
-    App.reset()
-    User.reset()
-    app = assert(App.get(0))
-    same(app:labels({id = "crate:old"}), {"native:Food"})
     assert(app:setLabels({id = "crate:new"}, {"native:Tool"}))
     local file = assert(Schema.load(path .. "/state", STATE))
     assert(file.containerLabels == nil, "a label set now is not written into the state")
+    assert(app.store:get("crate:new").prov == "user", "it is a user record")
     App.reset()
     User.reset()
     app = assert(App.get(0))

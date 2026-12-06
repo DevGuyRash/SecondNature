@@ -15,14 +15,12 @@
 --   store:keys()                       -> every key with something set, in order
 --   store:move(from, to)               -> whether anything moved (a container whose key changed takes its fields along)
 --   store:clear(key)                   -> whether anything was cleared
---   store:adopt(field, legacy)         -> how many values were taken from `legacy` (a table by key) where the field had none
 --   store:save()                       -> true, or nil and why (a newer version's file is never written over)
 -- Saved at `memory/<world>/<seat>` through Data/Schema, version 1; nothing is read or written before the keys are settled.
 local Owner = require "SecondNature/Core/Data/Owner"
 local Schema = require "SecondNature/Core/Data/Schema"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Sort = require "SecondNature/Core/Lang/Sort"
-local Tables = require "SecondNature/Core/Lang/Tables"
 
 local User = { SPEC = { version = 1, steps = {} }, PROV = "user" }
 local Store = {}
@@ -121,17 +119,6 @@ function Store:clear(key)
         if entries[key] ~= nil then entries[key], changed = nil, true end
     end
     return changed
-end
-
-function Store:adopt(name, legacy)
-    local entries, n = self:field(name), 0
-    for key, value in pairs(type(legacy) == "table" and legacy or {}) do
-        if type(key) == "string" and entries[key] == nil and value ~= nil then
-            entries[key] = Tables.copy(value)
-            n = n + 1
-        end
-    end
-    return n
 end
 
 function Store:save()

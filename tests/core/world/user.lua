@@ -65,15 +65,6 @@ check(again:clear("world:3:3:0:#0:crate:0:crate"), "cleared")
 eq(again:get("world:3:3:0:#0:crate:0:crate"), nil, "no record once cleared")
 eq(again:clear("world:3:3:0:#0:crate:0:crate"), false, "clearing again changes nothing")
 
--- Taking over values an older shape kept elsewhere: only where the field has none, and as copies.
-local legacy = { ["world:9:9:0:#0:shelf:0:shelf"] = { "native:Tool" }, ["world:3:3:0:#0:crate:0:crate"] = { "native:Old" } }
-again:field("labels")["world:3:3:0:#0:crate:0:crate"] = { "native:Food" }
-eq(again:adopt("labels", legacy), 1, "one value adopted: the other key already had labels")
-eq(again:field("labels")["world:3:3:0:#0:crate:0:crate"][1], "native:Food", "what was set stays")
-eq(again:field("labels")["world:9:9:0:#0:shelf:0:shelf"][1], "native:Tool", "what was missing is taken")
-legacy["world:9:9:0:#0:shelf:0:shelf"][1] = "changed"
-eq(again:field("labels")["world:9:9:0:#0:shelf:0:shelf"][1], "native:Tool", "a copy, not the old table")
-
 -- A damaged value costs only itself.
 Store = require "SecondNature/Core/Data/Store"
 local path = User.pathOf(ann)

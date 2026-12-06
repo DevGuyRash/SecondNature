@@ -35,15 +35,7 @@ local SIGHTINGS_MS = 30000
 
 -- The shapes of what is saved. Version 1 is the first; a later release adds a step for each change.
 local CATEGORIES = "logistics/categories"
--- Version 2: what the player set on containers (labels, names and order, remembered bins) is World/Memory's `user` records now
--- (Core/World/Memory/User, saved per person and world); the step sets the old fields aside as `legacy`, which a session takes into
--- the store the first time it reads the state (App.of) and then lets go of. It gives the same answer when run again.
-local STATE_SPEC = { version = 2, steps = { [1] = function(value)
-    if type(value) ~= "table" or value.legacy ~= nil then return value end
-    value.legacy = { containerLabels = value.containerLabels, storage = value.storage, trash = value.trash }
-    value.containerLabels, value.storage, value.trash = nil, nil, nil
-    return value
-end } }
+local STATE_SPEC = { version = 1, steps = {} }
 local CATEGORIES_SPEC = { version = 1, steps = {} }
 local SETUPS_SPEC = { version = 1, steps = {} }
 
@@ -284,18 +276,9 @@ function App.of(player, passiveNeeds)
     end
     if existing then existing:cancel(true) end
     local loaded, info = Schema.load(path .. "/state", STATE_SPEC)
-    -- What the player set on containers is World/Memory's: its tables are the state's, and a state from before it kept them
-    -- itself hands them over once (the old fields are let go of only when the store has them on the disk).
+    -- What the player set on containers is World/Memory's: its tables are the state's.
     local store, why = User.open(player)
     if not store then return nil, why end
-    local migrated = false
-    if type(loaded) == "table" and type(loaded.legacy) == "table" then
-        local legacy = loaded.legacy
-        store:adopt("labels", legacy.containerLabels)
-        store:adopt("details", legacy.storage)
-        store:adopt("bins", legacy.trash)
-        if store:save() then loaded.legacy, migrated = nil, true end
-    end
     local doc = type(loaded) == "table" and loaded or {}
     doc.containerLabels, doc.storage, doc.trash = store:field("labels"), store:field("details"), store:field("bins")
     local state, notes = repairState(doc)
@@ -309,7 +292,6 @@ function App.of(player, passiveNeeds)
     for _, text in ipairs(notes) do log:warn("world.data.repaired", { note = text }, player) end
     -- What left home while this was on says nothing about what came back while it was off.
     if not Options.get("autoPutAway") then state.trip = nil end
-    if migrated then instance:persist() end
     instance.world = World.new(player, state)
     instance.world.graph = graph
     instance.recovery = Recovery.new(player, instance.world, path)

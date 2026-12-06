@@ -163,7 +163,7 @@ local function registerPartitions()
         end), done, failed)
     end
     S.buildings = function(done, failed)
-        Work.add("buildings", lazily(function() return World.builder(getWorld():getMetaGrid():getBuildings()) end), function()
+        Work.add("buildings", lazily(function() return World.gameBuilder() or error("the game has no list of buildings yet") end), function()
             -- New buildings have no basements linked: until the linking is done (or if it fails) a
             -- building's totals are not complete (Memory.underKnown).
             Memory.underKnown, Memory.under = false, {}
@@ -174,7 +174,7 @@ local function registerPartitions()
     -- Which building each basement lies under, so a building's totals can say a basement was not counted.
     S.basements = function(done, failed)
         Memory.underKnown = false
-        Work.add("basements", lazily(function() return World.linker(function(x, y) return getWorld():getMetaGrid():getBuildingAt(x, y, 0) end) end), function()
+        Work.add("basements", lazily(function() return World.gameLinker() end), function()
             Memory.under = World.under
             Memory.underKnown = true
             Memory.version = Memory.version + 1

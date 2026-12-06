@@ -19,7 +19,7 @@ local function gameZonesAt(x, y)
     local ok, zones = pcall(function() return getWorld():getMetaGrid():getZonesAt(math.floor(x), math.floor(y), 0) end)
     return ok and zones or nil
 end
-local World = { env = { buildingAt = gameBuildingAt }, zonesAt = gameZonesAt, ready = false, buildings = {}, byRoom = {}, rooms = {}, frequency = {}, count = 0, byId = {}, under = {}, basements = 0 }
+local World = { env = { buildingAt = gameBuildingAt }, zonesAt = gameZonesAt, ready = false, buildings = {}, byRoom = {}, rooms = {}, frequency = {}, count = 0, byId = {}, under = {}, basements = 0, waiting = {} }
 
 -- The rooms of a building as the count of each kind. Kept as one string ("|bedroom=2|kitchen=1|", Counts.packCounts) where it can be:
 -- a table of them was a table and a field each in the game, about a quarter of what a building cost.
@@ -62,6 +62,7 @@ end
 function World.reset()
     World.ready, World.buildings, World.byRoom, World.rooms, World.frequency, World.count, World.byId = false, {}, {}, {}, {}, 0, {}
     World.under, World.basements, World.shared, World.cells = {}, 0, {}, {}
+    World.linked, World.making, World.waiting = nil, nil, {}
 end
 
 -- `list` behaves like a Java ArrayList of BuildingDef.
@@ -75,7 +76,7 @@ function World.builder(list)
             World.buildings, World.byRoom, World.rooms, World.frequency, World.byId = st.buildings, st.byRoom, st.rooms, st.frequency, st.byId
             World.shared, World.cells, World.basements, World.under = st.shared, st.cells, st.basements, {}
             World.count = #st.buildings
-            World.ready = true
+            World.ready, World.linked = true, nil
             return true
         end
         local def = list:get(i)
@@ -162,6 +163,7 @@ function World.linker(at)
                 -- Aside until now: the buildings and World.under change together, at the end.
                 for _, link in ipairs(overs) do link[1].over = link[2] end
                 World.under = under
+                World.linked = true
                 return true
             end
             i = i + 1
@@ -187,6 +189,43 @@ function World.linker(at)
         end
         return false
     end
+end
+
+-- The index and the links read from the game's own metagrid, for a module that has no list of its own to hand over: the steps for
+-- Runtime/Work (nil when the game has no metagrid yet).
+function World.gameBuilder()
+    local ok, list = pcall(function() return getWorld():getMetaGrid():getBuildings() end)
+    return ok and list and World.builder(list) or nil
+end
+function World.gameLinker()
+    return World.linker(function(x, y)
+        local ok, def = pcall(function() return getWorld():getMetaGrid():getBuildingAt(x, y, 0) end)
+        return ok and def or nil
+    end)
+end
+
+-- Makes the index when nobody has: the buildings, then which basement lies under which, in the background (Runtime/Work), and
+-- calls `done` when it is ready. Whether it is ready now is the answer. Asked while it is being made, it only waits.
+function World.ensure(done)
+    if World.ready and World.linked then
+        if done then done() end
+        return true
+    end
+    if done then World.waiting[#World.waiting + 1] = done end
+    if World.making then return false end
+    local build = World.gameBuilder()
+    if not build then return false end
+    World.making = true
+    local function finish()
+        World.making = nil
+        local waiting = World.waiting
+        World.waiting = {}
+        for _, callback in ipairs(waiting) do callback() end
+    end
+    Work.add("buildings", build, function()
+        Work.add("basements", World.gameLinker(), finish, finish)
+    end, finish)
+    return false
 end
 
 -- No verified Lua getter for the source directory on BuildingDef, IsoMetaCell or

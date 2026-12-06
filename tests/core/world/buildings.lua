@@ -71,4 +71,22 @@ getTextOrNull = nil
 eq(World.regionAt(1, 0), "muldraugh", "the first Region zone, in lower case")
 eq(World.regionAt(2, 0), nil, "a Region zone with no name is a region with no name")
 eq(World.regionAt(3, 0), nil, "no zone at all is no region")
+
+-- A module with no index of its own asks for one: it is made from the game's metagrid in the background, once, and every asker
+-- is told when it is there.
+local Work = require "SecondNature/Core/Runtime/Work"
+World.reset()
+local gridDefs = { def(0, 0, 0, "kitchen"), def(0, 0, -1, "storageunit") }
+function getWorld() return { getMetaGrid = function() return {
+    getBuildings = function() return rows(gridDefs) end,
+    getBuildingAt = function(_, x, y, z) return x >= 0 and x < 10 and y >= 0 and y < 10 and z == 0 and gridDefs[1] or nil end } end } end
+local told = 0
+eq(World.ensure(function() told = told + 1 end), false, "not ready the first time it is asked")
+eq(World.ensure(function() told = told + 1 end), false, "nor while it is being made")
+local guard = 0
+while told == 0 and guard < 1000 do Work.tick(8, 8) guard = guard + 1 end
+eq(told, 2, "both askers are told when it is ready")
+eq(World.count, 2, "two buildings")
+eq(World.fromDef(gridDefs[2]).over, "0,0,10,10", "and the basement is linked under the house")
+eq(World.ensure(), true, "ready now")
 S.pass("core/world/buildings")

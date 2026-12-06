@@ -18,7 +18,6 @@ local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Tables = require "SecondNature/Core/Lang/Tables"
-local Storage = require "SecondNature/Autopilot/Storage"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Look = require "SecondNature/Autopilot/Look"
 local colors = Theme.colors

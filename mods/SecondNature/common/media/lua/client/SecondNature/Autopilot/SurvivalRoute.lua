@@ -1,6 +1,5 @@
 -- Admission and negative evidence for care supply routes. The engine
 -- still owns every movement, collision, stop and actual interaction.
-local Grid = require "SecondNature/Autopilot/Grid"
 local Find = require "SecondNature/Core/Items/Find"
 local Route = {}
 local scopeKey,roomsKey={},{}

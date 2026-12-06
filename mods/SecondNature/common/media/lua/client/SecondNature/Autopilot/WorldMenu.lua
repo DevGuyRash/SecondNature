@@ -10,7 +10,6 @@ require "TimedActions/WalkToTimedAction"
 local Controller = require "SecondNature/Autopilot/Controller"
 local Jobs = require "SecondNature/Autopilot/Jobs"
 local Registry = require "SecondNature/Autopilot/Registry"
-local Grid = require "SecondNature/Autopilot/Grid"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Facts = require "SecondNature/Autopilot/WellnessFacts"

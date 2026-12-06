@@ -10,7 +10,6 @@ local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Describe = require("SecondNature/Core/Runtime/Log").describe
 local Grid = require "SecondNature/Autopilot/Grid"
-local Storage = require "SecondNature/Autopilot/Storage"
 local State = require "SecondNature/Core/Data/State"
 local Keys = require "SecondNature/Autopilot/Keys"
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"

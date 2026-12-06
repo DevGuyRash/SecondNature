@@ -44,7 +44,6 @@ local Receipt = require "SecondNature/Autopilot/Receipt"
 local Roam = require "SecondNature/Autopilot/Roam"
 local State = require "SecondNature/Core/Data/State"
 local Keys = require "SecondNature/Autopilot/Keys"
-local Storage = require "SecondNature/Autopilot/Storage"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 

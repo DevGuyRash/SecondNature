@@ -310,36 +310,33 @@ function Find.scan(character, spec)
     local cell = getCell()
     local finished = false
     local skip, only, visit, missing, denied, mode = spec.skip, spec.only, spec.visit, spec.missing, spec.denied, spec.mode
-    -- One tile: read unless left out.
-    local function read(x, y, z, room)
-        -- (A generator of squares already in hand, Find.list, gives the square in place of its coordinates.)
-        local square
-        if type(x) == "number" then
-            if skip and skip(x, y, z, room) == true then return end
-            square = cell:getGridSquare(x, y, z)
-        else square, x = x, nil end
-        if not square then
-            state.unloaded = state.unloaded + 1
-            if missing then missing(x, y, z, room) end
-        elseif not only or only(square, x, y, z, room) ~= false then
-            if Find.permitted(character, square, mode) then
-                if visit then visit(square, x, y, z, room) end
-            else
-                state.denied = state.denied + 1
-                if denied then denied(square, x, y, z, room) end
-            end
-        end
-    end
     local function step(units, over)
         if finished then return true, state end
         units = units or math.huge
+        -- (Safehouses are a multiplayer rule: where nothing is shared no square is asked.)
+        local rules = isClient and isClient()
         while units > 0 do
             units = units - 1
             local x, y, z, room = nextTile()
             if x == nil then finished = true; return true, state end
             if state.tiles >= budget then state.truncated, finished = true, true; return true, state end
             state.tiles = state.tiles + 1
-            read(x, y, z, room)
+            -- (A generator of squares already in hand, Find.list, gives the square in place of its coordinates.)
+            local square
+            if type(x) == "number" then
+                if not (skip and skip(x, y, z, room) == true) then square = cell:getGridSquare(x, y, z) or false end
+            else square, x = x, nil end
+            if square == false then
+                state.unloaded = state.unloaded + 1
+                if missing then missing(x, y, z, room) end
+            elseif square and (not only or only(square, x, y, z, room) ~= false) then
+                if not rules or Find.permitted(character, square, mode) then
+                    if visit then visit(square, x, y, z, room) end
+                else
+                    state.denied = state.denied + 1
+                    if denied then denied(square, x, y, z, room) end
+                end
+            end
             if over and over() then return false, state end
         end
         return false, state
@@ -380,80 +377,83 @@ local function isBag(item)
     return call(item, "getCategory") == "Container" or instance(item, "InventoryContainer")
 end
 
--- (A scan reads thousands of squares: the lists a square gives are read by direct calls, one lookup each, where Safe.call would
--- add two protected calls to every one. A feature runs a scan inside its own guard.)
+-- (A scan reads thousands of squares: what a square holds is read by direct calls, one lookup each, where Safe.call would add
+-- two protected calls to every one, and nothing is made for a square that holds none. A feature runs a scan inside its own guard.)
 local function listOf(square, method)
     local read = square[method]
     return read and read(square) or nil
 end
 
-local function entries(list)
-    if list == nil then return 0 end
-    if type(list) == "table" and not list.size then return #list end
-    return list:size()
+-- One container, once a square: told to the feature unless it was met already on this square or is locked to the character. What
+-- it is is `info` (a table that is reused: it is the feature's to read while it is told, not to keep).
+local info = {}
+local function add(character, h, found, container, kind, a, b)
+    if container and not (found and found[container]) and call(container, "isLockedToCharacter", character) ~= true then
+        found = found or {}
+        found[container] = true
+        info.kind, info.object, info.body, info.vehicle, info.part, info.holder, info.world = kind, nil, nil, nil, nil, nil, nil
+        if kind == "object" then info.object = a
+        elseif kind == "corpse" then info.body = a
+        elseif kind == "vehicle" then info.vehicle, info.part = a, b
+        else info.holder, info.world = a, b end
+        h.container(container, info)
+    end
+    return found
 end
 
-local function entry(list, index)
-    if type(list) == "table" and not list.get then return list[index + 1] end
-    return list:get(index)
-end
+local EMPTY = {}
 
 function Find.square(character, square, h)
-    h = h or {}
-    local seen = {}
-    local function add(container, info)
-        if container and not seen[container] and call(container, "isLockedToCharacter", character) ~= true then
-            seen[container] = true
-            h.container(container, info)
-        end
-    end
+    h = h or EMPTY
+    local found
     local loot = h.loot
     if loot == nil then loot = Find.permitted(character, square, "loot") end
+    local onObject, onContainer = h.object, loot and h.container
     local objects = h.objects ~= false and listOf(square, "getObjects") or nil
-    for index = 0, entries(objects) - 1 do
-        local object = entry(objects, index)
-        if not (h.object and h.object(object, square) == true) and loot and h.container then
+    for index = 0, (objects and objects:size() or 0) - 1 do
+        local object = objects:get(index)
+        if not (onObject and onObject(object, square) == true) and onContainer then
             local count = object.getContainerCount
             for slot = 0, (count and count(object) or 0) - 1 do
-                add(object:getContainerByIndex(slot), {kind = "object", object = object})
+                found = add(character, h, found, object:getContainerByIndex(slot), "object", object)
             end
         end
     end
-    if loot and h.container then
+    if onContainer then
         local bodies = listOf(square, "getStaticMovingObjects")
-        for index = 0, entries(bodies) - 1 do
-            local body = entry(bodies, index)
-            if Find.safeCorpse(body, h.animals) then add(call(body, "getContainer"), {kind = "corpse", body = body}) end
+        for index = 0, (bodies and bodies:size() or 0) - 1 do
+            local body = bodies:get(index)
+            if Find.safeCorpse(body, h.animals) then found = add(character, h, found, call(body, "getContainer"), "corpse", body) end
         end
     end
     local cars
     if h.vehicles then cars = h.vehicles(square)
     elseif loot then
         local moving = listOf(square, "getMovingObjects")
-        for index = 0, entries(moving) - 1 do
-            local vehicle = entry(moving, index)
+        for index = 0, (moving and moving:size() or 0) - 1 do
+            local vehicle = moving:get(index)
             if instance(vehicle, "BaseVehicle") then cars = cars or {}; cars[#cars + 1] = vehicle end
         end
     end
-    for _, vehicle in ipairs(cars or {}) do
+    for _, vehicle in ipairs(cars or EMPTY) do
         if not h.vehicle or h.vehicle(vehicle, square) ~= false then
-            local function part(container, found) add(container, {kind = "vehicle", vehicle = vehicle, part = found}) end
+            local function part(container, found_) found = add(character, h, found, container, "vehicle", vehicle, found_) end
             if h.parts then h.parts(vehicle, part, square)
-            elseif h.container then
+            elseif onContainer then
                 for slot = 0, (call(vehicle, "getPartCount") or 0) - 1 do
-                    local found = call(vehicle, "getPartByIndex", slot)
-                    part(call(found, "getItemContainer"), found)
+                    local piece = call(vehicle, "getPartByIndex", slot)
+                    part(call(piece, "getItemContainer"), piece)
                 end
             end
         end
     end
     if not loot then return end
     local ground = listOf(square, "getWorldObjects")
-    for index = 0, entries(ground) - 1 do
-        local world = entry(ground, index)
+    for index = 0, (ground and ground:size() or 0) - 1 do
+        local world = ground:get(index)
         local item = call(world, "getItem")
         if h.floor then h.floor(item, world) end
-        if h.container and isBag(item) then add(call(item, "getInventory"), {kind = "bag", holder = item, world = world}) end
+        if onContainer and isBag(item) then found = add(character, h, found, call(item, "getInventory"), "bag", item, world) end
     end
 end
 

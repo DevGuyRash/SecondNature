@@ -4,7 +4,6 @@
 local Grid = require "SecondNature/Autopilot/Grid"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
-local Storage = require "SecondNature/Autopilot/Storage"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 
 local Fetch = {}

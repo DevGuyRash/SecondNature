@@ -1085,7 +1085,7 @@ function Places.neighbours(scope, distance, settings, limit, canEnter)
     return Places.near(points, walk, distance, settings, limit, canEnter)
 end
 
--- The tiles of the scope's rooms on the floors in `floors` (a set), one at a time: `next()` gives x, y, z and the room of the
+-- The tiles of the scope's rooms on the floors in `floors` (a set), one at a time: calling the first result gives x, y, z and the room of the
 -- next tile (nil at the end), a room's tiles from its top left row by row; `done` is the set of rooms passed in full (a room
 -- the caller stops in is not one). `from` ({x, y, z}), when given, puts the nearest rooms first (the floor penalty applies),
 -- so a building too big for the budget is read from where the survivor is outward. Items/Find walks these under a budget.
@@ -1134,7 +1134,7 @@ function Places.tiles(scope, floors, from)
             end
         end
     end
-    local function next()
+    local function tile()
         while true do
             if rect then
                 x = x + 1
@@ -1146,16 +1146,16 @@ function Places.tiles(scope, floors, from)
             if not nextRect() then return nil end
         end
     end
-    return next, done
+    return tile, done
 end
 
 -- Calls visit(x, y, z, room) for each tile of Places.tiles, up to budget tiles. Returns how many it gave, whether it stopped
 -- for the budget, and the rooms read in full (a room the budget stopped in is not one).
 function Places.eachTile(scope, floors, budget, visit, from)
-    local next, done = Places.tiles(scope, floors, from)
+    local tile, done = Places.tiles(scope, floors, from)
     local count = 0
     while true do
-        local x, y, z, room = next()
+        local x, y, z, room = tile()
         if x == nil then return count, false, done end
         if count >= budget then return count, true, done end
         count = count + 1

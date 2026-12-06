@@ -155,7 +155,7 @@ end
 
 -- Items, buildings, loot rules, roads: the search index of a small world, built fresh.
 function T.index()
-    local Items, World, Memory, Places = require "SecondNature/Map/Items", require "SecondNature/Map/World", require "SecondNature/Core/World/Memory", require "SecondNature/Map/Places"
+    local Items, World, Memory, Places = require "SecondNature/Map/Items", require "SecondNature/Core/World/Buildings", require "SecondNature/Core/World/Memory", require "SecondNature/Map/Places"
     local step = Items.builder(list({ item("Claw Hammer", "Base.Hammer", "Tool"), item("Hammer", "Base.HammerX", "Tool"), item("Sledgehammer", "Base.Sledge", "Tool"), item("Nails", "Base.Nails", "Material"),
         item("Nails", "Base.NailsBox", "Material"), item("Old", "Base.Old", "Tool", true) }))
     while not step() do end

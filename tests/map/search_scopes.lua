@@ -5,7 +5,8 @@ local T = loadTest and loadTest("map/lib.lua") or dofile("tests/map/lib.lua")
 local test, eq, near = T.test, T.eq, T.near
 
 local Memory = require "SecondNature/Core/World/Memory"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
+local Kinds = require "SecondNature/Map/Kinds"
 local Items = require "SecondNature/Map/Items"
 local Search = require "SecondNature/Map/Search"
 local Route = require "SecondNature/Map/Route"
@@ -565,7 +566,7 @@ do
         end
         local shop = linesOf("kind:saved shop")
         -- The building's name is World's own (not what is tested here).
-        local function title(id) return World.title(World.byId[id]) end
+        local function title(id) return Kinds.title(World.byId[id]) end
         assert(string.find(shop, "why_accessClosed(" .. title("1000,0,1010,10") .. "|2|way_doorClosed(1), way_windowBarricaded(1)|ago4)", 1, true), shop)
         local far = linesOf("kind:saved far")
         assert(string.find(far, "why_accessNone(" .. title("2060,0,2070,10") .. ")", 1, true), far)

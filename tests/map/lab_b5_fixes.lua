@@ -6,7 +6,7 @@
 local T = loadTest and loadTest("map/lib.lua") or dofile("tests/map/lib.lua")
 local test, eq = T.test, T.eq
 
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 T.quietLog()
 T.installGame()
 

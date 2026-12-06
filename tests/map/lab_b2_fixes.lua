@@ -19,7 +19,7 @@ local Roads = require "SecondNature/Map/Roads"
 local Gas = require "SecondNature/Map/Gas"
 local Travel = require "SecondNature/Map/Travel"
 local Vehicles = require "SecondNature/Map/Vehicles"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local log = T.quietLog()
 
 local files, resetId, worldName = {}, "7", "Test"

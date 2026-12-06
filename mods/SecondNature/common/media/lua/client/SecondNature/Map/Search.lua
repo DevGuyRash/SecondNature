@@ -4,7 +4,8 @@
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Work = require "SecondNature/Core/Runtime/Work"
 local Items = require "SecondNature/Map/Items"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
+local Kinds = require "SecondNature/Map/Kinds"
 local Names = require "SecondNature/Map/Names"
 local Roads = require "SecondNature/Map/Roads"
 local Places = require "SecondNature/Map/Places"
@@ -188,7 +189,7 @@ end
 -- summary when nothing was). Nothing for a building the player has not discovered.
 function Search.accessOf(b, known)
     if not b or (known and not known(b)) then return nil end
-    return { title = World.title(b), summary = Access.summary(Search.accessId(b)) }
+    return { title = Kinds.title(b), summary = Access.summary(Search.accessId(b)) }
 end
 
 -- How far off the route a place is, in the bands the detour facet counts: the distance
@@ -1212,7 +1213,7 @@ function Search.togetherJob(job, tree, x, y, limit, env)
                     local d = Geom.dist(x, y, b.cx, b.cy)
                     add("building", (d + 60) / (chance + 0.01), function()
                         local seen, newest = seenIn(b.index)
-                        return { kind = "building", title = World.title(b), building = b, chance = chance, d = d, x = b.cx, y = b.cy, parts = names, seenParts = seen, newest = newest, access = Search.accessOf(b, nil), loot = lootNote(houseLoot[index]) }
+                        return { kind = "building", title = Kinds.title(b), building = b, chance = chance, d = d, x = b.cx, y = b.cy, parts = names, seenParts = seen, newest = newest, access = Search.accessOf(b, nil), loot = lootNote(houseLoot[index]) }
                     end)
                 else job.hidden = (job.hidden or 0) + 1 end
             end
@@ -1414,7 +1415,7 @@ function Search.togetherJob(job, tree, x, y, limit, env)
         if env.knownBuilding and not env.knownBuilding(b) then job.hidden = (job.hidden or 0) + 1 return end
         local d = Geom.dist(x, y, b.cx, b.cy)
         add("room", (d + 60) / (chance + 0.01), function()
-            return { kind = "room", title = Names.room(room) .. ", " .. World.title(b), building = b, room = room, chance = chance, d = d, x = b.cx, y = b.cy, parts = names,
+            return { kind = "room", title = Names.room(room) .. ", " .. Kinds.title(b), building = b, room = room, chance = chance, d = d, x = b.cx, y = b.cy, parts = names,
                 seenHere = entry ~= nil, newest = entry and entry.newest or nil, access = Search.accessOf(b, nil), loot = lootNote(zone) }
         end)
     end
@@ -1551,7 +1552,7 @@ function Search.togetherJob(job, tree, x, y, limit, env)
                             local d = Geom.dist(x, y, a.cx, a.cy)
                             add("building", (d + 60 + apart) / (chance + 0.01), function()
                                 local seen, newest = seenIn(index)
-                                return { kind = "building", title = World.title(a), building = a, chance = chance, d = d, x = a.cx, y = a.cy, parts = names, radius = radius, apart = apart, seenParts = seen, newest = newest, access = Search.accessOf(a, nil), loot = lootNote(zone, true) }
+                                return { kind = "building", title = Kinds.title(a), building = a, chance = chance, d = d, x = a.cx, y = a.cy, parts = names, radius = radius, apart = apart, seenParts = seen, newest = newest, access = Search.accessOf(a, nil), loot = lootNote(zone, true) }
                             end)
                             at = nil
                         end

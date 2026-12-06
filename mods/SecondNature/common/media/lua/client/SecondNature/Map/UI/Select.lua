@@ -4,7 +4,7 @@
 -- from is `Select.playerNum` (the player whose map or card asked; the route's follower, else the player at the controls, when
 -- none is set). `Select.install()` puts the slots in that the game's index calls (nothing is put in at load).
 local Search = require "SecondNature/Map/Search"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local Loot = require "SecondNature/Map/Loot"
 local Items = require "SecondNature/Map/Items"
 local Game = require "SecondNature/Map/Game"

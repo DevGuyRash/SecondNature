@@ -5,7 +5,8 @@ local T = loadTest and loadTest("map/lib.lua") or dofile("tests/map/lib.lua")
 local test, eq, near = T.test, T.eq, T.near
 
 local Memory = require "SecondNature/Core/World/Memory"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
+local Kinds = require "SecondNature/Map/Kinds"
 local Items = require "SecondNature/Map/Items"
 local Search = require "SecondNature/Map/Search"
 local Route = require "SecondNature/Map/Route"
@@ -144,7 +145,7 @@ test("where: likely buildings by chance and distance, seen ones first", function
 end)
 test("buildings are named for what they are", function()
     index()
-    eq(World.title(World.buildings[1]), "House") eq(World.title(World.buildings[2]), "Hardware store") eq(World.title(World.buildings[3]), "Grocery store")
+    eq(Kinds.title(World.buildings[1]), "House") eq(Kinds.title(World.buildings[2]), "Hardware store") eq(Kinds.title(World.buildings[3]), "Grocery store")
     eq(World.nearest({ "toolstore" }, 0, 0).x, 50)
     eq(Names.room("jewelrystorage"), "Jewelry storage") eq(Names.room("bedroom"), "Bedroom") eq(Names.room("guestbedroom"), "Guestbedroom") eq(Names.room("Some_mod_room"), "Some mod room")
 end)

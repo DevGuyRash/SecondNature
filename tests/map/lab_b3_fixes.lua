@@ -21,7 +21,8 @@ local Roads = require "SecondNature/Map/Roads"
 local Memory = require "SecondNature/Core/World/Memory"
 local Files = require "SecondNature/Map/Files"
 local Store = require "SecondNature/Core/Data/Store"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
+local Kinds = require "SecondNature/Map/Kinds"
 local Work = require "SecondNature/Core/Runtime/Work"
 local Index = require "SecondNature/Map/Index"
 local logger = T.quietLog()
@@ -1218,7 +1219,7 @@ test("a building holds its rooms as one string; counts and kinds read it; one th
     eq(rawget(a, "cx"), nil) eq(rawget(a, "cy"), nil) eq(a.cx, 5) eq(a.cy, 5) eq(b.cx, 105) eq(c.cx, 205)
     -- What a search reads: kinds of room by building, and the kind and title worked out from the rooms.
     eq(World.byRoom.bedroom[1], 1) eq(World.frequency.bedroom, 1)
-    eq(World.title(a), "UI_SecondNature_map_House", "a bedroom: a house (the stand-in game returns the key)")
+    eq(Kinds.title(a), "UI_SecondNature_map_House", "a bedroom: a house (the stand-in game returns the key)")
 end)
 
 -- 4. The listed place's subtitle at large text: not here. The three tests that were here (the states whole and the category first, the

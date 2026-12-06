@@ -392,7 +392,7 @@ end)
 
 -- Going through a door or window, end to end through Watch.passage with stand-ins for the game's squares
 -- and objects (what the game's objects answer was read from its code, not run) --------
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local realFromDef = World.fromDef
 local Watch = require "SecondNature/Map/Watch"
 local Options = require "SecondNature/Map/Options"

@@ -8,7 +8,7 @@ local random = T.seeded(1) -- the game's Kahlua has no math.random
 
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Roads = require "SecondNature/Map/Roads"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local Search = require "SecondNature/Map/Search"
 local Route = require "SecondNature/Map/Route"
 local Trip = require "SecondNature/Map/Trip"

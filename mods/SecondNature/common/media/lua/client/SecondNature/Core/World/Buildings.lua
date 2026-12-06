@@ -1,12 +1,25 @@
--- Every building on the map and the rooms inside it, whether loaded or not.
+-- World/Buildings: every building on the map and the rooms inside it, whether loaded or not, and the map's regions.
 -- The engine keeps all of this in memory (IsoMetaGrid), so nothing is cached on
--- disk: about 10,000 buildings and 86,000 rooms index in under half a second.
-local Names = require "SecondNature/Map/Names"
+-- disk: about 10,000 buildings and 86,000 rooms index in under half a second. A module says what a building is called
+-- and how it looks (Map's Kinds does); what is here is what the map's metadata says: where it is, its rooms, which basements
+-- lie under it, and which region and loot zone a place is in.
 local Counts = require "SecondNature/Core/Lang/Counts"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Work = require "SecondNature/Core/Runtime/Work"
-local World = { env = {}, ready = false, buildings = {}, byRoom = {}, rooms = {}, frequency = {}, count = 0, byId = {}, under = {}, basements = 0 }
+-- The game's metagrid answers, as the module reads them: the building def at a tile, and the zones at one. A test, or a world with
+-- no metagrid, puts its own in `env` and `zonesAt`.
+local function gameBuildingAt(x, y)
+    if not getWorld then return nil end
+    local ok, def = pcall(function() return getWorld():getMetaGrid():getBuildingAt(x, y) end)
+    return ok and def or nil
+end
+local function gameZonesAt(x, y)
+    if not getWorld then return nil end
+    local ok, zones = pcall(function() return getWorld():getMetaGrid():getZonesAt(math.floor(x), math.floor(y), 0) end)
+    return ok and zones or nil
+end
+local World = { env = { buildingAt = gameBuildingAt }, zonesAt = gameZonesAt, ready = false, buildings = {}, byRoom = {}, rooms = {}, frequency = {}, count = 0, byId = {}, under = {}, basements = 0 }
 
 -- The rooms of a building as the count of each kind. Kept as one string ("|bedroom=2|kitchen=1|", Counts.packCounts) where it can be:
 -- a table of them was a table and a field each in the game, about a quarter of what a building cost.
@@ -39,22 +52,6 @@ local BUILDING = { __index = function(b, k)
     if k == "cx" then return (b.x + b.x2) / 2 elseif k == "cy" then return (b.y + b.y2) / 2 end
     return nil
 end }
-
-local function nameOf(b)
-    local best, bestDf = nil, nil
-    for room in pairs(World.roomsOf(b)) do
-        if not Names.generic[room] then
-            local df = World.frequency[room] or 1
-            local known = Names.category(room) ~= nil
-            -- A recognised kind of place beats a rare side room such as "vault",
-            -- and a shop floor beats the stockroom behind it.
-            local back = string.find(room, "storage", 1, true) or string.find(room, "kitchen", 1, true) or string.find(room, "counter", 1, true)
-            local rank = (known and 0 or 100000) + (back and 50000 or 0) + df
-            if not bestDf or rank < bestDf then best, bestDf = room, rank end
-        end
-    end
-    return best
-end
 
 local function boxOf(def) return tostring(def:getX()) .. "," .. tostring(def:getY()) .. "," .. tostring(def:getX2()) .. "," .. tostring(def:getY2()) end
 local function levelOf(def)
@@ -190,29 +187,6 @@ function World.linker(at)
         end
         return false
     end
-end
-
--- The room that best says what this building is, resolved on first use because
--- it depends on how common each room is across the finished index.
-function World.kind(b)
-    if b.kind == nil then b.kind = nameOf(b) or false end
-    return b.kind or nil
-end
-
-function World.title(b)
-    if b.title then return b.title end
-    -- A basement under no building it could be linked to says what it is.
-    if b.basement then
-        b.title = getText and getText("UI_SecondNature_map_Basement") or "Basement"
-        return b.title
-    end
-    local kind = World.kind(b)
-    if kind then b.title = Names.room(kind)
-    elseif World.roomCount(b, "bedroom") > 0 or World.roomCount(b, "livingroom") > 0 then b.title = getText and getText("UI_SecondNature_map_House") or "House"
-    elseif World.roomCount(b, "garagestorage") > 0 or World.roomCount(b, "garage") > 0 then b.title = Names.room("garagestorage")
-    elseif World.roomCount(b, "office") > 0 then b.title = getText and getText("UI_SecondNature_map_Offices") or "Offices"
-    else b.title = getText and getText("UI_SecondNature_map_Building") or "Building" end
-    return b.title
 end
 
 -- No verified Lua getter for the source directory on BuildingDef, IsoMetaCell or
@@ -428,13 +402,6 @@ end
 function World.groundId(def)
     if def and levelOf(def) >= 0 then return boxOf(def) end
     return nil
-end
-
-function World.icon(b)
-    local kind = World.kind(b)
-    local category = kind and Names.category(kind)
-    if category then return category.icon end
-    return (World.roomCount(b, "bedroom") > 0 and not kind) and "map_house" or "map_skyscraper"
 end
 
 function World.fromDef(def)

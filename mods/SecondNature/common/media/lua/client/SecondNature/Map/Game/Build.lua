@@ -12,7 +12,7 @@ local Recipes = require "SecondNature/Map/Recipes"
 local Models = require "SecondNature/Map/Models"
 local Defs = require "SecondNature/Map/Defs"
 local Loot = require "SecondNature/Map/Loot"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local Roads = require "SecondNature/Map/Roads"
 local Index = require "SecondNature/Map/Index"
 local Memory = require "SecondNature/Core/World/Memory"
@@ -268,8 +268,6 @@ end
 
 function Game.buildIndex()
     Game.ready = false
-    -- The metagrid zones at a point, for the map's regions (World.regionAt).
-    World.zonesAt = function(x, y) return getWorld():getMetaGrid():getZonesAt(math.floor(x), math.floor(y), 0) end
     Game.readLootRule()
     registerPartitions()
     Index.clock = Clock.wallMs

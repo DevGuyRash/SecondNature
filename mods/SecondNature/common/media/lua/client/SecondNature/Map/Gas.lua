@@ -36,7 +36,7 @@
 -- changes while it works it starts again; Gas.publish says whether a finished answer is still for the
 -- route as it is, and moves it on to where the player has got to and the tank as it is now.
 local Names = require "SecondNature/Map/Names"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Work = require "SecondNature/Core/Runtime/Work"
 local Gas = {

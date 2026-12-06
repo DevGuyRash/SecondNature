@@ -30,7 +30,7 @@ local function bind()
     Vehicles = require "SecondNature/Map/Vehicles"
     Memory = require "SecondNature/Core/World/Memory"
     Items = require "SecondNature/Map/Items"
-    World = require "SecondNature/Map/World"
+    World = require "SecondNature/Core/World/Buildings"
     Picked = require "SecondNature/Map/Picked"
     Select = require "SecondNature/Map/UI/Select"
     MapLayer = require "SecondNature/Map/UI/MapLayer"

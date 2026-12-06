@@ -6,7 +6,7 @@ local test, eq = T.test, T.eq
 
 local Roads = require "SecondNature/Map/Roads"
 local Memory = require "SecondNature/Core/World/Memory"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local Search = require "SecondNature/Map/Search"
 local Names = require "SecondNature/Map/Names"
 local Places = require "SecondNature/Map/Places"

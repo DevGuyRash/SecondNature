@@ -11,7 +11,7 @@ local test, eq, near = T.test, T.eq, T.near
 
 local Work = require "SecondNature/Core/Runtime/Work"
 local Items = require "SecondNature/Map/Items"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local Memory = require "SecondNature/Core/World/Memory"
 local Access = require "SecondNature/Map/Access"
 local Search = require "SecondNature/Map/Search"

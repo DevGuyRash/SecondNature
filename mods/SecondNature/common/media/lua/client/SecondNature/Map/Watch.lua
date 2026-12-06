@@ -2,7 +2,8 @@
 -- actually see into Memory observations. Nothing here opens, requests or moves
 -- anything (it follows the game's own requests for contents: Watch.installAsking).
 local Memory = require "SecondNature/Core/World/Memory"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
+local Kinds = require "SecondNature/Map/Kinds"
 local Names = require "SecondNature/Map/Names"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
@@ -287,7 +288,7 @@ function Watch.survey(square, done)
                 end
             end
         end
-        log:detail("building", { what = "counted", title = World.title(b), id = b.id, known = known, seen = state and state.seen or 0, loaded = loaded, gone = gone })
+        log:detail("building", { what = "counted", title = Kinds.title(b), id = b.id, known = known, seen = state and state.seen or 0, loaded = loaded, gone = gone })
         if done then done() end
     end)
     return b
@@ -645,9 +646,9 @@ function Watch.position(who)
         local first = not (state and state.entered)
         Memory.markBuilding(b.id, "entered", (state and state.entered) or getGameTime():getWorldAgeHours())
         Watch.survey(sq)
-        log:detail("building", { what = "entered", first = first, title = World.title(b), id = b.id, rooms = World.roomTotal(b), known = state and state.known, seen = state and state.seen })
+        log:detail("building", { what = "entered", first = first, title = Kinds.title(b), id = b.id, rooms = World.roomTotal(b), known = state and state.known, seen = state and state.seen })
     elseif inside then
-        log:detail("building", { what = "left", title = World.title(inside), id = inside.id })
+        log:detail("building", { what = "left", title = Kinds.title(inside), id = inside.id })
     end
     set(b)
 end
@@ -976,7 +977,7 @@ function Watch.passage(who)
                 if not b then return end
                 done = true
                 local door = instanceof(o, "IsoDoor") or (instanceof(o, "IsoThumpable") and o:isDoor())
-                local fields = { id = b.id, title = World.title(b), x = way.x, y = way.y, z = way.z, edge = way.edge, code = way.code, kind = door and "door" or "window" }
+                local fields = { id = b.id, title = Kinds.title(b), x = way.x, y = way.y, z = way.z, edge = way.edge, code = way.code, kind = door and "door" or "window" }
                 if not to then
                     fields.what, fields.why = "went through a way in, not counted", "the square on the other side is not loaded, so in or out is not known"
                     log:detail("access", fields)
@@ -1230,7 +1231,7 @@ function Watch.waysJob(who)
         else
             if cur.before ~= cur.after then
                 local removed, s = cur.removed, Access.summary(id)
-                log:event("access", { what = "ways in changed", id = id, title = World.title(f.b), before = cur.before, after = cur.after, ways = s and s.n, open = s and s.open, shut = s and s.shut,
+                log:event("access", { what = "ways in changed", id = id, title = Kinds.title(f.b), before = cur.before, after = cur.after, ways = s and s.n, open = s and s.open, shut = s and s.shut,
                     removed = #removed > 0 and #removed or nil })
             end
             cur = nil
@@ -1285,7 +1286,7 @@ function Watch.wayRemoved(object)
     if frame then way.code = frame:isBarricaded() and "b" or "o"
     else way.code = string.find("OCBX", way.code, 1, true) and "X" or "x" end
     Access.see(b.id, { way }, getGameTime():getWorldAgeHours())
-    log:event("access", { what = frame and "window taken out of its frame" or "way in removed", id = b.id, title = World.title(b), x = way.x, y = way.y, z = way.z,
+    log:event("access", { what = frame and "window taken out of its frame" or "way in removed", id = b.id, title = Kinds.title(b), x = way.x, y = way.y, z = way.z,
         edge = way.edge, code = way.code, before = before, after = Access.value(b.id) })
 end
 

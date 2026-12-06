@@ -152,27 +152,39 @@ OWN_PATHS = re.compile(r"SecondNature/Core/[A-Za-z/]*")
 
 # No former mod's name appears anywhere in the repository (code, tests, tools, docs, the Workshop page, art, licence, CI),
 # except in what is history: the release notes, the research, this file's own list of names and git.
-FORMER_NAME_ROOTS = ("mods", "tests", "tools", "docs", "workshop", "art", ".github", "README.md", "LICENSE", "AGENTS.md",
-                     "workshop-publisher.json", ".gitignore")
 FORMER_NAME_SKIP = ("docs/releases", "docs/research", "tools/verify.py", "tools/lab/target", "__pycache__")
+
+
+def repository_files(root: Path) -> list[str]:
+    """Every file git tracks or would track under `root`, as posix paths: the tree itself, not a list of folders."""
+    listing = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=root, capture_output=True, check=True).stdout
+    return sorted({name for name in listing.decode("utf-8", errors="replace").split("\0") if name and (root / name).is_file()})
+
+
+def former_name_findings(root: Path, files: list[str]) -> tuple[list[str], int]:
+    """The findings and the count of files read. A file's path is checked before its contents are, so an empty or binary file
+    with a former name in its path is found too."""
+    found, scanned = [], 0
+    for relative in files:
+        if any(relative == skip or relative.startswith(skip + "/") or skip in relative.split("/") for skip in FORMER_NAME_SKIP):
+            continue
+        scanned += 1
+        if FORMER_NAME.search(relative):
+            found.append(f"{relative}: the path names a former mod")
+        data = (root / relative).read_bytes()
+        if b"\0" in data[:4096]:
+            continue
+        for number, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
+            if FORMER_NAME.search(line):
+                found.append(f"{relative}:{number}: {line.strip()}")
+    if not scanned:
+        found.append("no file was scanned")
+    return found, scanned
 
 
 def former_names(evidence: Path) -> dict:
     started = time.monotonic()
-    found, scanned = [], 0
-    for root in FORMER_NAME_ROOTS:
-        base = ROOT / root
-        for path in sorted([base] if base.is_file() else base.rglob("*")) if base.exists() else ():
-            relative = path.relative_to(ROOT).as_posix()
-            if not path.is_file() or any(relative == skip or relative.startswith(skip + "/") or skip in path.parts for skip in FORMER_NAME_SKIP):
-                continue
-            data = path.read_bytes()
-            if b"\0" in data[:4096]:
-                continue
-            scanned += 1
-            for number, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
-                if FORMER_NAME.search(line) or FORMER_NAME.search(relative):
-                    found.append(f"{relative}:{number}: {line.strip()}")
+    found, scanned = former_name_findings(ROOT, repository_files(ROOT))
     log = evidence / "former-names.log"
     log.write_text("\n".join(found or [f"No former mod's name is in any of the {scanned} files outside docs/releases, docs/research and this checker."]) + "\n", encoding="utf-8")
     print(f"former-names: {'PASS' if not found else 'FAIL'}", flush=True)
@@ -186,9 +198,52 @@ DOC_LINK = re.compile(r"\]\(([^)\s]+)\)")
 DOC_CODE = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
 
 
-def docs_links(evidence: Path) -> dict:
-    started = time.monotonic()
-    docs = ROOT / "docs"
+HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$")
+FENCE = re.compile(r"^ {0,3}(```|~~~)")
+
+
+def heading_anchors(text: str) -> set[str]:
+    """The anchors GitHub gives a page's headings: the text lower-cased, markup and punctuation dropped (letters, digits,
+    underscores and hyphens stay), spaces made hyphens, a repeated heading numbered -1, -2 ..."""
+    anchors, seen, fenced = set(), {}, False
+    for line in text.splitlines():
+        if FENCE.match(line):
+            fenced = not fenced
+            continue
+        found = None if fenced else HEADING.match(line)
+        if not found:
+            continue
+        heading = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", found.group(1))
+        heading = re.sub(r"<[^>]+>", "", heading).replace("`", "").replace("*", "")
+        slug = re.sub(r"[^\w\- ]", "", heading.lower(), flags=re.UNICODE).replace(" ", "-")
+        count = seen.get(slug, 0)
+        seen[slug] = count + 1
+        anchors.add(slug if count == 0 else f"{slug}-{count}")
+    return anchors
+
+
+def link_problems(page: Path, root: Path, reached: set | None = None, todo: list | None = None) -> list[str]:
+    """What is wrong with the relative links of one page: a missing file or folder, a #fragment that is no heading of its
+    destination (or of the page itself). The pages a link reaches are added to `todo` when it is given."""
+    problems = []
+    for target in DOC_LINK.findall(DOC_CODE.sub("", page.read_text(encoding="utf-8"))):
+        if re.match(r"[a-z][a-z0-9+.-]*:", target):
+            continue
+        name, _, fragment = target.partition("#")
+        path = page if not name else (page.parent / name).resolve()
+        label = page.relative_to(root).as_posix()
+        if not path.exists():
+            problems.append(f"{label}: broken link {target}")
+            continue
+        if fragment and path.suffix == ".md" and fragment not in heading_anchors(path.read_text(encoding="utf-8")):
+            problems.append(f"{label}: no heading {fragment!r} in {path.relative_to(root).as_posix()} ({target})")
+        if todo is not None and path.suffix == ".md" and path not in reached:
+            todo.append(path)
+    return problems
+
+
+def doc_findings(root: Path) -> tuple[list[str], int]:
+    docs = root / "docs"
     pages = sorted(docs.rglob("*.md"))
     found, reached, todo = [], set(), [docs / "index.md"]
     while todo:
@@ -196,22 +251,20 @@ def docs_links(evidence: Path) -> dict:
         if page in reached:
             continue
         reached.add(page)
-        for target in DOC_LINK.findall(DOC_CODE.sub("", page.read_text(encoding="utf-8"))):
-            if re.match(r"[a-z][a-z0-9+.-]*:", target) or target.startswith("#"):
-                continue
-            path = (page.parent / target.split("#", 1)[0]).resolve()
-            if not path.exists():
-                found.append(f"{page.relative_to(ROOT)}: broken link {target}")
-            elif path.suffix == ".md" and path not in reached:
-                todo.append(path)
-    for extra in (ROOT / "README.md", ROOT / "AGENTS.md"):
-        for target in DOC_LINK.findall(DOC_CODE.sub("", extra.read_text(encoding="utf-8"))):
-            if not (re.match(r"[a-z][a-z0-9+.-]*:", target) or target.startswith("#")) and not (extra.parent / target.split("#", 1)[0]).exists():
-                found.append(f"{extra.name}: broken link {target}")
-    found += [f"{page.relative_to(ROOT)}: not reachable from docs/index.md" for page in pages if page not in reached]
-    found += [f"{folder.relative_to(ROOT)}: no index.md" for folder in sorted({page.parent for page in pages}) if not (folder / "index.md").exists()]
+        found += link_problems(page, root, reached, todo)
+    for extra in (root / "README.md", root / "AGENTS.md"):
+        if extra.exists():
+            found += link_problems(extra, root)
+    found += [f"{page.relative_to(root)}: not reachable from docs/index.md" for page in pages if page not in reached]
+    found += [f"{folder.relative_to(root)}: no index.md" for folder in sorted({page.parent for page in pages}) if not (folder / "index.md").exists()]
+    return found, len(pages)
+
+
+def docs_links(evidence: Path) -> dict:
+    started = time.monotonic()
+    found, count = doc_findings(ROOT)
     log = evidence / "docs-links.log"
-    log.write_text("\n".join(found or [f"All {len(pages)} documents are reachable from docs/index.md, every link resolves and every folder has an index.md."]) + "\n", encoding="utf-8")
+    log.write_text("\n".join(found or [f"All {count} documents are reachable from docs/index.md, every link and #fragment resolves and every folder has an index.md."]) + "\n", encoding="utf-8")
     print(f"docs-links: {'PASS' if not found else 'FAIL'}", flush=True)
     return {"name": "docs-links", "passed": not found, "exitCode": 1 if found else 0,
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
@@ -259,42 +312,104 @@ def defense_source(evidence: Path) -> dict:
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
 
 
-# Logic the core owns is written once: no module spells a core helper again. A line that does is a failure; a file that must
-# (the helper itself, or a site that needs the failure and not only the value) is listed with the reason.
+# Logic the core owns is written once: no module spells a core helper again. A line that does is a failure. An exception is a file
+# ("Core/Lang/Num.lua": the helper itself) or one site ("Map/Route.lua::sqrt(dx * dx": the lines of that file holding the text),
+# each with its reason beside it.
 SSOT_DIR = ROOT / "mods/SecondNature/common/media/lua/client/SecondNature"
+_NUM = r"-?\d+(?:\.\d+)?"
+_TERM = r"[\w.]+(?:\[[\w.]+\])?"
+_PCALL_GAME_CALL = re.compile(r"pcall\(function\(\) return [\w.]+:\w+\([^()]*\) end\)")
+_PCALL_STATUS = re.compile(r"local\s+\w+\s*(?:,\s*\w+\s*)?=\s*pcall\(|\bif\s+(?:not\s+)?pcall\(|\band\s+pcall\(|\bnot\s+pcall\(")
+_CLAMP_START = re.compile(r"math\.max\(\s*(" + _NUM + r")\s*,\s*math\.min\(\s*(" + _NUM + r")\s*,|math\.min\(\s*(" + _NUM + r")\s*,\s*math\.max\(\s*(" + _NUM + r")\s*,")
+
+
+def _unused_status(code: str) -> bool:
+    """A protected call of one game method whose outcome is only a value: its status is not read."""
+    return bool(_PCALL_GAME_CALL.search(code)) and not _PCALL_STATUS.search(code)
+
+
+def _clamps(code: str) -> bool:
+    """math.max(L, math.min(H, x)) or math.min(H, math.max(L, x)) with number literals L <= H, and nothing else inside the outer call."""
+    for start in _CLAMP_START.finditer(code):
+        low, high = (start.group(1), start.group(2)) if start.group(1) is not None else (start.group(4), start.group(3))
+        if float(low) > float(high):
+            continue
+        depth, index = 0, start.end()
+        while index < len(code):
+            if code[index] in "([{":
+                depth += 1
+            elif code[index] in ")]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            index += 1
+        if re.match(r"\s*\)\s*\)", code[index:]):
+            return True
+    return False
+
+
 SSOT_FORBIDDEN = (
     (re.compile(r"tonumber\(tostring\("), "a Java number is read with Num.of", ("Core/Lang/Num.lua",)),
     (re.compile(r"getTimestampMs"), "the wall clock is Clock.wallMs", ("Core/Runtime/Clock.lua",)),
-    (re.compile(r"(\w[\w.]*) == math\.huge or \1 == -math\.huge|math\.abs\(\w[\w.]*\) < math\.huge"), "a finite number is tested with Num.finite", ("Core/Lang/Num.lua",)),
-    (re.compile(r"local function (?:dist|clamp|clamp01|lower|trimSpace)\("), "distance is Geom.dist, clamping Num.clamp, lower case Text.lower", ("Core/UI/Kit/Window.lua", "Core/UI/Tooltip/Card.lua", "Core/Lang/Sort.lua")),
-    (re.compile(r"pcall\(function\(\) return [\w.]+:\w+\([^()]*\) end\)"), "a game call that may throw is Safe.call",
-     ("Map/Files.lua", "Core/Data/Store.lua", "Defense/Readers.lua")),
-    (re.compile(r"(?<![\w.])(?:math\.)?sqrt\(\s*([\w.\[\]]+)\s*\*\s*\1\s*\+\s*([\w.\[\]]+)\s*\*\s*\2\s*\)|sqrt\(\([^()]*\) \^ 2 \+ \([^()]*\) \^ 2\)"),
-     "the length of an offset is Geom.hypot (Defense binds it once: local hypot = Geom.hypot)",
-     ("Core/Lang/Geom.lua", "Map/Route.lua")),  # Map/Route.lua: one memoised distance inline, as measured by tests/map/scale.lua
-    (re.compile(r"getNum(?:Chasing|VeryClose|Visible)Zombies"), "the engine's zombie counts are Danger.counts", ("Core/Safety/Danger.lua", "Core/Runtime/Log.lua")),
-    (re.compile(r"getRoomDef"), "the room definition of a square is Places.roomDef", ("Core/World/Places.lua", "Map/Watch.lua")),
-    (re.compile(r"local function roomOf\("), "the room of a square is Places.roomDef", ("Core/World/Places.lua", "Autopilot/SurvivalRoute.lua")),
-    (re.compile(r"getCurrentSquare[^\n]{0,40} or [^\n]{0,40}getSquare"), "the square a character stands on is Places.standing", ("Core/World/Places.lua", "Core/Runtime/Log.lua")),
+    (re.compile(r"(\w[\w.]*) == math\.huge or \1 == -math\.huge|math\.abs\(\w[\w.]*\) < math\.huge"), "a finite number is tested with Num.finite or Num.number", ("Core/Lang/Num.lua",)),
+    (re.compile(r"local function (?:dist|clamp|clamp01|lower|trimSpace)\("), "distance is Geom.dist, clamping Num.clamp, lower case Text.lower",
+     ("Core/UI/Kit/Window.lua::local function clamp(",     # its bounds can cross: the lower one wins, which Num.clamp does not say
+      "Core/UI/Tooltip/Card.lua::local function clamp",   # the card's own screen clamps are written as lambdas of two bounds
+      "Core/Lang/Sort.lua::local function lower(")),      # a comparison of two values, not a text function
+    (lambda code: _clamps(code), "clamping between two numbers is Num.clamp", ("Core/Lang/Num.lua",)),
+    (lambda code: _unused_status(code), "a game call that may throw is Safe.call (a protected call whose status is used is fine: `local ok, line = pcall(...)`)", ()),
+    (re.compile(r"sqrt\(\s*(" + _TERM + r")\s*\*\s*\1\s*\+\s*(" + _TERM + r")\s*\*\s*\2\s*\)|sqrt\(\s*\(([^()]*)\)\s*\^\s*2\s*\+\s*\(([^()]*)\)\s*\^\s*2\s*\)"),
+     "the length of an offset is Geom.hypot (Defense binds it once: local hypot = Geom.hypot), a distance only compared is Geom.hypot2 against its square",
+     ("Core/Lang/Geom.lua", "Map/Route.lua::d = sqrt(dx * dx + dy * dy)")),  # the one memoised distance tests/map/scale.lua counts
+    (re.compile(r"getNum(?:Chasing|VeryClose|Visible)Zombies"), "the engine's zombie counts are Danger.counts and Danger.chasing", ("Core/Safety/Danger.lua", "Core/Runtime/Log.lua::get(source, ")),
+    (re.compile(r"getRoomDef"), "the room definition of a square is Places.roomDef", ("Core/World/Places.lua", "Map/Watch.lua::room:getRoomDef()")),
+    (re.compile(r"local function roomOf\("), "the room of a square is Places.roomDef", ("Core/World/Places.lua", "Autopilot/SurvivalRoute.lua::local function roomOf(")),
+    (re.compile(r"getCurrentSquare[^\n]{0,40} or [^\n]{0,40}getSquare"), "the square a character stands on is Places.standing", ("Core/World/Places.lua", "Core/Runtime/Log.lua::get(player, ")),
     (re.compile(r"getItemDisplayName"), "the name of a kind of item is Name.ofType, of an item Name.of", ("Core/Items/Name.lua",)),
-    (re.compile(r"0\+\$"), "a number without its trailing zeros is Text.decimal", ("Core/Lang/Text.lua", "Core/UI/Tooltip/Formulas.lua")),
+    (re.compile(r":getDisplayName\(\)"), "an item's name is Name.of (a script's or a fluid's own name is read on its own)",
+     ("Map/Recipes.lua::thing:getDisplayName()", "Map/Defs.lua::f:getDisplayName()", "Map/Items.lua::script:getDisplayName()",
+      "Autopilot/Treat.lua::script:getDisplayName()", "Autopilot/FoodHover.lua::script:getDisplayName()", "Core/Items/Name.lua")),
+    (re.compile(r"gsub\(\s*[\"'](?:%\.\?)?0\+\$[\"']|gsub\(\s*[\"']\(%\.[^\"']*\)0\+\$[\"']"), "a number without its trailing zeros is Text.decimal",
+     ("Core/Lang/Text.lua", "Core/UI/Tooltip/Formulas.lua::string.format(\"%0\" .. places")),  # Java DecimalFormat's half-even places, zero-padded
     (re.compile(r"for (\w+), (\w+) in pairs\(([\w.]+)\) do ([\w.]+)\[\1\] = \2 end"), "copying or merging fields is Tables.assign or Tables.shallow", ("Core/Lang/Tables.lua",)),
     (re.compile(r"EngineErrorTexture"), "whether a texture is usable is Theme.usable, its name Theme.textureName", ("Core/UI/Theme.lua",)),
 )
 
 
+def _allowed(relative: str, line: str, allowed: tuple) -> bool:
+    for entry in allowed:
+        path, _, snippet = entry.partition("::")
+        if path == relative and (not snippet or snippet in line):
+            return True
+    return False
+
+
+def ssot_findings(directory: Path, forbidden=SSOT_FORBIDDEN) -> tuple[list[str], int]:
+    """The findings and the count of Lua files read: the check fails when it read none. Comments are not code; a long-bracket
+    comment is cut as well, its lines being dropped between `--[[` and `]]`."""
+    found, files, long_comment = [], sorted(directory.rglob("*.lua")), False
+    for path in files:
+        relative = path.relative_to(directory).as_posix()
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if long_comment:
+                long_comment = "]]" not in line
+                continue
+            if re.search(r"--\[=*\[", line) and "]]" not in line:
+                long_comment = True
+            code = line.split("--", 1)[0]
+            for pattern, why, allowed in forbidden:
+                if (pattern(code) if callable(pattern) else pattern.search(code)) and not _allowed(relative, line, allowed):
+                    found.append(f"{relative}:{number}: {why}: {line.strip()}")
+    if not files:
+        found.append(f"no Lua file under {directory}")
+    return found, len(files)
+
+
 def ssot_source(evidence: Path) -> dict:
     started = time.monotonic()
-    found, files = [], sorted(SSOT_DIR.rglob("*.lua"))
-    for path in files:
-        relative = path.relative_to(SSOT_DIR).as_posix()
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            code = line.split("--", 1)[0]
-            for pattern, why, allowed in SSOT_FORBIDDEN:
-                if relative not in allowed and pattern.search(code):
-                    found.append(f"{relative}:{number}: {why}: {line.strip()}")
+    found, count = ssot_findings(SSOT_DIR)
     log = evidence / "ssot-source.log"
-    log.write_text("\n".join(found or [f"None of the {len(files)} Lua files spells a core helper again."]) + "\n", encoding="utf-8")
+    log.write_text("\n".join(found or [f"None of the {count} Lua files spells a core helper again."]) + "\n", encoding="utf-8")
     print(f"ssot-source: {'PASS' if not found else 'FAIL'}", flush=True)
     return {"name": "ssot-source", "passed": not found, "exitCode": 1 if found else 0,
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
@@ -531,6 +646,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
     checks.append(check(evidence, "map-check-contracts", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_map_checks.py"]))
     checks.append(check(evidence, "map-regex-fuzz", [sys.executable, "tools/fuzz_regex.py", "--quiet"]))
     checks.append(check(evidence, "map-bench-selftest", [sys.executable, "tools/bench.py", "--selftest"]))
+    checks.append(check(evidence, "verify-check-contracts", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_verify_checks.py"]))
     checks.append(check(evidence, "release-contracts", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_release.py"]))
     checks.append(check(evidence, "build-recovery", [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_build_recovery.py"]))
     if shutil.which("luajit"):

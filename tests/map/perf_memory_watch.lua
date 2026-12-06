@@ -21,7 +21,7 @@ function instanceof(o, cls)
     return false
 end
 
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Watch = require "SecondNature/Map/Watch"
 
 -- The look at an open container ----------------------------------------------------------------------------------------
@@ -48,6 +48,8 @@ local function crate(kinds, per)
         getCapacity = function() return 50 end, isExplored = function() return true end, getSourceGrid = function() return square end })
     theCrate.getContainerCount = function() return 1 end
     theCrate.getContainerByIndex = function() return container end
+    parentObject.getContainerIndex = function() return 0 end
+    parentObject.getSpriteName = function() return "furn_crate" end
     return container, rows, function(newRows) rows = newRows end
 end
 -- What the look writes to the module's log, which the core keeps in memory: the lines after a marker. (The core lets a name
@@ -76,7 +78,7 @@ test("a fresh look at a crate of 200 items reads its list once, and the line it 
     local container = crate(20, 10)
     local out = look(container, "opened", true)
     -- 200 items: a get and a getFullType each. The old code read the list again for the line: 847 calls in all.
-    eq(byName.getFullType, 200) eq(byName.get, 201, "each item, and the object on the square (Watch.key)")
+    eq(byName.getFullType, 200) eq(byName.get, 201, "each item, and the object on the square (Memory.keyOf)")
     assert(calls < 500, "calls: " .. calls)
     local line = lineOf(out, "D seen")
     assert(line, "the line")
@@ -87,7 +89,7 @@ test("a fresh look at a crate of 200 items reads its list once, and the line it 
     kinds[#kinds + 1] = "Base.Thing2x10"
     kinds[#kinds + 1] = "+more"
     assert(has(line, "container={crate@10,10,0 load=12.5/50 items=200 [" .. table.concat(kinds, ", ") .. "]}"), line)
-    assert(has(line, "fresh=true") and has(line, "key=10,10,0:crate:0") and has(line, "why=opened"), line)
+    assert(has(line, "fresh=true") and has(line, "key=world:10:10:0:#0:furn_crate:0:crate") and has(line, "why=opened"), line)
 end)
 test("a look that no line will be written for builds no snapshot, and one that finds a change writes it all the same", function()
     hour = 100 Memory.reset() log:setLevel("normal")
@@ -114,7 +116,7 @@ test("an open crate looked at again unchanged reads its list once, says nothing,
     hour = 102
     local out = look(container, "still open", false)
     eq(byName.getFullType, 200) eq(#out, 0) eq(byName.getContentsWeight, nil)
-    local record = Memory.find("10,10,0:crate:0", 10, 10)
+    local record = Memory.find("world:10:10:0:#0:furn_crate:0:crate", 10, 10)
     eq(record.at, 102) eq(record.first, 100)
     local count, newest = Memory.seenOf("Base.Thing1")
     eq(count, 10) eq(newest, 102)
@@ -129,7 +131,7 @@ test("an item put in place of another, the same number of items, is a change of 
     setRows(swapped)
     hour = 103
     look(container, "still open", false)
-    local record = Memory.find("10,10,0:crate:0", 10, 10)
+    local record = Memory.find("world:10:10:0:#0:furn_crate:0:crate", 10, 10)
     eq(Memory.countOf(record, "Base.Other"), 1) eq(Memory.countOf(record, "Base.Thing1"), 9) eq(record.count, 200)
     local one = Memory.seenOf("Base.Other")
     eq(one, 1) eq((Memory.seenOf("Base.Thing1")), 9)

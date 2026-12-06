@@ -76,13 +76,13 @@ function getTimestampMs() clock = clock + 0.01 return clock end
 local Owner = require "SecondNature/Core/Data/Owner"
 local Store = require "SecondNature/Core/Data/Store"
 local Files = require "SecondNature/Map/Files"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Journal = require "SecondNature/Map/Journal"
 local Revisit = require "SecondNature/Map/Revisit"
 local Others = require "SecondNature/Map/Others"
 local Rounds = require "SecondNature/Map/Rounds"
 local Work = require "SecondNature/Core/Runtime/Work"
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Game = require "SecondNature/Map/Game"
 
 -- The world's key is the core's to settle (a server's takes a clock and twelve seconds: tests/core/data/owner.lua); here it is given.
@@ -120,7 +120,7 @@ local function settle() for _ = 1, 5000 do if not Work.busy() then return end Wo
 local function periodic() Game.saveSoon() settle() end
 local function full() T.fullSave(Game, "test") end
 
-local C1, C2 = "1,1,0:crate:0", "900,900,0:crate:0"
+local C1, C2 = "world:1:1:0:#0:furn_crate:0:crate", "world:900:900:0:#0:furn_crate:0:crate"
 local KIND = "168/5/0"
 -- A fresh look at a container as Watch.see makes it: what it holds now against the baseline, the journal entry
 -- and the revisit made from that baseline (each marking the cell's new baseline as waiting for them), and in
@@ -820,7 +820,7 @@ test("the memory is cut in steps, a step does no more than its budget, and the p
     local per, cellsN = 400, 4
     for c = 0, cellsN - 1 do
         for n = 1, per do
-            Memory.observe({ key = c * 300 + n .. ",5,0:crate:0", x = c * 300 + (n % 290) + 1, y = 5, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
+            Memory.observe({ key = "world:" .. (c * 300 + n) .. ":5:0:#0:furn_c:0:crate", x = c * 300 + (n % 290) + 1, y = 5, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
         end
     end
     Memory.FREEZE_STEP = 500
@@ -843,7 +843,7 @@ test("the memory is cut in steps, a step does no more than its budget, and the p
     -- At once, the same (the full save): written, and nothing left marked.
     Memory.reset()
     for c = 0, cellsN - 1 do
-        Memory.observe({ key = c * 300 + 1 .. ",5,0:crate:0", x = c * 300 + 1, y = 5, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
+        Memory.observe({ key = "world:" .. (c * 300 + 1) .. ":5:0:#0:furn_c:0:crate", x = c * 300 + 1, y = 5, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
     end
     Files.saveJob = function(name, lines) return function() return true end, { ok = true, stop = function() end } end
     local m = Memory.save()
@@ -857,7 +857,7 @@ test("one dense cell is cut a few rows a step, and one that gains a container me
     Memory.reset()
     Memory.FREEZE_STEP = 500
     for n = 1, 1200 do
-        Memory.observe({ key = n .. ",5,0:crate:0", x = (n % 290) + 1, y = 5, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
+        Memory.observe({ key = "world:" .. n .. ":5:0:#0:furn_c:0:crate", x = (n % 290) + 1, y = 5, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
     end
     local job, result, given, restore = cutting()
     local calls = 0
@@ -870,7 +870,7 @@ test("one dense cell is cut a few rows a step, and one that gains a container me
     -- again, without doing the rows it did twice, and the new container is not in the cell as it was.
     Memory.reset()
     for n = 1, 1200 do
-        Memory.observe({ key = n .. ",5,0:crate:0", x = (n % 290) + 1, y = 5, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
+        Memory.observe({ key = "world:" .. n .. ":5:0:#0:furn_c:0:crate", x = (n % 290) + 1, y = 5, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
     end
     job, result, given, restore = cutting()
     calls = 0
@@ -880,7 +880,7 @@ test("one dense cell is cut a few rows a step, and one that gains a container me
         calls = calls + 1
         if not added then
             added = true
-            Memory.observe({ key = "new,5,0:crate:0", x = 3, y = 5, z = 0, type = "crate", items = {}, count = 0, at = 2 }, true)
+            Memory.observe({ key = "world:9999:5:0:#0:furn_c:0:crate", x = 3, y = 5, z = 0, type = "crate", items = {}, count = 0, at = 2 }, true)
         end
     end
     restore()
@@ -889,7 +889,7 @@ test("one dense cell is cut a few rows a step, and one that gains a container me
         assert(not seen[text], "a row twice")
         seen[text] = true
         n = n + 1
-        assert(not string.find(text, '"key":"new,5', 1, true), "the container first seen since")
+        assert(not string.find(text, '"key":"world:9999:5', 1, true), "the container first seen since")
     end
     eq(n, 1200)
     Memory.FREEZE_STEP = 60
@@ -902,7 +902,7 @@ test("the rows are taken when the round is asked for, and a container looked at 
         reload(100)
         -- Cells waiting, so that the freeze takes more than a step.
         moved(C2, 900, 900, { A = 1 }, 100.1)
-        moved("600,600,0:crate:0", 600, 600, { A = 1 }, 100.1)
+        moved("world:600:600:0:#0:furn_crate:0:crate", 600, 600, { A = 1 }, 100.1)
         Memory.FREEZE_STEP = 1
         if journalFails then
             look(C2, 900, 900, { A = 1, B = 1 }, 100.15) -- an entry in the journal this round writes
@@ -1014,16 +1014,16 @@ test("the buildings' counts are in the cut: a container let go while the round i
     disk, failing, crashAt, crashed, during = copy(S0), {}, nil, false, nil
     reload(100)
     Memory.markBuilding("b1", "known", 2)
-    Memory.observe({ key = "5,5,0:crate:0", x = 5, y = 5, z = 0, type = "crate", building = "b1", items = {}, count = 0, at = 100.05 }, true)
-    Memory.observe({ key = "7,5,0:crate:0", x = 7, y = 5, z = 0, type = "crate", building = "b1", items = {}, count = 0, at = 100.05 }, true)
+    Memory.observe({ key = "world:5:5:0:#0:furn_crate:0:crate", x = 5, y = 5, z = 0, type = "crate", building = "b1", items = {}, count = 0, at = 100.05 }, true)
+    Memory.observe({ key = "world:7:5:0:#0:furn_crate:0:crate", x = 7, y = 5, z = 0, type = "crate", building = "b1", items = {}, count = 0, at = 100.05 }, true)
     hour = 100.7
     Game.saveSoon()
     -- Before the copy gets to it, the tidy lets one go: the building counts it as looked into, and its record is out of the cell.
-    Memory.forget(Memory.cells["0_0"]["7,5,0:crate:0"], true)
+    Memory.forget(Memory.cells["0_0"]["world:7:5:0:#0:furn_crate:0:crate"], true)
     settle()
     reload(100.9)
     local state = Memory.buildings["b1"]
-    assert(Memory.cells["0_0"]["7,5,0:crate:0"] and Memory.cells["0_0"]["5,5,0:crate:0"], "both containers, as at the cut")
+    assert(Memory.cells["0_0"]["world:7:5:0:#0:furn_crate:0:crate"] and Memory.cells["0_0"]["world:5:5:0:#0:furn_crate:0:crate"], "both containers, as at the cut")
     eq(state.forgotten, nil, "none let go, as at the cut") eq(Memory.looked(state), 2, "two looked into: one of two known is not 'searched', nor three of two")
 end)
 
@@ -1031,10 +1031,10 @@ test("the vehicles are in the cut: a part of one seen while the round is frozen 
     disk, failing, crashAt, crashed, during = copy(S0), {}, nil, false, nil
     reload(100)
     local v = Memory.rememberVehicle({ key = "v1", script = "Base.Van", name = "Van", x = 5, y = 5, fuel = 1, capacity = 2, at = 100 })
-    Memory.observeCargo(v, "trunk", { key = "vv1:trunk", x = 5, y = 5, z = 0, type = "trunk", vehicle = "v1", items = { A = 1 }, count = 1, at = 100 })
+    Memory.observeCargo(v, "trunk", { key = "vehicle:1:Base.Van:trunk", x = 5, y = 5, z = 0, type = "trunk", vehicle = "v1", items = { A = 1 }, count = 1, at = 100 })
     hour = 100.7
     Game.saveSoon()
-    Memory.observeCargo(v, "seat", { key = "vv1:seat", x = 5, y = 5, z = 0, type = "seat", vehicle = "v1", items = { B = 1 }, count = 1, at = 100.8 })
+    Memory.observeCargo(v, "seat", { key = "vehicle:1:Base.Van:seat", x = 5, y = 5, z = 0, type = "seat", vehicle = "v1", items = { B = 1 }, count = 1, at = 100.8 })
     Memory.renameVehicle(v, "My van")
     settle()
     eq(Memory.dirty, true, "what was seen after the cut waits for the next round")
@@ -1043,7 +1043,7 @@ test("the vehicles are in the cut: a part of one seen while the round is frozen 
     assert(cargo and cargo.trunk, "the trunk, as at the cut") eq(cargo.seat, nil, "not the seat seen at 100.8") eq(Memory.vehicles["v1"].name, "Van")
     -- The next round writes them.
     Memory.rememberVehicle({ key = "v1", script = "Base.Van", name = "Van", x = 5, y = 5, fuel = 1, capacity = 2, at = 101 })
-    Memory.observeCargo(Memory.vehicles["v1"], "seat", { key = "vv1:seat", x = 5, y = 5, z = 0, type = "seat", vehicle = "v1", items = { B = 1 }, count = 1, at = 100.8 })
+    Memory.observeCargo(Memory.vehicles["v1"], "seat", { key = "vehicle:1:Base.Van:seat", x = 5, y = 5, z = 0, type = "seat", vehicle = "v1", items = { B = 1 }, count = 1, at = 100.8 })
     hour = 101
     periodic()
     reload(101.1)
@@ -1113,11 +1113,11 @@ test("what a cut keeps of the rows changed before the cut got to them is walked 
     Memory.reset()
     Memory.FREEZE_STEP = 25
     for n = 1, 3000 do
-        Memory.observe({ key = n .. ",5,0:crate:0", x = (n % 290) + 1, y = math.floor(n / 290), z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
+        Memory.observe({ key = "world:" .. n .. ":5:0:#0:furn_c:0:crate", x = (n % 290) + 1, y = math.floor(n / 290), z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
     end
     local job, result, given, restore = cutting()
     -- A tidy that lets go of half of them before the cut begins to be turned into lines.
-    for n = 1, 3000, 2 do Memory.forget(Memory.cells["0_0"][n .. ",5,0:crate:0"], true) end
+    for n = 1, 3000, 2 do Memory.forget(Memory.cells["0_0"]["world:" .. n .. ":5:0:#0:furn_c:0:crate"], true) end
     local worst, last = 0, 0
     while not job() do worst, last = math.max(worst, result.work - last), result.work end
     restore()
@@ -1130,7 +1130,7 @@ end)
 test("a change of many rows of a part waiting for its cut copies them, and turns none into text in the call", function()
     Memory.reset()
     for n = 1, 300 do
-        Memory.observe({ key = n .. ",5,0:crate:0", x = (n % 290) + 1, y = 5, z = 0, type = "crate", items = { A = n }, count = n, at = 1 }, true)
+        Memory.observe({ key = "world:" .. n .. ":5:0:#0:furn_c:0:crate", x = (n % 290) + 1, y = 5, z = 0, type = "crate", items = { A = n }, count = n, at = 1 }, true)
     end
     local job, result, given, restore = cutting()
     local encodes, real = 0, Json.encode
@@ -1140,7 +1140,7 @@ test("a change of many rows of a part waiting for its cut copies them, and turns
         return real(v, ...)
     end
     -- What Watch.survey does to a building whose containers are gone: one setGone each.
-    for n = 1, 300 do Memory.setGone(Memory.cells["0_0"][n .. ",5,0:crate:0"]) end
+    for n = 1, 300 do Memory.setGone(Memory.cells["0_0"]["world:" .. n .. ":5:0:#0:furn_c:0:crate"]) end
     Json.encode = real
     eq(encodes, 0, "a copy of each row, which is a few fields, not a line")
     while not job() do end
@@ -1154,7 +1154,7 @@ test("the cut is written a part at a time: what is text at once is one part", fu
     Memory.reset()
     for c = 0, 2 do
         for n = 1, 50 do
-            Memory.observe({ key = c * 300 + n .. ",5,0:crate:0", x = c * 300 + n, y = 5, z = 0, type = "crate", items = { A = 1 }, count = 1, at = 1 }, true)
+            Memory.observe({ key = "world:" .. (c * 300 + n) .. ":5:0:#0:furn_c:0:crate", x = c * 300 + n, y = 5, z = 0, type = "crate", items = { A = 1 }, count = 1, at = 1 }, true)
         end
     end
     local job, result, given, restore = cutting()
@@ -1174,7 +1174,7 @@ test("the rest of the memory is clean only when every part of it was written and
         -- Between the parts: the buildings are written, the vehicles are next.
         watch = { pattern = "/vehicles.", fn = function()
             if what == "building" then Memory.markBuilding("b1", "done", true)
-            else Memory.observe({ key = "1800,1800,0:crate:0", x = 1800, y = 1800, z = 0, type = "crate", items = {}, count = 0, at = 100.8 }, true) end
+            else Memory.observe({ key = "world:1800:1800:0:#0:furn_crate:0:crate", x = 1800, y = 1800, z = 0, type = "crate", items = {}, count = 0, at = 100.8 }, true) end
         end }
         periodic()
         watch = nil
@@ -1185,7 +1185,7 @@ test("the rest of the memory is clean only when every part of it was written and
         if what == "building" then
             eq(Memory.buildings["b1"].done, true, "marked done, and written by the next round")
         else
-            assert(Memory.cells["6_6"] and Memory.cells["6_6"]["1800,1800,0:crate:0"], "the cell seen since, in the index of the cells the next round wrote")
+            assert(Memory.cells["6_6"] and Memory.cells["6_6"]["world:1800:1800:0:#0:furn_crate:0:crate"], "the cell seen since, in the index of the cells the next round wrote")
         end
     end
 end)

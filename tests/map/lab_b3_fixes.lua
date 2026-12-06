@@ -14,14 +14,15 @@ local T = loadTest and loadTest("map/lib.lua") or dofile("tests/map/lib.lua")
 local test, eq, near = T.test, T.eq, T.near
 local random = T.seeded(1) -- the game's Kahlua has no math.random
 
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Roads = require "SecondNature/Map/Roads"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Files = require "SecondNature/Map/Files"
 local Store = require "SecondNature/Core/Data/Store"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
+local Kinds = require "SecondNature/Map/Kinds"
 local Work = require "SecondNature/Core/Runtime/Work"
 local Index = require "SecondNature/Map/Index"
 local logger = T.quietLog()
@@ -853,7 +854,7 @@ end)
 -- 3. What a remembered container and a building hold, kept as text ----------------------------------------------------
 test("a remembered container holds its items as one string, in the order the file lists them; counts and finds read it", function()
     Memory.reset()
-    local r = Memory.observe({ key = "k1", x = 10, y = 10, z = 0, type = "crate", items = { ["Base.Nails"] = 20, ["Base.Axe"] = 1 }, count = 21, at = 1 }, true)
+    local r = Memory.observe({ key = "world:1:1:0:#0:furn_c:0:crate", x = 10, y = 10, z = 0, type = "crate", items = { ["Base.Nails"] = 20, ["Base.Axe"] = 1 }, count = 21, at = 1 }, true)
     eq(r.held, "|Base.Axe=1|Base.Nails=20|", "names in order, a bar either side")
     eq(r.items, nil, "no table of them")
     eq(Memory.countOf(r, "Base.Axe"), 1) eq(Memory.countOf(r, "Base.Nails"), 20) eq(Memory.countOf(r, "Base.Nail"), 0, "a name is not a prefix") eq(Memory.countOf(r, "Axe"), 0)
@@ -861,25 +862,25 @@ test("a remembered container holds its items as one string, in the order the fil
     local items = Memory.itemsOf(r)
     eq(items["Base.Axe"], 1) eq(items["Base.Nails"], 20) eq(Tables.count(items), 2)
     -- The index by item: both names point at it, and the nearest holding Nails counts 20.
-    eq(Memory.holder("Base.Axe", "k1"), r) eq(Memory.holder("Base.Nails", "k1"), r)
+    eq(Memory.holder("Base.Axe", "world:1:1:0:#0:furn_c:0:crate"), r) eq(Memory.holder("Base.Nails", "world:1:1:0:#0:furn_c:0:crate"), r)
     local best, total = Memory.holding({ "Base.Nails" }, 0, 0, 5)
     eq(total, 1) eq(best[1].count, 20) eq(best[1].record, r)
     -- Seen again with Nails gone: a change of 20 nails removed, 3 hammers added, and the indexes follow.
-    local again, change = Memory.observe({ key = "k1", x = 10, y = 10, z = 0, type = "crate", items = { ["Base.Axe"] = 1, ["Base.Hammer"] = 3 }, count = 4, at = 5 }, true)
+    local again, change = Memory.observe({ key = "world:1:1:0:#0:furn_c:0:crate", x = 10, y = 10, z = 0, type = "crate", items = { ["Base.Axe"] = 1, ["Base.Hammer"] = 3 }, count = 4, at = 5 }, true)
     eq(again.held, "|Base.Axe=1|Base.Hammer=3|")
     eq(change.removed["Base.Nails"], 20) eq(change.added["Base.Hammer"], 3)
-    eq(Memory.holder("Base.Nails", "k1"), nil, "no longer held") eq(Memory.holder("Base.Hammer", "k1"), again)
+    eq(Memory.holder("Base.Nails", "world:1:1:0:#0:furn_c:0:crate"), nil, "no longer held") eq(Memory.holder("Base.Hammer", "world:1:1:0:#0:furn_c:0:crate"), again)
     -- Nothing in it: a string with nothing in it, not a table.
-    local empty = Memory.observe({ key = "k2", x = 20, y = 20, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
+    local empty = Memory.observe({ key = "world:2:2:0:#0:furn_c:0:crate", x = 20, y = 20, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
     eq(empty.held, "") eq(Memory.itemCount(empty), 0) eq(Memory.countOf(empty, "Base.Axe"), 0) eq(Tables.count(Memory.itemsOf(empty)), 0)
 end)
 
 test("a name or count that cannot be kept in a string stays a table, and works the same", function()
     Memory.reset()
-    local r = Memory.observe({ key = "k1", x = 10, y = 10, z = 0, type = "crate", items = { ["Mod.A=B"] = 2, ["Mod.C|D"] = 1, ["Base.Axe"] = 1.5 }, count = 4, at = 1 }, true)
+    local r = Memory.observe({ key = "world:1:1:0:#0:furn_c:0:crate", x = 10, y = 10, z = 0, type = "crate", items = { ["Mod.A=B"] = 2, ["Mod.C|D"] = 1, ["Base.Axe"] = 1.5 }, count = 4, at = 1 }, true)
     eq(r.held, nil) eq(type(r.items), "table")
     eq(Memory.countOf(r, "Mod.A=B"), 2) eq(Memory.countOf(r, "Base.Axe"), 1.5) eq(Memory.itemCount(r), 3) eq(Memory.itemsOf(r), r.items)
-    eq(Memory.holder("Mod.C|D", "k1"), r)
+    eq(Memory.holder("Mod.C|D", "world:1:1:0:#0:furn_c:0:crate"), r)
 end)
 
 -- The text of the newest whole copy of one of the module's files, as the core Store keeps it (a header, the rows, the end marker).
@@ -895,9 +896,9 @@ end
 
 test("what is saved is the file as before: the items one string, the bars of the memory left off, an empty one an empty object", function()
     game.files = {} Memory.reset()
-    Memory.observe({ key = "k1", x = 1, y = 1, z = 0, type = "crate", items = { ["Base.Nails"] = 20, ["Base.Axe"] = 1 }, count = 21, at = 1 }, true)
-    Memory.observe({ key = "k2", x = 2, y = 2, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
-    Memory.observe({ key = "k3", x = 3, y = 3, z = 0, type = "crate", items = { ["Mod.A=B"] = 2 }, count = 2, at = 1 }, true)
+    Memory.observe({ key = "world:1:1:0:#0:furn_c:0:crate", x = 1, y = 1, z = 0, type = "crate", items = { ["Base.Nails"] = 20, ["Base.Axe"] = 1 }, count = 21, at = 1 }, true)
+    Memory.observe({ key = "world:2:2:0:#0:furn_c:0:crate", x = 2, y = 2, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
+    Memory.observe({ key = "world:3:3:0:#0:furn_c:0:crate", x = 3, y = 3, z = 0, type = "crate", items = { ["Mod.A=B"] = 2 }, count = 2, at = 1 }, true)
     Memory.save()
     local text = savedText("seen-0_0")
     assert(text, "the cell's file was written")
@@ -908,22 +909,22 @@ test("what is saved is the file as before: the items one string, the bars of the
     eq(text:find('"items":' .. Json.encode({ ["Mod.A=B"] = 2 }), 1, true) ~= nil, true, "one that cannot be a string as an object, as before")
     -- And read back as they were.
     Memory.reset() Memory.load()
-    local a, b, c = Memory.find("k1", 1, 1), Memory.find("k2", 2, 2), Memory.find("k3", 3, 3)
+    local a, b, c = Memory.find("world:1:1:0:#0:furn_c:0:crate", 1, 1), Memory.find("world:2:2:0:#0:furn_c:0:crate", 2, 2), Memory.find("world:3:3:0:#0:furn_c:0:crate", 3, 3)
     eq(a.held, "|Base.Axe=1|Base.Nails=20|") eq(Memory.countOf(a, "Base.Nails"), 20)
     eq(b.held, "") eq(Memory.itemCount(b), 0)
     eq(c.held, nil) eq(Memory.countOf(c, "Mod.A=B"), 2)
-    eq(Memory.holder("Base.Axe", "k1"), a)
+    eq(Memory.holder("Base.Axe", "world:1:1:0:#0:furn_c:0:crate"), a)
 end)
 
 test("a file's rows are read: held as a string, as an object, and a count missing is worked out", function()
     game.files = {} Memory.reset()
     Files.save("seen-0_0", {
-        { key = "k1", x = 1, y = 1, z = 0, type = "crate", held = "Base.Axe=1|Base.Nails=20", count = 21, at = 1 },
-        { key = "k2", x = 2, y = 2, z = 0, type = "crate", items = { ["Base.Axe"] = 2, ["Base.Saw"] = 1 }, at = 1 },
+        { key = "world:1:1:0:#0:furn_c:0:crate", x = 1, y = 1, z = 0, type = "crate", held = "Base.Axe=1|Base.Nails=20", count = 21, at = 1 },
+        { key = "world:2:2:0:#0:furn_c:0:crate", x = 2, y = 2, z = 0, type = "crate", items = { ["Base.Axe"] = 2, ["Base.Saw"] = 1 }, at = 1 },
     })
     Files.save("cells", { { cell = "0_0" } })
     Memory.load()
-    local a, b = Memory.find("k1", 1, 1), Memory.find("k2", 2, 2)
+    local a, b = Memory.find("world:1:1:0:#0:furn_c:0:crate", 1, 1), Memory.find("world:2:2:0:#0:furn_c:0:crate", 2, 2)
     eq(a.held, "|Base.Axe=1|Base.Nails=20|") eq(a.count, 21)
     eq(b.held, "|Base.Axe=2|Base.Saw=1|") eq(b.count, 3, "worked out: 2 + 1")
     eq(Memory.total, 2)
@@ -931,20 +932,20 @@ end)
 
 test("a row whose held is not a string is kept aside, and the rows after it still load", function()
     game.files = {} Memory.reset()
-    local bad = { key = "bad", x = 1, y = 1, z = 0, type = "crate", held = true, items = { ["Base.Axe"] = 1 }, count = 1, at = 1 }
-    local good = { key = "good", x = 2, y = 2, z = 0, type = "crate", held = "Base.Nails=20", count = 20, at = 1 }
+    local bad = { key = "world:1:1:0:#0:furn_c:0:bad", x = 1, y = 1, z = 0, type = "crate", held = true, items = { ["Base.Axe"] = 1 }, count = 1, at = 1 }
+    local good = { key = "world:2:2:0:#0:furn_c:0:good", x = 2, y = 2, z = 0, type = "crate", held = "Base.Nails=20", count = 20, at = 1 }
     Files.save("seen-0_0", { bad, good })
     Files.save("cells", { { cell = "0_0" } })
     -- A vehicle whose cargo has the same fault, before one whose cargo is fine, and a container in another cell after them.
-    local cargoBad = { key = "cb", x = 5, y = 5, z = 0, type = "trunk", held = true, items = { ["Base.Axe"] = 1 }, count = 1, at = 1 }
-    local cargoGood = { key = "cg", x = 6, y = 6, z = 0, type = "trunk", items = { ["Base.Saw"] = 2 }, count = 2, at = 1 }
+    local cargoBad = { key = "world:5:5:0:#0:furn_c:0:cb", x = 5, y = 5, z = 0, type = "trunk", held = true, items = { ["Base.Axe"] = 1 }, count = 1, at = 1 }
+    local cargoGood = { key = "world:6:6:0:#0:furn_c:0:cg", x = 6, y = 6, z = 0, type = "trunk", items = { ["Base.Saw"] = 2 }, count = 2, at = 1 }
     Files.save("vehicles", { { key = "v1", x = 5, y = 5, cargo = { trunk = cargoBad } }, { key = "v2", x = 6, y = 6, cargo = { trunk = cargoGood } } })
-    Files.save("seen-0_1", { { key = "later", x = 3, y = 400, z = 0, type = "crate", held = "Base.Saw=1", count = 1, at = 1 } })
+    Files.save("seen-0_1", { { key = "world:3:400:0:#0:furn_c:0:later", x = 3, y = 400, z = 0, type = "crate", held = "Base.Saw=1", count = 1, at = 1 } })
     Files.save("cells", { { cell = "0_0" }, { cell = "0_1" } })
     local ok, why = pcall(Memory.load)
     eq(ok, true, tostring(why))
-    eq(Memory.find("bad", 1, 1), nil) eq(Memory.countOf(Memory.find("good", 2, 2), "Base.Nails"), 20)
-    eq(Memory.countOf(Memory.find("later", 3, 400), "Base.Saw"), 1, "a container after it still loaded")
+    eq(Memory.find("world:1:1:0:#0:furn_c:0:bad", 1, 1), nil) eq(Memory.countOf(Memory.find("world:2:2:0:#0:furn_c:0:good", 2, 2), "Base.Nails"), 20)
+    eq(Memory.countOf(Memory.find("world:3:400:0:#0:furn_c:0:later", 3, 400), "Base.Saw"), 1, "a container after it still loaded")
     eq(Memory.vehicles.v1, nil) assert(Memory.vehicles.v2, "the vehicle whose cargo is fine") eq(Memory.countOf(Memory.vehicles.v2.cargo.trunk, "Base.Saw"), 2)
     -- Both lines are kept, as the store keeps a line it cannot read: whole in a damaged copy, before the file is next written.
     Memory.dirtyCells["0_0"], Memory.dirty = true, true
@@ -952,7 +953,7 @@ test("a row whose held is not a string is kept aside, and the rows after it stil
     local kept = {}
     for path, text in pairs(game.files) do if path:find(".damaged", 1, true) then kept[#kept + 1] = text end end
     local all = table.concat(kept, "\n")
-    eq(all:find('"key":"bad"', 1, true) ~= nil, true, "the container row is kept") eq(all:find('"key":"v1"', 1, true) ~= nil, true, "the vehicle row is kept")
+    eq(all:find('"key":"world:1:1:0:#0:furn_c:0:bad"', 1, true) ~= nil, true, "the container row is kept") eq(all:find('"key":"v1"', 1, true) ~= nil, true, "the vehicle row is kept")
 end)
 
 -- 3. The readers of what is held: no walk of the containers for a total, and no string work for the ones that are not shown ---------------
@@ -1084,8 +1085,8 @@ end)
 
 test("a container's last change and what its food becomes are kept as strings, written as the tables the file has, read back the same", function()
     game.files = {} Memory.reset()
-    observe("k1", 1, 1, { ["Base.Nails"] = 20, ["Base.Ice"] = 1 }, 5)
-    local r, change = Memory.observe({ key = "k1", x = 1, y = 1, z = 0, type = "crate", items = { ["Base.Nails"] = 17, ["Base.Hammer"] = 3 }, count = 20, at = 9,
+    observe("world:1:1:0:#0:furn_c:0:crate", 1, 1, { ["Base.Nails"] = 20, ["Base.Ice"] = 1 }, 5)
+    local r, change = Memory.observe({ key = "world:1:1:0:#0:furn_c:0:crate", x = 1, y = 1, z = 0, type = "crate", items = { ["Base.Nails"] = 17, ["Base.Hammer"] = 3 }, count = 20, at = 9,
         becomes = { ["Base.Ice"] = "Base.Water" } }, true)
     -- What the caller gets is the tables; what the record keeps is strings, and its own.
     eq(change.added["Base.Hammer"], 3) eq(change.removed["Base.Nails"], 3) eq(change.removed["Base.Ice"], 1)
@@ -1103,12 +1104,12 @@ test("a container's last change and what its food becomes are kept as strings, w
     eq(text:find('"becomes":' .. Json.encode({ ["Base.Ice"] = "Base.Water" }), 1, true) ~= nil, true, text)
     eq(text:find('"removed":' .. Json.encode({ ["Base.Ice"] = 1, ["Base.Nails"] = 3 }), 1, true) ~= nil or text:find('"removed":' .. Json.encode({ ["Base.Nails"] = 3, ["Base.Ice"] = 1 }), 1, true) ~= nil, true, text)
     Memory.reset() Memory.load()
-    local back = Memory.find("k1", 1, 1)
+    local back = Memory.find("world:1:1:0:#0:furn_c:0:crate", 1, 1)
     eq(back.change.added, "|Base.Hammer=3|") eq(back.becomes, "|Base.Ice=Base.Water|")
     eq(Memory.changeOf(back).removed["Base.Nails"], 3)
     -- A map that cannot be a string stays a table, and reads the same.
-    local odd = Memory.observe({ key = "k2", x = 2, y = 2, z = 0, type = "crate", items = { ["Mod.A=B"] = 1 }, count = 1, at = 1 }, true)
-    local again, ch = Memory.observe({ key = "k2", x = 2, y = 2, z = 0, type = "crate", items = { ["Mod.A=B"] = 3 }, count = 3, at = 2 }, true)
+    local odd = Memory.observe({ key = "world:2:2:0:#0:furn_c:0:crate", x = 2, y = 2, z = 0, type = "crate", items = { ["Mod.A=B"] = 1 }, count = 1, at = 1 }, true)
+    local again, ch = Memory.observe({ key = "world:2:2:0:#0:furn_c:0:crate", x = 2, y = 2, z = 0, type = "crate", items = { ["Mod.A=B"] = 3 }, count = 3, at = 2 }, true)
     eq(type(again.change.added), "table") eq(Memory.changeOf(again).added["Mod.A=B"], 2)
 end)
 
@@ -1218,7 +1219,7 @@ test("a building holds its rooms as one string; counts and kinds read it; one th
     eq(rawget(a, "cx"), nil) eq(rawget(a, "cy"), nil) eq(a.cx, 5) eq(a.cy, 5) eq(b.cx, 105) eq(c.cx, 205)
     -- What a search reads: kinds of room by building, and the kind and title worked out from the rooms.
     eq(World.byRoom.bedroom[1], 1) eq(World.frequency.bedroom, 1)
-    eq(World.title(a), "UI_SecondNature_map_House", "a bedroom: a house (the stand-in game returns the key)")
+    eq(Kinds.title(a), "UI_SecondNature_map_House", "a bedroom: a house (the stand-in game returns the key)")
 end)
 
 -- 4. The listed place's subtitle at large text: not here. The three tests that were here (the states whole and the category first, the

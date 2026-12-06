@@ -1,19 +1,21 @@
--- Optional session hints for verified reusable fixtures or typed storage. Caller owns the table for
--- one local survivor/world and records only after the exact native success receipt.
--- Hints are never object IDs, permission, path proof, or entries in game ModData.
+-- The `hint` records of World/Memory (provenance `hint`): what a module inferred this session about a reusable fixture or a
+-- typed storage shelf, and the verdicts of visits to containers that looked empty. Optional session hints: the caller owns
+-- the table for one local survivor/world and records only after the exact native success receipt. A hint is never saved,
+-- never an object ID, permission or path proof, and never an entry in game ModData; Map's records of what the character saw
+-- (`seen`) and the player's own marks (`user`) are the other provenances, and a consumer takes the ones it trusts.
 local Wants = require "SecondNature/Core/Items/Wants"
 local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local Geom = require "SecondNature/Core/Lang/Geom"
-local Memory = {}
+local Num = require "SecondNature/Core/Lang/Num"
+local Hints = { PROV = "hint" }
 local MAX_PER_KIND, MAX_ORIGINS, TTL_MS = 4, 4, 2*60*60*1000
 local fixtures = {restroom=true, hygiene=true, water=true}
 local supplies = {literature=true, food=true, pain=true, water=true}
 -- A registered want (Wants.lua) is a supply kind like the rest.
 local function isSupply(kind) return supplies[kind] == true or Wants.get(kind) ~= nil end
 
-local function finite(n)
-    return type(n) == "number" and n == n and math.abs(n) < math.huge
-end
+-- (Times are milliseconds of the clock, past Num.LIMIT: only NaN and infinity are not readings.)
+local function finite(n) return Num.finite(n, -math.huge, math.huge) end
 
 local function static(target,kind)
     if type(target) ~= "table" or not target.object or not target.square
@@ -87,14 +89,14 @@ local function storageTarget(kind,container)
     if square then return {kind=kind,object=object,square=square,container=container} end
 end
 
-function Memory.storageTarget(kind,container)
+function Hints.storageTarget(kind,container)
     local ok,target=pcall(storageTarget,kind,container)
     if ok then return target end
 end
 
 -- Capture the exact, fixed storage source before the native pickup. It is not
 -- a success receipt and is never itself saved to survivor or world data.
-function Memory.supplyTarget(kind,item)
+function Hints.supplyTarget(kind,item)
     local ok,target=pcall(function() return storageTarget(kind,item and item:getContainer()) end)
     if ok then return target end
 end
@@ -110,12 +112,12 @@ local function liveStorage(target)
     return key~=nil and (not hint or key==hint.key)
 end
 
-function Memory.liveStorage(target)
+function Hints.liveStorage(target)
     local ok,result=pcall(liveStorage,target)
     return ok and result==true
 end
 
-local function coordinate(n) return finite(n) and math.floor(n) == n end
+local function coordinate(n) return Num.integer(n, -math.huge, math.huge) end
 
 local function originIs(t,x,y,z) return t.x == x and t.y == y and t.z == z end
 
@@ -144,7 +146,7 @@ local function remember(memory,target,now,sample)
     if not cell or cell:getGridSquare(x,y,z) ~= square then return false end
     local tile, className, group, facing = signature(object,square)
     if not tile then return false end
-    local hint = {x=x,y=y,z=z,tile=tile,className=className,group=group,facing=facing,at=now}
+    local hint = {prov=Hints.PROV,x=x,y=y,z=z,tile=tile,className=className,group=group,facing=facing,at=now}
     if target.container then
         -- A shelf is remembered by its container key (a twin on its square, or anything not a fixed object, has none).
         hint.key=ContainerKey.fixture(target.container)
@@ -174,7 +176,7 @@ end
 -- movable item, vehicle, corpse and loose floor targets are excluded. A successful
 -- round trip can supply {x,y,z,ms}, measured at the exact training tile. An
 -- adjacent use without a sample keeps, but does not refresh, older timings.
-function Memory.remember(memory,target,now,sample)
+function Hints.remember(memory,target,now,sample)
     local ok, result = pcall(remember,memory,target,now,sample)
     return ok and result == true
 end
@@ -248,13 +250,13 @@ end
 -- candidate (or nil for permission/usability). Only explicit, confirmed obsolete
 -- stock returns a second true. No routes get saved, replayed
 -- or assumed. Revalidate the returned exact object normally on arrival.
-function Memory.choose(memory,kind,currentSquare,radius,now,resolve)
+function Hints.choose(memory,kind,currentSquare,radius,now,resolve)
     local ok, target, distance = pcall(choose,memory,kind,currentSquare,radius,now,resolve)
     if ok then return target,distance end
 end
 
 -- Remove only the exact recalled record that failed a later live check.
-function Memory.forget(memory,target)
+function Hints.forget(memory,target)
     local records=type(memory)=="table" and target and memory[target.kind]
     if not records or not target.scoutHint then return end
     for i=#records,1,-1 do
@@ -270,20 +272,20 @@ end
 -- different sprite, type, slot or square (the key says all of those), ends the verdict.
 local RECHECK_MS, FINAL_LOOKS = 10 * 60 * 1000, 2
 
-function Memory.lookedEmpty(memory, key, container, now)
+function Hints.lookedEmpty(memory, key, container, now)
     if type(memory) ~= "table" or type(key) ~= "string" or not container or not finite(now) then return false end
     memory.verdicts = memory.verdicts or {}
     local old = memory.verdicts[key]
     if old and old.container ~= container then old = nil end
     local looks = (old and old.looks or 0) + 1
-    memory.verdicts[key] = {container = container, at = now, looks = looks,
+    memory.verdicts[key] = {prov = Hints.PROV, container = container, at = now, looks = looks,
         recheckAt = looks < FINAL_LOOKS and now + RECHECK_MS or nil}
     return true
 end
 
 -- "empty": decided, never a target; "recheck": looked empty once, a second look is due;
 -- "looked": looked empty, not yet due; nil: no verdict (or one that no longer holds).
-function Memory.verdict(memory, key, container, now)
+function Hints.verdict(memory, key, container, now)
     local record = type(memory) == "table" and memory.verdicts and memory.verdicts[key]
     -- Another container under the same key (two on one tile with no way to tell them apart, or a
     -- reloaded one) has no verdict of its own, and does not end this one's.
@@ -298,8 +300,8 @@ function Memory.verdict(memory, key, container, now)
     return "looked", record
 end
 
-function Memory.forgetVerdict(memory, key)
+function Hints.forgetVerdict(memory, key)
     if type(memory) == "table" and memory.verdicts then memory.verdicts[key] = nil end
 end
 
-return Memory
+return Hints

@@ -3,10 +3,11 @@
 -- kind = point | building | saved | stop | vehicle | container
 -- `icon` is a name of the game's map glyphs (media/ui/LootableMaps/map_*.png), which `Targets.install` puts in the core's
 -- Theme as stock art, so `Theme.icon(name)` (a row's `icon`, a menu entry's `icon`) finds them.
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
+local Kinds = require "SecondNature/Map/Kinds"
 local Roads = require "SecondNature/Map/Roads"
 local Names = require "SecondNature/Map/Names"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Game = require "SecondNature/Map/Game"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Words = require "SecondNature/Map/Words"
@@ -45,7 +46,7 @@ function Targets.scriptIcon(script)
 end
 
 function Targets.building(b)
-    return { kind = "building", name = World.title(b), x = b.cx, y = b.cy, z = nil, box = { b.x, b.y, b.x2, b.y2 }, building = b.id, ref = b, icon = World.icon(b) }
+    return { kind = "building", name = Kinds.title(b), x = b.cx, y = b.cy, z = nil, box = { b.x, b.y, b.x2, b.y2 }, building = b.id, ref = b, icon = Kinds.icon(b) }
 end
 
 function Targets.point(x, y)
@@ -91,7 +92,7 @@ function Targets.container(record)
         return { kind = "container", name = name .. ", " .. (v and (v.name or v.script) or t("vehicleMenu")), x = record.x, y = record.y, z = nil, ref = record, icon = "map_steeringwheel" }
     end
     local b = record.building and World.byId[record.building]
-    local where = b and World.title(b) or nil
+    local where = b and Kinds.title(b) or nil
     local name = record.name or Names.container(record.type)
     return { kind = "container", name = where and (name .. ", " .. where) or name, x = record.x, y = record.y, z = record.z, building = record.building, ref = record, icon = "map_lock" }
 end

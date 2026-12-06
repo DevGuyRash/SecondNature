@@ -98,6 +98,7 @@
 --                                            or nil without the window. opts.refresh: "stale" to rebuild the window's list when
 --                                            it is 30 s old or the character moved, "arriving" after 1 s: looking needs none, but
 --                                            arriving somewhere does (in multiplayer it is what requests the contents)
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Sort = require "SecondNature/Core/Lang/Sort"
@@ -441,10 +442,7 @@ function Find.square(character, square, h)
             local function part(container, found_) found = add(character, h, found, container, "vehicle", vehicle, found_) end
             if h.parts then h.parts(vehicle, part, square)
             elseif onContainer then
-                for slot = 0, (call(vehicle, "getPartCount") or 0) - 1 do
-                    local piece = call(vehicle, "getPartByIndex", slot)
-                    part(call(piece, "getItemContainer"), piece)
-                end
+                for _, storage in ipairs(Vehicles.storage(vehicle)) do part(storage.container, storage.part) end
             end
         end
     end

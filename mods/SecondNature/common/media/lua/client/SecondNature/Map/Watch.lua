@@ -1,8 +1,10 @@
 -- Watches the native loot window and transfers, and turns what the player can
 -- actually see into Memory observations. Nothing here opens, requests or moves
 -- anything (it follows the game's own requests for contents: Watch.installAsking).
-local Memory = require "SecondNature/Map/Memory"
-local World = require "SecondNature/Map/World"
+local Memory = require "SecondNature/Core/World/Memory"
+local Doors = require "SecondNature/Core/World/Access"
+local World = require "SecondNature/Core/World/Buildings"
+local Kinds = require "SecondNature/Map/Kinds"
 local Names = require "SecondNature/Map/Names"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
@@ -104,45 +106,8 @@ function Watch.installAsking()
     if wrapped then log:event("seen", { what = "following the game's requests for contents" }) end
 end
 
--- Only things that stay put can be remembered by position.
-local function fixture(container)
-    local parent = container:getParent()
-    if not parent or container:getType() == "floor" then return nil, "no fixed parent" end
-    if container:getContainingItem() then return nil, "inside an item" end
-    if instanceof(parent, "IsoDeadBody") then return nil, "corpse" end
-    if instanceof(parent, "IsoPlayer") or instanceof(parent, "IsoGameCharacter") then return nil, "character" end
-    local sq = parent:getSquare()
-    if not sq then return nil, "no square" end
-    return parent, nil, sq
-end
-
--- Position, type, and which one of that type on the square: survives restarts
--- and sprite changes, unlike object pointers and indexes.
-function Watch.key(container)
-    local part = container:getVehiclePart()
-    if part then
-        local vehicle = part:getVehicle()
-        if not vehicle or container:getContainingItem() then return nil, "not cargo" end
-        return "v" .. tostring(vehicle:getKeyId()) .. ":" .. part:getId()
-    end
-    local parent, why, sq = fixture(container)
-    if not parent then return nil, why end
-    local ctype, nth, objects = container:getType(), 0, sq:getObjects()
-    for i = 0, objects:size() - 1 do
-        local o = objects:get(i)
-        for c = 0, o:getContainerCount() - 1 do
-            local other = o:getContainerByIndex(c)
-            if other == container then
-                return tostring(sq:getX()) .. "," .. tostring(sq:getY()) .. "," .. tostring(sq:getZ()) .. ":" .. ctype .. ":" .. tostring(nth), nil, sq, parent
-            end
-            if other:getType() == ctype then nth = nth + 1 end
-        end
-    end
-    return nil, "not on its square"
-end
-
 function Watch.record(container)
-    local key, _, sq = Watch.key(container)
+    local key, _, sq = Memory.keyOf(container)
     return key and sq and Memory.find(key, sq:getX(), sq:getY()) or nil, key
 end
 
@@ -238,18 +203,14 @@ function Watch.survey(square, done)
                 if q >= squares:size() then squares = nil return false end
                 local sq = squares:get(q)
                 q = q + 1
-                local objects, types = sq:getObjects(), {}
-                local where = tostring(sq:getX()) .. "," .. tostring(sq:getY()) .. "," .. tostring(sq:getZ()) .. ":"
-                looked[where] = true
+                local objects = sq:getObjects()
+                looked[Memory.squareKey(sq:getX(), sq:getY(), sq:getZ())] = true
                 for o = 0, objects:size() - 1 do
                     local object = objects:get(o)
                     if not instanceof(object, "IsoWorldInventoryObject") then
                         for c = 0, object:getContainerCount() - 1 do
-                            -- The same key Watch.key gives.
-                            local ctype = object:getContainerByIndex(c):getType()
-                            local nth = types[ctype] or 0
-                            types[ctype] = nth + 1
-                            present[where .. ctype .. ":" .. tostring(nth)] = true
+                            local key = Memory.keyOf(object:getContainerByIndex(c))
+                            if key then present[key] = true end
                             known = known + 1
                         end
                     end
@@ -281,13 +242,13 @@ function Watch.survey(square, done)
         if loaded then
             for _, record in ipairs(Memory.inBuilding(b)) do
                 -- Only where its own square was looked at.
-                if not present[record.key] and looked[string.sub(record.key, 1, string.find(record.key, ":", 1, true))] then
+                if not present[record.key] and looked[Memory.squareKey(record.x, record.y, record.z)] then
                     gone = gone + 1
                     Memory.setGone(record)
                 end
             end
         end
-        log:detail("building", { what = "counted", title = World.title(b), id = b.id, known = known, seen = state and state.seen or 0, loaded = loaded, gone = gone })
+        log:detail("building", { what = "counted", title = Kinds.title(b), id = b.id, known = known, seen = state and state.seen or 0, loaded = loaded, gone = gone })
         if done then done() end
     end)
     return b
@@ -298,7 +259,11 @@ local function seeCargo(container, why, fresh)
     local part = container:getVehiclePart()
     local vehicle = part and part:getVehicle()
     if not vehicle or container:getContainingItem() then return nil, "not cargo" end
-    local v = Memory.rememberVehicle(Vehicles.describe(vehicle))
+    -- (The identity first: a car that cannot be told from another is not remembered, with or without its cargo.)
+    local key, skip = Memory.keyOf(container)
+    local described = key and Vehicles.describe(vehicle)
+    if not described then return nil, skip or "no identity" end
+    local v = Memory.rememberVehicle(described)
     local counts, n = contents(container)
     local old = v.cargo and v.cargo[part:getId()]
     local change = nil
@@ -306,7 +271,7 @@ local function seeCargo(container, why, fresh)
         local added, removed = Memory.diff(Memory.itemsOf(old), counts)
         if not (Tables.isEmpty(added) and Tables.isEmpty(removed)) then change = { at = getGameTime():getWorldAgeHours(), since = old.at, added = added, removed = removed } end
     end
-    local record = Memory.observeCargo(v, part:getId(), { key = "v" .. v.key .. ":" .. part:getId(), x = v.x, y = v.y, z = 0, type = container:getType(), vehicle = v.key,
+    local record = Memory.observeCargo(v, part:getId(), { key = key, x = v.x, y = v.y, z = 0, type = container:getType(), vehicle = v.key,
         items = counts, count = n, at = getGameTime():getWorldAgeHours(), change = change or (old and old.change) or nil })
     -- The container's contents as counted just now go to the line: its list is not read a second time for it, nor at all
     -- for a line that would not be written.
@@ -316,7 +281,7 @@ end
 
 local function see(container, why, fresh)
     if container:getVehiclePart() then return seeCargo(container, why, fresh) end
-    local key, skip, sq, parent = Watch.key(container)
+    local key, skip, sq, parent = Memory.keyOf(container)
     if not key then return nil, skip end
     local seen = describe(container, key, sq, parent)
     -- What it holds as counted for this look (Memory.observe keeps it as a string and lets go of the table), for the log line below.
@@ -388,7 +353,7 @@ function Watch.removed(object)
     if not Options.get("remember") or not instanceof(object, "IsoObject") or instanceof(object, "IsoWorldInventoryObject") then return end
     Watch.wayRemoved(object)
     for c = 0, object:getContainerCount() - 1 do
-        local key, _, sq = Watch.key(object:getContainerByIndex(c))
+        local key, _, sq = Memory.keyOf(object:getContainerByIndex(c))
         local record = key and sq and Memory.find(key, sq:getX(), sq:getY())
         if record and not record.gone then
             Memory.setGone(record)
@@ -404,7 +369,7 @@ local function partsOf(object)
     local list = {}
     for c = 0, object:getContainerCount() - 1 do
         local container = object:getContainerByIndex(c)
-        local key, _, sq = Watch.key(container)
+        local key, _, sq = Memory.keyOf(container)
         if not key then return nil end
         list[#list + 1] = { type = container:getType(), record = Memory.find(key, sq:getX(), sq:getY()), items = container:getItems():size() }
     end
@@ -426,7 +391,7 @@ function Watch.lowered(item, object)
     local seens = {}
     for c = 0, object:getContainerCount() - 1 do
         local container = object:getContainerByIndex(c)
-        local key, _, sq, parent = Watch.key(container)
+        local key, _, sq, parent = Memory.keyOf(container)
         if not key then
             log:event("move", { what = "put down", why = "a container cannot be told by position", containers = object:getContainerCount() })
             return
@@ -498,12 +463,12 @@ function Watch.installEmptying()
     Hooks.wrap("map", ISInventoryPane, "onConfirmDelete", function(nextFn, self, button)
         local container = nil
         Log.guard("map.empty", function()
-            if button and button.internal == "YES" and self.inventory and Watch.key(self.inventory) then container = self.inventory end
+            if button and button.internal == "YES" and self.inventory and Memory.keyOf(self.inventory) then container = self.inventory end
         end)
         local result = pack(nextFn(self, button))
         if container then
             Log.guard("map.empty", function()
-                log:event("transfer", { what = "emptying", key = Watch.key(container), items = container:getItems():size() })
+                log:event("transfer", { what = "emptying", key = Memory.keyOf(container), items = container:getItems():size() })
                 Watch.expect(container, "emptied", function() return container:getItems():size() == 0 and "all" or "none" end, isClient() and 1000 or 300, 5000)
             end)
         end
@@ -579,7 +544,7 @@ function Watch.tick(who)
     if not visit or visit.container ~= container then
         if visit and visit.counted then log:detail("visit", { what = "ended", key = visit.key, ms = now - visit.began, items = visit.items }) end
         Watch.heldBack(visit, now)
-        local key, skip = Watch.key(container)
+        local key, skip = Memory.keyOf(container)
         visit = { container = container, key = key, skip = skip, began = now, counted = false }
         setVisit(visit)
         log:detail("visit", { what = key and "started" or "not tracked", key = key, why = skip, type = container:getType(), explored = container:isExplored(), looted = container:isHasBeenLooted() })
@@ -645,9 +610,9 @@ function Watch.position(who)
         local first = not (state and state.entered)
         Memory.markBuilding(b.id, "entered", (state and state.entered) or getGameTime():getWorldAgeHours())
         Watch.survey(sq)
-        log:detail("building", { what = "entered", first = first, title = World.title(b), id = b.id, rooms = World.roomTotal(b), known = state and state.known, seen = state and state.seen })
+        log:detail("building", { what = "entered", first = first, title = Kinds.title(b), id = b.id, rooms = World.roomTotal(b), known = state and state.known, seen = state and state.seen })
     elseif inside then
-        log:detail("building", { what = "left", title = World.title(inside), id = inside.id })
+        log:detail("building", { what = "left", title = Kinds.title(inside), id = inside.id })
     end
     set(b)
 end
@@ -665,7 +630,7 @@ end
 
 local function ends(action)
     local src, dest = action.srcContainer, action.destContainer
-    return { from = { type = src:getType(), key = Watch.key(src), items = src:getItems():size() }, to = { type = dest:getType(), key = Watch.key(dest), items = dest:getItems():size() } }
+    return { from = { type = src:getType(), key = Memory.keyOf(src), items = src:getItems():size() }, to = { type = dest:getType(), key = Memory.keyOf(dest), items = dest:getItems():size() } }
 end
 
 -- Transfers can touch containers that are not on screen (looting mods, "put in"
@@ -769,7 +734,7 @@ end
 -- `wait` ms more, some of it is taken as it stands, and none of it is nothing having happened (nothing is
 -- remembered then). Until then the old baseline stands, so a half-arrived transfer is never taken for one.
 function Watch.expect(container, why, ready, delay, wait)
-    if not Watch.key(container) then return end
+    if not Memory.keyOf(container) then return end
     local due = getTimestampMs() + delay
     Watch.recheck = Watch.recheck or {}
     Watch.recheck[container] = { due = due, deadline = due + wait, ready = ready, why = why }
@@ -788,11 +753,11 @@ function Watch.rechecks()
             elseif state == "all" or (state == "some" and now >= r.deadline) then
                 -- A container nobody has looked into yet may not have its contents here.
                 if Options.get("remember") and container:isExplored() then see(container, r.why, false) end
-                if state ~= "all" then log:event("seen", { why = r.why .. ": only some of it arrived", key = Watch.key(container) }) end
+                if state ~= "all" then log:event("seen", { why = r.why .. ": only some of it arrived", key = Memory.keyOf(container) }) end
             elseif now < r.deadline then
                 left[container] = r
             else
-                log:event("seen", { why = r.why .. " was not confirmed; nothing taken", key = Watch.key(container) })
+                log:event("seen", { why = r.why .. " was not confirmed; nothing taken", key = Memory.keyOf(container) })
             end
         end
     end
@@ -849,28 +814,29 @@ local function windowOn(sq, north)
 end
 local function wayCode(o)
     if instanceof(o, "IsoDoor") then
-        if o:isBarricaded() then return "B", "exterior" end
-        if o:isOpen() then return "O", "exterior" end
+        if Doors.barricaded(o) then return "B", "exterior" end
+        if Doors.open(o) then return "O", "exterior" end
         return "C", "exterior"
     end
     if instanceof(o, "IsoWindow") then
-        if o:isBarricaded() then return "b", "exterior" end
-        if o:isSmashed() then return o:isGlassRemoved() and "g" or "s", "exterior" end
-        if o:isOpen() then return "o", "exterior" end
+        if Doors.barricaded(o) then return "b", "exterior" end
+        local glass = Doors.glass(o)
+        if glass then return glass == "removed" and "g" or "s", "exterior" end
+        if Doors.open(o) then return "o", "exterior" end
         return "c", "exterior"
     end
     if instanceof(o, "IsoThumpable") and o:isDoor() then
-        if o:isBarricaded() then return "B", "building" end
-        if o:isOpen() then return "O", "building" end
+        if Doors.barricaded(o) then return "B", "building" end
+        if Doors.open(o) then return "O", "building" end
         return "C", "building"
     end
     if instanceof(o, "IsoThumpable") and o:isWindow() then
         if windowOn(o:getSquare(), o:isNorth()) then return nil, nil end
-        if o:isBarricaded() then return "b", "building" end
+        if Doors.barricaded(o) then return "b", "building" end
         return "o", "building"
     end
     if instanceof(o, "IsoWindowFrame") and not o:hasWindow() then
-        if o:isBarricaded() then return "b", "room" end
+        if Doors.barricaded(o) then return "b", "room" end
         return "o", "room"
     end
     return nil, nil
@@ -976,7 +942,7 @@ function Watch.passage(who)
                 if not b then return end
                 done = true
                 local door = instanceof(o, "IsoDoor") or (instanceof(o, "IsoThumpable") and o:isDoor())
-                local fields = { id = b.id, title = World.title(b), x = way.x, y = way.y, z = way.z, edge = way.edge, code = way.code, kind = door and "door" or "window" }
+                local fields = { id = b.id, title = Kinds.title(b), x = way.x, y = way.y, z = way.z, edge = way.edge, code = way.code, kind = door and "door" or "window" }
                 if not to then
                     fields.what, fields.why = "went through a way in, not counted", "the square on the other side is not loaded, so in or out is not known"
                     log:detail("access", fields)
@@ -1230,7 +1196,7 @@ function Watch.waysJob(who)
         else
             if cur.before ~= cur.after then
                 local removed, s = cur.removed, Access.summary(id)
-                log:event("access", { what = "ways in changed", id = id, title = World.title(f.b), before = cur.before, after = cur.after, ways = s and s.n, open = s and s.open, shut = s and s.shut,
+                log:event("access", { what = "ways in changed", id = id, title = Kinds.title(f.b), before = cur.before, after = cur.after, ways = s and s.n, open = s and s.open, shut = s and s.shut,
                     removed = #removed > 0 and #removed or nil })
             end
             cur = nil
@@ -1282,10 +1248,10 @@ function Watch.wayRemoved(object)
     local Access = require "SecondNature/Map/Access"
     local before = Access.value(b.id)
     local frame = instanceof(object, "IsoWindow") and frameOn(sq, way.edge == "N") or nil
-    if frame then way.code = frame:isBarricaded() and "b" or "o"
+    if frame then way.code = Doors.barricaded(frame) and "b" or "o"
     else way.code = string.find("OCBX", way.code, 1, true) and "X" or "x" end
     Access.see(b.id, { way }, getGameTime():getWorldAgeHours())
-    log:event("access", { what = frame and "window taken out of its frame" or "way in removed", id = b.id, title = World.title(b), x = way.x, y = way.y, z = way.z,
+    log:event("access", { what = frame and "window taken out of its frame" or "way in removed", id = b.id, title = Kinds.title(b), x = way.x, y = way.y, z = way.z,
         edge = way.edge, code = way.code, before = before, after = Access.value(b.id) })
 end
 

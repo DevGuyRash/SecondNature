@@ -22,14 +22,15 @@ local Route = require "SecondNature/Map/Route"
 local Trip = require "SecondNature/Map/Trip"
 local Roads = require "SecondNature/Map/Roads"
 local Places = require "SecondNature/Map/Places"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Recipes = require "SecondNature/Map/Recipes"
 local Vehicles = require "SecondNature/Map/Vehicles"
 local Search = require "SecondNature/Map/Search"
 local Query = require "SecondNature/Map/Query"
 local Loot = require "SecondNature/Map/Loot"
 local Restock = require "SecondNature/Map/Restock"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
+local Kinds = require "SecondNature/Map/Kinds"
 local Names = require "SecondNature/Map/Names"
 local Items = require "SecondNature/Map/Items"
 local Options = require "SecondNature/Map/Options"
@@ -124,7 +125,7 @@ function Actions.describe(ctx)
         x = ctx.x and math.floor(ctx.x), y = ctx.y and math.floor(ctx.y) }
     if ctx.container then out.container = Log.describe.container(ctx.container, ctx.player, 12) end
     if ctx.vehicle then out.vehicle = Log.describe.vehicle(ctx.vehicle) end
-    if ctx.building then out.building = { id = ctx.building.id, title = World.title(ctx.building) } end
+    if ctx.building then out.building = { id = ctx.building.id, title = Kinds.title(ctx.building) } end
     local id = (ctx.building and ctx.building.id) or (ctx.target and ctx.target.building)
     local state = id and Memory.building(id)
     if state then out.buildingState = { seen = state.seen, known = state.known, done = state.done, entered = state.entered } end
@@ -374,8 +375,8 @@ local function buildingChildren(ctx)
         savePlace,
     }
 end
-local aboutBuilding = { id = "building", icon = function(ctx) local b = buildingOf(ctx) return b and World.icon(b) end,
-    label = function(ctx) local b = buildingOf(ctx) return b and World.title(b) or "" end,
+local aboutBuilding = { id = "building", icon = function(ctx) local b = buildingOf(ctx) return b and Kinds.icon(b) end,
+    label = function(ctx) local b = buildingOf(ctx) return b and Kinds.title(b) or "" end,
     when = function(ctx)
         if not buildingOf(ctx) then return false, "not a building" end
         if ctx.target.kind == "saved" or ctx.target.kind == "stop" then return false, "has its own menu" end
@@ -406,7 +407,7 @@ local function nearestChildren(_, answers)
             run = function()
                 Select.rooms(t("cat_" .. category.id), category.rooms, category.icon, nil, nil, nil)
                 if Actions.centerOn then Actions.centerOn(found.cx, found.cy) end
-                return World.title(found)
+                return Kinds.title(found)
             end }
     end
     return rows
@@ -1907,7 +1908,7 @@ Actions.world = trace {
             if not Game.loaded then return false, "still loading" end
             return ctx.vehicle ~= nil, "not a vehicle"
         end, children = vehicleChildren },
-    { id = "door", icon = "map_door", label = function(ctx) return ctx.building and World.title(ctx.building) or "" end,
+    { id = "door", icon = "map_door", label = function(ctx) return ctx.building and Kinds.title(ctx.building) or "" end,
         when = function(ctx) return ctx.building ~= nil, "not a building entrance" end, children = doorChildren },
 }
 

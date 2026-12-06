@@ -66,3 +66,8 @@ S.eq(Tables.move(moved, 0, 2), false, "moving from outside the list does nothing
 S.eq(Tables.move(moved, 2, 0), true, "a target before the start is the start")
 S.same(moved, {"c", "b", "a", "d"}, "move to the front")
 print("PASS core/lang/tables")
+-- shallow: the fields themselves, not their tables.
+local inner = {1}
+local flat = Tables.shallow({a = inner, b = 2})
+S.check(flat.a == inner and flat.b == 2, "shallow keeps the fields, sharing the tables inside")
+S.check(Tables.shallow({}) ~= nil, "shallow of nothing is a new empty table")

@@ -6,9 +6,9 @@ local test, eq, near = T.test, T.eq, T.near
 
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Body = require "SecondNature/Core/Body/Body"
-local Json = require "SecondNature/Map/Json"
-local Memory = require "SecondNature/Map/Memory"
-local World = require "SecondNature/Map/World"
+local Json = require "SecondNature/Core/Lang/Json"
+local Memory = require "SecondNature/Core/World/Memory"
+local World = require "SecondNature/Core/World/Buildings"
 local Sightings = require "SecondNature/Map/Sightings"
 local Journal = require "SecondNature/Map/Journal"
 local Revisit = require "SecondNature/Map/Revisit"
@@ -59,6 +59,7 @@ do
         o.getContainerCount = function() return 1 end
         o.getContainerByIndex = function() return c end
         o.getSquare = function() return sq end
+        o.getContainerIndex, o.getObjectIndex = function() return 0 end, function() return 0 end
         table.insert(sq.objects, o)
         return c
     end

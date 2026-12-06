@@ -6,7 +6,7 @@ local Grid = require "SecondNature/Autopilot/Grid"
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local Restroom = require "SecondNature/Autopilot/RestroomCare"
 local Hygiene = require "SecondNature/Autopilot/HygieneCare"
-local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
+local Hints = require "SecondNature/Core/World/Memory/Hints"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local SurvivalRoute = require "SecondNature/Autopilot/SurvivalRoute"
@@ -36,8 +36,8 @@ local function fixtureTarget(player, state, kind, object, square, index, distanc
 end
 
 local function recalledFixture(player,state,kind,radius,now)
-    if not state.scoutMemory then return nil end
-    local target=ScoutMemory.choose(state.scoutMemory,kind,player:getSquare(),radius,now,function(_,object,square)
+    if not state.hints then return nil end
+    local target=Hints.choose(state.hints,kind,player:getSquare(),radius,now,function(_,object,square)
         if not Find.permitted(player, square) then return nil end
         local objects=square:getObjects()
         for index=0,objects:size()-1 do

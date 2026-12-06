@@ -83,6 +83,7 @@ do
 end
 local Options = require "SecondNature/Logistics/Options"
 local Schema = require "SecondNature/Core/Data/Schema"
+local User = require "SecondNature/Core/World/Memory/User"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Log = require "SecondNature/Core/Runtime/Log"
 Log.module("logistics"):setLevel("detailed")
@@ -291,13 +292,43 @@ test("one damaged saved value costs only itself", function()
     local app = assert(App.get(0))
     local path = app.path
     local data = assert(Schema.load(path .. "/state", STATE))
-    data.containerLabels = {["crate:ok"] = {"native:Food", "custom:99999"}, ["crate:bad"] = "Food"}
     data.vehicle = {id = "broken"}
     assert(Schema.save(path .. "/state", data, STATE))
+    local labels = app.store:field("labels")
+    labels["crate:ok"], labels["crate:bad"] = {"native:Food", "custom:99999"}, "Food"
+    assert(app.store:save())
     App.reset()
+    User.reset()
     app = assert(App.get(0))
     assert(app.state.vehicle == nil)
     same(app:labels({id = "crate:ok"}), {"native:Food"}); same(app:labels({id = "crate:bad"}), {})
+end)
+
+test("labels set on containers live in the user store and not in the state file", function()
+    App.reset()
+    User.reset()
+    local app = assert(App.get(0))
+    local path = app.path
+    assert(app:setLabels({id = "crate:new"}, {"native:Tool"}))
+    local file = assert(Schema.load(path .. "/state", STATE))
+    assert(file.containerLabels == nil, "a label set now is not written into the state")
+    assert(app.store:get("crate:new").prov == "user", "it is a user record")
+    App.reset()
+    User.reset()
+    app = assert(App.get(0))
+    same(app:labels({id = "crate:new"}), {"native:Tool"})
+end)
+
+test("the labels are saved though the state file cannot be written", function()
+    App.reset() User.reset()
+    local app = assert(App.get(0))
+    local save = Schema.save
+    Schema.save = function(path, ...) if path:find("/state$") then return nil, "disk full" end return save(path, ...) end
+    local ok, err = app:setLabels({id = "crate:kept"}, {"native:Food"})
+    Schema.save = save
+    assert(not ok and err == "disk full", "the failed state write is still reported")
+    App.reset() User.reset()
+    same(assert(App.get(0)):labels({id = "crate:kept"}), {"native:Food"})
 end)
 
 test("an unreadable categories file costs no custom label, on disk or in memory", function()
@@ -326,7 +357,7 @@ test("what is seen along the way is saved at most every half minute, and when th
     App.reset()
     local app = assert(App.get(0))
     local writes, persist = 0, app.persist
-    app.state.trash = {}
+    for key in pairs(app.state.trash) do app.state.trash[key] = nil end
     function app:persist() writes = writes + 1; return persist(self) end
     local function seeBin(name) app.state.trash[name] = 20; calls.seen = true; clock = clock + 1000; App.tick(); calls.seen = false end
     clock = 1000000
@@ -671,7 +702,8 @@ test("keeping a kind is saved, and damaged storage data costs only what is damag
     App.reset()
     local app = assert(App.get(0))
     assert(app:keepType("Base.Nails", true) and app:isTypeKept("Base.Nails"))
-    app.state.storage = {good = {name = "Pantry"}, bad = 7, worse = {name = {}, order = "sideways"}}
+    local details = app.store:field("details")
+    details.good, details.bad, details.worse = {name = "Pantry"}, 7, {name = {}, order = "sideways"}
     app.state.keepTypes[12] = true
     assert(app:persist())
     App.reset()

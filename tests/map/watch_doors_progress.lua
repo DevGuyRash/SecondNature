@@ -29,7 +29,7 @@ local Watched = require "SecondNature/Map/Watched"
 local Revisit = require "SecondNature/Map/Revisit"
 local Hypotheses = require "SecondNature/Map/Hypotheses"
 local Why = require "SecondNature/Map/Why"
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Tables = require "SecondNature/Core/Lang/Tables"
 
 -- What the map's log has written since `recording()`: its lines, in memory (the core keeps them). The core lets a name write only so many
@@ -392,11 +392,11 @@ end)
 
 -- Going through a door or window, end to end through Watch.passage with stand-ins for the game's squares
 -- and objects (what the game's objects answer was read from its code, not run) --------
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local realFromDef = World.fromDef
 local Watch = require "SecondNature/Map/Watch"
 local Options = require "SecondNature/Map/Options"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Items = require "SecondNature/Map/Items"
 
 local squares, cellCalls = {}, 0
@@ -615,6 +615,9 @@ do
         o.getContainerCount = function() return #o.containers end
         o.getContainerByIndex = function(_, i) return o.containers[i + 1] end
         o.getSquare = function() return s end
+        o.getSpriteName = function() return "furn_crate" end
+        o.getContainerIndex = function(_, c2) for i, x in ipairs(o.containers) do if x == c2 then return i - 1 end end return -1 end
+        o.getObjectIndex = function() return 0 end
         local c = { list = {} }
         for _, kind in ipairs(types) do c.list[#c.list + 1] = { getFullType = function() return kind end } end
         c.getType = function() return "crate" end
@@ -665,7 +668,7 @@ do
         look(crate, 10)
         eq(#told, 1, "ten looks, one notice")
         eq(told[1].hits[1].id, "Base.Sledgehammer") eq(told[1].hits[1].n, 2, "both Sledgehammers") eq(#told[1].hits, 1)
-        eq(told[1].key, "60,60,0:crate:0") eq(told[1].pn, 0)
+        eq(told[1].key, "world:60:60:0:#0:furn_crate:0:crate") eq(told[1].pn, 0)
         local line = said('what="on the list, seen here"')
         assert(line, "logged") has(line, "told=true")
         -- The contents change while it is open: not a new visit.

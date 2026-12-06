@@ -6,6 +6,7 @@
 -- Exports: `install()`; `inventoryMenu(playerIndex, menu, items)`, `containerMenu(playerIndex, menu, container, square)`,
 -- `paneMenu(playerIndex, menu, isLoot)`, `worldMenu(playerIndex, menu, objects, test)` (the event handlers);
 -- `refreshContainers(page, phase)` (the pane refresh handler).
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Body = require "SecondNature/Core/Body/Body"
@@ -731,9 +732,8 @@ function Menus.worldMenu(playerIndex, parent, objects, test)
     end
     if vehicle and Options.get("vehicleShortcuts") then
         local parts = {}
-        for index = 0, vehicle:getPartCount() - 1 do
-            local container = vehicle:getPartByIndex(index):getItemContainer()
-            if container and vehicle:canAccessContainer(index, s.player) then parts[#parts + 1] = { container = container } end
+        for _, storage in ipairs(Vehicles.storage(vehicle)) do
+            if vehicle:canAccessContainer(storage.index, s.player) then parts[#parts + 1] = { container = storage.container } end
         end
         vehicleRows(rows, s, vehicle, parts)
     end

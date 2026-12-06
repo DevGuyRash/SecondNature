@@ -9,6 +9,7 @@ local Model = require "SecondNature/Core/Safety/Model"
 local Rules = require "SecondNature/Core/Safety/Rules"
 local Core = require "SecondNature/Core/Safety/Sense"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Access = require "SecondNature/Core/World/Access"
 
 local Sense = setmetatable({}, { __index = Core })
 local stateName, isDown = Core.stateName, Core.isDown
@@ -105,17 +106,17 @@ local function edge(player, a, b)
     local hop = a:getHoppableTo(b)
     if hop then
         if not instanceof(hop, "IsoWindow") then return "hop" end
-        return hop:canClimbThrough(player) and Rules.facts.windows.climb or nil
+        return Access.climbable(hop, player) and Rules.facts.windows.climb or nil
     end
     if a:isBlockedTo(b) then
-        local door = a:getDoorTo(b)
+        local door = Access.door(a, b)
         if not door then return Sense.tallFence(a, b) and "wall" or nil end
-        if door:isBarricaded() or door:isLockedByKey() then return nil end
-        if door:isLocked() and not player:getCurrentSquare():getBuilding() then return nil end
+        if Access.barricaded(door) or Access.keyLocked(door) then return nil end
+        if Access.locked(door) and not player:getCurrentSquare():getBuilding() then return nil end
         return Sense.DOOR
     end
     local window = a:getWindowTo(b)
-    if window then return window:canClimbThrough(player) and Rules.facts.windows.climb or nil end
+    if window then return Access.climbable(window, player) and Rules.facts.windows.climb or nil end
     return 0
 end
 
@@ -826,15 +827,10 @@ function Sense.buildingShelter(me, entries, missing, openings)
     end
     for _, e in ipairs(entries) do
         if e.building == me.building and (e.kind == "window" or e.kind == "door") then
-            local o, open = e.obj, false
-            if e.kind == "window" then
-                open = not (o:getBarricadeOnSameSquare() or o:getBarricadeOnOppositeSquare()) and
-                    (o:IsOpen() or o:isSmashed() or o:isGlassRemoved())
-            elseif o:isOpen() then
-                refuge.open = true
-            end
+            local state = Access.read(e.obj, e.kind)
+            if e.kind == "door" and state.open then refuge.open = true end
             refuge.entries[#refuge.entries + 1] = {kind = e.kind, x = e.x, y = e.y, outX = e.outX, outY = e.outY,
-                health = Sense.entryHealth(o), locked = o:isLocked() or (e.kind == "door" and o:isLockedByKey()), open = open}
+                health = Access.health(e.obj), locked = state.locked, open = e.kind == "window" and state.open or false}
         end
     end
     return refuge
@@ -845,41 +841,15 @@ end
 -- (groin to feet), on average over the parts (IsoGameCharacter.getBodyPartClothingDefense, as the
 -- engine adds it up: Rules.letsThrough). Clothes hardly change, so it is read once in a while.
 local PARTS = { body = { 0, 9 }, head = { 8, 9 }, legs = { 10, 16 } }
+-- (The entries are World/Access's: each is read live as it is listed, and Defense adds who may use it.)
 local function entriesIn(player, x0, y0, x1, y1, pz, pause, building, out)
-    local seen, missing, openings = {}, 0, 0
-    for y = y0, y1 do
-        for x = x0, x1 do
-            if pause then pause() end
-            local sq = getCell():getGridSquare(x, y, pz)
-            -- (Above the ground a square may simply be air; one the ground floor lacks is one this client has not loaded.)
-            if not sq and (pz == 0 or not getCell():getGridSquare(x, y, 0)) then missing = missing + 1 end
-            if sq and sq:getBuilding() and (not building or sq:getBuilding() == building) then
-                for _, dir in ipairs({ IsoDirections.N, IsoDirections.S, IsoDirections.E, IsoDirections.W }) do
-                    local other = sq:getAdjacentSquare(dir)
-                    if other and not other:getBuilding() then
-                        local door = sq:getDoorTo(other)
-                        local window = not door and sq:getWindowTo(other) or nil
-                        local obj = door or window
-                        if obj and not seen[obj] then
-                            seen[obj] = true
-                            local house = SafeHouse.getSafeHouse(sq)
-                            out[#out + 1] = {
-                                kind = door and "door" or "window", obj = obj,
-                                x = sq:getX() + 0.5, y = sq:getY() + 0.5, z = pz,
-                                outX = other:getX() + 0.5, outY = other:getY() + 0.5,
-                                building = sq:getBuilding(), entry = true,
-                                safehouse = house ~= nil and house:playerAllowed(player),
-                            }
-                        elseif not obj and other:TreatAsSolidFloor() and (not sq:isBlockedTo(other) or sq:getHoppableTo(other)) then
-                            -- (A way in with nothing in it to shut: an archway, a gap, a low fence.)
-                            openings = openings + 1
-                        end
-                    end
-                end
-            end
-        end
-    end
-    return out, missing, openings
+    return Access.entries({x = x0, y = y0}, {x = x1, y = y1}, pz, {pause = pause, building = building, out = out,
+        make = function(entry, sq)
+            local house = SafeHouse.getSafeHouse(sq)
+            entry.z, entry.building, entry.entry = pz, sq:getBuilding(), true
+            entry.safehouse = house ~= nil and house:playerAllowed(player)
+            return entry
+        end})
 end
 
 function Sense.entries(player, radius, pause)
@@ -1079,7 +1049,7 @@ end
 -- The open door (if any) on the edge we just crossed between two squares.
 function Sense.doorBetween(a, b)
     if not a or not b or a == b then return nil end
-    local door = a:getDoorTo(b)
+    local door = Access.door(a, b)
     if door and (instanceof(door, "IsoDoor") or (instanceof(door, "IsoThumpable") and door:isDoor())) then
         return door
     end

@@ -18,9 +18,9 @@ T.quietLog()
 local Query = require "SecondNature/Map/Query"
 local Search = require "SecondNature/Map/Search"
 local Why = require "SecondNature/Map/Why"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Items = require "SecondNature/Map/Items"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local Loot = require "SecondNature/Map/Loot"
 local Places = require "SecondNature/Map/Places"
 

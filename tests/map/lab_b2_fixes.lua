@@ -10,7 +10,7 @@
 local T = loadTest and loadTest("map/lib.lua") or dofile("tests/map/lib.lua")
 local test, eq, near = T.test, T.eq, T.near
 
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Roads = require "SecondNature/Map/Roads"
 local Route = require "SecondNature/Map/Route"
 local Trip = require "SecondNature/Map/Trip"
@@ -19,7 +19,7 @@ local Roads = require "SecondNature/Map/Roads"
 local Gas = require "SecondNature/Map/Gas"
 local Travel = require "SecondNature/Map/Travel"
 local Vehicles = require "SecondNature/Map/Vehicles"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local log = T.quietLog()
 
 local files, resetId, worldName = {}, "7", "Test"

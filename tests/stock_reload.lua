@@ -6,7 +6,7 @@ package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.pat
 next = nil
 local media = assert(arg and arg[1], "Pass the installed game media directory")
 package.loaded["SecondNature/Autopilot/Grid"] = {favorite = function() return false end}
-package.loaded["SecondNature/Autopilot/ScoutMemory"] = {storageSuffix = function() return nil end}
+package.loaded["SecondNature/Core/World/Memory/Hints"] = {storageSuffix = function() return nil end}
 local Firearms = require "SecondNature/Autopilot/Firearms"
 local Runner
 

@@ -19,7 +19,7 @@ local D = T.installUI() -- after the Mod Options double, which has a getText of 
 local stamp = 1700000000
 function getTimestamp() return stamp end
 
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Owner = require "SecondNature/Core/Data/Owner"
 local Store = require "SecondNature/Core/Data/Store"
 local Settings = require "SecondNature/Core/Data/Settings"

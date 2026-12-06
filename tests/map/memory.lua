@@ -27,10 +27,10 @@ local function eq(got, want, what)
 end
 
 local Items = require "SecondNature/Map/Items"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local Loot = require "SecondNature/Map/Loot"
 local Roads = require "SecondNature/Map/Roads"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Journal = require "SecondNature/Map/Journal"
 local Sightings = require "SecondNature/Map/Sightings"
 local Access = require "SecondNature/Map/Access"

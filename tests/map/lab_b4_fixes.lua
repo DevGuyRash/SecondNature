@@ -64,9 +64,9 @@ function isGamePaused() return false end
 function getSpecificPlayer() return nil end
 
 T.installUI()
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Files = require "SecondNature/Map/Files"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Journal = require "SecondNature/Map/Journal"
 local Revisit = require "SecondNature/Map/Revisit"
 local Rounds = require "SecondNature/Map/Rounds"
@@ -75,7 +75,7 @@ local Store = require "SecondNature/Core/Data/Store"
 local Owner = require "SecondNature/Core/Data/Owner"
 local Loot = require "SecondNature/Map/Loot"
 local Gas = require "SecondNature/Map/Gas"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local Search = require "SecondNature/Map/Search"
 local Items = require "SecondNature/Map/Items"
 local Options = require "SecondNature/Map/Options"
@@ -123,11 +123,11 @@ test("Json.encoder gives the text Json.encode gives, a few entries a step", func
     -- booleans, text that needs escaping, a function (left out).
     local samples = {
         { [1] = "a", [3] = "b" }, { x = {}, y = { {} }, z = { n = { m = true } } }, "plain", 12, { s = 'q"\n\\', f = function() end, t = false }, {},
-        { held = "A=1|B=2", change = { added = { A = 1, B = 2 }, removed = { C = 3 }, since = 99.5, at = 100 }, key = "1,2,0:crate:0" },
+        { held = "A=1|B=2", change = { added = { A = 1, B = 2 }, removed = { C = 3 }, since = 99.5, at = 100 }, key = "world:1:2:0:#0:furn_crate:0:crate" },
     }
     local wants = {
         '{"1":"a","3":"b"}', '{"x":{},"y":[{}],"z":{"n":{"m":true}}}', '"plain"', "12", '{"s":"q\\"\\n\\\\","t":false}', "{}",
-        '{"change":{"added":{"A":1,"B":2},"at":100,"removed":{"C":3},"since":99.5},"held":"A=1|B=2","key":"1,2,0:crate:0"}',
+        '{"change":{"added":{"A":1,"B":2},"at":100,"removed":{"C":3},"since":99.5},"held":"A=1|B=2","key":"world:1:2:0:#0:furn_crate:0:crate"}',
     }
     for i, sample in ipairs(samples) do
         for _, per in ipairs({ 1, 2, 7, 1000 }) do
@@ -332,7 +332,7 @@ end)
 
 -- 82 containers in 82 map cells of 300 by 300 tiles (10 columns, the last row of two): container j is in cell (j mod 10)_(j div 10).
 local N = 82
-local function keyOf(j) return j .. ",0,0:crate:0" end
+local function keyOf(j) return "world:" .. j .. ":0:0:#0:furn_c:0:crate" end
 local function spot(j) return (j % 10) * 300 + 1, math.floor(j / 10) * 300 + 1 end
 local function cellOf(j) return (j % 10) .. "_" .. math.floor(j / 10) end
 local KIND = "168/5/0"

@@ -36,7 +36,7 @@ local function house() World.house(); W, H = World.world(), World.houseData(); r
 local Nearby = require "SecondNature/Autopilot/Nearby"
 local Places = require "SecondNature/Core/World/Places"
 local Explore = require "SecondNature/Autopilot/Explore"
-local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
+local Hints = require "SecondNature/Core/World/Memory/Hints"
 local function find(p, kind, rejected, memory, radius)
     Nearby.invalidate(p)
     return Nearby.find(p, kind, p:getSquare(), radius or 10, rejected, nil, nil, memory)
@@ -206,8 +206,8 @@ do
     assert(not find(p, "food"), "after the request and the wait it is empty, not unknown again")
     local memory = {}
     local key = Nearby.scan(p, p:getSquare(), 10).emptyTargets[1].key
-    assert(ScoutMemory.lookedEmpty(memory, key, cabinet, now))
-    assert(ScoutMemory.verdict(memory, key, cabinet, now) == "looked")
+    assert(Hints.lookedEmpty(memory, key, cabinet, now))
+    assert(Hints.verdict(memory, key, cabinet, now) == "looked")
     assert(not find(p, "food", nil, memory), "a container remembered as empty is not picked again")
     now = now + 9 * 60 * 1000
     Nearby.invalidate(p)
@@ -216,16 +216,16 @@ do
     Nearby.invalidate(p)
     local again = find(p, "food", nil, memory)
     assert(again and again.recheck and again.unknown and again.container == cabinet, "one later look is due after ten minutes")
-    ScoutMemory.lookedEmpty(memory, key, cabinet, now)
-    assert(ScoutMemory.verdict(memory, key, cabinet, now) == "empty")
+    Hints.lookedEmpty(memory, key, cabinet, now)
+    assert(Hints.verdict(memory, key, cabinet, now) == "empty")
     now = now + 3 * 60 * 60 * 1000
     Nearby.invalidate(p)
     assert(not find(p, "food", nil, memory), "the second empty look stands: never a target again")
     -- Anything in it, a different container, or another sprite ends the verdict.
     cabinet.items = {item({food=true})}
-    assert(ScoutMemory.verdict(memory, key, cabinet, now) == nil, "items in it end the verdict")
-    ScoutMemory.lookedEmpty(memory, key, cabinet, now)
-    assert(ScoutMemory.verdict(memory, key, container({}), now) == nil, "another container object (a reload) is not the same one")
+    assert(Hints.verdict(memory, key, cabinet, now) == nil, "items in it end the verdict")
+    Hints.lookedEmpty(memory, key, cabinet, now)
+    assert(Hints.verdict(memory, key, container({}), now) == nil, "another container object (a reload) is not the same one")
     client = false
 end
 print("PASS explored empty is empty and remembered; unexplored is requested then decided; one later recheck; changes end it")

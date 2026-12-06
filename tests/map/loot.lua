@@ -6,8 +6,8 @@ local test, eq, near = T.test, T.eq, T.near
 
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Loot = require "SecondNature/Map/Loot"
-local Memory = require "SecondNature/Map/Memory"
-local World = require "SecondNature/Map/World"
+local Memory = require "SecondNature/Core/World/Memory"
+local World = require "SecondNature/Core/World/Buildings"
 local Items = require "SecondNature/Map/Items"
 local Search = require "SecondNature/Map/Search"
 local Places = require "SecondNature/Map/Places"

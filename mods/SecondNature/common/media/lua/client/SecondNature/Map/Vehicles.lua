@@ -1,5 +1,6 @@
 -- Where the player left vehicles, and what driving teaches about pace and fuel.
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
+local Cars = require "SecondNature/Core/World/Vehicles"
 local Route = require "SecondNature/Map/Route"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
@@ -111,31 +112,40 @@ function Vehicles.read(v)
         if c and (not out.tire or c < out.tire) then out.tire = c end
     end
     local load, read = 0, false
-    for i = 0, v:getPartCount() - 1 do
-        local part = v:getPartByIndex(i)
-        local box = part and part:getItemContainer()
-        if box then load, read = load + box:getContentsWeight(), true end
-    end
+    for _, storage in ipairs(Cars.storage(v)) do load, read = load + storage.container:getContentsWeight(), true end
     out.load = read and load or nil
     return out
 end
 
--- The key number is the one identity that is saved, synced and unique per car.
+-- A car is told by the core's identity, its key id and its model (World/Vehicles), as every module tells one: two models that
+-- share a key id are two cars. Nil for a car with no identity.
+local function keyOf(v)
+    local id, script = Cars.identity(v)
+    return id and (tostring(id) .. ":" .. script) or nil
+end
+Vehicles.keyOf = keyOf
+
 function Vehicles.describe(v)
+    local key = keyOf(v)
+    if not key then return nil end
     local fuel, capacity = tank(v)
-    return { key = tostring(v:getKeyId()), script = v:getScriptName(), name = title(v), x = math.floor(v:getX()), y = math.floor(v:getY()),
+    return { key = key, script = v:getScriptName(), name = title(v), x = math.floor(v:getX()), y = math.floor(v:getY()),
         fuel = fuel, capacity = capacity, at = getGameTime():getWorldAgeHours() }
 end
 
 function Vehicles.remember(v, why)
     local described = Vehicles.describe(v)
+    if not described then return nil end
     described.own = true
     local record = Memory.rememberVehicle(described)
     log:event("vehicle", { what = "remembered", why = why, vehicle = Log.describe.vehicle(v), key = record.key })
     return record
 end
 
-function Vehicles.find(v) return Memory.vehicles[tostring(v:getKeyId())] end
+function Vehicles.find(v)
+    local key = keyOf(v)
+    return key and Memory.vehicles[key] or nil
+end
 
 -- Pace from real movement; fuel from real consumption over a decent distance.
 -- `who` is the player's body (or character).
@@ -325,7 +335,7 @@ function Vehicles.stamp(who)
     local v = body and body.character:getVehicle()
     if not v then return "" end
     local fuel, capacity = tank(v)
-    return tostring(v:getKeyId()) .. ":" .. ((fuel and capacity and capacity > 0) and tostring(Num.round(fuel / capacity * 100)) or "?") 
+    return (keyOf(v) or "?") .. ":" .. ((fuel and capacity and capacity > 0) and tostring(Num.round(fuel / capacity * 100)) or "?")
 end
 
 -- The distance still to go on the route, in tiles: what is left while it is followed, else all of it.

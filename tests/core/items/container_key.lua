@@ -113,7 +113,7 @@ local ambiguous, reason = Key.of(player, pickup.cargo)
 S.eq(ambiguous, nil, "two loaded cars with one key id and model have no key")
 S.eq(reason, "Multiple loaded vehicles share this key and model; select a vehicle explicitly", "and say why")
 vehicles[2] = nil
-local identities = Key.vehicles()
+local identities = require("SecondNature/Core/World/Vehicles").identities()
 S.eq(identities["77:Base.PickUp"], pickup, "a whole pass resolves every car once")
 S.eq(Key.of(player, pickup.cargo, {identities = identities}), "vehicle:77:Base.PickUp:TruckBed", "and keys from that")
 local noKey = car(3, -1, "Base.Van")

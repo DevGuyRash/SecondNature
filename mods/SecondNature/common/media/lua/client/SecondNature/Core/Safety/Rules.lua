@@ -622,7 +622,7 @@ local function zombieStrength(lore, R)
     return strength
 end
 
--- How long (s) a shut door holds, with `health` left (the door's and its barricades': Sense.entryHealth), against `k`
+-- How long (s) a shut door holds, with `health` left (the door's and its barricades': Access.health), against `k`
 -- zombies thumping it together, under the sandbox's lore (`lore`: Sense.lore, its strength and cognition) and profile
 -- R: for good with fewer than two of them; not at all against smart zombies unless it is locked; else its health over
 -- their blows a second.

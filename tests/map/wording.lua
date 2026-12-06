@@ -20,8 +20,8 @@ local Theme = require "SecondNature/Core/UI/Theme"
 local Menu = require "SecondNature/Core/UI/Menu"
 T.loadKeepingEnv("SecondNature/Map/Game")
 local Fuel = require "SecondNature/Map/Fuel"
-local Memory = require "SecondNature/Map/Memory"
-local World = require "SecondNature/Map/World"
+local Memory = require "SecondNature/Core/World/Memory"
+local World = require "SecondNature/Core/World/Buildings"
 local Actions = require "SecondNature/Map/UI/Actions"
 local Dock = require "SecondNature/Map/UI/Dock"
 

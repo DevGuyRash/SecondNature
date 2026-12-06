@@ -33,6 +33,8 @@ local Safe = require "SecondNature/Core/Lang/Safe"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Work = require "SecondNature/Core/Runtime/Work"
+local Access = require "SecondNature/Core/World/Access"
+local Buildings = require "SecondNature/Core/World/Buildings"
 
 local call = Safe.call
 local Places = {}
@@ -95,7 +97,7 @@ local function stacked(grid, first)
         local def = order[cursor]
         cursor = cursor + 1
         near:clear()
-        call(grid, "getBuildingsIntersecting", (integer(call(def, "getX")) or 0) - 1, (integer(call(def, "getY")) or 0) - 1,
+        Buildings.intersecting(grid, (integer(call(def, "getX")) or 0) - 1, (integer(call(def, "getY")) or 0) - 1,
             (integer(call(def, "getW")) or 0) + 2, (integer(call(def, "getH")) or 0) + 2, near)
         local whole, touching = true, {}
         for index = 0, near:size() - 1 do
@@ -174,10 +176,10 @@ end
 -- the building is still a way out), one its sprite says is forceLocked, a padlocked one and one with a mod lock (mod data
 -- CustomLock). A search that planned on opening these would be breaking a lock the survivor was not meant to.
 local function sealed(from, to, between)
-    local door = call(from, "getDoorTo", to)
+    local door = Safe.try(Access.door, from, to)
     if not door then return false end
     if call(door, "isBarricaded") == true or call(door, "isLockedByPadlock") == true then return true end
-    if between and (call(door, "isLocked") == true or call(door, "isLockedByKey") == true) then return true end
+    if between and Access.locked(door) then return true end
     local props = call(door, "getProperties")
     if props and (call(props, "has", "forceLocked") == true or call(props, "Is", "forceLocked") == true) then return true end
     local data = call(door, "getModData")
@@ -511,13 +513,13 @@ end
 local function seed(grid, square, x, y, z)
     local own = roomOf(square)
     if own and call(own, "getZ") == z then return own, "inside" end
-    local room = call(grid, "getRoomAt", x, y, z)
+    local room = Buildings.roomAt(grid, x, y, z)
     if room then return room, "inside" end
-    local yard = call(grid, "getEmptyOutsideAt", x, y, z)
+    local yard = Buildings.emptyOutsideAt(grid, x, y, z)
     if yard and call(yard, "getBuilding") then return yard, "outside" end
     -- A roof stands on a building; ground over a basement does not.
     for level = z - 1, math.max(0, z - LOOK_DOWN), -1 do
-        room = call(grid, "getRoomAt", x, y, level)
+        room = Buildings.roomAt(grid, x, y, level)
         if room then return room, "above" end
     end
 end
@@ -545,7 +547,7 @@ end
 -- The record under this tile and where it falls within it, or nil and why.
 local function locate(square)
     local x, y, z = call(square, "getX"), call(square, "getY"), call(square, "getZ")
-    local grid = getWorld and call(getWorld(), "getMetaGrid")
+    local grid = Buildings.grid()
     if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" or not grid then return nil, "You are not in the world" end
     local start, where = seed(grid, square, x, y, z)
     local record = start and call(start, "getBuilding")
@@ -760,6 +762,12 @@ function Places.warm(character)
     Work.add(job.key, job.step, function() ended(character, job, job.graph) end, function() ended(character, job) end)
 end
 
+-- Whether the square is the one the world has now at its place (a square kept from before an unload is not).
+function Places.loaded(square)
+    if not square or not getCell then return false end
+    return call(getCell(), "getGridSquare", call(square, "getX"), call(square, "getY"), call(square, "getZ")) == square
+end
+
 function Places.forget()
     for _, job in pairs(warming) do Work.cancel(job.key) end
     graphs, answers, warming, settled, big = {}, {}, {}, {}, nil
@@ -809,7 +817,7 @@ function Places.at(square)
     if not def then return nil, "outdoors" end
     local record = call(def, "getBuilding")
     if not record then return nil, "no building record" end
-    local grid = getWorld and call(getWorld(), "getMetaGrid")
+    local grid = Buildings.grid()
     if not grid then return nil, "no map" end
     local graph = graphFor(nil, grid, record, call(square, "getX"), call(square, "getY"))
     if not graph then return nil, "could not be read" end
@@ -927,8 +935,8 @@ function Places.doors(walk)
             if not sealed(inside, outside) then
                 seen[id] = true
                 -- Locked: opened from inside, but from the street only with its key (keyId, for those who carry it).
-                local object = call(inside, "getDoorTo", outside)
-                local locked = object ~= nil and (call(object, "isLocked") == true or call(object, "isLockedByKey") == true)
+                local object = Safe.try(Access.door, inside, outside)
+                local locked = object ~= nil and Access.locked(object)
                 doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy, locked = locked or nil,
                     keyId = locked and Num.of(call(object, "getKeyId")) or nil}
             end
@@ -998,9 +1006,9 @@ function Places.openFromOutside(door, canEnter)
     local cell = getCell and getCell()
     local inside = cell and cell:getGridSquare(door.x, door.y, door.z)
     local outside = inside and cell:getGridSquare(door.ox, door.oy, door.z)
-    local object = inside and outside and call(inside, "getDoorTo", outside)
+    local object = inside and outside and Safe.try(Access.door, inside, outside)
     if not object then return not door.locked or (canEnter ~= nil and canEnter(door)) end
-    if call(object, "isLocked") ~= true and call(object, "isLockedByKey") ~= true then return true end
+    if not Access.locked(object) then return true end
     return canEnter ~= nil and canEnter({keyId = Num.of(call(object, "getKeyId"))}) == true
 end
 
@@ -1010,7 +1018,7 @@ end
 -- when one is given. `home` is the place not to return. Returns {scope, distance, entrance, door}.
 function Places.near(points, home, distance, settings, limit, canEnter)
     if not points or #points == 0 or not distance or distance <= 0 then return {} end
-    local grid = getWorld and call(getWorld(), "getMetaGrid")
+    local grid = Buildings.grid()
     local cell = getCell()
     if not grid or not cell then return {} end
     local found, seenGraph, list = {}, {}, {}
@@ -1026,7 +1034,7 @@ function Places.near(points, home, distance, settings, limit, canEnter)
     local nearby = ArrayList and ArrayList.new and ArrayList.new()
     if nearby then
         nearby:clear()
-        call(grid, "getBuildingsIntersecting", minX - distance, minY - distance,
+        Buildings.intersecting(grid, minX - distance, minY - distance,
             maxX - minX + 2 * distance + 1, maxY - minY + 2 * distance + 1, nearby)
         for position = 0, math.min(nearby:size(), MAX_RECORDS) - 1 do
             local record = nearby:get(position)

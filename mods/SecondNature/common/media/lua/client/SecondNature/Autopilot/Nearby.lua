@@ -4,14 +4,16 @@
 -- explored, with its contents, as its chunk loads). Indoors the search is the whole
 -- place (every room joined by doors, openings and stairs, on every stair-connected
 -- floor within the settings); outdoors it is the radius around the survivor's floor.
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Consumables = require "SecondNature/Autopilot/Consumables"
 local Find = require "SecondNature/Core/Items/Find"
+local Memory = require "SecondNature/Core/World/Memory"
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local Fluids = require "SecondNature/Autopilot/Fluids"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Grid = require "SecondNature/Autopilot/Grid"
 local PainCare = require "SecondNature/Autopilot/PainCare"
-local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
+local Hints = require "SecondNature/Core/World/Memory/Hints"
 local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local SurvivalRoute = require "SecondNature/Autopilot/SurvivalRoute"
 local Places = require "SecondNature/Core/World/Places"
@@ -153,7 +155,7 @@ local function collector(player, result, wants)
                 square=square,key=scopedKey,container=container,unknown=true,part=part,storageScoped=fixture~=nil,shut=shut})
         elseif state == "empty" then
             -- Explored with nothing in it is empty, on a client too. A looked-empty verdict
-            -- (ScoutMemory) may still schedule one later look.
+            -- (Hints) may still schedule one later look.
             result.emptyTargets[#result.emptyTargets + 1] = stamp({
                 square=square,key=scopedKey,container=container,part=part,storageScoped=fixture~=nil,shut=shut})
         end
@@ -161,8 +163,8 @@ local function collector(player, result, wants)
     end
     -- A vehicle's storage, once. within(area): whether a storage area counts (the radius, outdoors).
     local function visitParts(vehicle, square, within)
-        for index = 0, vehicle:getPartCount() - 1 do
-            local part = vehicle:getPartByIndex(index)
+        for _, storage in ipairs(Vehicles.storage(vehicle)) do
+            local part = storage.part
             -- Behind a closed door still counts: it is opened from beside the car, if it may be.
             local eligible, area, shut = Storage.vehiclePart(part, true)
             if eligible and area:getZ() == square:getZ() and Find.permitted(player, area)
@@ -472,7 +474,63 @@ function Nearby.routeEvidence(player,origin,radius,area)
     end
 end
 
--- memory: the survivor's ScoutMemory table, for looked-empty verdicts and the walk's progress.
+-- memory: the survivor's Hints table, for looked-empty verdicts and the walk's progress.
+-- Containers the character looked into before (World/Memory, provenance `seen`) that held what a registered want matches. The want
+-- judges items, memory holds types: each type is judged once by an item made of it (a few new types a call). The records are read
+-- a few steps a call, and the answer is kept 30 s, read again after that. What comes back is checked live each time: the record
+-- not gone, a container of the world (a car's storage is read with its car), loaded, allowed by the safehouse rules, and
+-- `admit(square)` (the caller's: in a place the scan covers, within its distance) says a tag or nil for it; the nearest few
+-- that pass, as { square, tag }. The caller then reads them through the scan's own collector, so each goes through the same
+-- admission as any scanned container.
+local judged = {}
+local NEW_TYPES, HOLDING_STEPS, KEPT_MS, MOST = 30, 5, 30000, 5
+local function remembered(player, want, kind, origin, radius, hints, admit)
+    local now = getTimestampMs()
+    local z = origin:getZ()
+    local state = hints.remembered
+    if state and (state.kind ~= kind or state.z ~= z or Geom.dist2(state.x, state.y, origin:getX(), origin:getY()) > 100
+            or (state.rows and now - state.at > KEPT_MS)) then state = nil end
+    if not state then
+        local types, fresh = {}, 0
+        for fullType in pairs(Memory.byItem) do
+            local key = kind .. "|" .. fullType
+            if judged[key] == nil and fresh < NEW_TYPES then
+                fresh = fresh + 1
+                local ok, item = pcall(function() return instanceItem(fullType) end)
+                judged[key] = ok and item ~= nil and Wants.matching(player, item, {want}) ~= nil
+            end
+            if judged[key] then types[#types + 1] = fullType end
+        end
+        if #types == 0 then return {} end
+        state = {kind = kind, z = z, x = origin:getX(), y = origin:getY(),
+            job = Memory.holdingJob(types, origin:getX(), origin:getY(), 40, {radius = normalizedRadius(radius) + 40, z = z, resume = true})}
+        hints.remembered = state
+    end
+    if not state.rows then
+        for _ = 1, HOLDING_STEPS do
+            if state.job.step() then break end
+        end
+        if not state.job.rows then return {} end
+        state.rows, state.at, state.job = state.job.rows, now, nil
+    end
+    local found = {}
+    for _, row in ipairs(state.rows) do
+        local record = row.record
+        local parsed = not record.gone and ContainerKey.parse(record.key)
+        local container = parsed and parsed.kind == "world" and Memory.containerOf(record) or nil
+        local square = container and Find.squareOf(container)
+        if square and Find.permitted(player, square) then
+            local tag = admit(square, record)
+            if tag ~= false then
+                found[#found + 1] = {square = square, tag = tag}
+                if #found >= MOST then break end
+            end
+        end
+    end
+    return found
+end
+
+Nearby.remembered = remembered
 function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWorldWater, rejectedItems, memory)
     local want = Wants.get(kind)
     if kind ~= "food" and kind ~= "water" and kind ~= "literature" and kind ~= "pain" and not want then return nil end
@@ -589,10 +647,10 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     if kind == "pain" or onlyWorldWater or (want and want.base == "book") then return stock(outside) end
     local unknown = blindIn(snapshot.unknownTargets)
     if unknown then return unknown end
-    -- A container that looked empty once is looked into once more, later (ScoutMemory).
+    -- A container that looked empty once is looked into once more, later (Hints).
     local due = {}
     for _, entry in ipairs(snapshot.emptyTargets) do
-        if ScoutMemory.verdict(memory, entry.key, entry.container, now) == "recheck" then
+        if Hints.verdict(memory, entry.key, entry.container, now) == "recheck" then
             due[#due + 1] = {square=entry.square,key=entry.key,container=entry.container,part=entry.part,
                 storageScoped=entry.storageScoped,unknown=true,recheck=true,outdoor=entry.outdoor,vehicle=entry.vehicle,
                 building=entry.building,radiusBound=entry.radiusBound,reachBound=entry.reachBound,shut=entry.shut}
@@ -602,6 +660,36 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     if recheck then return recheck end
     local out = stock(outside) or blindOut(snapshot.unknownTargets) or blindOut(due)
     if out then return out end
+    -- Nothing near: a container seen before to hold it (a registered want only: the other needs read their own lists), read
+    -- through the scan's own collector, so it is admitted as any scanned container is: its place, its distance, its car or key.
+    if want and memory then
+        local ox, oy, reach = originSquare:getX(), originSquare:getY(), normalizedRadius(radius)
+        local function admit(square)
+            local x, y = square:getX(), square:getY()
+            if snapshot.scope and Places.contains(snapshot.scope, square) then
+                if snapshot.exact and Geom.dist2(ox, oy, x, y) > reach * reach then return false end
+                return nil
+            end
+            for _, other in ipairs(snapshot.neighbours or {}) do
+                if Places.contains(other, square) then
+                    if snapshot.exact and snapshot.neighbourInside and not snapshot.neighbourInside(x, y) then return false end
+                    return {outdoor = true, building = other.key, reachBound = "building", noCars = true}
+                end
+            end
+            return false
+        end
+        local candidates = remembered(player, want, kind, originSquare, radius, memory, admit)
+        if #candidates > 0 then
+            local scratch = emptyResult(Wants.resolve({kind}))
+            local visit, mark = collector(player, scratch, Wants.resolve({kind}))
+            for _, candidate in ipairs(candidates) do
+                mark(candidate.tag)
+                visit(candidate.square)
+            end
+            local hit = known(scratch.wanted[kind])
+            if hit then return hit end
+        end
+    end
     -- Nothing in the loaded place has what is needed: walk its rooms (Explore.next), then, if the
     -- option is on and going out is allowed, the other buildings near its doors.
     local function found() return known(listed()) or blind(snapshot.unknownTargets) end

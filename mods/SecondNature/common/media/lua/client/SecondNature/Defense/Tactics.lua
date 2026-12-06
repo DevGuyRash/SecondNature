@@ -13,6 +13,8 @@
 local Journal = require "SecondNature/Defense/Journal"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Transfer = require "SecondNature/Core/Items/Transfer"
+local Access = require "SecondNature/Core/World/Access"
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Rules = require "SecondNature/Core/Safety/Rules"
 local Model = require "SecondNature/Core/Safety/Model"
 local Assess = require "SecondNature/Core/Safety/Assess"
@@ -377,19 +379,20 @@ end
 local function windowSteps(player, window, budget, emergencyOk)
     local T = Tactics.windowTimes(player, window)
     local steps, time = {}, 0
-    if window:isBarricaded() then return nil end
+    if Access.barricaded(window) then return nil end
     -- isSmashed() and isDestroyed() read the same engine flag: a broken pane.
-    if window:isSmashed() then
-        if not window:isGlassRemoved() then
+    local glass = Access.glass(window)
+    if glass then
+        if glass ~= "removed" then
             if budget >= time + T.glass + T.climb then
                 steps[#steps + 1] = "glass"; time = time + T.glass
             elseif not emergencyOk then
                 return nil
             end
         end
-    elseif window:IsOpen() then
+    elseif Access.open(window) then
         -- nothing to do before climbing
-    elseif not window:isLocked() and not window:isPermaLocked() then
+    elseif not Access.locked(window) and not Access.permaLocked(window) then
         steps[#steps + 1] = "open"; time = time + T.open
     else
         steps[#steps + 1] = "smash"; time = time + T.smash
@@ -775,8 +778,8 @@ local function tieOffers(ctl, player, snap, s, t, out)
     for _, e in ipairs(Tactics.upperWindows(player, me, 6)) do
         local w = e.obj
         local key = string.format("tie %d,%d,%d", math.floor(e.x), math.floor(e.y), me.z)
-        local usable = not w:isBarricaded() and not w:haveSheetRope()
-            and (w:IsOpen() or w:isSmashed() or (ctl.opts.windows and not w:isLocked() and not w:isPermaLocked()))
+        local usable = not Access.barricaded(w) and not w:haveSheetRope()
+            and (Access.open(w) or Access.glass(w) or (ctl.opts.windows and not Access.locked(w) and not Access.permaLocked(w)))
         local need = usable and IsoWindow.countAddSheetRope(w:getSquare(), w:getNorth()) or 0
         local tied = w:getSprite():getProperties():has("TieSheetRope")
         if usable and need > 0 and need <= math.max(sheets, ropes) and (tied or (hammer and nails))
@@ -786,7 +789,7 @@ local function tieOffers(ctl, player, snap, s, t, out)
             local some = inv:getSomeTypeRecurse(useSheets and "SheetRope" or "Rope", need)
             for i = 0, some:size() - 1 do seconds = seconds + moving(some:get(i)) end
             if not tied then seconds = seconds + moving(hammer) + moving(nails) end
-            if not w:IsOpen() and not w:isSmashed() then
+            if not Access.open(w) and not Access.glass(w) then
                 seconds = seconds + Motor.seconds(ISOpenCloseWindow:new(player, w)) + Rules.facts.windows.open + Tactics.STEP_GAP
             end
             seconds = seconds + Motor.seconds(ISAddSheetRope:new(player, w, useSheets)) + Tactics.STEP_GAP
@@ -855,7 +858,7 @@ function Tactics.tieStep(ctl, player, snap, s, t)
                 Motor.add(player, move)
             end
         end
-        if not w:IsOpen() and not w:isSmashed() then
+        if not Access.open(w) and not Access.glass(w) then
             local open = ISOpenCloseWindow:new(player, w)
             Motor.add(player, open)
         end
@@ -969,8 +972,8 @@ local function doorWork(ctl, player, snap, s, t)
     for _, e in ipairs(Tactics.entries(ctl, player, t)) do
         if e.kind == "door" and e.building == me.building and (ctl.badDoors[e.obj] or -1) < t then
             local door = e.obj
-            local open = door:isOpen()
-            local unlocked = not open and not door:isLockedByKey() and not door:isLocked()
+            local open = Access.open(door)
+            local unlocked = not open and not Access.locked(door)
             if open or (unlocked and ctl.opts.closeDoors) then
                 local mine = Planner.dist(me.x, me.y, e.x, e.y) / runSpeed + 0.8
                 local theirs = arrival(s, e.outX, e.outY)
@@ -1068,7 +1071,7 @@ function Tactics.shelter(ctl, player, snap, s, t, plan)
         if Planner.dist(me.x, me.y, e.x, e.y) < 1.4 then
             stopMoving(ctl, player)
             local door = e.obj
-            if door:isOpen() then
+            if Access.open(door) then
                 if Motor.closeDoor(player, door) then
                     log("closed a door of our shelter")
                 else
@@ -1076,7 +1079,7 @@ function Tactics.shelter(ctl, player, snap, s, t, plan)
                     log("a door of our shelter is obstructed")
                 end
             end
-            if not door:isOpen() and not door:isLockedByKey() then
+            if not Access.open(door) and not Access.keyLocked(door) then
                 local lock = ISLockDoor:new(player, door, true)
                 if lock:isValid() then
                     Motor.queue(ctl.motor, player, lock, "lock")
@@ -1648,8 +1651,8 @@ function Tactics.carStep(ctl, player, snap, s, t)
                 -- open, and out by it.)
                 local car = player:getVehicle()
                 ISTimedActionQueue.add(ISSwitchVehicleSeat:new(player, exit.seat))
-                local door = car:getPassengerDoor(exit.seat)
-                if door and door:getDoor() and door:getDoor():isOpen() then
+                local door = Vehicles.passengerDoor(car, exit.seat)
+                if door and door:getDoor() and Access.open(door:getDoor()) then
                     ISTimedActionQueue.add(ISCloseVehicleDoor:new(player, car, door))
                 end
                 ISVehicleMenu.onExitAux(player, exit.seat)

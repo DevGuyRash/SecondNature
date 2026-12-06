@@ -17,6 +17,7 @@
 
 local Rules = require "SecondNature/Core/Safety/Rules"
 local Transfer = require "SecondNature/Core/Items/Transfer"
+local Access = require "SecondNature/Core/World/Access"
 local Route = require "SecondNature/Defense/Route"
 local Body = require "SecondNature/Core/Body/Body"
 local Control = require "SecondNature/Core/Body/Control"
@@ -287,10 +288,10 @@ end
 -- Close an open door (the same toggle the path finder uses to open one). Returns true only
 -- if the door is actually closed afterwards; an obstructed door stays open.
 function Motor.closeDoor(player, door)
-    if not door:isOpen() then return true end
+    if not Access.open(door) then return true end
     if door:isObstructed() then return false end
     door:ToggleDoor(player)
-    return not door:isOpen()
+    return not Access.open(door)
 end
 
 -- Melee: face the zombie and attack the way the attack button does (vanilla calls

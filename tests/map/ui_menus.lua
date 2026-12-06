@@ -22,7 +22,7 @@ WorldMapVisited = { getInstance = function() return { isKnown = function() retur
 local Route = require "SecondNature/Map/Route"
 local Trip = require "SecondNature/Map/Trip"
 local Roads = require "SecondNature/Map/Roads"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local Items = require "SecondNature/Map/Items"
 local Places = require "SecondNature/Map/Places"
 local Picked = require "SecondNature/Map/Picked"

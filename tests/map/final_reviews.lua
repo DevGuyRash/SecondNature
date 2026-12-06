@@ -4,10 +4,11 @@
 local T = loadTest and loadTest("map/lib.lua") or dofile("tests/map/lib.lua")
 local test, eq, near = T.test, T.eq, T.near
 
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Roads = require "SecondNature/Map/Roads"
-local Memory = require "SecondNature/Map/Memory"
-local World = require "SecondNature/Map/World"
+local Memory = require "SecondNature/Core/World/Memory"
+local World = require "SecondNature/Core/World/Buildings"
+local Kinds = require "SecondNature/Map/Kinds"
 local Items = require "SecondNature/Map/Items"
 local Search = require "SecondNature/Map/Search"
 local Route = require "SecondNature/Map/Route"
@@ -153,7 +154,7 @@ test("lab find: a basement linked to the house above is part of it in ALL_OF ...
     -- what was saved of each). Only the basement that shares the house's box is told apart.
     eq(World.fromDef(defs[1]).id, "0,0,10,10") eq(World.fromDef(defs[2]).id, "0,0,10,10:b-1")
     eq(World.fromDef(defs[3]).id, "500,0,510,10", "a basement whose box nothing else has keeps the id it had")
-    eq(World.title(World.fromDef(defs[3])), "UI_SecondNature_map_Basement", "a basement under no building says what it is")
+    eq(Kinds.title(World.fromDef(defs[3])), "UI_SecondNature_map_Basement", "a basement under no building says what it is")
     -- The basement indexed before the house: the same ids, and both found by their defs.
     local swapped = { def(0, -1, "storageunit"), def(0, 0, "kitchen") }
     step = World.builder(rows(swapped))

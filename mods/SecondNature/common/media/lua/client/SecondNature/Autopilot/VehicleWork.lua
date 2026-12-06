@@ -31,7 +31,7 @@ local Capacity = require "SecondNature/Core/Items/Capacity"
 local Chores = require "SecondNature/Autopilot/Chores"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Exercise = require "SecondNature/Autopilot/Exercise"
-local Outdoors = require "SecondNature/Autopilot/Outdoors"
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 local State = require "SecondNature/Core/Data/State"
 local Keys = require "SecondNature/Autopilot/Keys"
 local Wants = require "SecondNature/Core/Items/Wants"
@@ -139,7 +139,7 @@ end
 -- not, or when two loaded cars both fit.
 local function byCar(car)
     if type(car) ~= "table" then return nil end
-    local found = Outdoors.vehicles(nil, function(vehicle)
+    local found = Vehicles.near(function(vehicle)
         return Num.of(Safe.call(vehicle, "getMechanicalID"), 0) == Num.of(car.id, 0) and Num.of(Safe.call(vehicle, "getKeyId"), 0) == Num.of(car.key, 0)
             and tostring(Safe.call(Safe.call(vehicle, "getScript"), "getName") or "") == tostring(car.script)
     end)

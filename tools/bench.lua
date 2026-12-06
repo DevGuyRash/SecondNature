@@ -52,8 +52,13 @@ local out = io.write
 print = function() end
 pcall(function() require("SecondNature/Core/Runtime/Log").module("map"):setLevel("off") end)
 local real = {}
+-- (The container memory and the building index are the core's now, World/Memory and World/Buildings; a checkout from before
+-- that has them in Map, which is why the module is looked for in both places.)
+local paths = { World = "SecondNature/Core/World/Buildings", Memory = "SecondNature/Core/World/Memory" }
 for _, name in ipairs({ "Items", "World", "Loot", "Roads", "Search", "Memory", "Files", "Places" }) do
-    local ok, module = pcall(require, "SecondNature/Map/" .. name)
+    local ok, module = false, nil
+    if paths[name] then ok, module = pcall(require, paths[name]) end
+    if not ok then ok, module = pcall(require, "SecondNature/Map/" .. name) end
     real[name] = ok and module or nil
 end
 

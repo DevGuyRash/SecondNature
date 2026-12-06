@@ -28,10 +28,10 @@ local test, eq = T.test, T.eq
 
 T.quietLog()
 local Items = require "SecondNature/Map/Items"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local Loot = require "SecondNature/Map/Loot"
 local Search = require "SecondNature/Map/Search"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Roads = require "SecondNature/Map/Roads"
 local Access = require "SecondNature/Map/Access"
 local Journal = require "SecondNature/Map/Journal"

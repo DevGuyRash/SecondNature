@@ -14,6 +14,13 @@ function Tables.copy(value, seen)
     return out
 end
 
+-- A copy of the table's own fields, one level deep.
+function Tables.shallow(t)
+    local copy = {}
+    for key, value in pairs(t) do copy[key] = value end
+    return copy
+end
+
 function Tables.keys(t)
     local out = {}
     for k in pairs(t) do out[#out + 1] = k end

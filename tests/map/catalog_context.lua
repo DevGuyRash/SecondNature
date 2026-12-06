@@ -15,10 +15,10 @@
 local T = loadTest and loadTest("map/lib.lua") or dofile("tests/map/lib.lua")
 local test, eq, near = T.test, T.eq, T.near
 
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Roads = require "SecondNature/Map/Roads"
 local Route = require "SecondNature/Map/Route"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Search = require "SecondNature/Map/Search"
 local Work = require "SecondNature/Core/Runtime/Work"
 local Index = require "SecondNature/Map/Index"
@@ -683,7 +683,7 @@ test("the verdict follows the roads still ahead, not the one under the car: 100 
         local b = Vehicles.assess(c.driver, 1000)
         eq(b.state, "short") near(b.need.est, a.need.est, 1e-12) near(b.need.lo, a.need.lo, 1e-9)
         -- The panels' stamp is the vehicle and the tank, not the road: 5 of 20 is 25 per cent.
-        eq(Vehicles.stamp(c.driver), "7:25")
+        eq(Vehicles.stamp(c.driver), "7:Base.Car:25")
         local l = lines(a)
         eq(l.lines[#l.lines], "fuelScopeRoad(roadClass_wide(), roadClass_narrow())")
         -- Part of the route on no road: 2000 tiles to go with 1000 of them on the legs' roads (100 wide, 900 narrow): the other 1000 are at the any-road

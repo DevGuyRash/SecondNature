@@ -15,7 +15,7 @@ local Owner = require "SecondNature/Core/Data/Owner"
 Owner.world = function() return "sp-test" end
 local Store = require "SecondNature/Core/Data/Store"
 local Files = require "SecondNature/Map/Files"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 
 local function fresh()
     game.files = {}
@@ -23,8 +23,13 @@ local function fresh()
 end
 
 -- A container at a square, looked into at hour `at`.
+-- A container's key is the one grammar (Items/ContainerKey): a short name is a crate of that name on its square.
+local function K(name, x, y)
+    if name:find("^world:") then return name end
+    return "world:" .. x .. ":" .. y .. ":0:#0:furn_c:0:" .. name
+end
 local function crate(key, x, y, at, extra)
-    local c = { key = key, x = x, y = y, z = 0, type = "crate", building = "b1", room = "kitchen", rid = "r-" .. key,
+    local c = { key = K(key, x, y), x = x, y = y, z = 0, type = "crate", building = "b1", room = "kitchen", rid = "r-" .. key,
         items = { ["Base.Nails"] = 1 }, count = 1, at = at, looted = false }
     for k, v in pairs(extra or {}) do c[k] = v end
     return c
@@ -52,8 +57,8 @@ test("the limit raised while the tidy runs: nothing more goes once all that is l
     -- Control: left alone, it lets go of exactly the 201 oldest.
     run(Memory.tidyJob())
     eq(Memory.total, 1000, "the 201 over the limit")
-    eq(Memory.find("c201", (201 % 60) * 300 + 5, math.floor(201 / 60) * 300 + 5), nil, "day 201 went")
-    eq(Memory.find("c202", (202 % 60) * 300 + 5, math.floor(202 / 60) * 300 + 5) ~= nil, true, "day 202 stayed")
+    eq(Memory.find(K("c201", (201 % 60) * 300 + 5, math.floor(201 / 60) * 300 + 5), (201 % 60) * 300 + 5, math.floor(201 / 60) * 300 + 5), nil, "day 201 went")
+    eq(Memory.find(K("c202", (202 % 60) * 300 + 5, math.floor(202 / 60) * 300 + 5), (202 % 60) * 300 + 5, math.floor(202 / 60) * 300 + 5) ~= nil, true, "day 202 stayed")
     -- Again, but once 15 have gone the player raises the limit to 2,000: the 1,186 left all fit, so none more goes.
     -- (A container a step here, so that the limit can be raised after exactly 15; the job lets go of Memory.TIDY_DROP a step.)
     fresh()
@@ -63,7 +68,7 @@ test("the limit raised while the tidy runs: nothing more goes once all that is l
     for i = 1, 1201 do Memory.observe(crate("c" .. i, (i % 60) * 300 + 5, math.floor(i / 60) * 300 + 5, i * 24), true) end
     run(Memory.tidyJob(), function() if Memory.total <= 1201 - 15 then Memory.LIMIT = 2000 end end)
     eq(Memory.total, 1186, "15 went before the limit was raised, none after")
-    for i = 1, 15 do eq(Memory.find("c" .. i, (i % 60) * 300 + 5, math.floor(i / 60) * 300 + 5), nil, "the 15 that went are the oldest, days 1 to 15") end
+    for i = 1, 15 do eq(Memory.find(K("c" .. i, (i % 60) * 300 + 5, math.floor(i / 60) * 300 + 5), (i % 60) * 300 + 5, math.floor(i / 60) * 300 + 5), nil, "the 15 that went are the oldest, days 1 to 15") end
     Memory.TIDY_DROP = drop
     -- Raised before anything goes, so that only one of the 1,201 is over: the oldest goes, day 1, whatever cell it is in.
     fresh()
@@ -71,8 +76,8 @@ test("the limit raised while the tidy runs: nothing more goes once all that is l
     for i = 1, 1201 do Memory.observe(crate("c" .. i, (i % 60) * 300 + 5, math.floor(i / 60) * 300 + 5, i * 24), true) end
     run(Memory.tidyJob(), function(n) if n == 2 then Memory.LIMIT = 1200 end end)
     eq(Memory.total, 1200, "one went")
-    eq(Memory.find("c1", 305, 5), nil, "the oldest")
-    eq(Memory.find("c2", 605, 5) ~= nil, true, "and only it")
+    eq(Memory.find(K("c1", 305, 5), 305, 5), nil, "the oldest")
+    eq(Memory.find(K("c2", 605, 5), 605, 5) ~= nil, true, "and only it")
     Memory.LIMIT = savedLimit
 end)
 
@@ -81,15 +86,15 @@ test("a container the player's when counted and unmarked after: exactly the one 
     Memory.LIMIT = 3
     -- Four containers in one cell, looked into on days 0, 1, 2 and 3: one is over the limit.
     for d = 0, 3 do Memory.observe(crate("d" .. d, 10 + d, 10, d * 24 + 1), true) end
-    local zero = Memory.find("d0", 10, 10)
+    local zero = Memory.find(K("d0", 10, 10), 10, 10)
     zero.mine = true
     -- The job, worked out from Memory.tidyJob: call 1 lists the vehicles, call 2 counts the cell (day 0 is the player's, so it
     -- is not counted), call 3 puts the days in order, call 4 lets go. Day 0 is unmarked after the count: that run does not let
     -- it go (a container the player's when counted is not), so the oldest counted, day 1, goes, and only it.
     run(Memory.tidyJob(), function(n) if n == 3 then zero.mine = nil end end)
     eq(Memory.total, 3, "exactly the one over the limit went")
-    eq(Memory.find("d0", 10, 10), zero, "day 0 stayed") eq(Memory.find("d1", 11, 10), nil, "day 1 went")
-    eq(Memory.find("d2", 12, 10) ~= nil, true) eq(Memory.find("d3", 13, 10) ~= nil, true)
+    eq(Memory.find(K("d0", 10, 10), 10, 10), zero, "day 0 stayed") eq(Memory.find(K("d1", 11, 10), 11, 10), nil, "day 1 went")
+    eq(Memory.find(K("d2", 12, 10), 12, 10) ~= nil, true) eq(Memory.find(K("d3", 13, 10), 13, 10) ~= nil, true)
     Memory.LIMIT = savedLimit
 end)
 
@@ -99,11 +104,11 @@ test("a container marked the player's while the tidy runs stays, and the next ol
     for d = 0, 3 do Memory.observe(crate("m" .. d, 10 + d, 10, d * 24 + 1), true) end
     -- Two are over: days 0 and 1 were to go. Day 0 is marked the player's after the count (call 3), before anything goes: it
     -- stays, and days 1 and 2 go (the job goes on past the days it counted on while more are over the limit).
-    run(Memory.tidyJob(), function(n) if n == 3 then Memory.find("m0", 10, 10).mine = true end end)
+    run(Memory.tidyJob(), function(n) if n == 3 then Memory.find(K("m0", 10, 10), 10, 10).mine = true end end)
     eq(Memory.total, 2)
-    eq(Memory.find("m0", 10, 10) ~= nil, true, "the player's own stays")
-    eq(Memory.find("m1", 11, 10), nil, "day 1 went") eq(Memory.find("m2", 12, 10), nil, "day 2 went in its place")
-    eq(Memory.find("m3", 13, 10) ~= nil, true, "day 3 stays")
+    eq(Memory.find(K("m0", 10, 10), 10, 10) ~= nil, true, "the player's own stays")
+    eq(Memory.find(K("m1", 11, 10), 11, 10), nil, "day 1 went") eq(Memory.find(K("m2", 12, 10), 12, 10), nil, "day 2 went in its place")
+    eq(Memory.find(K("m3", 13, 10), 13, 10) ~= nil, true, "day 3 stays")
     Memory.LIMIT = savedLimit
 end)
 
@@ -114,8 +119,8 @@ test("a container looked into again while the tidy runs is newer then, and stays
     -- Days 0 and 1 were to go; day 0 is looked into again on day 10 after the count: days 1 and 2 go instead.
     run(Memory.tidyJob(), function(n) if n == 3 then Memory.observe(crate("s0", 10, 10, 241), true) end end)
     eq(Memory.total, 2)
-    eq(Memory.find("s0", 10, 10) ~= nil, true, "the one looked into again stays")
-    eq(Memory.find("s1", 11, 10), nil) eq(Memory.find("s2", 12, 10), nil) eq(Memory.find("s3", 13, 10) ~= nil, true)
+    eq(Memory.find(K("s0", 10, 10), 10, 10) ~= nil, true, "the one looked into again stays")
+    eq(Memory.find(K("s1", 11, 10), 11, 10), nil) eq(Memory.find(K("s2", 12, 10), 12, 10), nil) eq(Memory.find(K("s3", 13, 10), 13, 10) ~= nil, true)
     Memory.LIMIT = savedLimit
 end)
 
@@ -157,38 +162,38 @@ test("a row in another cell's file is filed where its place is when read, kept b
     fresh()
     Memory.LIMIT = 1
     -- The player's own container at (301, 1), in cell 1_0, and a loose one at (5, 5), in cell 0_0.
-    Memory.observe(crate("x", 301, 1, 50, { mine = true }), true)
-    Memory.observe(crate("y", 5, 5, 900), true)
+    Memory.observe(crate("world:1:1:0:#0:furn_c:0:crate", 301, 1, 50, { mine = true }), true)
+    Memory.observe(crate("world:2:2:0:#0:furn_c:0:crate", 5, 5, 900), true)
     Memory.save()
     -- An older, loose copy of x put by hand into cell 0_0's file (both copies of it).
-    local line = '{"at":10,"building":"b1","count":1,"first":10,"held":"Base.Nails=1","key":"x","looted":false,"rid":"r-x","room":"kitchen","type":"crate","x":301,"y":1,"z":0}\n'
+    local line = '{"at":10,"building":"b1","count":1,"first":10,"held":"Base.Nails=1","key":"world:1:1:0:#0:furn_c:0:crate","looted":false,"rid":"r-x","room":"kitchen","type":"crate","x":301,"y":1,"z":0}\n'
     edit("seen-0_0", function(lines) lines[#lines + 1] = (string.gsub(line, "\n$", "")) return lines end)
     reload()
     -- Filed in 1_0, where its place is; x stands there, so it is kept beside it as no longer there, under x~1.
     eq(Memory.total, 3, "x, y and the stray row, each once")
-    local own = Memory.find("x", 301, 1)
+    local own = Memory.find("world:1:1:0:#0:furn_c:0:crate", 301, 1)
     eq(own ~= nil and own.mine, true, "the player's own x is the one in its place")
-    local stray = Memory.find("x~1", 301, 1)
+    local stray = Memory.find("world:1:1:0:#0:furn_c:0:crate~1", 301, 1)
     eq(stray ~= nil and stray.gone, true, "the stray row kept, as no longer there") eq(stray.at, 10)
-    eq(Memory.cells["0_0"]["x"], nil, "not filed under 0_0")
+    eq(Memory.cells["0_0"]["world:1:1:0:#0:furn_c:0:crate"], nil, "not filed under 0_0")
     -- Written again where it is: cell 0_0's file without it, cell 1_0's with it.
     Memory.save()
     local zero, one = newest("seen-0_0"), newest("seen-1_0")
-    eq(string.find(zero, '"key":"x"', 1, true), nil, "cell 0_0's file no longer holds it")
-    eq(string.find(one, '"key":"x~1"', 1, true) ~= nil, true, "cell 1_0's file does")
+    eq(string.find(zero, '"key":"world:1:1:0:#0:furn_c:0:crate"', 1, true), nil, "cell 0_0's file no longer holds it")
+    eq(string.find(one, '"key":"world:1:1:0:#0:furn_c:0:crate~1"', 1, true) ~= nil, true, "cell 1_0's file does")
     -- Two over the limit (3 > 1): the stray row (the oldest) and y go; the player's own stays.
     run(Memory.tidyJob())
-    eq(Memory.total, 1) eq(Memory.find("x", 301, 1), own, "the player's own stays")
-    eq(Memory.find("x~1", 301, 1), nil) eq(Memory.find("y", 5, 5), nil)
+    eq(Memory.total, 1) eq(Memory.find("world:1:1:0:#0:furn_c:0:crate", 301, 1), own, "the player's own stays")
+    eq(Memory.find("world:1:1:0:#0:furn_c:0:crate~1", 301, 1), nil) eq(Memory.find("world:2:2:0:#0:furn_c:0:crate", 5, 5), nil)
     -- And forget lets go only of the record in its place.
-    eq(Memory.forget(crate("x", 301, 1, 10)), false, "another table of the same key is not what is there")
+    eq(Memory.forget(crate("world:1:1:0:#0:furn_c:0:crate", 301, 1, 10)), false, "another table of the same key is not what is there")
     Memory.LIMIT = savedLimit
 end)
 
 test("a cell named twice in the list of cells is read once, so its containers are counted once", function()
     fresh()
     Memory.LIMIT = 2
-    for i = 1, 3 do Memory.observe(crate("z" .. i, i, 5, i * 24), true) end
+    for i = 1, 3 do Memory.observe(crate("world:" .. i .. ":9:0:#0:furn_c:0:z" .. i, i, 5, i * 24), true) end
     Memory.save()
     edit("cells", function(lines)
         for i, row in ipairs(lines) do
@@ -200,29 +205,19 @@ test("a cell named twice in the list of cells is read once, so its containers ar
     eq(Memory.total, 3, "three containers, not six")
     -- One over the limit: the oldest goes, the other two stay (before, six were counted and all three went).
     run(Memory.tidyJob())
-    eq(Memory.total, 2) eq(Memory.find("z1", 1, 5), nil) eq(Memory.find("z2", 2, 5) ~= nil, true) eq(Memory.find("z3", 3, 5) ~= nil, true)
+    eq(Memory.total, 2) eq(Memory.find("world:1:9:0:#0:furn_c:0:z1", 1, 5), nil) eq(Memory.find("world:2:9:0:#0:furn_c:0:z2", 2, 5) ~= nil, true) eq(Memory.find("world:3:9:0:#0:furn_c:0:z3", 3, 5) ~= nil, true)
     Memory.LIMIT = savedLimit
-end)
-
-test("the days are put in order whatever order they come in", function()
-    -- Worked out by hand: the same numbers, smallest first.
-    eq(table.concat(Memory.ascending({ 5, 3, 9, 1, 1, 7 }), ","), "1,1,3,5,7,9")
-    eq(table.concat(Memory.ascending({}), ","), "")
-    local up, down = {}, {}
-    for i = 1, 1000 do up[i], down[i] = i, 1001 - i end
-    local a, b = Memory.ascending(up), Memory.ascending(down)
-    for i = 1, 1000 do eq(a[i], i) eq(b[i], i) end
 end)
 
 test("a container whose hour is not a number the tidy can put on a day is not let go, and does not stop it", function()
     fresh()
     Memory.LIMIT = 2
     for d = 1, 3 do Memory.observe(crate("h" .. d, d, 5, d * 24), true) end
-    local odd = Memory.find("h1", 1, 5)
+    local odd = Memory.find(K("h1", 1, 5), 1, 5)
     odd.at = 0 / 0
     -- One over the limit: h1 cannot be put on a day, so the oldest that can, h2, goes.
     run(Memory.tidyJob())
-    eq(Memory.total, 2) eq(Memory.find("h1", 1, 5), odd) eq(Memory.find("h2", 2, 5), nil) eq(Memory.find("h3", 3, 5) ~= nil, true)
+    eq(Memory.total, 2) eq(Memory.find(K("h1", 1, 5), 1, 5), odd) eq(Memory.find(K("h2", 2, 5), 2, 5), nil) eq(Memory.find(K("h3", 3, 5), 3, 5) ~= nil, true)
     Memory.LIMIT = savedLimit
 end)
 
@@ -253,8 +248,8 @@ test("days far apart (a damaged hour among them) are put in order all the same, 
     for d = 1, 3 do Memory.observe(crate("f" .. d, d, 5, d * 24), true) end
     Memory.observe(crate("far", 9, 5, 1e9), true)
     run(Memory.tidyJob())
-    eq(Memory.total, 2) eq(Memory.find("f1", 1, 5), nil) eq(Memory.find("f2", 2, 5), nil)
-    eq(Memory.find("f3", 3, 5) ~= nil, true) eq(Memory.find("far", 9, 5) ~= nil, true)
+    eq(Memory.total, 2) eq(Memory.find(K("f1", 1, 5), 1, 5), nil) eq(Memory.find(K("f2", 2, 5), 2, 5), nil)
+    eq(Memory.find(K("f3", 3, 5), 3, 5) ~= nil, true) eq(Memory.find(K("far", 9, 5), 9, 5) ~= nil, true)
     Memory.LIMIT = savedLimit
 end)
 
@@ -274,12 +269,12 @@ test("a row in another cell's file, newer than the container standing there, tak
         fresh()
         Memory.LIMIT = 100
         Memory.observe(crate("w", 301, 1, 50, { mine = mine or nil }), true)
-        Memory.observe(crate("y", 5, 5, 900), true)
+        Memory.observe(crate("world:2:2:0:#0:furn_c:0:crate", 5, 5, 900), true)
         Memory.save()
-        local line = '{"at":500,"building":"b1","count":2,"first":500,"held":"Base.Nails=2","key":"w","looted":false,"rid":"r-w","room":"kitchen","type":"crate","x":301,"y":1,"z":0}\n'
+        local line = '{"at":500,"building":"b1","count":2,"first":500,"held":"Base.Nails=2","key":"world:301:1:0:#0:furn_c:0:w","looted":false,"rid":"r-w","room":"kitchen","type":"crate","x":301,"y":1,"z":0}\n'
         edit("seen-0_0", function(lines) lines[#lines + 1] = (string.gsub(line, "\n$", "")) return lines end)
         reload()
-        local here, aside = Memory.find("w", 301, 1), Memory.find("w~1", 301, 1)
+        local here, aside = Memory.find(K("w", 301, 1), 301, 1), Memory.find(K("w", 301, 1) .. "~1", 301, 1)
         eq(Memory.total, 3)
         if mine then
             eq(here.mine, true, "the player's own keeps its place") eq(here.at, 50) eq(aside.at, 500) eq(aside.gone, true)

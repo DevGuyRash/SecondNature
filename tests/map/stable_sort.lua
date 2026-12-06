@@ -1,6 +1,6 @@
 -- The stepped key sorting inside Json.encoder (the sort itself is the core's, tests/core/lang/sort.lua).
 local T = loadTest and loadTest("map/lib.lua") or dofile("tests/map/lib.lua")
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 
 T.test("JSON stepped key sorting preserves canonical text with bounded moves", function()
     local object, fields = {}, {}

@@ -20,7 +20,7 @@
 --                                                     object, its slot found exactly once): what a loan or a remembered
 --                                                     shelf needs, where a guess between twins would put things in the wrong
 --                                                     place. opts.identities: the vehicle identities of a whole pass
---                                                     (ContainerKey.vehicles()), so that a pass over many containers looks
+--                                                     (Vehicles.identities()), so that a pass over many containers looks
 --                                                     at every loaded car once
 --   ContainerKey.fixture(container)                -> the key of a unique fixture, or nil
 --   ContainerKey.parse(key)                        -> {kind, x, y, z, rank, sprite, slot, type, ...}, or nil
@@ -33,16 +33,15 @@
 --   ContainerKey.square(container, character)      -> the square the container is on (a carried one: the character's)
 --   ContainerKey.valid(character, container)       -> whether the container is still where it says it is
 --   ContainerKey.owns(character, container)        -> whether the character carries it
---   ContainerKey.loaded(square)                    -> whether the square is the world's current one at its place
 --   ContainerKey.fromLegacy(x, y, z, suffix)       -> the key a shelf's old saved identity ("x, y, z" and a suffix of the form
 --                                                     ":storage:<slot>:" followed by five length-prefixed texts: container
 --                                                     type, sprite, class, group, facing) names now, or nil
--- Vehicle helpers (the identity is the car's key id and model, never its object):
---   ContainerKey.vehicleIdentity(vehicle) -> key id, script; ContainerKey.liveVehicles(hint) -> the loaded cars; ContainerKey.vehicle(keyId, script, hint) -> the one loaded car
---   with them, or nil and why; ContainerKey.vehicles() -> {["keyId:script"] = vehicle or false for twins}
+-- A vehicle's identity is the car's key id and model, never its object (World/Vehicles: identity, find, identities).
 local Num = require "SecondNature/Core/Lang/Num"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Places = require "SecondNature/Core/World/Places"
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 
 local call = Safe.call
 local size = Tables.size
@@ -64,13 +63,6 @@ local function squareKey(square)
     if not x or not y or not z then return nil end
     return tostring(x) .. ":" .. tostring(y) .. ":" .. tostring(z)
 end
-
--- Whether the square is the one the world has now at its place (a square kept from before an unload is not).
-function ContainerKey.loaded(square)
-    if not square or not getCell then return false end
-    return call(getCell(), "getGridSquare", call(square, "getX"), call(square, "getY"), call(square, "getZ")) == square
-end
-local loaded = ContainerKey.loaded
 
 function ContainerKey.spriteName(object)
     return tostring(call(object, "getSpriteName") or call(call(object, "getSprite"), "getName") or "")
@@ -95,68 +87,6 @@ local function signatureOf(object)
 end
 
 local function sameSignature(a, b) return a[1] == b[1] and a[2] == b[2] and a[3] == b[3] end
-
--- ------------------------------------------------------------------ vehicles
-
-function ContainerKey.vehicleIdentity(vehicle)
-    local keyId, script = call(vehicle, "getKeyId"), call(vehicle, "getScriptName")
-    if not nativeInteger(keyId) or keyId < 0 or type(script) ~= "string" or script == "" then return nil end
-    return keyId, script
-end
-local vehicleIdentity = ContainerKey.vehicleIdentity
-
-function ContainerKey.liveVehicles(hint)
-    local iterator = call(call(getCell and getCell(), "getVehicles"), "iterator")
-    if not iterator then return nil, "Loaded vehicle registry is unavailable" end
-    local result, seen = {}, {}
-    local function add(vehicle)
-        if vehicle and not seen[vehicle] and loaded(call(vehicle, "getSquare"))
-            and call(vehicle, "isRemovedFromWorld") ~= true then
-            seen[vehicle] = true
-            result[#result + 1] = vehicle
-        end
-    end
-    while true do
-        local more = call(iterator, "hasNext")
-        if more == false then break end
-        if more ~= true then return nil, "Loaded vehicle registry changed during lookup" end
-        local vehicle = call(iterator, "next")
-        if not vehicle then return nil, "Loaded vehicle registry changed during lookup" end
-        add(vehicle)
-    end
-    add(hint)
-    return result
-end
-
--- The one loaded car with this key id and model, or nil and why. `hint` is a car known to be loaded.
-function ContainerKey.vehicle(keyId, script, hint)
-    local vehicles, err = ContainerKey.liveVehicles(hint)
-    if not vehicles then return nil, err end
-    local found
-    for _, vehicle in ipairs(vehicles) do
-        local candidateKey, candidateScript = vehicleIdentity(vehicle)
-        if candidateKey == keyId and candidateScript == script then
-            if found then return nil, "Multiple loaded vehicles share this key and model; select a vehicle explicitly" end
-            found = vehicle
-        end
-    end
-    if found then return found end
-    return nil, "Remembered vehicle is not loaded or its key or model changed"
-end
-
--- Looking up one compartment scans every loaded vehicle, so a pass over many containers resolves all identities once.
--- false marks an ambiguous key.
-function ContainerKey.vehicles()
-    local result = {}
-    for _, vehicle in ipairs(ContainerKey.liveVehicles() or {}) do
-        local keyId, script = vehicleIdentity(vehicle)
-        if keyId then
-            local id = keyId .. ":" .. script
-            if result[id] == nil then result[id] = vehicle else result[id] = false end
-        end
-    end
-    return result
-end
 
 -- ---------------------------------------------------------- where a container is
 
@@ -220,20 +150,20 @@ function ContainerKey.valid(character, container)
         local worldItem = call(item, "getWorldItem")
         local square = call(worldItem, "getSquare")
         local index = call(worldItem, "getWorldObjectIndex") or -1
-        return worldItem ~= nil and loaded(square) and index >= 0 and call(worldItem, "getItem") == item
+        return worldItem ~= nil and Places.loaded(square) and index >= 0 and call(worldItem, "getItem") == item
             and at(call(square, "getWorldObjects"), index) == worldItem
     end
     local part = call(container, "getVehiclePart")
     if part then
         local vehicle = call(part, "getVehicle")
-        return vehicle ~= nil and loaded(call(vehicle, "getSquare")) and call(vehicle, "isRemovedFromWorld") ~= true
+        return vehicle ~= nil and Places.loaded(call(vehicle, "getSquare")) and call(vehicle, "isRemovedFromWorld") ~= true
             and call(part, "getItemContainer") == container
             and call(vehicle, "getPartByIndex", call(part, "getIndex")) == part
     end
     local parent = call(container, "getParent")
     if not parent then return false end
     local square = sourceSquare(container, parent)
-    if not loaded(square) then return false end
+    if not Places.loaded(square) then return false end
     local slot = call(parent, "getContainerIndex", container)
     if slot == nil or slot < 0 or call(parent, "getContainerByIndex", slot) ~= container then return false end
     if instance(parent, "IsoDeadBody") then return (call(parent, "getStaticMovingObjectIndex") or -1) >= 0 end
@@ -286,12 +216,12 @@ function ContainerKey.of(character, container, opts)
         if opts.unique then return nil, "A vehicle has no fixed place" end
         local vehicle = call(part, "getVehicle")
         if not vehicle then return nil, "Vehicle no longer exists" end
-        local keyId, script = vehicleIdentity(vehicle)
+        local keyId, script = Vehicles.identity(vehicle)
         if not keyId then return nil, "Vehicle has no usable native key identity" end
         local resolved, err
         if opts.identities then
             resolved, err = opts.identities[keyId .. ":" .. script], "Vehicle key is ambiguous or no longer loaded"
-        else resolved, err = ContainerKey.vehicle(keyId, script, vehicle) end
+        else resolved, err = Vehicles.find(keyId, script, vehicle) end
         if resolved ~= vehicle then return nil, err end
         return "vehicle:" .. tostring(keyId) .. ":" .. script .. ":" .. tostring(call(part, "getId"))
     end
@@ -393,7 +323,7 @@ function ContainerKey.anchor(character, container, visited)
     local part = call(container, "getVehiclePart")
     if part then
         local vehicle = call(part, "getVehicle")
-        local keyId, model = vehicleIdentity(vehicle)
+        local keyId, model = Vehicles.identity(vehicle)
         if not keyId then return {kind = "live", container = container, point = point(call(vehicle, "getSquare"))} end
         return {kind = "vehicle", keyId = keyId, model = model, partId = call(part, "getId"),
             vehicleId = call(vehicle, "getId"), point = point(call(vehicle, "getSquare"))}
@@ -477,7 +407,7 @@ function ContainerKey.resolve(character, descriptor, opts)
     end
     if anchor.kind == "vehicle" then
         local hint = getVehicleById and anchor.vehicleId and getVehicleById(anchor.vehicleId)
-        local vehicle, reason = ContainerKey.vehicle(anchor.keyId, anchor.model, hint)
+        local vehicle, reason = Vehicles.find(anchor.keyId, anchor.model, hint)
         if vehicle then
             local container = call(call(vehicle, "getPartById", anchor.partId), "getItemContainer")
             if container and ContainerKey.valid(character, container) then return container end

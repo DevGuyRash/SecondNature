@@ -21,7 +21,7 @@ local Dusk = require "SecondNature/Map/Dusk"
 local Gas = require "SecondNature/Map/Gas"
 local Travel = require "SecondNature/Map/Travel"
 local Route = require "SecondNature/Map/Route"
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 local Vehicles = require "SecondNature/Map/Vehicles"
 
 -- Fuel: what the route needs against the tank ----------------------------------------------------------

@@ -4,7 +4,7 @@
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
 next = nil
 package.loaded["SecondNature/Autopilot/Grid"] = {favorite = function() return false end}
-package.loaded["SecondNature/Autopilot/ScoutMemory"] = {storageSuffix = function() return nil end}
+package.loaded["SecondNature/Core/World/Memory/Hints"] = {storageSuffix = function() return nil end}
 package.loaded["SecondNature/Autopilot/Registry"] = {get = function() return nil end, isPlanned = function(id) return id == "reloading" end, isPlannable = function(id) return id == "reloading" end}
 package.loaded["SecondNature/Autopilot/Supplies"] = {}
 package.loaded["SecondNature/Autopilot/Options"] = {}

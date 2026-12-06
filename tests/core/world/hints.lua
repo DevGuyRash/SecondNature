@@ -1,7 +1,7 @@
 -- Explicit world/adapter doubles only. Run in Lua 5.1 or the installed Kahlua
 -- verifier. Controller, stock pathfinding, safehouses and MP are not simulated.
 package.path="mods/SecondNature/common/media/lua/client/?.lua;"..package.path
-local M=require "SecondNature/Autopilot/ScoutMemory"
+local M=require "SecondNature/Core/World/Memory/Hints"
 local cells, reads, calls
 local function lookup(x,y,z) return x..":"..y..":"..z end
 function getCell()
@@ -66,6 +66,8 @@ test("remember only primitive hints and re-resolve exactly despite tile object l
     local a,d=pick(mem,"restroom",5)
     assert(a and a.object==o and a~=original and a.key=="restroom:fresh" and d==25 and calls==1)
     for _,v in pairs(mem.restroom[1]) do assert(type(v)=="number" or type(v)=="string" or type(v)=="boolean") end
+    -- Every record says where it came from: a module's inference for this session.
+    assert(mem.restroom[1].prov=="hint","a remembered fixture is a hint")
 end)
 test("unloaded/moved tiles, radius and floor fail closed; a later load can restore a hint",function()
     local mem={}
@@ -308,7 +310,9 @@ test("anything in it, another container or a clock that went back ends or ignore
     c.items={}
     assert(M.verdict(mem,"k",c,5000)==nil,"and it stays ended")
     assert(not M.lookedEmpty({}, 7, c, 1) and not M.lookedEmpty(nil, "k", c, 1) and not M.lookedEmpty({}, "k", nil, 1) and not M.lookedEmpty({}, "k", c, 0/0))
-    M.lookedEmpty(mem,"k",c,6000); M.forgetVerdict(mem,"k")
+    M.lookedEmpty(mem,"k",c,6000)
+    assert(mem.verdicts.k.prov=="hint","a verdict is a hint too")
+    M.forgetVerdict(mem,"k")
     assert(M.verdict(mem,"k",c,6000)==nil)
 end)
 

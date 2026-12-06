@@ -16,7 +16,7 @@ local log = Log.module("map")
 local Install = {}
 
 -- What the game's screens and the module's parts give, required when the module installs (the UI files need the game).
-local Game, Route, Trip, Watch, Vehicles, Memory, Items, World, Picked
+local Game, Route, Trip, Watch, Vehicles, Cars, Memory, Items, World, Picked
 local Select, MapLayer, SearchBox, Dock, TripHud, Actions
 local Menu, Rows, Words
 local bound = false
@@ -28,9 +28,10 @@ local function bind()
     Trip = require "SecondNature/Map/Trip"
     Watch = require "SecondNature/Map/Watch"
     Vehicles = require "SecondNature/Map/Vehicles"
-    Memory = require "SecondNature/Map/Memory"
+    Cars = require "SecondNature/Core/World/Vehicles"
+    Memory = require "SecondNature/Core/World/Memory"
     Items = require "SecondNature/Map/Items"
-    World = require "SecondNature/Map/World"
+    World = require "SecondNature/Core/World/Buildings"
     Picked = require "SecondNature/Map/Picked"
     Select = require "SecondNature/Map/UI/Select"
     MapLayer = require "SecondNature/Map/UI/MapLayer"
@@ -421,7 +422,7 @@ local function worldContext(playerNum, objects)
     end
     if vehicle then
         local known = Vehicles.find(vehicle)
-        local usable = vehicle:isKeysInIgnition() or vehicle:isHotwired() or player:getInventory():haveThisKeyId(vehicle:getKeyId()) ~= nil
+        local usable = vehicle:isKeysInIgnition() or vehicle:isHotwired() or Cars.hasKey(player, vehicle)
         if (known and known.own) or usable then ctx.vehicle = vehicle end
     end
     return ctx
@@ -653,7 +654,7 @@ function Install.run(core)
         log:event("vehicle", { what = "left", drove = last and last.driving, vehicle = Log.describe.vehicle(v), player = Log.describe.player(player) })
         -- A passenger's ride is not theirs; one already kept is kept up to date.
         if v and Game.loaded and Options.get("remember") and Options.get("vehicles") and (last.driving or Vehicles.find(v)) then
-            if last.driving then Vehicles.remember(v, "left it here") else Memory.rememberVehicle(Vehicles.describe(v)) end
+            if last.driving then Vehicles.remember(v, "left it here") else local described = Vehicles.describe(v) if described then Memory.rememberVehicle(described) end end
         end
         if Route.exists() and Route.plan.active and follows(player) then Route.calculate("left vehicle") end
     end, "exit")

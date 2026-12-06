@@ -40,7 +40,7 @@ ADAPTERS = {"Game", "Watch", "Vehicles", "Install", "Feature", "Options", "Files
 ENTRY = {"Install", "Feature"}
 PURE_MAY_REQUIRE = {
     (name, "Files"): name + " saves and loads its own rows through Files, which only calls the core Store the tests stand in for"
-    for name in ("Access", "Memory", "Places", "Sightings", "Travel")
+    for name in ("Access", "Places", "Sightings", "Travel")
 }
 ADAPTER_MAY_REQUIRE = {}
 RUNTIME_CYCLES = {
@@ -178,7 +178,6 @@ READERS = {
     "Recipes": "turns the game's recipe scripts into rows",
     "Models": "turns the game's vehicle scripts into rows",
     "Defs": "turns the game's fluid and other definition objects into rows",
-    "World": "turns the game's building and room definitions, handed over by Game, into rows",
     "Gas": "reads the squares and objects of a station through Gas.env, which Game sets",
 }
 METHOD_ALLOWED = {}

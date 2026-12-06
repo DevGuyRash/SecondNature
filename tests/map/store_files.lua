@@ -19,9 +19,9 @@ P.install(game)
 local Owner = require "SecondNature/Core/Data/Owner"
 Owner.world = function() return "sp-" .. worldName end
 
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Files = require "SecondNature/Map/Files"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Search = require "SecondNature/Map/Search"
 local Places = require "SecondNature/Map/Places"
 local Picked = require "SecondNature/Map/Picked"

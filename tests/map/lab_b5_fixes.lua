@@ -6,7 +6,7 @@
 local T = loadTest and loadTest("map/lib.lua") or dofile("tests/map/lib.lua")
 local test, eq = T.test, T.eq
 
-local World = require "SecondNature/Map/World"
+local World = require "SecondNature/Core/World/Buildings"
 T.quietLog()
 T.installGame()
 
@@ -42,7 +42,7 @@ end)
 -- A container looked into before the index has read the buildings (lab batch 5: containers looked into in the first minute after
 -- a world loaded were recorded with no building, that is, as outdoors). Worked out by hand: a house at box 0,0,10,10 above ground
 -- is "0,0,10,10" whatever the index knows; a basement's id depends on what shares its box, which only the index knows: unknown.
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Journal = require "SecondNature/Map/Journal"
 local Revisit = require "SecondNature/Map/Revisit"
 local Others = require "SecondNature/Map/Others"
@@ -68,6 +68,7 @@ local function lookInto(buildingDef)
     o.getContainerCount = function() return 1 end
     o.getContainerByIndex = function() return c end
     o.getSquare = function() return sq end
+    o.getContainerIndex, o.getObjectIndex = function() return 0 end, function() return 0 end
     sq.objects[1] = o
     return c
 end

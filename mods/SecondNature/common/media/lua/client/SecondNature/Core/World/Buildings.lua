@@ -1,27 +1,36 @@
--- Every building on the map and the rooms inside it, whether loaded or not.
+-- World/Buildings: every building on the map and the rooms inside it, whether loaded or not, and the map's regions.
 -- The engine keeps all of this in memory (IsoMetaGrid), so nothing is cached on
--- disk: about 10,000 buildings and 86,000 rooms index in under half a second.
-local Names = require "SecondNature/Map/Names"
-local Format = require "SecondNature/Map/Format"
+-- disk: about 10,000 buildings and 86,000 rooms index in under half a second. A module says what a building is called
+-- and how it looks (Map's Kinds does); what is here is what the map's metadata says: where it is, its rooms, which basements
+-- lie under it, and which region and loot zone a place is in.
+local Counts = require "SecondNature/Core/Lang/Counts"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Work = require "SecondNature/Core/Runtime/Work"
-local World = { env = {}, ready = false, buildings = {}, byRoom = {}, rooms = {}, frequency = {}, count = 0, byId = {}, under = {}, basements = 0 }
+local Safe = require "SecondNature/Core/Lang/Safe"
+-- The game's metagrid answers, as the module reads them: the building def at a tile, and the zones at one. A test, or a world with
+-- no metagrid, puts its own in `env` and `zonesAt`.
+-- The game's metagrid, and what Places reads of its building and room records (a record is a BuildingDef, a room a RoomDef; the
+-- index below is made of the same records): every read of them goes through here.
+local function grid() return getWorld and Safe.call(getWorld(), "getMetaGrid") or nil end
+local function gameBuildingAt(x, y) return Safe.call(grid(), "getBuildingAt", x, y) end
+local function gameZonesAt(x, y) return Safe.call(grid(), "getZonesAt", math.floor(x), math.floor(y), 0) end
+local World = { env = { buildingAt = gameBuildingAt }, zonesAt = gameZonesAt, ready = false, buildings = {}, byRoom = {}, rooms = {}, frequency = {}, count = 0, byId = {}, under = {}, basements = 0, waiting = {} }
 
--- The rooms of a building as the count of each kind. Kept as one string ("|bedroom=2|kitchen=1|", Format.packCounts) where it can be:
+-- The rooms of a building as the count of each kind. Kept as one string ("|bedroom=2|kitchen=1|", Counts.packCounts) where it can be:
 -- a table of them was a table and a field each in the game, about a quarter of what a building cost.
 -- A table stays where a name or count cannot be kept in one, so a building may hold either; these three read both.
 -- World.roomsOf is a table for the question that needs the whole, to be thrown away and not changed.
 function World.roomsOf(b)
     local rooms = b.rooms
     if type(rooms) == "table" then return rooms end
-    return Format.unpackCounts(rooms)
+    return Counts.unpackCounts(rooms)
 end
 -- How many rooms of a kind (0 if none), without making a table.
 function World.roomCount(b, name)
     local rooms = b.rooms
     if type(rooms) == "table" then return rooms[name] or 0 end
-    return Format.packedCount(rooms, name)
+    return Counts.packedCount(rooms, name)
 end
 -- How many rooms in all.
 function World.roomTotal(b)
@@ -40,22 +49,6 @@ local BUILDING = { __index = function(b, k)
     return nil
 end }
 
-local function nameOf(b)
-    local best, bestDf = nil, nil
-    for room in pairs(World.roomsOf(b)) do
-        if not Names.generic[room] then
-            local df = World.frequency[room] or 1
-            local known = Names.category(room) ~= nil
-            -- A recognised kind of place beats a rare side room such as "vault",
-            -- and a shop floor beats the stockroom behind it.
-            local back = string.find(room, "storage", 1, true) or string.find(room, "kitchen", 1, true) or string.find(room, "counter", 1, true)
-            local rank = (known and 0 or 100000) + (back and 50000 or 0) + df
-            if not bestDf or rank < bestDf then best, bestDf = room, rank end
-        end
-    end
-    return best
-end
-
 local function boxOf(def) return tostring(def:getX()) .. "," .. tostring(def:getY()) .. "," .. tostring(def:getX2()) .. "," .. tostring(def:getY2()) end
 local function levelOf(def)
     local rooms = def:getRooms()
@@ -65,6 +58,7 @@ end
 function World.reset()
     World.ready, World.buildings, World.byRoom, World.rooms, World.frequency, World.count, World.byId = false, {}, {}, {}, {}, 0, {}
     World.under, World.basements, World.shared, World.cells = {}, 0, {}, {}
+    World.linked, World.making, World.waiting = nil, nil, {}
 end
 
 -- `list` behaves like a Java ArrayList of BuildingDef.
@@ -78,7 +72,7 @@ function World.builder(list)
             World.buildings, World.byRoom, World.rooms, World.frequency, World.byId = st.buildings, st.byRoom, st.rooms, st.frequency, st.byId
             World.shared, World.cells, World.basements, World.under = st.shared, st.cells, st.basements, {}
             World.count = #st.buildings
-            World.ready = true
+            World.ready, World.linked = true, nil
             return true
         end
         local def = list:get(i)
@@ -95,7 +89,7 @@ function World.builder(list)
         if n > 0 then
             local x, y, x2, y2 = def:getX(), def:getY(), def:getX2(), def:getY2()
             local b = { index = #st.buildings + 1, id = World.idOf(def, st.shared),
-                x = x, y = y, x2 = x2, y2 = y2, rooms = Format.packCounts(rooms) or rooms }
+                x = x, y = y, x2 = x2, y2 = y2, rooms = Counts.packCounts(rooms) or rooms }
             setmetatable(b, BUILDING)
             -- BuildingDef.isBasement() in 42.22.2 is "the first room is below ground" (javap -c). A
             -- basement is a building of its own (Basements.createBasementBuildingDefs), put
@@ -165,6 +159,7 @@ function World.linker(at)
                 -- Aside until now: the buildings and World.under change together, at the end.
                 for _, link in ipairs(overs) do link[1].over = link[2] end
                 World.under = under
+                World.linked = true
                 return true
             end
             i = i + 1
@@ -192,27 +187,47 @@ function World.linker(at)
     end
 end
 
--- The room that best says what this building is, resolved on first use because
--- it depends on how common each room is across the finished index.
-function World.kind(b)
-    if b.kind == nil then b.kind = nameOf(b) or false end
-    return b.kind or nil
+function World.grid() return grid() end
+-- The records of buildings that intersect a box, put in `into` (a Java list the caller made).
+function World.intersecting(g, x, y, w, h, into) return Safe.call(g, "getBuildingsIntersecting", x, y, w, h, into) end
+-- The room record at a tile, and the empty outside of a building at one (a yard).
+function World.roomAt(g, x, y, z) return Safe.call(g, "getRoomAt", x, y, z) end
+function World.emptyOutsideAt(g, x, y, z) return Safe.call(g, "getEmptyOutsideAt", x, y, z) end
+
+-- The index and the links read from the game's own metagrid, for a module that has no list of its own to hand over: the steps for
+-- Runtime/Work (nil when the game has no metagrid yet).
+function World.gameBuilder()
+    local list = Safe.call(grid(), "getBuildings")
+    return list and World.builder(list) or nil
+end
+function World.gameLinker()
+    return World.linker(function(x, y)
+        return Safe.call(grid(), "getBuildingAt", x, y, 0)
+    end)
 end
 
-function World.title(b)
-    if b.title then return b.title end
-    -- A basement under no building it could be linked to says what it is.
-    if b.basement then
-        b.title = getText and getText("UI_SecondNature_map_Basement") or "Basement"
-        return b.title
+-- Makes the index when nobody has: the buildings, then which basement lies under which, in the background (Runtime/Work), and
+-- calls `done` when it is ready. Whether it is ready now is the answer. Asked while it is being made, it only waits.
+function World.ensure(done)
+    if World.ready and World.linked then
+        if done then done() end
+        return true
     end
-    local kind = World.kind(b)
-    if kind then b.title = Names.room(kind)
-    elseif World.roomCount(b, "bedroom") > 0 or World.roomCount(b, "livingroom") > 0 then b.title = getText and getText("UI_SecondNature_map_House") or "House"
-    elseif World.roomCount(b, "garagestorage") > 0 or World.roomCount(b, "garage") > 0 then b.title = Names.room("garagestorage")
-    elseif World.roomCount(b, "office") > 0 then b.title = getText and getText("UI_SecondNature_map_Offices") or "Offices"
-    else b.title = getText and getText("UI_SecondNature_map_Building") or "Building" end
-    return b.title
+    if done then World.waiting[#World.waiting + 1] = done end
+    if World.making then return false end
+    local build = World.gameBuilder()
+    if not build then return false end
+    World.making = true
+    local function finish()
+        World.making = nil
+        local waiting = World.waiting
+        World.waiting = {}
+        for _, callback in ipairs(waiting) do callback() end
+    end
+    Work.add("buildings", build, function()
+        Work.add("basements", World.gameLinker(), finish, finish)
+    end, finish)
+    return false
 end
 
 -- No verified Lua getter for the source directory on BuildingDef, IsoMetaCell or
@@ -428,13 +443,6 @@ end
 function World.groundId(def)
     if def and levelOf(def) >= 0 then return boxOf(def) end
     return nil
-end
-
-function World.icon(b)
-    local kind = World.kind(b)
-    local category = kind and Names.category(kind)
-    if category then return category.icon end
-    return (World.roomCount(b, "bedroom") > 0 and not kind) and "map_house" or "map_skyscraper"
 end
 
 function World.fromDef(def)

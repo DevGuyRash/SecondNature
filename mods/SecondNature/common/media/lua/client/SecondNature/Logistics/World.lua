@@ -1,3 +1,4 @@
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Catalog = require "SecondNature/Logistics/Catalog"
 local Places = require "SecondNature/Core/World/Places"
 local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
@@ -6,6 +7,7 @@ local Find = require "SecondNature/Core/Items/Find"
 local Survey = require "SecondNature/Logistics/Survey"
 local Facts = require "SecondNature/Logistics/Facts"
 local Watch = require "SecondNature/Core/Items/Watch"
+local User = require "SecondNature/Core/World/Memory/User"
 local Labels = require "SecondNature/Logistics/Labels"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Clock = require "SecondNature/Core/Runtime/Clock"
@@ -72,8 +74,8 @@ local function squareKey(point)
 end
 local function squareId(square) return squareKey(position(square)) end
 
-local loaded = ContainerKey.loaded
-local vehicleIdentity, spriteName, isBag = ContainerKey.vehicleIdentity, ContainerKey.spriteName, ContainerKey.isBag
+local loaded = Places.loaded
+local vehicleIdentity, spriteName, isBag = Vehicles.identity, ContainerKey.spriteName, ContainerKey.isBag
 
 -- Logistics reads and touches what the loot window's rule allows.
 local function permitted(player, square) return Find.permitted(player, square, "loot") end
@@ -93,12 +95,21 @@ end
 -- A can is remembered as its place and its capacity. Anything else is not a can.
 local function savedBins(saved)
     local result, dropped = {}, 0
-    for key, entry in pairs(type(saved) == "table" and saved or {}) do
-        if Facts.binPoint(key) and type(entry) == "number" then result[key] = entry else dropped = dropped + 1 end
+    -- (In place: the table is World/Memory's, which saves it.)
+    if type(saved) == "table" then
+        local bad = {}
+        for key, entry in pairs(saved) do
+            if not (Facts.binPoint(key) and type(entry) == "number") then bad[#bad + 1] = key end
+        end
+        for _, key in ipairs(bad) do saved[key] = nil end
+        dropped, result = #bad, saved
     end
     if dropped > 0 then log:warn("trash.unreadable", { count = dropped }) end
     return result
 end
+
+-- What the player set on a container travels together: its labels and its name and order (World/Memory's user fields).
+local function containerFields(state) return {labels = state.containerLabels, details = state.storage} end
 
 function World.new(player, state)
     state.containerLabels = state.containerLabels or {}
@@ -323,7 +334,7 @@ function World:replaceGear(oldId, oldType, item)
         if values[oldId] ~= nil then values[id], values[oldId] = values[oldId], nil; self.dirty = true end
     end
     if Labels.renameItem(self.state, oldId, id, tostring(call(item, "getFullType"))) then self.dirty = true end
-    if Labels.move(self.state, "bag:" .. oldId, "bag:" .. id) then self.dirty = true end
+    if User.move(containerFields(self.state), "bag:" .. oldId, "bag:" .. id) then self.dirty = true end
     if self.recovery then self.recovery:replaceIdentity(oldId, oldType, item) end
 end
 
@@ -346,7 +357,7 @@ function World:square(container) return ContainerKey.square(container, self.play
 function World:valid(container) return ContainerKey.valid(self.player, container) end
 
 function World:_rawKey(container)
-    if self.passing then self.identities = self.identities or ContainerKey.vehicles() end
+    if self.passing then self.identities = self.identities or Vehicles.identities() end
     return ContainerKey.of(self.player, container, {identities = self.passing and self.identities or nil})
 end
 
@@ -360,7 +371,7 @@ function World:key(container)
         if holder and holder ~= container then self:key(holder); holder = self.endpoints[key] end
         -- A container that moved up takes its labels along, in place of the removed twin's.
         if previous:sub(1, 8) ~= "vehicle:" and (not holder or holder == container or not self:valid(holder)) then
-            if Labels.move(self.state, previous, key) then self.dirty = true end
+            if User.move(containerFields(self.state), previous, key) then self.dirty = true end
             self.anchors[key] = self.anchors[previous]
         end
         if self.endpoints[previous] == container then self.endpoints[previous], self.anchors[previous] = nil, nil end
@@ -490,7 +501,7 @@ function World:_observe(container, observedVehicle)
     local previous = self.anchors[key]
     if not previous or previous.square ~= square or previous.parent ~= parent then
         if previous and previous.square == square and key:sub(1, 8) ~= "vehicle:" then
-            if Labels.clear(self.state, key) then self.dirty = true end
+            if User.clear(containerFields(self.state), key) then self.dirty = true end
         end
         self.anchors[key] = {parent = parent, square = square}
     end
@@ -830,15 +841,15 @@ function World:_discover()
         observeTiles(self, Find.rect(x - DISCOVERY_RADIUS, y - DISCOVERY_RADIUS, x + DISCOVERY_RADIUS + 1, y + DISCOVERY_RADIUS + 1, level), playerNum)
     end
     local away
-    for _, vehicle in ipairs(ContainerKey.liveVehicles() or {}) do
+    for _, vehicle in ipairs(Vehicles.loaded() or {}) do
         local square = call(vehicle, "getSquare")
         if permitted(self.player, square) and call(square, "isSeen", playerNum) == true then
             away = away or Find.distance(self.player)
             local nearby = away(square) <= DISCOVERY_RADIUS * DISCOVERY_RADIUS
             if nearby then self:_observeVehicle(vehicle) end
-            for index = 0, (call(vehicle, "getPartCount") or 0) - 1 do
-                local container = call(call(vehicle, "getPartByIndex", index), "getItemContainer")
-                local key = container and self:_rawKey(container)
+            for _, storage in ipairs(Vehicles.storage(vehicle)) do
+                local container = storage.container
+                local key = self:_rawKey(container)
                 if key and (nearby or self.state.containerLabels[key] ~= nil) then self:_observe(container, nearby and vehicle) end
             end
         end
@@ -972,7 +983,7 @@ function World:rememberVehicle(vehicle)
     local id = call(vehicle, "getId")
     local keyId, script = vehicleIdentity(vehicle)
     if not nativeInteger(id) or not keyId then return nil, "Vehicle has no usable native key identity" end
-    local resolved, err = ContainerKey.vehicle(keyId, script, vehicle)
+    local resolved, err = Vehicles.find(keyId, script, vehicle)
     if resolved ~= vehicle then return nil, err end
     local point = position(call(vehicle, "getSquare"))
     if not point then return nil, "Vehicle is not in a loaded square" end
@@ -991,7 +1002,7 @@ function World:vehicle()
     if type(remembered) ~= "table" or not nativeInteger(remembered.id) or not nativeInteger(remembered.keyId) or remembered.keyId < 0
         or type(remembered.script) ~= "string" then return nil, "Remember this vehicle again to confirm its native identity" end
     local hint = getVehicleById and getVehicleById(remembered.id) or self.vehicles[tostring(remembered.id)]
-    local vehicle, err = ContainerKey.vehicle(remembered.keyId, remembered.script, hint)
+    local vehicle, err = Vehicles.find(remembered.keyId, remembered.script, hint)
     if not vehicle then return nil, err end
     local point, id = position(call(vehicle, "getSquare")), call(vehicle, "getId")
     if not nativeInteger(id) then return nil, "Vehicle has no usable native network ID" end
@@ -1354,12 +1365,11 @@ function World:destinationPass(request, graph)
         if not vehicle then vehicle, err = self:vehicle() end
         if not vehicle or call(vehicle, "isRemovedFromWorld") == true then return nil, err or "Remember or select a loaded vehicle first" end
         pass.parts = {}
-        for index = 0, (call(vehicle, "getPartCount") or 0) - 1 do
-            local part = call(vehicle, "getPartByIndex", index)
-            local container = call(part, "getItemContainer")
-            if container and call(container, "isOccupiedVehicleSeat") ~= true then
+        for _, storage in ipairs(Vehicles.storage(vehicle)) do
+            local part, container = storage.part, storage.container
+            if call(container, "isOccupiedVehicleSeat") ~= true then
                 local id = tostring(call(part, "getId") or "")
-                pass.parts[#pass.parts + 1] = {container = container, index = index,
+                pass.parts[#pass.parts + 1] = {container = container, index = storage.index,
                     priority = call(part, "isVehicleTrunk") and 0 or (string.sub(id, 1, 4) == "Seat" and 1 or 2)}
             end
         end

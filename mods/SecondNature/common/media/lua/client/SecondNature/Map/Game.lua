@@ -22,8 +22,8 @@ local Num = require "SecondNature/Core/Lang/Num"
 local Items = require "SecondNature/Map/Items"
 local Search = require "SecondNature/Map/Search"
 local Recipes = require "SecondNature/Map/Recipes"
-local World = require "SecondNature/Map/World"
-local Memory = require "SecondNature/Map/Memory"
+local World = require "SecondNature/Core/World/Buildings"
+local Memory = require "SecondNature/Core/World/Memory"
 local Route = require "SecondNature/Map/Route"
 local Trip = require "SecondNature/Map/Trip"
 local Sightings = require "SecondNature/Map/Sightings"
@@ -87,11 +87,6 @@ function Game.revealAllowed()
     return false, "server"
 end
 
-function Game.buildingAt(x, y)
-    if not getWorld then return nil end
-    return getWorld():getMetaGrid():getBuildingAt(x, y)
-end
-
 function Game.itemWeight(script) return script:getActualWeight() end
 
 function Game.resourceKind(resource)
@@ -151,7 +146,6 @@ function Game.restockPlace(x, y)
     return { zone = zone:getType(), built = zone:haveCons(), safehouse = inSafehouse(math.floor(x), math.floor(y)) }
 end
 
-World.env = { buildingAt = Game.buildingAt }
 Options.env = { revealAllowed = Game.revealAllowed }
 Recipes.env = { resourceKind = Game.resourceKind }
 Search.env = { itemWeight = Game.itemWeight }

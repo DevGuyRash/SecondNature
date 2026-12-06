@@ -13,7 +13,7 @@ local game = T.installGame()
 -- The world's key is the core's to settle (tests/core/data/owner.lua); here it is given.
 local Owner = require "SecondNature/Core/Data/Owner"
 Owner.world = function() return "sp-test" end
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 
 -- The game's walk: the keys copied when pairs is called, handed out in turn, the key passed in ignored.
 local realPairs = pairs
@@ -33,7 +33,7 @@ end
 local function crate(i, kinds, cellX)
     local items = {}
     for k = 1, kinds do items["Base.Thing" .. k] = k end
-    return { key = "k" .. i, x = (cellX or 0) * 300 + (i % 250), y = 5 + math.floor(i / 250), z = 0, type = "crate", building = "b" .. math.floor(i / 6), room = "kitchen", rid = "r" .. i,
+    return { key = "world:" .. i .. ":5:0:#0:furn_c:0:crate", x = (cellX or 0) * 300 + (i % 250), y = 5 + math.floor(i / 250), z = 0, type = "crate", building = "b" .. math.floor(i / 6), room = "kitchen", rid = "r" .. i,
         items = items, count = kinds, at = 10 + i / 100, looted = false }
 end
 

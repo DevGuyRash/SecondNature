@@ -62,14 +62,14 @@ function getTimestampMs() clock = clock + 0.01 return clock end
 T.S.load("core/ui/doubles.lua")
 local Store = require "SecondNature/Core/Data/Store"
 local Files = require "SecondNature/Map/Files"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Travel = require "SecondNature/Map/Travel"
 local Sightings = require "SecondNature/Map/Sightings"
 local Access = require "SecondNature/Map/Access"
 local Work = require "SecondNature/Core/Runtime/Work"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Journal = require "SecondNature/Map/Journal"
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Game = T.loadKeepingEnv("SecondNature/Map/Game")
 local RoadFuel = Travel.RoadFuel
 

@@ -4,12 +4,12 @@
 local T = loadTest and loadTest("map/lib.lua") or dofile("tests/map/lib.lua")
 local test, eq = T.test, T.eq
 
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Body = require "SecondNature/Core/Body/Body"
-local Memory = require "SecondNature/Map/Memory"
-local World = require "SecondNature/Map/World"
+local Memory = require "SecondNature/Core/World/Memory"
+local World = require "SecondNature/Core/World/Buildings"
 local Places = require "SecondNature/Map/Places"
 local Files = require "SecondNature/Map/Files"
 local Store = require "SecondNature/Core/Data/Store"
@@ -50,7 +50,7 @@ T.loadKeepingEnv("SecondNature/Map/Game")
 local function seen(items, at, extra)
     local n = 0
     for _, v in pairs(items) do n = n + v end
-    local r = { key = "10,10,0:crate:0", x = 10, y = 10, z = 0, type = "crate", building = "b1", items = items, count = n, at = at }
+    local r = { key = "world:10:10:0:#0:furn_crate:0:crate", x = 10, y = 10, z = 0, type = "crate", building = "b1", items = items, count = n, at = at }
     for k, v in pairs(extra or {}) do r[k] = v end
     return r
 end
@@ -61,18 +61,18 @@ test("a difference on a new visit is a change; during a visit it is the player",
     eq(change.added.Nail, 5) eq(change.removed.Axe, 1) eq(change.since, 2)
 end)
 test("remembered items are found, nearest first, and ignored ones are not", function()
-    Memory.reset() Memory.observe(seen({ Axe = 1 }, 1), true) Memory.observe(seen({ Axe = 3 }, 1, { key = "k2", x = 900, y = 10 }), true)
+    Memory.reset() Memory.observe(seen({ Axe = 1 }, 1), true) Memory.observe(seen({ Axe = 3 }, 1, { key = "world:2:2:0:#0:furn_c:0:crate", x = 900, y = 10 }), true)
     local rows = Memory.holding({ "Axe" }, 800, 10) eq(rows[1].count, 3) eq(#rows, 2)
     Memory.setFlag(rows[1].record, "ignored", true) eq(#Memory.holding({ "Axe" }, 800, 10), 1)
-    Memory.observe(seen({ Axe = 3 }, 5, { key = "k2", x = 900, y = 10 }), true) eq(#Memory.holding({ "Axe" }, 800, 10), 1, "still ignored after another look")
+    Memory.observe(seen({ Axe = 3 }, 5, { key = "world:2:2:0:#0:furn_c:0:crate", x = 900, y = 10 }), true) eq(#Memory.holding({ "Axe" }, 800, 10), 1, "still ignored after another look")
 end)
 test("a building is done when every counted container was seen", function()
     Memory.reset() local b = { id = "b1", x = 0, y = 0, x2 = 20, y2 = 20 }
     eq(Memory.progress(b), nil) Memory.markBuilding("b1", "entered", 1) eq(Memory.progress(b), "entered")
     Memory.markBuilding("b1", "known", 2) Memory.observe(seen({}, 1), true) eq(Memory.progress(b), "partial")
-    Memory.observe(seen({}, 1, { key = "k2" }), true) eq(Memory.progress(b), "partial", "counted with part of it not loaded")
+    Memory.observe(seen({}, 1, { key = "world:2:2:0:#0:furn_c:0:crate" }), true) eq(Memory.progress(b), "partial", "counted with part of it not loaded")
     Memory.markBuilding("b1", "whole", true) eq(Memory.progress(b), "done")
-    Memory.forget(Memory.find("k2", 10, 10)) eq(Memory.progress(b), "partial")
+    Memory.forget(Memory.find("world:2:2:0:#0:furn_c:0:crate", 10, 10)) eq(Memory.progress(b), "partial")
     eq(#Memory.inBuilding(b), 1)
     Memory.markBuilding("b1", "done", true) eq(Memory.progress(b), "marked", "the player's word is told apart")
 end)
@@ -95,16 +95,16 @@ test("a different container where a gone one stood does not inherit its history"
     local record, change, old = Memory.observe(seen({ Axe = 1 }, 50), true)
     eq(change, nil, "no change is made up against the one that left") eq(old, nil, "nothing to compare with")
     eq(record.first, 50) eq(record.mine, nil) eq(record.note, nil)
-    assert(Memory.find("10,10,0:crate:0", 10, 10) == record, "the slot is the new one's")
-    local aside = Memory.find("10,10,0:crate:0~1", 10, 10)
+    assert(Memory.find("world:10:10:0:#0:furn_crate:0:crate", 10, 10) == record, "the slot is the new one's")
+    local aside = Memory.find("world:10:10:0:#0:furn_crate:0:crate~1", 10, 10)
     assert(aside == first and aside.gone and aside.note == "good stuff" and aside.mine and aside.first == 1, "what the player wrote is kept, set aside")
     eq(Memory.total, 2) eq(Memory.buildings.b1.seen, 1) eq(#Memory.holding({ "Axe" }, 0, 0), 1)
     wipe() Memory.save() Memory.load()
-    eq(Memory.total, 2) eq(Memory.find("10,10,0:crate:0~1", 10, 10).note, "good stuff") eq(Memory.find("10,10,0:crate:0", 10, 10).first, 50)
+    eq(Memory.total, 2) eq(Memory.find("world:10:10:0:#0:furn_crate:0:crate~1", 10, 10).note, "good stuff") eq(Memory.find("world:10:10:0:#0:furn_crate:0:crate", 10, 10).first, 50)
     eq(Memory.buildings.b1.seen, 1, "recounted: only the live one")
     -- Another one at the same place later takes the next free name.
-    Memory.setGone(Memory.find("10,10,0:crate:0", 10, 10))
-    Memory.observe(seen({}, 90), true) assert(Memory.find("10,10,0:crate:0~2", 10, 10))
+    Memory.setGone(Memory.find("world:10:10:0:#0:furn_crate:0:crate", 10, 10))
+    Memory.observe(seen({}, 90), true) assert(Memory.find("world:10:10:0:#0:furn_crate:0:crate~2", 10, 10))
 end)
 test("a piece of furniture put down again keeps who it is, not what it held", function()
     -- The game empties a container before it can be picked up and a placed one starts empty (ISMoveableSpriteProps, IsoObject:isObjectNoContainerOrEmpty).
@@ -113,18 +113,18 @@ test("a piece of furniture put down again keeps who it is, not what it held", fu
     Memory.setFlag(r, "mine", true) Memory.setFlag(r, "note", "good stuff")
     eq(Memory.lift(token, { { type = "crate", record = r } }), true)
     eq(r.gone, true) eq(Memory.buildings.b1.seen, 0) eq(#Memory.holding({ "Axe" }, 0, 0), 0)
-    local at = seen({}, 100, { key = "50,50,0:crate:0", x = 50, y = 50 })
+    local at = seen({}, 100, { key = "world:50:50:0:#0:furn_crate:0:crate", x = 50, y = 50 })
     local out = Memory.lower(token, { at })
     local n = out[1]
     eq(n.first, 1) eq(n.mine, true) eq(n.note, "good stuff") eq(n.playerMade, true) eq(n.count, 0) eq(n.change, nil) eq(n.at, 100)
-    eq(Memory.find("10,10,0:crate:0", 10, 10), nil, "its old record went with it")
+    eq(Memory.find("world:10:10:0:#0:furn_crate:0:crate", 10, 10), nil, "its old record went with it")
     eq(Memory.total, 1) eq(Memory.buildings.b1.seen, 1) eq(Memory.carried[token], nil)
     -- Put down on its own square (turned round): the same record, in place.
     local t2 = {}
     Memory.lift(t2, { { type = "crate", record = n } })
-    out = Memory.lower(t2, { seen({}, 120, { key = "50,50,0:crate:0", x = 50, y = 50 }) })
+    out = Memory.lower(t2, { seen({}, 120, { key = "world:50:50:0:#0:furn_crate:0:crate", x = 50, y = 50 }) })
     eq(out[1].first, 1) eq(out[1].mine, true) eq(Memory.total, 1) eq(Memory.buildings.b1.seen, 1)
-    assert(Memory.find("50,50,0:crate:0", 50, 50) == out[1])
+    assert(Memory.find("world:50:50:0:#0:furn_crate:0:crate", 50, 50) == out[1])
 end)
 test("a piece that was not lifted here starts fresh, and what held its slot is set aside", function()
     Memory.reset()
@@ -133,38 +133,38 @@ test("a piece that was not lifted here starts fresh, and what held its slot is s
     local out = Memory.lower({}, { seen({}, 60) })
     local n = out[1]
     eq(n.first, 60) eq(n.note, nil) eq(n.playerMade, true) eq(n.change, nil)
-    assert(stale.gone and stale.key == "10,10,0:crate:0~1" and stale.note == "old" and stale.first == 1)
+    assert(stale.gone and stale.key == "world:10:10:0:#0:furn_crate:0:crate~1" and stale.note == "old" and stale.first == 1)
     eq(#Memory.holding({ "Axe" }, 0, 0), 0, "nothing of the old one is offered") eq(Memory.total, 2) eq(Memory.buildings.b1.seen, 1)
-    eq(Memory.lower(nil, { seen({}, 61, { key = "20,20,0:crate:0", x = 20, y = 20 }) })[1].first, 61)
+    eq(Memory.lower(nil, { seen({}, 61, { key = "world:20:20:0:#0:furn_crate:0:crate", x = 20, y = 20 }) })[1].first, 61)
 end)
 test("containers of a piece are paired only where the pairing is certain", function()
     Memory.reset()
-    local a = Memory.observe(seen({ Axe = 1 }, 1, { key = "1,1,0:fridge:0", type = "fridge", x = 1, y = 1 }), true)
-    local c = Memory.observe(seen({ Axe = 1 }, 2, { key = "1,1,0:freezer:0", type = "freezer", x = 1, y = 1 }), true)
+    local a = Memory.observe(seen({ Axe = 1 }, 1, { key = "world:1:1:0:#0:furn_fridge:0:fridge", type = "fridge", x = 1, y = 1 }), true)
+    local c = Memory.observe(seen({ Axe = 1 }, 2, { key = "world:1:1:0:#0:furn_freezer:0:freezer", type = "freezer", x = 1, y = 1 }), true)
     local t = {}
     Memory.lift(t, { { type = "fridge", record = a }, { type = "freezer", record = c } })
     -- Put down with the containers in the other order: types pair, positions do not matter.
-    local out = Memory.lower(t, { seen({}, 9, { key = "5,5,0:freezer:0", type = "freezer", x = 5, y = 5 }), seen({}, 9, { key = "5,5,0:fridge:0", type = "fridge", x = 5, y = 5 }) })
+    local out = Memory.lower(t, { seen({}, 9, { key = "world:5:5:0:#0:furn_freezer:0:freezer", type = "freezer", x = 5, y = 5 }), seen({}, 9, { key = "world:5:5:0:#0:furn_fridge:0:fridge", type = "fridge", x = 5, y = 5 }) })
     eq(out[1].first, 2) eq(out[2].first, 1)
     -- Two crates lifted, put down as three or one: not known which is which.
     Memory.reset()
-    local r1 = Memory.observe(seen({}, 1, { key = "1,1,0:crate:0", x = 1, y = 1 }), true)
-    local r2 = Memory.observe(seen({}, 2, { key = "1,1,0:crate:1", x = 1, y = 1 }), true)
+    local r1 = Memory.observe(seen({}, 1, { key = "world:1:1:0:#0:furn_crate:0:crate", x = 1, y = 1 }), true)
+    local r2 = Memory.observe(seen({}, 2, { key = "world:1:1:0:#0:furn_crate:1:crate", x = 1, y = 1 }), true)
     t = {} Memory.lift(t, { { type = "crate", record = r1 }, { type = "crate", record = r2 } })
-    out = Memory.lower(t, { seen({}, 9, { key = "7,7,0:crate:0", x = 7, y = 7 }) })
+    out = Memory.lower(t, { seen({}, 9, { key = "world:7:7:0:#0:furn_crate:0:crate", x = 7, y = 7 }) })
     eq(out[1].first, 9, "one put down of two lifted") assert(r1.gone and r2.gone)
     -- Two of the same type pair in order.
     Memory.reset()
-    r1 = Memory.observe(seen({}, 1, { key = "1,1,0:crate:0", x = 1, y = 1 }), true)
-    r2 = Memory.observe(seen({}, 2, { key = "1,1,0:crate:1", x = 1, y = 1 }), true)
+    r1 = Memory.observe(seen({}, 1, { key = "world:1:1:0:#0:furn_crate:0:crate", x = 1, y = 1 }), true)
+    r2 = Memory.observe(seen({}, 2, { key = "world:1:1:0:#0:furn_crate:1:crate", x = 1, y = 1 }), true)
     t = {} Memory.lift(t, { { type = "crate", record = r1 }, { type = "crate", record = r2 } })
-    out = Memory.lower(t, { seen({}, 9, { key = "7,7,0:crate:0", x = 7, y = 7 }), seen({}, 9, { key = "7,7,0:crate:1", x = 7, y = 7 }) })
+    out = Memory.lower(t, { seen({}, 9, { key = "world:7:7:0:#0:furn_crate:0:crate", x = 7, y = 7 }), seen({}, 9, { key = "world:7:7:0:#0:furn_crate:1:crate", x = 7, y = 7 }) })
     eq(out[1].first, 1) eq(out[2].first, 2)
     -- A container never seen has no history to take; the one seen still does.
     Memory.reset()
-    r2 = Memory.observe(seen({}, 2, { key = "1,1,0:crate:1", x = 1, y = 1 }), true)
+    r2 = Memory.observe(seen({}, 2, { key = "world:1:1:0:#0:furn_crate:1:crate", x = 1, y = 1 }), true)
     t = {} Memory.lift(t, { { type = "crate", record = nil }, { type = "crate", record = r2 } })
-    out = Memory.lower(t, { seen({}, 9, { key = "7,7,0:crate:0", x = 7, y = 7 }), seen({}, 9, { key = "7,7,0:crate:1", x = 7, y = 7 }) })
+    out = Memory.lower(t, { seen({}, 9, { key = "world:7:7:0:#0:furn_crate:0:crate", x = 7, y = 7 }), seen({}, 9, { key = "world:7:7:0:#0:furn_crate:1:crate", x = 7, y = 7 }) })
     eq(out[1].first, 9) eq(out[2].first, 2)
     Memory.reset() eq(Memory.lift({}, { { type = "crate" } }), false, "nothing remembered, nothing carried") eq(#Memory.carriedOrder, 0)
 end)
@@ -178,19 +178,19 @@ test("only the latest pieces carried are followed", function()
     end
     Memory.CARRIED = limit
     eq(#Memory.carriedOrder, 2) eq(Memory.carried[tokens[1]], nil)
-    eq(Memory.lower(tokens[1], { seen({}, 9, { key = "9,9,0:crate:0", x = 9, y = 9 }) })[1].first, 9, "forgotten: new")
-    eq(Memory.lower(tokens[3], { seen({}, 9, { key = "8,8,0:crate:0", x = 8, y = 8 }) })[1].first, 3, "still carried: followed")
+    eq(Memory.lower(tokens[1], { seen({}, 9, { key = "world:9:9:0:#0:furn_crate:0:crate", x = 9, y = 9 }) })[1].first, 9, "forgotten: new")
+    eq(Memory.lower(tokens[3], { seen({}, 9, { key = "world:8:8:0:#0:furn_crate:0:crate", x = 8, y = 8 }) })[1].first, 3, "still carried: followed")
 end)
 test("what a saved record says about who made it is checked field by field", function()
     wipe()
     putLines("cells", { '{"cell":"0_0"}' })
-    putLines("seen-0_0", { '{"at":12,"count":0,"key":"10,10,0:crate:0","items":{},"type":"crate","x":10,"y":10,"z":0,"playerMade":"yes","note":"kept"}',
-        '{"at":12,"count":0,"key":"11,10,0:crate:0","items":{},"type":"crate","x":11,"y":10,"z":0,"playerMade":true}' })
+    putLines("seen-0_0", { '{"at":12,"count":0,"key":"world:10:10:0:#0:furn_crate:0:crate","items":{},"type":"crate","x":10,"y":10,"z":0,"playerMade":"yes","note":"kept"}',
+        '{"at":12,"count":0,"key":"world:11:10:0:#0:furn_crate:0:crate","items":{},"type":"crate","x":11,"y":10,"z":0,"playerMade":true}' })
     Memory.load()
-    eq(Memory.total, 2) eq(Memory.find("10,10,0:crate:0", 10, 10).playerMade, nil) eq(Memory.find("10,10,0:crate:0", 10, 10).note, "kept", "the rest of the row stays")
-    eq(Memory.find("11,10,0:crate:0", 11, 10).playerMade, true)
+    eq(Memory.total, 2) eq(Memory.find("world:10:10:0:#0:furn_crate:0:crate", 10, 10).playerMade, nil) eq(Memory.find("world:10:10:0:#0:furn_crate:0:crate", 10, 10).note, "kept", "the rest of the row stays")
+    eq(Memory.find("world:11:10:0:#0:furn_crate:0:crate", 11, 10).playerMade, true)
     -- Once known, it stays known on the next look.
-    local r = Memory.observe(seen({}, 20, { key = "11,10,0:crate:0", x = 11, y = 10 }), true) eq(r.playerMade, true)
+    local r = Memory.observe(seen({}, 20, { key = "world:11:10:0:#0:furn_crate:0:crate", x = 11, y = 10 }), true) eq(r.playerMade, true)
 end)
 -- Watch: the hooks on the game's own functions, with stand-ins for the game's objects. These check that the wiring does what
 -- it was written to (follows the same Moveable, passes results through, waits for arrival); that the game behaves as the
@@ -214,6 +214,9 @@ do
         o.getContainerCount = function() return #o.containers end
         o.getContainerByIndex = function(_, i) return o.containers[i + 1] end
         o.getSquare = function() return sq end
+        o.getSpriteName = function() return "furn_" .. types[1] end
+        o.getContainerIndex = function(_, c2) for i, x in ipairs(o.containers) do if x == c2 then return i - 1 end end return -1 end
+        o.getObjectIndex = function() for i, x in ipairs(sq.objects) do if x == o then return i - 1 end end return -1 end
         for i, kind in ipairs(types) do
             local c = { list = {}, kind = kind }
             for _, it in ipairs(held and held[i] or {}) do c.list[#c.list + 1] = it end
@@ -251,16 +254,16 @@ do
         Watch.installMoves()
         local sq1, sq2 = square(10, 10), square(50, 50)
         local old = piece(sq1, { "wardrobe" })
-        local r = Memory.observe({ key = "10,10,0:wardrobe:0", x = 10, y = 10, z = 0, type = "wardrobe", items = {}, count = 0, at = 1 }, true)
+        local r = Memory.observe({ key = "world:10:10:0:#0:furn_wardrobe:0:wardrobe", x = 10, y = 10, z = 0, type = "wardrobe", items = {}, count = 0, at = 1 }, true)
         Memory.setFlag(r, "note", "mine")
         local got = ISMoveableSpriteProps.pickUpMoveableInternal({}, player, sq1, old, nil, "sprite", true, false)
         assert(got == made, "the game's result is passed on") eq(calls[1][1], true) eq(calls[1][2], false)
         eq(r.gone, true) assert(Memory.carried[made])
         placed = piece(sq2, { "wardrobe" })
         assert(ISMoveableSpriteProps.placeMoveableInternal({}, player, sq2, made, "sprite") == placed, "the placed object is passed on")
-        local n = Memory.find("50,50,0:wardrobe:0", 50, 50)
+        local n = Memory.find("world:50:50:0:#0:furn_wardrobe:0:wardrobe", 50, 50)
         assert(n, "a record at the new place") eq(n.first, 1) eq(n.note, "mine") eq(n.playerMade, true) eq(n.count, 0) eq(n.at, 100)
-        eq(Memory.find("10,10,0:wardrobe:0", 10, 10), nil) eq(Memory.carried[made], nil)
+        eq(Memory.find("world:10:10:0:#0:furn_wardrobe:0:wardrobe", 10, 10), nil) eq(Memory.carried[made], nil)
         -- Hooking twice does not stack.
         local again = ISMoveableSpriteProps.pickUpMoveableInternal Watch.installMoves() assert(again == ISMoveableSpriteProps.pickUpMoveableInternal)
     end)
@@ -271,14 +274,14 @@ do
         Watch.installMoves()
         local sq1 = square(10, 10)
         local old = piece(sq1, { "wardrobe" })
-        Memory.observe({ key = "10,10,0:wardrobe:0", x = 10, y = 10, z = 0, type = "wardrobe", items = {}, count = 0, at = 1 }, true)
+        Memory.observe({ key = "world:10:10:0:#0:furn_wardrobe:0:wardrobe", x = 10, y = 10, z = 0, type = "wardrobe", items = {}, count = 0, at = 1 }, true)
         ISMoveableSpriteProps.pickUpMoveableInternal({}, other, sq1, old, nil, "s", true, false)
         ISMoveableSpriteProps.pickUpMoveableInternal({}, player, sq1, old, {}, "s", true, false)
-        eq(Memory.carried[made], nil) eq(Memory.find("10,10,0:wardrobe:0", 10, 10).gone, nil, "a poster taken off does not move the furniture")
+        eq(Memory.carried[made], nil) eq(Memory.find("world:10:10:0:#0:furn_wardrobe:0:wardrobe", 10, 10).gone, nil, "a poster taken off does not move the furniture")
         -- Put down by someone else: nothing is made of it here.
         placed = piece(square(5, 5), { "wardrobe" })
         ISMoveableSpriteProps.placeMoveableInternal({}, other, placed:getSquare(), made, "s")
-        eq(Memory.find("5,5,0:wardrobe:0", 5, 5), nil)
+        eq(Memory.find("world:5:5:0:#0:furn_wardrobe:0:wardrobe", 5, 5), nil)
     end)
     test("switched off, the module's wraps of the game's functions pass straight through; switched on they follow again", function()
         Memory.reset() Watch.reset()
@@ -290,14 +293,14 @@ do
         Watch.installMoves()
         local sq1 = square(10, 10)
         local old = piece(sq1, { "wardrobe" })
-        Memory.observe({ key = "10,10,0:wardrobe:0", x = 10, y = 10, z = 0, type = "wardrobe", items = {}, count = 0, at = 1 }, true)
+        Memory.observe({ key = "world:10:10:0:#0:furn_wardrobe:0:wardrobe", x = 10, y = 10, z = 0, type = "wardrobe", items = {}, count = 0, at = 1 }, true)
         Hooks.off("map")
         local ok, why = pcall(function()
             eq(ISMoveableSpriteProps.pickUpMoveableInternal({}, player, sq1, old, nil, "s", true, false), made, "the game's own result")
             eq(Memory.carried[made], nil, "nothing followed while the module is off")
             Hooks.enable("map")
             local again = piece(sq1, { "wardrobe" })
-            Memory.observe({ key = "10,10,0:wardrobe:1", x = 10, y = 10, z = 0, type = "wardrobe", items = {}, count = 0, at = 1 }, true)
+            Memory.observe({ key = "world:10:10:0:#0:furn_wardrobe:1:wardrobe", x = 10, y = 10, z = 0, type = "wardrobe", items = {}, count = 0, at = 1 }, true)
             ISMoveableSpriteProps.pickUpMoveableInternal({}, player, sq1, again, nil, "s", true, false)
             assert(Memory.carried[made], "followed again once the module is on")
         end)
@@ -315,22 +318,22 @@ do
         -- B is carried, with its note.
         local sqB, sqA, sq3 = square(20, 20), square(10, 10), square(30, 30)
         local b = piece(sqB, { "crate" })
-        Memory.setFlag(Memory.observe({ key = "20,20,0:crate:0", x = 20, y = 20, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true), "note", "B")
+        Memory.setFlag(Memory.observe({ key = "world:20:20:0:#0:furn_crate:0:crate", x = 20, y = 20, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true), "note", "B")
         made = itemB
         ISMoveableSpriteProps.pickUpMoveableInternal({}, player, sqB, b, nil, "s", true, false)
         -- A is rotated: picked up (rotating), and the game puts down the first crate it finds: B's item.
         local a = piece(sqA, { "crate" })
-        Memory.setFlag(Memory.observe({ key = "10,10,0:crate:0", x = 10, y = 10, z = 0, type = "crate", items = {}, count = 0, at = 2 }, true), "note", "A")
+        Memory.setFlag(Memory.observe({ key = "world:10:10:0:#0:furn_crate:0:crate", x = 10, y = 10, z = 0, type = "crate", items = {}, count = 0, at = 2 }, true), "note", "A")
         made = itemA
         ISMoveableSpriteProps.pickUpMoveableInternal({}, player, sqA, a, nil, "s", true, true)
         placed = piece(sqA, { "crate" })
         ISMoveableSpriteProps.placeMoveableInternal({}, player, sqA, itemB, "s")
-        local here = Memory.find("10,10,0:crate:0", 10, 10)
+        local here = Memory.find("world:10:10:0:#0:furn_crate:0:crate", 10, 10)
         assert(here, "the rotated crate is remembered") eq(here.note, "A", "the rotated crate keeps its own note") eq(here.first, 2)
         -- The crate still carried (the game's item A now) is B, and goes down with B's history.
         placed = piece(sq3, { "crate" })
         ISMoveableSpriteProps.placeMoveableInternal({}, player, sq3, itemA, "s")
-        local there = Memory.find("30,30,0:crate:0", 30, 30)
+        local there = Memory.find("world:30:30:0:#0:furn_crate:0:crate", 30, 30)
         assert(there) eq(there.note, "B") eq(there.first, 1)
     end)
     test("split screen: each player's loot window is followed apart, each look its own visit", function()
@@ -343,12 +346,12 @@ do
             isDead = function() return false end, isAsleep = function() return false end } end
         local p0, p1 = local_(0), local_(1)
         Watch.tick(p0) Watch.tick(p1)
-        eq(Watch.visits[0].key, "60,60,0:crate:0") eq(Watch.visits[1].key, "70,70,0:fridge:0", "player 2's look is a visit of its own")
-        eq(Watch.visit.key, "60,60,0:crate:0", "Watch.visit stays player 1's")
+        eq(Watch.visits[0].key, "world:60:60:0:#0:furn_crate:0:crate") eq(Watch.visits[1].key, "world:70:70:0:#0:furn_fridge:0:fridge", "player 2's look is a visit of its own")
+        eq(Watch.visit.key, "world:60:60:0:#0:furn_crate:0:crate", "Watch.visit stays player 1's")
         -- Player 2 closes their window: only their visit ends.
         shown[1] = nil
         Watch.tick(p1)
-        eq(Watch.visits[1], nil) eq(Watch.visits[0].key, "60,60,0:crate:0")
+        eq(Watch.visits[1], nil) eq(Watch.visits[0].key, "world:60:60:0:#0:furn_crate:0:crate")
         getPlayerLoot = savedLoot
     end)
     -- Lab batch 9b: on a server the game asks for a container's contents and marks it explored on this client before the
@@ -383,11 +386,11 @@ do
         eq(#sent, 1) assert(sent[1] == c, "the engine is asked for the same container") eq(Watch.askedAt(c), 1000)
         Watch.tick(p)                      -- the look starts
         now = 2400 Watch.tick(p)           -- 1.4 s: past the settle wait, nothing has come
-        eq(Memory.find("80,80,0:freezer:0", 80, 80), nil, "not recorded while the reply is on its way")
+        eq(Memory.find("world:80:80:0:#0:furn_freezer:0:freezer", 80, 80), nil, "not recorded while the reply is on its way")
         -- The reply: four items at once.
         for i = 1, 4 do c.list[i] = item("Base.Peas") end
         now = 2600 Watch.tick(p)
-        local r = Memory.find("80,80,0:freezer:0", 80, 80)
+        local r = Memory.find("world:80:80:0:#0:furn_freezer:0:freezer", 80, 80)
         assert(r, "recorded once the contents are there") eq(r.count, 4)
         eq(Watch.askedAt(c), nil, "the request is let go once the contents are seen")
         restore() client = false
@@ -403,9 +406,9 @@ do
         index.requestServerItemsForContainer(c)
         Watch.tick(p)
         now = 6999 Watch.tick(p)
-        eq(Memory.find("81,80,0:crate:0", 81, 80), nil, "5,999 ms after asking: still waiting")
+        eq(Memory.find("world:81:80:0:#0:furn_crate:0:crate", 81, 80), nil, "5,999 ms after asking: still waiting")
         now = 7000 Watch.tick(p)
-        local r = Memory.find("81,80,0:crate:0", 81, 80)
+        local r = Memory.find("world:81:80:0:#0:furn_crate:0:crate", 81, 80)
         assert(r, "6,000 ms after asking: recorded") eq(r.count, 0)
         restore() client = false
     end)
@@ -420,8 +423,8 @@ do
         Watch.installAsking()
         index.requestServerItemsForContainer(c)
         now = 26000 Watch.tick(p)
-        now = 27199 Watch.tick(p) eq(Memory.find("83,80,0:freezer:0", 83, 80), nil, "inside the settle wait")
-        now = 27200 Watch.tick(p) eq(Memory.find("83,80,0:freezer:0", 83, 80).count, 0, "26 s after asking: an ordinary look")
+        now = 27199 Watch.tick(p) eq(Memory.find("world:83:80:0:#0:furn_freezer:0:freezer", 83, 80), nil, "inside the settle wait")
+        now = 27200 Watch.tick(p) eq(Memory.find("world:83:80:0:#0:furn_freezer:0:freezer", 83, 80).count, 0, "26 s after asking: an ordinary look")
         eq(Watch.askedAt(c), nil, "the request is let go")
         restore() client = false
     end)
@@ -433,8 +436,8 @@ do
         local p, restore = looking(c)
         engine() Watch.installAsking()
         Watch.tick(p)
-        now = 2199 Watch.tick(p) eq(Memory.find("82,80,0:crate:0", 82, 80), nil, "inside the settle wait")
-        now = 2200 Watch.tick(p) eq(Memory.find("82,80,0:crate:0", 82, 80).count, 0, "1,200 ms: recorded empty")
+        now = 2199 Watch.tick(p) eq(Memory.find("world:82:80:0:#0:furn_crate:0:crate", 82, 80), nil, "inside the settle wait")
+        now = 2200 Watch.tick(p) eq(Memory.find("world:82:80:0:#0:furn_crate:0:crate", 82, 80).count, 0, "1,200 ms: recorded empty")
         restore() client = false
     end)
     test("the requests held are bounded: expired ones go, and at the limit the oldest goes so the newest is held", function()
@@ -480,9 +483,9 @@ do
         getPlayerLoot = function() return nil end
         now = 3000 Watch.tick(p)
         log:setLevel("off")
-        eq(Memory.find("84,80,0:crate:0", 84, 80), nil, "nothing recorded")
+        eq(Memory.find("world:84:80:0:#0:furn_crate:0:crate", 84, 80), nil, "nothing recorded")
         local said = nil
-        for _, l in ipairs(log:recent(50, " I seen ")) do if l:find("key=84,80,0:crate:0", 1, true) then said = l end end
+        for _, l in ipairs(log:recent(50, " I seen ")) do if l:find("key=world:84:80:0:#0:furn_crate:0:crate", 1, true) then said = l end end
         assert(said, "an event line")
         assert(said:find(" askedMs=2000 ", 1, true) and said:find(" ms=2000 ", 1, true), said)
         restore() client = false
@@ -513,11 +516,11 @@ do
         Watch.installMoves()
         local sqA, sqB, sq3 = square(10, 10), square(20, 20), square(30, 30)
         local b = piece(sqB, { "crate" })
-        Memory.setFlag(Memory.observe({ key = "20,20,0:crate:0", x = 20, y = 20, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true), "note", "B")
+        Memory.setFlag(Memory.observe({ key = "world:20:20:0:#0:furn_crate:0:crate", x = 20, y = 20, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true), "note", "B")
         made = itemB
         ISMoveableSpriteProps.pickUpMoveableInternal({}, player, sqB, b, nil, "s", true, false)
         local a = piece(sqA, { "crate" })
-        Memory.setFlag(Memory.observe({ key = "10,10,0:crate:0", x = 10, y = 10, z = 0, type = "crate", items = {}, count = 0, at = 2 }, true), "note", "A")
+        Memory.setFlag(Memory.observe({ key = "world:10:10:0:#0:furn_crate:0:crate", x = 10, y = 10, z = 0, type = "crate", items = {}, count = 0, at = 2 }, true), "note", "A")
         made = itemA
         ISMoveableSpriteProps.pickUpMoveableInternal({}, player, sqA, a, nil, "s", true, true)
         -- The game could not put it down (nothing placed).
@@ -526,20 +529,20 @@ do
         -- Later, B is put down somewhere else: it is B, with B's history.
         placed = piece(sq3, { "crate" })
         ISMoveableSpriteProps.placeMoveableInternal({}, player, sq3, itemB, "s")
-        local there = Memory.find("30,30,0:crate:0", 30, 30)
+        local there = Memory.find("world:30:30:0:#0:furn_crate:0:crate", 30, 30)
         assert(there) eq(there.note, "B") eq(there.first, 1)
     end)
     test("an object leaving its square sets what is remembered of its containers gone", function()
         Memory.reset() Watch.reset()
         local sq = square(3, 4)
         local o = piece(sq, { "crate", "crate" })
-        Memory.observe({ key = "3,4,0:crate:0", x = 3, y = 4, z = 0, type = "crate", items = { Axe = 1 }, count = 1, at = 1 }, true)
-        Memory.observe({ key = "3,4,0:crate:1", x = 3, y = 4, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
+        Memory.observe({ key = "world:3:4:0:#0:furn_crate:0:crate", x = 3, y = 4, z = 0, type = "crate", items = { Axe = 1 }, count = 1, at = 1 }, true)
+        Memory.observe({ key = "world:3:4:0:#0:furn_crate:1:crate", x = 3, y = 4, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
         Watch.removed(o) Watch.removed(o)
-        eq(Memory.find("3,4,0:crate:0", 3, 4).gone, true) eq(Memory.find("3,4,0:crate:1", 3, 4).gone, true)
+        eq(Memory.find("world:3:4:0:#0:furn_crate:0:crate", 3, 4).gone, true) eq(Memory.find("world:3:4:0:#0:furn_crate:1:crate", 3, 4).gone, true)
         Watch.removed({ classes = {} }) Watch.removed(piece(square(9, 9), { "crate" }))
         -- A new one on the same square is a new container.
-        local r = Memory.observe({ key = "3,4,0:crate:0", x = 3, y = 4, z = 0, type = "crate", items = { Axe = 1 }, count = 1, at = 50 }, true)
+        local r = Memory.observe({ key = "world:3:4:0:#0:furn_crate:0:crate", x = 3, y = 4, z = 0, type = "crate", items = { Axe = 1 }, count = 1, at = 50 }, true)
         eq(r.first, 50)
     end)
     test("a transfer is looked at again only once its items have arrived", function()
@@ -549,32 +552,32 @@ do
         local crate = o.containers[1]
         local axe = crate.list[1]
         local mine = { list = {}, contains = function(self, it) for _, x in ipairs(self.list) do if x == it then return true end end return false end }
-        Memory.observe({ key = "3,4,0:crate:0", x = 3, y = 4, z = 0, type = "crate", items = { ["Base.Axe"] = 1 }, count = 1, at = 1 }, true)
+        Memory.observe({ key = "world:3:4:0:#0:furn_crate:0:crate", x = 3, y = 4, z = 0, type = "crate", items = { ["Base.Axe"] = 1 }, count = 1, at = 1 }, true)
         client = true
         -- The player's items are not on the way yet: the crate still shows the axe.
         Watch.expect(crate, "transfer", function() return Watch.arrival(mine, { axe }) end, 1000, 5000)
         now = now + 1100 Watch.rechecks()
-        eq(Memory.countOf(Memory.find("3,4,0:crate:0", 3, 4), "Base.Axe"), 1, "not confirmed: the old baseline stands")
+        eq(Memory.countOf(Memory.find("world:3:4:0:#0:furn_crate:0:crate", 3, 4), "Base.Axe"), 1, "not confirmed: the old baseline stands")
         -- It arrives: the crate is empty and the baseline is what the player left.
         table.remove(crate.list, 1) table.insert(mine.list, axe)
         now = now + 250 Watch.rechecks()
-        local r = Memory.find("3,4,0:crate:0", 3, 4)
+        local r = Memory.find("world:3:4:0:#0:furn_crate:0:crate", 3, 4)
         eq(Memory.countOf(r, "Base.Axe"), 0) eq(r.count, 0) eq(r.change, nil, "the player's own: not a change") eq(Watch.recheck, nil)
         -- Never arrives: nothing is taken, and it stops waiting.
         table.insert(crate.list, item("Base.Nails"))
         Watch.expect(crate, "transfer", function() return "none" end, 1000, 5000)
         now = now + 1100 Watch.rechecks() assert(Watch.recheck, "still waiting")
         now = now + 5000 Watch.rechecks() eq(Watch.recheck, nil)
-        eq(Memory.find("3,4,0:crate:0", 3, 4).count, 0, "nothing taken from an unconfirmed one")
+        eq(Memory.find("world:3:4:0:#0:furn_crate:0:crate", 3, 4).count, 0, "nothing taken from an unconfirmed one")
         -- Some arrived and the rest never will (the destination was full): after the wait it is taken as it stands.
         Watch.expect(crate, "transfer", function() return "some" end, 1000, 5000)
-        now = now + 1100 Watch.rechecks() eq(Memory.find("3,4,0:crate:0", 3, 4).count, 0, "waits first")
-        now = now + 5000 Watch.rechecks() eq(Memory.find("3,4,0:crate:0", 3, 4).count, 1) eq(Watch.recheck, nil)
+        now = now + 1100 Watch.rechecks() eq(Memory.find("world:3:4:0:#0:furn_crate:0:crate", 3, 4).count, 0, "waits first")
+        now = now + 5000 Watch.rechecks() eq(Memory.find("world:3:4:0:#0:furn_crate:0:crate", 3, 4).count, 1) eq(Watch.recheck, nil)
         -- In single player nothing is waited for.
         client = false
         table.insert(crate.list, item("Base.Hammer"))
         Watch.expect(crate, "transfer", function() return "some" end, 300, 0)
-        now = now + 300 Watch.rechecks() eq(Memory.find("3,4,0:crate:0", 3, 4).count, 2)
+        now = now + 300 Watch.rechecks() eq(Memory.find("world:3:4:0:#0:furn_crate:0:crate", 3, 4).count, 2)
         -- A container that is not at a fixed place is not waited for at all.
         Watch.expect({ getParent = function() return nil end, getType = function() return "floor" end, getVehiclePart = function() return nil end }, "transfer", function() return "all" end, 1, 1)
         eq(Watch.recheck, nil)
@@ -584,7 +587,7 @@ do
         local sq = square(3, 4)
         local o = piece(sq, { "garbage" }, { { item("Base.Rag"), item("Base.Rag") } })
         local bin = o.containers[1]
-        Memory.observe({ key = "3,4,0:garbage:0", x = 3, y = 4, z = 0, type = "garbage", items = { ["Base.Rag"] = 2 }, count = 2, at = 1 }, true)
+        Memory.observe({ key = "world:3:4:0:#0:furn_garbage:0:garbage", x = 3, y = 4, z = 0, type = "garbage", items = { ["Base.Rag"] = 2 }, count = 2, at = 1 }, true)
         local asked = 0
         ISInventoryPane = { onConfirmDelete = function(self, button) asked = asked + 1 return "done" end }
         Watch.installEmptying()
@@ -594,10 +597,10 @@ do
         -- Yes: the server empties it a moment later (here, at once, after the call).
         eq(ISInventoryPane.onConfirmDelete(pane, { internal = "YES" }), "done") eq(asked, 2)
         assert(Watch.recheck and Watch.recheck[bin], "waiting for it to be emptied")
-        now = now + 400 Watch.rechecks() eq(Memory.find("3,4,0:garbage:0", 3, 4).count, 2, "still full: not confirmed")
+        now = now + 400 Watch.rechecks() eq(Memory.find("world:3:4:0:#0:furn_garbage:0:garbage", 3, 4).count, 2, "still full: not confirmed")
         bin.list = {}
         now = now + 250 Watch.rechecks()
-        local r = Memory.find("3,4,0:garbage:0", 3, 4) eq(r.count, 0) eq(r.change, nil) eq(Watch.recheck, nil)
+        local r = Memory.find("world:3:4:0:#0:furn_garbage:0:garbage", 3, 4) eq(r.count, 0) eq(r.change, nil) eq(Watch.recheck, nil)
     end)
     test("split screen: a transfer by any of this machine's players moves the baseline, one by a player elsewhere does not", function()
         Memory.reset() Watch.reset()
@@ -620,7 +623,7 @@ do
         local ok, why = pcall(function()
             Watch.installTransfers()
             local crate = piece(square(3, 4), { "crate" }, { { item("Base.Axe"), item("Base.Saw"), item("Base.Nails") } }).containers[1]
-            Memory.observe({ key = "3,4,0:crate:0", x = 3, y = 4, z = 0, type = "crate", items = { ["Base.Axe"] = 1, ["Base.Saw"] = 1, ["Base.Nails"] = 1 }, count = 3, at = 1 }, true)
+            Memory.observe({ key = "world:3:4:0:#0:furn_crate:0:crate", x = 3, y = 4, z = 0, type = "crate", items = { ["Base.Axe"] = 1, ["Base.Saw"] = 1, ["Base.Nails"] = 1 }, count = 3, at = 1 }, true)
             local function bag()
                 local b = { list = {} }
                 b.getType, b.getParent, b.getVehiclePart = function() return "none" end, function() return nil end, function() return nil end
@@ -632,16 +635,16 @@ do
             -- The second player (slot 1) takes the axe: the player's own, so the baseline moves and it is no change.
             take(players[2], crate.list[1])
             now = now + 300 Watch.rechecks()
-            local r = Memory.find("3,4,0:crate:0", 3, 4)
+            local r = Memory.find("world:3:4:0:#0:furn_crate:0:crate", 3, 4)
             eq(Memory.countOf(r, "Base.Axe"), 0, "slot 1's own transfer moved the baseline") eq(r.count, 2) eq(r.change, nil)
             -- The first player the saw: the same.
             take(players[1], crate.list[1])
             now = now + 300 Watch.rechecks()
-            eq(Memory.find("3,4,0:crate:0", 3, 4).count, 1)
+            eq(Memory.find("world:3:4:0:#0:furn_crate:0:crate", 3, 4).count, 1)
             -- A player who is not one of this machine's: nothing is looked at again, the baseline stands.
             take(elsewhere, crate.list[1])
             now = now + 300 Watch.rechecks()
-            eq(Memory.find("3,4,0:crate:0", 3, 4).count, 1, "not this machine's player: not the player's own")
+            eq(Memory.find("world:3:4:0:#0:furn_crate:0:crate", 3, 4).count, 1, "not this machine's player: not the player's own")
         end)
         ISInventoryTransferAction = nil
         if not ok then error(why, 0) end
@@ -702,8 +705,8 @@ test("making room does not undo a searched building, nor finish one early", func
     local step = Memory.tidyJob() while not step() do end
     Memory.LIMIT = limit
     eq(Memory.total, 1) eq(Memory.looked(Memory.buildings.b1), 3) eq(Memory.progress(b), "partial")
-    Memory.observe(seen({ Axe = 1 }, 99, { key = "k1" }), true) eq(Memory.progress(b), "partial", "the same one again")
-    Memory.observe(seen({ Axe = 1 }, 99, { key = "k2" }), true) Memory.observe(seen({ Axe = 1 }, 99, { key = "k4" }), true) eq(Memory.progress(b), "done")
+    Memory.observe(seen({ Axe = 1 }, 99, { key = "world:1:1:0:#0:furn_c:0:crate" }), true) eq(Memory.progress(b), "partial", "the same one again")
+    Memory.observe(seen({ Axe = 1 }, 99, { key = "world:2:2:0:#0:furn_c:0:crate" }), true) Memory.observe(seen({ Axe = 1 }, 99, { key = "world:4:4:0:#0:furn_c:0:crate" }), true) eq(Memory.progress(b), "done")
 end)
 test("vehicles that are not the player's are let go of, oldest first", function()
     Memory.reset() local others = Memory.OTHERS
@@ -718,14 +721,14 @@ test("rows that make no sense are kept aside and do not stop the rest", function
     putLines("buildings", { "5", '{"id":"b1","entered":1}' })
     putLines("cells", { "true", '{"cell":"0_0"}' })
     putLines("vehicles", { '{"key":"k","cargo":7}', '{"key":"8","x":1,"y":1}' })
-    putLines("seen-0_0", { '{"key":"a","items":{"Axe":1}}', '{"at":1,"key":"k","x":1,"y":1,"z":0,"type":"crate","items":{"Axe":1},"count":1}' })
+    putLines("seen-0_0", { '{"key":"a","items":{"Axe":1}}', '{"at":1,"key":"world:1:1:0:#0:furn_c:0:crate","x":1,"y":1,"z":0,"type":"crate","items":{"Axe":1},"count":1}' })
     putLines("places", { "7", '{"name":"one","x":1,"y":1}', '{"name":"no x"}' })
     putLines("routes", { '{"name":"bad","stops":[{"name":"s"}]}', '{"name":"good","stops":[{"id":1,"name":"s","x":1,"y":1}]}' })
     -- A load, then what the next save does with the rows it set aside (the store keeps them before it writes over them), three times over.
     for _ = 1, 3 do
         Memory.load() Places.load()
         eq(Memory.total, 1) assert(Memory.buildings.b1 and Memory.vehicles["8"]) eq(#Places.list, 1) eq(#Places.routes, 1)
-        Memory.setFlag(Memory.find("k", 1, 1), "note", "n") Memory.save()
+        Memory.setFlag(Memory.find("world:1:1:0:#0:furn_c:0:crate", 1, 1), "note", "n") Memory.save()
         Places.save()
     end
     local function aside(name, n) return game.files[Store.root .. Files.path(name) .. ".damaged" .. (n or "") .. ".txt"] end
@@ -770,10 +773,10 @@ end)
 test("a row that lists its items by ID is read, and kept as the memory keeps them", function()
     wipe()
     putLines("cells", { '{"cell":"0_0"}' })
-    putLines("seen-0_0", { '{"at":12,"building":"b1","count":3,"key":"10,10,0:crate:0","items":{"Base.Axe":1,"Base.Nails":2},"type":"crate","x":10,"y":10,"z":0}' })
+    putLines("seen-0_0", { '{"at":12,"building":"b1","count":3,"key":"world:10:10:0:#0:furn_crate:0:crate","items":{"Base.Axe":1,"Base.Nails":2},"type":"crate","x":10,"y":10,"z":0}' })
     Memory.load() eq(Memory.total, 1) eq(Memory.holding({ "Base.Nails" }, 0, 0)[1].count, 2)
-    Memory.setFlag(Memory.find("10,10,0:crate:0", 10, 10), "mine", true) Memory.save() Memory.load()
-    local r = Memory.find("10,10,0:crate:0", 10, 10) eq(Memory.countOf(r, "Base.Axe"), 1) eq(r.mine, true) eq(r.count, 3)
+    Memory.setFlag(Memory.find("world:10:10:0:#0:furn_crate:0:crate", 10, 10), "mine", true) Memory.save() Memory.load()
+    local r = Memory.find("world:10:10:0:#0:furn_crate:0:crate", 10, 10) eq(Memory.countOf(r, "Base.Axe"), 1) eq(r.mine, true) eq(r.count, 3)
 end)
 test("unreadable rows are kept aside and what can be read is used; a list of cells lost altogether is found again", function()
     wipe()
@@ -789,10 +792,10 @@ test("unreadable rows are kept aside and what can be read is used; a list of cel
 end)
 test("memory is the same after saving and loading", function()
     wipe() Memory.reset()
-    Memory.observe(seen({ Axe = 2 }, 1), true) Memory.observe(seen({ Saw = 1 }, 2, { key = "far", x = 5000, y = 10 }), true)
+    Memory.observe(seen({ Axe = 2 }, 1), true) Memory.observe(seen({ Saw = 1 }, 2, { key = "world:5000:10:0:#0:furn_c:0:crate", x = 5000, y = 10 }), true)
     Memory.markBuilding("b1", "known", 1)
     local v = Memory.rememberVehicle({ key = "77", script = "Van", x = 5, y = 5, own = true })
-    Memory.observeCargo(v, "TruckBed", { key = "v77:TruckBed", type = "TruckBed", x = 5, y = 5, vehicle = "77", items = { Axe = 4 }, count = 4, at = 3 })
+    Memory.observeCargo(v, "TruckBed", { key = "vehicle:77:Van:TruckBed", type = "TruckBed", x = 5, y = 5, vehicle = "77", items = { Axe = 4 }, count = 4, at = 3 })
     Memory.save() Memory.load()
     eq(Memory.total, 2) eq(#Memory.holding({ "Saw" }, 0, 0), 1) eq(Memory.buildings.b1.seen, 2, "recounted")
     eq(Memory.holding({ "Axe" }, 0, 0)[1].count, 4, "trunk") 
@@ -987,12 +990,12 @@ test("what the game declared a container's food becomes is kept with it and read
     wipe() Memory.reset()
     Memory.observe(seen({ Ice = 2 }, 1, { becomes = { Ice = "Melted" } }), true)
     Memory.save() Memory.load()
-    eq(Memory.becomesOf(Memory.find("10,10,0:crate:0", 10, 10)).Ice, "Melted")
-    local row = { key = "k", x = 1, y = 1, type = "crate", items = { Ice = 1 }, becomes = { Ice = 5 }, at = 1 }
+    eq(Memory.becomesOf(Memory.find("world:10:10:0:#0:furn_crate:0:crate", 10, 10)).Ice, "Melted")
+    local row = { key = "world:1:1:0:#0:furn_c:0:crate", x = 1, y = 1, type = "crate", items = { Ice = 1 }, becomes = { Ice = 5 }, at = 1 }
     putLines("cells", { '{"cell":"0_0"}' })
     putLines("seen-0_0", { Json.encode(row) })
     Memory.load()
-    eq(Memory.find("k", 1, 1).becomes, nil, "a declaration that is not type to type is not kept")
+    eq(Memory.find("world:1:1:0:#0:furn_c:0:crate", 1, 1).becomes, nil, "a declaration that is not type to type is not kept")
 end)
 test("a span nobody saw is a gap of its own, once, and only when it is long enough to matter", function()
     Journal.reset()
@@ -1003,13 +1006,13 @@ test("a span nobody saw is a gap of its own, once, and only when it is long enou
     eq(Journal.session(200, 400, false).why, "unrecorded", "in single player the world did not go on without you: the game ended without a save")
     eq(Journal.gap({ why = "because", since = 1, at = 2 }, 2, nil), nil, "only the reasons the journal knows")
     eq(Journal.gap({ why = "away", since = 5, at = 2 }, 2, nil), nil)
-    local u = Journal.gap({ why = "unsynced", since = 300, at = 305, key = "1,1,0:crate:0", x = 1, y = 1, z = 0, name = "crate" }, 305, nil)
-    eq(u.key, "1,1,0:crate:0")
-    eq(Journal.gap({ why = "unsynced", since = 300, at = 310, key = "1,1,0:crate:0", x = 1, y = 1, z = 0 }, 310, nil), u, "the same container from the same last sight is one gap")
+    local u = Journal.gap({ why = "unsynced", since = 300, at = 305, key = "world:1:1:0:#0:furn_crate:0:crate", x = 1, y = 1, z = 0, name = "crate" }, 305, nil)
+    eq(u.key, "world:1:1:0:#0:furn_crate:0:crate")
+    eq(Journal.gap({ why = "unsynced", since = 300, at = 310, key = "world:1:1:0:#0:furn_crate:0:crate", x = 1, y = 1, z = 0 }, 310, nil), u, "the same container from the same last sight is one gap")
     -- A change whose interval spans 90 to 180 holds the first gap (100 to 172) but not the one of one container.
     eq(#Journal.gapsWithin(90, 180), 1) eq(Journal.gapsWithin(90, 180)[1].since, 100) eq(#Journal.gapsWithin(172, 180), 0, "a gap that ended when the interval began does not touch it")
     Journal.load(Journal.rows())
-    eq(#Journal.entries, 3, "kept") eq(Journal.entries[1].why, "away") eq(Journal.entries[2].key, "1,1,0:crate:0")
+    eq(#Journal.entries, 3, "kept") eq(Journal.entries[1].why, "away") eq(Journal.entries[2].key, "world:1:1:0:#0:furn_crate:0:crate")
     local rows = Journal.rows()
     rows[#rows + 1] = { t = "gap", at = 5, since = 1, why = "nonsense" }
     rows[#rows + 1] = { t = "transform", at = 5, since = 1, key = "k", x = 1, y = 1, became = { a = "text" } }
@@ -1087,7 +1090,7 @@ end)
 
 test("journal: a change found again from the same baseline after a crash is not entered twice", function()
     Journal.reset()
-    local rec = { key = "1,1,0:crate:0", x = 1, y = 1, z = 0, type = "crate" }
+    local rec = { key = "world:1:1:0:#0:furn_crate:0:crate", x = 1, y = 1, z = 0, type = "crate" }
     local since = 5.123456789123
     Journal.add(rec, { at = 10, since = since, added = { ["Base.Axe"] = 1 }, removed = {} }, 10, nil)
     -- Saved, and read back after a crash that kept the journal but not the container's new baseline.
@@ -1100,7 +1103,7 @@ test("journal: a change found again from the same baseline after a crash is not 
     eq(#Journal.entries, 1) eq(Journal.entries[1].at, 14) eq(Journal.entries[1].gained, 3) eq(Journal.entries[1].since, disk)
     -- A change from the next baseline is an entry of its own, as is one of another container from the same hour.
     Journal.add(rec, { at = 20, since = 14, added = {}, removed = { ["Base.Axe"] = 1 } }, 20, nil)
-    Journal.add({ key = "2,2,0:crate:0", x = 2, y = 2, z = 0, type = "crate" }, { at = 20, since = 14, added = {}, removed = { ["Base.Axe"] = 1 } }, 20, nil)
+    Journal.add({ key = "world:2:2:0:#0:furn_crate:0:crate", x = 2, y = 2, z = 0, type = "crate" }, { at = 20, since = 14, added = {}, removed = { ["Base.Axe"] = 1 } }, 20, nil)
     eq(#Journal.entries, 3)
     Journal.reset()
 end)
@@ -1109,14 +1112,14 @@ test("revisits: a revisit counted from a baseline is not counted again when the 
     Revisit.reset()
     local key = Revisit.groupKey("168/5/0", false, "kitchen", 30)
     local since = 70.123456789
-    eq(Revisit.observe(key, "b1", 100, true, "1,1,0:crate:0", since), "counted")
+    eq(Revisit.observe(key, "b1", 100, true, "world:1:1:0:#0:furn_crate:0:crate", since), "counted")
     -- The container memory on disk still holds the baseline from 70: the same revisit is found again, a day later.
     Revisit.load(Json.decode(Json.encode(Revisit.rows())))
     local disk = Json.decode(Json.encode({ since }))[1]
-    eq(Revisit.observe(key, "b1", 130, true, "1,1,0:crate:0", disk), "again")
+    eq(Revisit.observe(key, "b1", 130, true, "world:1:1:0:#0:furn_crate:0:crate", disk), "again")
     eq(Revisit.groups[key].s, 1, "counted once") eq(Revisit.scores[Revisit.scopeOf(key)].n, 1, "and scored once")
     -- From the next baseline it counts.
-    eq(Revisit.observe(key, "b1", 160, false, "1,1,0:crate:0", 100), "counted") eq(Revisit.groups[key].f, 1)
+    eq(Revisit.observe(key, "b1", 160, false, "world:1:1:0:#0:furn_crate:0:crate", 100), "counted") eq(Revisit.groups[key].f, 1)
     -- The rows in steps are the rows in one go; a revisit counted after the first step is left out whole.
     for b = 2, 900 do Revisit.observe(key, "b" .. b, 100, b % 2 == 0, "c" .. b, 50) end
     local function text(rows) local t = {} for i, r in ipairs(rows) do t[i] = Json.encode(r) end table.sort(t) return table.concat(t, "\n") end
@@ -1146,13 +1149,13 @@ test("memory: a round writes a cell as it was when its rows were taken, whatever
     end
     local ok, why = pcall(function()
         Memory.reset()
-        Memory.observe({ key = "1,1,0:crate:0", x = 1, y = 1, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
-        Memory.observe({ key = "900,900,0:crate:0", x = 900, y = 900, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
+        Memory.observe({ key = "world:1:1:0:#0:furn_crate:0:crate", x = 1, y = 1, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
+        Memory.observe({ key = "world:900:900:0:#0:furn_crate:0:crate", x = 900, y = 900, z = 0, type = "crate", items = {}, count = 0, at = 1 }, true)
         local frozen = Memory.cutBegin()
         -- Looked at after the cut: a look at each, and a third container first seen.
-        Memory.observe({ key = "1,1,0:crate:0", x = 1, y = 1, z = 0, type = "crate", items = { A = 1 }, count = 1, at = 2 }, true)
-        Memory.observe({ key = "900,900,0:crate:0", x = 900, y = 900, z = 0, type = "crate", items = { A = 1 }, count = 1, at = 2 }, true)
-        Memory.observe({ key = "902,900,0:crate:0", x = 902, y = 900, z = 0, type = "crate", items = {}, count = 0, at = 2 }, true)
+        Memory.observe({ key = "world:1:1:0:#0:furn_crate:0:crate", x = 1, y = 1, z = 0, type = "crate", items = { A = 1 }, count = 1, at = 2 }, true)
+        Memory.observe({ key = "world:900:900:0:#0:furn_crate:0:crate", x = 900, y = 900, z = 0, type = "crate", items = { A = 1 }, count = 1, at = 2 }, true)
+        Memory.observe({ key = "world:902:900:0:#0:furn_crate:0:crate", x = 902, y = 900, z = 0, type = "crate", items = {}, count = 0, at = 2 }, true)
         local step = Memory.saveJob(frozen)
         while not step() do end
         eq(counts["seen-0_0"], 1) eq(counts["seen-3_3"], 1, "the cell as it was: the container first seen since is not in it")
@@ -1260,6 +1263,25 @@ test("what the module keeps is the world's: no file is named after a character a
     Game.loaded, getGameTime, getSpecificPlayer = saved.loaded, saved.gt, saved.player
     Memory.reset() Journal.reset() Revisit.reset()
     if not ok then error(why, 0) end
+end)
+
+-- A car is told by its key id and its model, as every module tells one -------------------------------------------------
+test("two models that share a key id are two cars, and a car with no identity is not remembered", function()
+    local Cars = require "SecondNature/Map/Vehicles"
+    local function car(keyId, script)
+        return { getKeyId = function() return keyId end, getScriptName = function() return script end, getScript = function() return nil end,
+            getPartById = function() return nil end, getX = function() return 10.5 end, getY = function() return 20.5 end }
+    end
+    local saved = getTextOrNull
+    getTextOrNull = function() return nil end
+    Memory.reset()
+    local sedan, van, keyless = car(7, "Base.Sedan"), car(7, "Base.Van"), car(-1, "Base.Sedan")
+    eq(Cars.describe(sedan).key, "7:Base.Sedan") eq(Cars.describe(van).key, "7:Base.Van")
+    eq(Cars.describe(keyless), nil, "no key id, no identity") eq(Cars.remember(keyless, "test"), nil)
+    Memory.rememberVehicle(Cars.describe(sedan)) Memory.rememberVehicle(Cars.describe(van))
+    eq(Memory.total, 0) eq(Tables.count(Memory.vehicles), 2, "two cars under one key id")
+    assert(Cars.find(sedan) ~= Cars.find(van), "each finds its own record")
+    getTextOrNull = saved
 end)
 
 T.finish()

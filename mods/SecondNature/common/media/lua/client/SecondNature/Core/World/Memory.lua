@@ -1,19 +1,30 @@
--- What the player has actually seen inside containers.
+-- World/Memory: what is known about containers, and where that came from.
+--
+-- Every record carries its provenance, and each consumer takes the ones it trusts:
+--   seen  the character looked inside (this file: the records below, with what the container held)
+--   user  the player set it: labels, names, remembered bins (Memory/User, saved per person)
+--   hint  a module's inference for this session: reusable fixtures and shelves, empty verdicts (Memory/Hints, never saved)
+-- A seen record has no `prov` field (the cost of one more string in 6,000 records is real: docs/developing.md, Memory
+-- budget); `Memory.provenance(record)` gives it for any record. Map saves and searches seen records only; Autopilot's
+-- supply trips also take hints; Logistics' labels are user records.
 --
 -- A container counts as seen while its contents are on screen in the loot
 -- window, or when the player moves something in or out of it. The last contents
 -- seen are the baseline; the next time it is opened, differences are recorded as
 -- a change that happened in between. Only the latest change is kept.
-local Files = require "SecondNature/Map/Files"
-local Json = require "SecondNature/Map/Json"
+local Rows = require "SecondNature/Core/Data/Rows"
+local Json = require "SecondNature/Core/Lang/Json"
 local Log = require "SecondNature/Core/Runtime/Log"
-local log = Log.module("map")
-local Format = require "SecondNature/Map/Format"
+local log = Log.module("core")
+local Counts = require "SecondNature/Core/Lang/Counts"
+local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Work = require "SecondNature/Core/Runtime/Work"
+-- The rows are kept where they have always been, in the `map` folder of the world's data.
+local Files = Rows.at("map")
 local Memory = { cells = {}, buildings = {}, buildingList = {}, vehicles = {}, dirtyCells = {}, dirty = false, byItem = {}, itemTotals = {}, itemNewest = {}, itemNewestStale = {}, version = 0, total = 0,
     -- Basements under each building, by id; what the map is, not what was seen, so reset() leaves it.
     under = {} }
@@ -22,12 +33,24 @@ Memory.epoch = 0
 
 local CELL = 300
 
+Memory.SEEN, Memory.USER, Memory.HINT = "seen", "user", "hint"
+local SEEN_ONLY = { seen = true }
+
+-- Where a record came from: "seen" unless it says otherwise.
+function Memory.provenance(record) return record.prov or Memory.SEEN end
+
+-- Whether a consumer that takes the provenances of `accept` ({ seen = true, hint = true }; nil takes seen only) takes this record.
+function Memory.accepts(record, accept) return (accept or SEEN_ONLY)[record.prov or Memory.SEEN] == true end
+
 -- The most vehicles remembered that are not the player's.
 Memory.OTHERS = 150
 
 -- About the most containers remembered (a few more until they are next tidied). Past it, those looked into longest ago are let go,
 -- except the player's own and those left out of search. Buildings stay entered.
 Memory.LIMIT = 6000
+
+-- A square as a key of a set: "x,y,z".
+function Memory.squareKey(x, y, z) return tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) end
 
 local function cellOf(x, y) return tostring(math.floor(x / CELL)) .. "_" .. tostring(math.floor(y / CELL)) end
 
@@ -67,11 +90,7 @@ local function lineValue(part, row)
     return row
 end
 local function line(part, row) return Json.encode(lineValue(part, row)) end
-local function shallow(t)
-    local c = {}
-    for k, v in pairs(t) do c[k] = v end
-    return c
-end
+local shallow = Tables.shallow
 -- A row as it is now, to be turned into its line later: the row's own fields, and for a vehicle the cargo map and
 -- the records in it (the only tables inside a row that are changed in place; items and the rest are put in place whole).
 local function copyOf(part, row)
@@ -99,6 +118,30 @@ local function mutate(part, key)
 end
 Memory.gen = {}
 
+-- The key of a container --------------------------------------------------------------------------------------------------
+-- A remembered container is named as every module names one: Items/ContainerKey's key (`world:<x>:<y>:<z>:#<rank>:<sprite>:<slot>:<type>`,
+-- `vehicle:<key id>:<model>:<part id>`). Only what stays put is remembered: not a container in an item, a corpse, a character, the
+-- floor, one with no square, or a car's storage when the car cannot be told from another.
+local WHY = { bag = "inside an item", corpse = "corpse", player = "character" }
+
+-- key, or nil and why; then the square and the object it stands in (for a fixture).
+function Memory.keyOf(container)
+    local key, why = ContainerKey.of(nil, container)
+    if not key then return nil, (container:getType() == "floor" or not container:getParent()) and "no fixed parent" or why end
+    local kind = key:match("^(%a+):")
+    if kind ~= "world" and kind ~= "vehicle" then return nil, WHY[kind] or "not remembered" end
+    if kind == "vehicle" then return key end
+    return key, nil, ContainerKey.square(container), container:getParent()
+end
+
+-- The container a record names, now, or nil and why ("unloaded" while its square is not in the world, "missing" when it is and
+-- nothing there matches): what a module that found a record holding what it wants walks to.
+function Memory.containerOf(record)
+    local container, why = ContainerKey.resolve(nil, record.key)
+    if container then return container end
+    return nil, (why == "unloaded") and "unloaded" or "missing"
+end
+
 -- What a container holds, kept as one string when it can be: "|Base.Axe=1|Base.Nails=20|" in `held` (the names in order, a bar
 -- either side so that an item is found by its name and an equals sign), not a table of the items (which cost a table and a field
 -- each in the game, about a quarter of all a remembered container costs: docs/developing.md, Memory budget). A table is the one
@@ -110,13 +153,13 @@ local NAMES = "|([^|=]+)="
 function Memory.itemsOf(record)
     local held = record.held
     if not held then return record.items end
-    return Format.unpackCounts(held)
+    return Counts.unpackCounts(held)
 end
 -- How many of an item (0 if none).
 function Memory.countOf(record, item)
     local held = record.held
     if not held then return record.items[item] or 0 end
-    return Format.packedCount(held, item)
+    return Counts.packedCount(held, item)
 end
 -- The count of one item in many records: made once for the item, it finds the count with one pattern match and one tonumber where
 -- Memory.countOf builds a needle and does a find, a match and a tonumber each time. A reader that asks of every record holding an
@@ -133,7 +176,7 @@ end
 -- How many kinds of item.
 function Memory.itemCount(record)
     local held = record.held
-    if held then return Format.packedSize(held) end
+    if held then return Counts.packedSize(held) end
     local n = 0
     for _ in pairs(record.items or {}) do n = n + 1 end
     return n
@@ -150,7 +193,7 @@ local function packChange(change)
     local out = {}
     for k, v in pairs(change) do out[k] = v end
     for _, f in ipairs(CHANGE_MAPS) do
-        if type(change[f]) == "table" then out[f] = Format.packCounts(change[f]) or change[f] end
+        if type(change[f]) == "table" then out[f] = Counts.packCounts(change[f]) or change[f] end
     end
     return out
 end
@@ -164,7 +207,7 @@ function Memory.changeOf(record)
     local out = {}
     for k, v in pairs(change) do out[k] = v end
     for _, f in ipairs(CHANGE_MAPS) do
-        if type(change[f]) == "string" then out[f] = Format.unpackCounts(change[f]) end
+        if type(change[f]) == "string" then out[f] = Counts.unpackCounts(change[f]) end
     end
     return out
 end
@@ -189,7 +232,7 @@ end
 function Memory.compact(record)
     local items = record.items
     if type(items) == "table" then
-        local packed = Format.packCounts(items)
+        local packed = Counts.packCounts(items)
         if packed then record.held, record.items = packed, nil end
     end
     if type(record.change) == "table" then record.change = packChange(record.change) end
@@ -511,15 +554,20 @@ end
 -- one step (Kahlua has no `next`), which is looked at `Memory.HOLDING_STEP` records a step (a distance each, no string work); what each of the
 -- nearest holds is counted at the end, for those rows only. If a record comes or goes meanwhile (Memory.version) it starts again.
 Memory.HOLDING_STEP = 100
-function Memory.holdingJob(types, x, y, limit)
+-- `opts.accept` is the provenances taken (seen only, when it is not given), `opts.radius` the farthest a record may be and `opts.z` the
+-- one floor it may be on. `opts.resume`: records written meanwhile do not start it again (the caller checks what it gets: a record
+-- may be gone, a container moved), so a busy memory cannot starve it.
+function Memory.holdingJob(types, x, y, limit, opts)
     limit = limit or 60
+    opts = opts or {}
+    local accept, radius, floor = opts.accept, opts.radius, opts.z
     local job = { rows = nil, total = 0 }
     local ti, pool, at, seen, total, best, version
     local function restart() ti, pool, at, seen, total, best, version = 1, nil, 1, {}, 0, {}, Memory.version end
     restart()
     job.step = function()
         if job.rows then return true end
-        if version ~= Memory.version then restart() end
+        if version ~= Memory.version and not opts.resume then restart() end
         local item = types[ti]
         if item == nil then
             -- What each of the nearest holds, counted for them only.
@@ -549,10 +597,10 @@ function Memory.holdingJob(types, x, y, limit)
         for i = at, last do
             local record = pool[i]
             local key = record.key
-            if #types == 1 or not seen[key] then
+            local d = Geom.dist(x, y, record.x, record.y)
+            if (#types == 1 or not seen[key]) and Memory.accepts(record, accept) and (not radius or d <= radius) and (not floor or record.z == floor) then
                 if #types > 1 then seen[key] = true end
                 total = total + 1
-                local d = Geom.dist(x, y, record.x, record.y)
                 local n = #best
                 if n < limit or d < best[n].d then
                     -- Its place among the nearest so far, found by halving (a record at a time, the first sixty or so go in at once).
@@ -574,8 +622,8 @@ function Memory.holdingJob(types, x, y, limit)
 end
 
 -- The same at once, for a caller that is not in a job (a test).
-function Memory.holding(types, x, y, limit)
-    local job = Memory.holdingJob(types, x, y, limit)
+function Memory.holding(types, x, y, limit, opts)
+    local job = Memory.holdingJob(types, x, y, limit, opts)
     while not job.step() do end
     return job.rows, job.total
 end
@@ -801,6 +849,8 @@ local function heldOk(row) return row.held == nil or type(row.held) == "string" 
 local function restored(row, cargo)
     if not heldOk(row) then return nil end
     if type(row.key) ~= "string" or type(row.x) ~= "number" or type(row.y) ~= "number" or type(row.type) ~= "string" then return nil end
+    -- A key the one grammar cannot read (a row of an older shape) is not a container this memory can find again: the store keeps it aside.
+    if not ContainerKey.parse(row.key) then return nil end
     if type(row.held) == "string" then
         row.items = {}
         for item, n in string.gmatch(row.held, "([^=|]+)=(%d+)") do row.items[intern(item)] = tonumber(n) end
@@ -819,6 +869,8 @@ local function restored(row, cargo)
     end
     if type(row.at) ~= "number" then row.at = 0 end
     if row.playerMade ~= nil and row.playerMade ~= true then row.playerMade = nil end
+    -- What the file holds was seen: a row that says otherwise (a hint is never saved, a user record has a file of its own) is not.
+    row.prov = nil
     if row.epoch ~= nil and not Num.integer(row.epoch, 0, 1e6) then row.epoch = nil end
     if row.rs ~= nil and not Num.integer(row.rs, 0, 1e6) then row.rs = nil end
     -- Only a table of type names to type names; anything else is not what the game declared.
@@ -1012,7 +1064,7 @@ end
 -- by its items, a vehicle by the cargo it carries, the rest a few fields. Walking past a row, or ending a part, is one.
 -- A map of items kept as the string it is stored in, or as a table: how many kinds.
 local function mapKinds(v)
-    if type(v) == "string" then return Format.packedSize(v) end
+    if type(v) == "string" then return Counts.packedSize(v) end
     if type(v) ~= "table" then return 0 end
     local n = 0
     for _ in pairs(v) do n = n + 1 end
@@ -1278,29 +1330,6 @@ end
 -- was counted is not let go by that run.
 Memory.TIDY_DROP = 12
 
--- Numbers in order, by merging runs that double in length (no recursion, n log n whatever the order they come in: the game's
--- table.sort is a quicksort on the first element, n squared on a list already in order, as the days of a table can come).
-local function ascending(list)
-    local n, width, from, to = #list, 1, list, {}
-    while width < n do
-        local i = 1
-        while i <= n do
-            local mid, last = math.min(i + width, n + 1), math.min(i + 2 * width, n + 1)
-            local a, b, k = i, mid, i
-            while a < mid and b < last do
-                if from[a] <= from[b] then to[k] = from[a] a = a + 1 else to[k] = from[b] b = b + 1 end
-                k = k + 1
-            end
-            while a < mid do to[k] = from[a] a, k = a + 1, k + 1 end
-            while b < last do to[k] = from[b] b, k = b + 1, k + 1 end
-            i = i + 2 * width
-        end
-        from, to = to, from
-        width = width * 2
-    end
-    return from
-end
-Memory.ascending = ascending -- the tests read it
 
 function Memory.tidyJob()
     local excess = Memory.total - Memory.LIMIT
@@ -1382,7 +1411,7 @@ function Memory.tidyJob()
                 for day = low, high do if byDay[day] then days[#days + 1] = day end end
             else
                 for day in pairs(byDay) do days[#days + 1] = day end
-                days = ascending(days)
+                days = Sort.sort(days, Sort.lower, nil)
             end
             return false
         end

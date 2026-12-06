@@ -8,7 +8,7 @@ local test, eq = T.test, T.eq
 T.quietLog()
 
 test("records and buildings the real modules made are read through their accessors (a record keeps its items, a building its rooms, as one string)", function()
-    local Memory, World = require "SecondNature/Map/Memory", require "SecondNature/Map/World"
+    local Memory, World = require "SecondNature/Core/World/Memory", require "SecondNature/Core/World/Buildings"
     local function list(rows) return { size = function() return #rows end, get = function(_, i) return rows[i + 1] end } end
     local function room(name) return { getName = function() return name end, getZ = function() return 0 end } end
     local def = { getRooms = function() return list({ room("kitchen"), room("bedroom"), room("kitchen") }) end,

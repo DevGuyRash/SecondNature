@@ -35,13 +35,14 @@ Files under `Zomboid/Lua/SecondNature/logistics/` (each `Store` file is two copi
 | File | What | Owner |
 |---|---|---|
 | `categories` | the player's item categories (`categories`, `nextId`) | none (shared by every world) |
-| `<world key>/<player key>/state` | `containerLabels`, `itemLabels`, `storage` (vehicle part names and fill order), `keep`, `keepTypes`, `vehicle`, `checklist` (the loot list), `trip`, `trash` (remembered bins) | `Owner.world()` and `Owner.player(character)`: labels and setups outlive a survivor |
+| `<world key>/<player key>/state` | `itemLabels`, `keep`, `keepTypes`, `vehicle`, `checklist` (the loot list), `trip` (the container fields are in `memory/`) | `Owner.world()` and `Owner.player(character)`: labels and setups outlive a survivor |
+| `memory/<world key>/<player key>` (in the core's own folder, `Zomboid/Lua/SecondNature/memory/`) | the player's records of containers (`World/Memory/User`, provenance `user`, `{ v = 1 }` through `Core/Data/Schema`): `labels` (`containerLabels` of the old state), `details` (`storage`: the name and fill order of a container) and `bins` (`trash`: remembered bins and their capacity), each by container key | the same |
 | `<world key>/<player key>/setups` | saved job setups and presets (at most 32) and the last job | the same |
 | `<world key>/<player key>/recovery` | the receipts of personal gear a clean-up left staged | the same |
 | `window-<player number>` | where the Logistics window was left (`x`, `y`, `width`, `height`) | the player number |
 | `../log/logistics/` | the module's log (the core log: `log-1.txt` to `log-5.txt`, `index.txt`) | none |
 
-The keys of `containerLabels`, `storage` and the other maps of the `state` file name a container in the grammar of `Core/Items/ContainerKey` (`world:<x>:<y>:<z>:#<rank>:<sprite>:<slot>:<type>`, `corpse:...`, `bag:<item id>`, `vehicle:<key id>:<model>:<part id>`); moving the code into the core changed no key, so no step was needed and every saved label still resolves. The `recovery` file's receipts keep the same identity as an anchor (point, sprite, index, slot, type), which `ContainerKey.resolve` still reads. Logistics keeps nothing in a character's mod data and sends nothing to a server. Its files are created at version 1; a later release that changes a shape adds a `steps` entry to the file's spec (`App.lua`, `Recovery.lua`, `MainWindow.lua`).
+The keys of the `labels`, `details` and `bins` fields of the `memory` file (they were `containerLabels`, `storage` and `trash` of the `state` file) name a container in the grammar of `Core/Items/ContainerKey` (`world:<x>:<y>:<z>:#<rank>:<sprite>:<slot>:<type>`, `corpse:...`, `bag:<item id>`, `vehicle:<key id>:<model>:<part id>`); moving the code into the core changed no key, so no step was needed and every saved label still resolves. The `recovery` file's receipts keep the same identity as an anchor (point, sprite, index, slot, type), which `ContainerKey.resolve` still reads. Logistics keeps nothing in a character's mod data and sends nothing to a server. Its files are created at version 1; a later release that changes a shape adds a `steps` entry to the file's spec (`App.lua`, `Recovery.lua`, `MainWindow.lua`).
 
 ### Map
 

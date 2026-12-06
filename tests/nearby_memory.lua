@@ -3,7 +3,7 @@
 -- Expected values are worked out by hand from the stand-ins below (one hammer-holding record, one axe, one record not loaded).
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
 local created = {}
-InventoryItemFactory = { CreateItem = function(fullType) created[#created + 1] = fullType return { fullType = fullType } end }
+instanceItem = (function(fullType) created[#created + 1] = fullType return { fullType = fullType } end)
 local rows, steps = nil, 0
 local loaded = { ["record:hammer"] = { sq = "square-h" } }
 package.loaded["SecondNature/Core/World/Memory"] = {

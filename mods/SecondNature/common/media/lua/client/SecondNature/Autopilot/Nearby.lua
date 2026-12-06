@@ -487,7 +487,7 @@ local function remembered(player, want, kind, origin, radius, hints)
         local key = kind .. "|" .. fullType
         if judged[key] == nil and fresh < NEW_TYPES then
             fresh = fresh + 1
-            local ok, item = pcall(function() return InventoryItemFactory.CreateItem(fullType) end)
+            local ok, item = pcall(function() return instanceItem(fullType) end)
             judged[key] = ok and item ~= nil and Wants.matching(player, item, {want}) ~= nil
         end
         if judged[key] then types[#types + 1] = fullType end

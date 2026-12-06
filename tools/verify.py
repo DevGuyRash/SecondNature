@@ -434,7 +434,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("consumable-contracts", "consumables.lua"), ("supply-policy-contracts", "supply_policy.lua"),
                          ("water-source-contracts", "water_sources.lua"), ("fluid-transfer-contracts", "fluid_transfers.lua"),
                          ("pain-policy", "pain_care.lua"), ("pain-supplies", "pain_supplies.lua"),
-                         ("pain-journey", "pain_journey.lua"), ("nearby-contracts", "nearby.lua"), ("scan-autopilot", "scan_autopilot.lua"),
+                         ("pain-journey", "pain_journey.lua"), ("nearby-contracts", "nearby.lua"), ("nearby-memory", "nearby_memory.lua"), ("scan-autopilot", "scan_autopilot.lua"),
                          ("places", "places.lua"), ("places-trip", "places_trip.lua"),
                          ("outdoors", "outdoors.lua"), ("outdoors-trip", "outdoors_trip.lua"), ("forecast", "forecast.lua"),
                          ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"), ("receipt-durable", "receipt_durable.lua"), ("receipt-origin", "receipt_origin.lua"), ("grid-square", "grid_square.lua")) + CORE_SUITES + LOGISTICS_SUITES + LOGISTICS_PLAIN_SUITES + DEFENSE_SUITES:
@@ -541,7 +541,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-consumable-contracts", "consumables.lua"),
                                      ("native-water-source-contracts", "water_sources.lua"),
                                      ("native-fluid-transfer-contracts", "fluid_transfers.lua"),
-                                     ("native-nearby-contracts", "nearby.lua"), ("native-scan-autopilot", "scan_autopilot.lua"),
+                                     ("native-nearby-contracts", "nearby.lua"), ("native-nearby-memory", "nearby_memory.lua"), ("native-scan-autopilot", "scan_autopilot.lua"),
                                      ("native-places", "places.lua"), ("native-places-trip", "places_trip.lua"),
                                      ("native-outdoors", "outdoors.lua"), ("native-outdoors-trip", "outdoors_trip.lua"),
                                      ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"), ("native-receipt-durable", "receipt_durable.lua"), ("native-receipt-origin", "receipt_origin.lua"), ("native-grid-square", "grid_square.lua"))\

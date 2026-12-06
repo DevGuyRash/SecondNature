@@ -7,6 +7,7 @@
 local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Consumables = require "SecondNature/Autopilot/Consumables"
 local Find = require "SecondNature/Core/Items/Find"
+local Memory = require "SecondNature/Core/World/Memory"
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local Fluids = require "SecondNature/Autopilot/Fluids"
 local Storage = require "SecondNature/Autopilot/Storage"
@@ -474,6 +475,47 @@ function Nearby.routeEvidence(player,origin,radius,area)
 end
 
 -- memory: the survivor's Hints table, for looked-empty verdicts and the walk's progress.
+-- Containers the character looked into before (World/Memory, provenance `seen`) that held what a registered want matches, as the
+-- entries a trip is chosen from: found beyond the scan's reach, loaded again now. The want judges items, memory holds types: each
+-- type is judged once by an item made of it (a few new types a call), and the records are read a few steps a call (a budget:
+-- the answer waits for the next call when it is not done). Only a loaded container the game still lets the survivor use comes back.
+local judged = {}
+local NEW_TYPES, HOLDING_STEPS = 30, 5
+local function remembered(player, want, kind, origin, radius, hints)
+    local types, fresh = {}, 0
+    for fullType in pairs(Memory.byItem) do
+        local key = kind .. "|" .. fullType
+        if judged[key] == nil and fresh < NEW_TYPES then
+            fresh = fresh + 1
+            local ok, item = pcall(function() return InventoryItemFactory.CreateItem(fullType) end)
+            judged[key] = ok and item ~= nil and Wants.matching(player, item, {want}) ~= nil
+        end
+        if judged[key] then types[#types + 1] = fullType end
+    end
+    if #types == 0 then return {} end
+    local pending = hints.holding
+    if not pending or pending.kind ~= kind then
+        pending = {kind = kind, job = Memory.holdingJob(types, origin:getX(), origin:getY(), 5, {radius = normalizedRadius(radius) + 40, z = origin:getZ()})}
+        hints.holding = pending
+    end
+    for _ = 1, HOLDING_STEPS do
+        if pending.job.step() then break end
+    end
+    if not pending.job.rows then return {} end
+    hints.holding = nil
+    local entries = {}
+    for _, row in ipairs(pending.job.rows) do
+        local container = Memory.containerOf(row.record)
+        local square = container and Find.squareOf(container)
+        if square and Find.permitted(player, square) then
+            entries[#entries + 1] = {square = square, key = row.record.key, container = container, unknown = true, outdoor = true,
+                building = row.record.building}
+        end
+    end
+    return entries
+end
+
+Nearby.remembered = remembered
 function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWorldWater, rejectedItems, memory)
     local want = Wants.get(kind)
     if kind ~= "food" and kind ~= "water" and kind ~= "literature" and kind ~= "pain" and not want then return nil end
@@ -603,6 +645,11 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     if recheck then return recheck end
     local out = stock(outside) or blindOut(snapshot.unknownTargets) or blindOut(due)
     if out then return out end
+    -- Nothing near: a container seen before to hold it (a registered want only: the other needs read their own lists).
+    if want then
+        local hit = blind(remembered(player, want, kind, originSquare, radius, memory))
+        if hit then return hit end
+    end
     -- Nothing in the loaded place has what is needed: walk its rooms (Explore.next), then, if the
     -- option is on and going out is allowed, the other buildings near its doors.
     local function found() return known(listed()) or blind(snapshot.unknownTargets) end

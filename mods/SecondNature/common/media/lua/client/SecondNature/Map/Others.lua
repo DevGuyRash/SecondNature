@@ -341,7 +341,9 @@ function Others.rowsJob()
     end, out
 end
 
-local finite = require("SecondNature/Core/Lang/Num").finite
+local Num = require("SecondNature/Core/Lang/Num")
+-- Strictly inside the saved-data limit: a stamp of exactly Num.LIMIT is not one.
+local function finite(v) return Num.finite(v) and v < Num.LIMIT and v > -Num.LIMIT end
 
 -- Pairs of numbers, each from <= to, no more than the most kept.
 local function spansOk(s)

@@ -11,6 +11,7 @@ local Sort = require "SecondNature/Core/Lang/Sort"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Look = require "SecondNature/Autopilot/Look"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local MoodleClock = {}
 
@@ -148,13 +149,13 @@ end
 
 -- How far through its tiers a moodle is, 0 just showing to 1 at its worst.
 function MoodleClock.severity(level, value, lines, falling)
-    if not lines or not value then return math.max(0, math.min(1, level / 4)) end
+    if not lines or not value then return Num.clamp(level / 4, 0, 1) end
     local here, nextLine = lines[level], lines[level + 1]
     -- The last tier runs to the end of the scale: 0 for a falling value, or as
     -- far past its line as the third tier was wide.
     nextLine = nextLine or (falling and 0 or here + (here - lines[3]))
     local within = nextLine ~= here and (value - here) / (nextLine - here) or 1
-    return math.max(0, math.min(1, (level - 1 + math.max(0, math.min(1, within))) / 4))
+    return Num.clamp((level - 1 + Num.clamp(within, 0, 1)) / 4, 0, 1)
 end
 
 -- Every moodle type the game has, each with its clock where one is known:

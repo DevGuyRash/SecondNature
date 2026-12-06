@@ -24,6 +24,7 @@ local Control = require "SecondNature/Core/Body/Control"
 local Actions = require "SecondNature/Core/Body/Actions"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Num = require "SecondNature/Core/Lang/Num"
 local hypot = Geom.hypot -- the core's one implementation, bound once for the hot loops
 
 local OWNER = "defense"
@@ -476,7 +477,7 @@ function Motor.equipRemaining(m, player)
         else
             seconds = running and ticks / Motor.TICKS or Motor.seconds(action)
         end
-        if running then seconds = seconds * (1 - math.max(0, math.min(1, action:getJobDelta()))) end
+        if running then seconds = seconds * (1 - Num.clamp(action:getJobDelta(), 0, 1)) end
         remaining = remaining + seconds
         if action == m.action.action then return remaining end
     end

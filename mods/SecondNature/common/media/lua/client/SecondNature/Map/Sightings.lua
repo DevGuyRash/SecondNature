@@ -157,7 +157,9 @@ function Sightings.rowsJob()
 end
 
 local function whole(v, lo, hi) return type(v) == "number" and v == floor(v) and v >= lo and v <= hi end
-local finite = require("SecondNature/Core/Lang/Num").finite
+local Num = require("SecondNature/Core/Lang/Num")
+-- Strictly inside the saved-data limit: a stamp of exactly Num.LIMIT is not one.
+local function finite(v) return Num.finite(v) and v < Num.LIMIT and v > -Num.LIMIT end
 
 function Sightings.accept(row)
     if row.t == "cell" and whole(row.cx, 0, 100000) and whole(row.cy, 0, 99999) and whole(row.n, 1, 99) and finite(row.at) and finite(row.from) and row.from <= row.at then return row end

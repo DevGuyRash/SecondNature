@@ -99,7 +99,8 @@ local function boxFar(list, b, x, y, best)
     if not best then return false end
     local dx = math.max(list[b + 2] - x, 0, x - list[b + 4])
     local dy = math.max(list[b + 3] - y, 0, y - list[b + 5])
-    return Geom.hypot(dx, dy) > best + 1e-7
+    local reach = best + 1e-7
+    return Geom.hypot2(dx, dy) > reach * reach
 end
 
 -- Progress along the leg: nearest point, the lowest score over every segment. The penalty is never negative, so a segment cannot

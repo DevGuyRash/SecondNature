@@ -4,7 +4,7 @@ local THRESHOLD, SAMPLE_GAP, WORN_OFF_MS, CLEAN_EPISODE_MS, ACK_MS = 10, 2000, 1
 local phases = {initial=true, submitted=true, active=true, wornOff=true, legacy=true, uncertain=true}
 
 local Safe = require "SecondNature/Core/Lang/Safe"
-local finite = require("SecondNature/Core/Lang/Num").finite
+local finite = require("SecondNature/Core/Lang/Num").number
 local function number(v) return finite(v) and v >= 0 end
 local function read(player)
     local ok, pain, effect, delta, intox, sedative = pcall(function()

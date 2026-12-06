@@ -1,3 +1,4 @@
+local Num = require "SecondNature/Core/Lang/Num"
 -- Plane geometry on the world's axes: +x is east, +y is south, one tile is one metre. Angles run clockwise on the
 -- map from east, so sector 1 is east and sector 3 of 8 is south.
 local Geom = {}
@@ -11,6 +12,9 @@ function Geom.dist2(x1, y1, x2, y2)
     return dx * dx + dy * dy
 end
 
+-- The squared length of the offset (dx, dy): for a caller that only compares a distance with a limit (compare against limit * limit).
+function Geom.hypot2(dx, dy) return dx * dx + dy * dy end
+
 -- The length of the offset (dx, dy).
 function Geom.hypot(dx, dy) return math.sqrt(dx * dx + dy * dy) end
 
@@ -21,7 +25,7 @@ function Geom.project(px, py, ax, ay, bx, by)
     local dx, dy = bx - ax, by - ay
     local len2 = dx * dx + dy * dy
     local t = 0
-    if len2 > 0 then t = math.max(0, math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) end
+    if len2 > 0 then t = Num.clamp(((px - ax) * dx + (py - ay) * dy) / len2, 0, 1) end
     local x, y = ax + t * dx, ay + t * dy
     return Geom.dist(px, py, x, y), x, y, t
 end

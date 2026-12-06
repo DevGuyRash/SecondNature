@@ -25,6 +25,7 @@ local Nearby = {}
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Num = require "SecondNature/Core/Lang/Num"
 local snapshots, offFloor, neighbourCache = {}, {}, {}
 
 local key = Grid.key
@@ -34,7 +35,7 @@ local function permitted(player, square, loot) return Find.permitted(player, squ
 local function normalizedRadius(radius)
     radius = tonumber(radius) or 10
     if radius ~= radius then radius = 10 end
-    return math.max(1, math.min(50, math.floor(radius)))
+    return Num.clamp(math.floor(radius), 1, 50)
 end
 
 local function usableWater(object)

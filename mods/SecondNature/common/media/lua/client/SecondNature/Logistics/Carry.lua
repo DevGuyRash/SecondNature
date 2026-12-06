@@ -3,6 +3,7 @@ local Capacity = require "SecondNature/Core/Items/Capacity"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local log = Log.module("logistics")
 local call = Safe.call
@@ -109,7 +110,7 @@ end
 
 local function storage(item, container, free)
     local largest, accepts = call(item, "getMaxItemSize") or 0, {}
-    return {item = item, free = free, reduction = math.max(0, math.min(1, (call(item, "getWeightReduction") or 0) / 100)),
+    return {item = item, free = free, reduction = Num.clamp((call(item, "getWeightReduction") or 0) / 100, 0, 1),
         accepts = function(load)
             if accepts[load.kind] == nil then
                 accepts[load.kind] = (largest <= 0 or load.weight <= largest) and call(container, "isItemAllowed", load.item) == true

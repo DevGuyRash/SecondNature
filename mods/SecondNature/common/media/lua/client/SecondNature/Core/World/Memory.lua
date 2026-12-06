@@ -1388,7 +1388,7 @@ function Memory.tidyJob()
                 for _, record in pairs(Memory.cells[key] or {}) do
                     -- (An hour that is not a number, or not a finite one, cannot be put on a day: that container is not let go.)
                     local at = record.at
-                    if loose(record) and Num.finite(at, -math.huge, math.huge) then
+                    if loose(record) and Num.number(at) then
                         local day = math.floor(record.at / 24)
                         local list = byDay[day]
                         if not list then list = {} byDay[day] = list end

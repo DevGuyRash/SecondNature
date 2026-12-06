@@ -161,8 +161,7 @@ function Control.move(body, module, how)
     if not ok then return false, held end
     local d = drive(body)
     local dx, dy = how and Num.of(how.dx, 0) or 0, how and Num.of(how.dy, 0) or 0
-    local length = Geom.hypot(dx, dy)
-    if not how or length == 0 then
+    if not how or Geom.hypot2(dx, dy) == 0 then
         if d.walking then set(body, "setAutoWalk", false) end
         d.walking = nil
         return true

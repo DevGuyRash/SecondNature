@@ -133,7 +133,7 @@ local function moodle(data, name)
 end
 
 local function real(number)
-    return Num.finite(number, -math.huge, math.huge)
+    return Num.number(number)
 end
 
 local function settings(skill)

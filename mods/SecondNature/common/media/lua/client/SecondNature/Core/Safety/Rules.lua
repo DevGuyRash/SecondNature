@@ -24,6 +24,7 @@ local Facts = require "SecondNature/Core/Safety/Facts/GameFacts"
 local Measured = require "SecondNature/Core/Safety/Facts/Measured"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Rules = {}
 Rules.facts = Facts
@@ -718,9 +719,9 @@ function Rules.climbing(climb, t, R)
         by, come = c.check, c.reached
     end
     out.from, out.by, out.still = math.max(0, -into), by - into, c.still - into
-    local gone = math.max(0, math.min(1, into / by))
+    local gone = Num.clamp(into / by, 0, 1)
     out.come = come * (1 - gone)
-    out.rest = (c.travel - come) * (1 - (c.still > by and math.max(0, math.min(1, (into - by) / (c.still - by))) or 1))
+    out.rest = (c.travel - come) * (1 - (c.still > by and Num.clamp((into - by) / (c.still - by), 0, 1) or 1))
     return out
 end
 
@@ -835,7 +836,7 @@ function Rules.travel(c, gait, e, seconds)
             if fresh < seconds then return math.max(0, boundary - tired * (seconds - fresh)) end
         end
     end
-    return math.max(0, math.min(1, e - rate * seconds))
+    return Num.clamp(e - rate * seconds, 0, 1)
 end
 
 -- IsoGameCharacter.calculateCombatSpeed: 0.8 x the weapon's BaseSpeed (x 0.77 for a
@@ -962,7 +963,7 @@ end
 function Rules.damage(minDamage, maxDamage, level, R, mods)
     R = R or Rules.doom
     mods = mods or {}
-    level = math.max(0, math.min(10, level or 0))
+    level = Num.clamp(level or 0, 0, 10)
     local lo, hi = minDamage or 0, maxDamage or 0
     local blow = (lo + hi) / 2 * (mods.roll or 1)
     if mods.oneHanded and hi > lo then blow = blow - lo end
@@ -1237,7 +1238,7 @@ function Rules.shoveKnock(c)
     c = c or {}
     local p = shoveOdds[1] - shoveOdds[9] * (c.endurance or 0) - shoveOdds[10] * (c.heavy or 0)
         - shoveOdds[11] * (c.panic or 0) + shoveOdds[12] * (c.strength or 5)
-    return math.max(0, math.min(1, math.floor(p) / 100))
+    return Num.clamp(math.floor(p) / 100, 0, 1)
 end
 
 -- A weapon blow's critical chance (0..1) with a weapon of critical chance `crit` (percent): `c` as Rules.combatSpeed's,
@@ -1268,7 +1269,7 @@ end
 function Rules.visionRadius(light, rain, fog, sight, worn, eating)
     -- (updateVisionRadius loads 2.5 and 7 for rain and fog, 5 for darkness twice, then 10 and 20 for the clamp;
     -- getVisionRadiusAdjusted 20, then 1.75 and 0.35 for eagle and poor eyes.)
-    local dark = (1 - math.max(0, math.min(1, light or 1))) * vision[3]
+    local dark = (1 - Num.clamp(light or 1, 0, 1)) * vision[3]
     local r = visionBy[1] - math.max(dark, vision[1] * (rain or 0) + vision[2] * (fog or 0))
     if sight == 1 then r = r * visionBy[2] elseif sight == 3 then r = r * visionBy[3] end
     r = r / (worn or 1)
@@ -1290,7 +1291,7 @@ function Rules.spotScore(w, p, x, y, z, light, cover, sneaking, movement, doom, 
     local d = Geom.hypot(dx, dy)
     if d > p.view then return 0 end
     local a = math.min(f[9] * d, p.viewMax)
-    local score = f[1] * math.min(1, math.max(0, light)) / (1 + f[6] * math.abs(z - w.z))
+    local score = f[1] * Num.clamp(light, 0, 1) / (1 + f[6] * math.abs(z - w.z))
     if not forced and a > f[11] then
         local dot = doom and 1 or (dx * w.lx + dy * w.ly) / d
         if dot < f[12] then return 0

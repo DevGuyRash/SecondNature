@@ -15,7 +15,7 @@ local supplies = {literature=true, food=true, pain=true, water=true}
 local function isSupply(kind) return supplies[kind] == true or Wants.get(kind) ~= nil end
 
 -- (Times are milliseconds of the clock, past Num.LIMIT: only NaN and infinity are not readings.)
-local function finite(n) return Num.finite(n, -math.huge, math.huge) end
+local function finite(n) return Num.number(n) end
 
 local function static(target,kind)
     if type(target) ~= "table" or not target.object or not target.square

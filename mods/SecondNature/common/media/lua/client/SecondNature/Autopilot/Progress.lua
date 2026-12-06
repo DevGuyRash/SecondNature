@@ -1,10 +1,11 @@
 local Text = require "SecondNature/Core/Lang/Text"
+local Num = require "SecondNature/Core/Lang/Num"
 local Progress = {}
 
 local function sample(level, current, required, total)
     local capped = level >= 10
     return {level=level, current=capped and 0 or math.max(0, current), required=capped and 0 or required,
-        fraction=capped and 1 or math.max(0, math.min(1, required > 0 and current / required or 0)),
+        fraction=capped and 1 or Num.clamp(required > 0 and current / required or 0, 0, 1),
         total=total, capped=capped}
 end
 

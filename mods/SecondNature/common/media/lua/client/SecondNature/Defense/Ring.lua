@@ -286,7 +286,7 @@ function Ring:paint()
         local c = look.color
         local mark = look.shape == "mark"
         -- (Nearer is brighter; one about to be at the survivor thicker, and pulsing.)
-        local alpha = Ring.OPACITY * (mark and 0.5 or math.max(0.55, math.min(1, 1.15 - w.nearest / 40)))
+        local alpha = Ring.OPACITY * (mark and 0.5 or Num.clamp(1.15 - w.nearest / 40, 0.55, 1))
         local soon = not mark and (w.activity == "attack" or w.ttc < Ring.SOON)
         if soon then
             alpha = alpha * (0.7 + 0.3 * pulse)

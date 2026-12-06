@@ -10,6 +10,7 @@ local Clock = require "SecondNature/Core/Runtime/Clock"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Lines = { CACHE_MS = 500, FAR = -100000 }
 
@@ -78,7 +79,7 @@ local function keepNative(name, ...)
         -- unfilled part in grey and the filled part (w x fill, rounded down), both two pixels short.
         local x, y, w, h, fill = a[1], a[2], a[3], a[4], a[5]
         if type(x) ~= "number" or type(y) ~= "number" or type(w) ~= "number" or type(h) ~= "number" or type(fill) ~= "number" then return end
-        fill = math.max(0, math.min(1, fill))
+        fill = Num.clamp(fill, 0, 1)
         local filled = math.floor(w * fill)
         keep("drawRect", pack(x - 1, y - 1, w + 2, h, 1, 0.25, 0.25, 0.25))
         if fill ~= 0 and fill ~= 1 then keep("drawRect", pack(x + filled, y, w - filled, h - 2, 1, 0.5, 0.5, 0.5)) end

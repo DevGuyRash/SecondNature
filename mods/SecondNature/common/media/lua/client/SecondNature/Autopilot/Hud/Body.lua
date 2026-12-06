@@ -22,6 +22,7 @@ local Clock = require "SecondNature/Autopilot/Clock"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Style = require "SecondNature/Autopilot/Hud/Style"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 local colors = Theme.colors
 
 local Body = {}
@@ -322,7 +323,7 @@ function Body:render()
     if bar then
         local track, c = theme.track, self.healthColor
         Style.pill(ui, bar.x, bar.y, bar.w, bar.h, track.a, track)
-        Style.pill(ui, bar.x, bar.y, bar.w * math.max(0, math.min(1, self.health / 100)), bar.h, 1, c)
+        Style.pill(ui, bar.x, bar.y, bar.w * Num.clamp(self.health / 100, 0, 1), bar.h, 1, c)
         Style.text(ui, self.healthText, bar.textX, bar.textY, self.healthFine and theme.text or c, 0.95, font, "right", look.shadow)
     end
     local y = self.othersY

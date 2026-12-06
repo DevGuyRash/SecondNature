@@ -3,6 +3,7 @@
 -- is, what may be done about which need, and when to ask for help. The survival
 -- parts (danger, first aid, last resort) also stand behind every training job.
 local Clock = require "SecondNature/Core/Runtime/Clock"
+local Name = require "SecondNature/Core/Items/Name"
 local Alerts = require "SecondNature/Autopilot/Alerts"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
@@ -744,11 +745,11 @@ function Recovery.dressings(player, state, now)
     releaseAid(state, uses, "dressLoans")
     local queued, message
     if #near > 0 then
-        message = "Getting " .. near[1].item:getDisplayName() .. " for the dressings."
+        message = "Getting " .. Name.of(near[1].item, "item") .. " for the dressings."
         queued = takeAll(player, state, now, near, message, "dressLoans")
         if queued then state.dressTry = {kind = "take", entries = near} end
     elseif far then
-        message = "Going for " .. far.item:getDisplayName() .. " for the dressings."
+        message = "Going for " .. Name.of(far.item, "item") .. " for the dressings."
         queued = walkFor(player, state, now, {square = far.square, entry = far}, message)
         if queued then state.dressTry = {kind = "walk", square = far.square, entry = far} end
     else
@@ -757,8 +758,8 @@ function Recovery.dressings(player, state, now)
             log:event("dressing.cannot", {"step", job.kind, "item", Describe.item(job.anchor.item)}, player)
             return false
         end
-        message = job.kind == "wash" and ("Washing " .. job.anchor.item:getDisplayName() .. ".")
-            or ("Sterilizing " .. job.anchor.item:getDisplayName() .. ".")
+        message = job.kind == "wash" and ("Washing " .. Name.of(job.anchor.item, "item") .. ".")
+            or ("Sterilizing " .. Name.of(job.anchor.item, "item") .. ".")
         state.dressTry = {id = job.anchor.item:getID(), kind = job.kind}
         queued = P.ownBatch(player, state, "firstaid", message, function() Dressings.craft(player, logic) end)
         if not queued then state.dressTry = nil end
@@ -1002,7 +1003,7 @@ function Recovery.refill(player, state, now, object)
     if not item then state.refillNext = now + refillRetryMs; return false end
     local source = WaterSources.choose(player, state.rejected, object)
     if not source then state.refillNext = now + 15000; return false end
-    local queued = P.ownBatch(player, state, "refilling", "Filling " .. item:getDisplayName() .. ".", function()
+    local queued = P.ownBatch(player, state, "refilling", "Filling " .. Name.of(item, "item") .. ".", function()
         local action = ISTakeWaterAction:new(player, item, source.object, false)
         if not action:isValid() then return end
         -- A shared barrel may have changed by the time the bottle is under it.

@@ -221,6 +221,12 @@ do
     eq(a .. "," .. b .. "," .. c, "0,0,0", "a character with no stats has no counts")
     a, b, c = Danger.counts({}, 1)
     eq(a .. "," .. b .. "," .. c, "1,1,1", "or the count asked for as unknown")
+    local reads = 0
+    local only = {getStats = function() return {getNumChasingZombies = function() reads = reads + 1 return 4 end,
+        getNumVeryCloseZombies = function() error("not asked") end, getNumVisibleZombies = function() error("not asked") end} end}
+    eq(Danger.chasing(only), 4, "chasing alone")
+    eq(reads, 1, "reads one engine counter, not three")
+    eq(Danger.chasing({}, 7), 7, "or the count asked for as unknown")
     S.pass("Danger.counts")
 end
 

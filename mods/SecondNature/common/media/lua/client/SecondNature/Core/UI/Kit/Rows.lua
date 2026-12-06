@@ -35,6 +35,7 @@ local Safe = require "SecondNature/Core/Lang/Safe"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Text = require "SecondNature/Core/Lang/Text"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Rows = ISPanelJoypad:derive("SecondNatureRows")
 Rows.kinds = {}
@@ -173,7 +174,7 @@ kinds.bar = {
         elseif rightText then self:textRight(rightText, x + w, y, colors.dim) end
         self:rect(x, y + m.smallH + 2, w, 5, colors.line)
         local c = row.color or colors.accent
-        self:rect(x, y + m.smallH + 2, w * math.max(0, math.min(1, row.fraction or 0)), 5, c, 1)
+        self:rect(x, y + m.smallH + 2, w * Num.clamp(row.fraction or 0, 0, 1), 5, c, 1)
     end,
 }
 
@@ -305,7 +306,7 @@ kinds.row = {
         if row.fraction then
             local by = y + h - 7
             self:rect(base, by, w - tx, 3, colors.line)
-            self:rect(base, by, (w - tx) * math.max(0, math.min(1, row.fraction)), 3, row.accent or colors.accent, 1)
+            self:rect(base, by, (w - tx) * Num.clamp(row.fraction, 0, 1), 3, row.accent or colors.accent, 1)
         end
         self:rect(x, y + h - 1, w, 1, colors.line, 0.5 * colors.line.a)
     end,
@@ -464,7 +465,7 @@ function Rows:scrollToThumb(top)
     local _, span = self:thumb()
     local room = self.height - span
     if room <= 0 then return end
-    self.scroll = math.max(0, math.min(1, top / room)) * (self.contentHeight - self.height)
+    self.scroll = Num.clamp(top / room, 0, 1) * (self.contentHeight - self.height)
     self:clamp()
 end
 

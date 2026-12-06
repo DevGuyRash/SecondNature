@@ -3,6 +3,7 @@
 -- what it would use up, and the request itself. The planning is FirstAid's,
 -- the doing Recovery's; this only words it and asks.
 local Handles = require "SecondNature/Autopilot/Handles"
+local Name = require "SecondNature/Core/Items/Name"
 local Body = require "SecondNature/Core/Body/Body"
 local Control = require "SecondNature/Core/Body/Control"
 local Controller = require "SecondNature/Autopilot/Controller"
@@ -119,7 +120,7 @@ function Treat.dressings(player)
         local kind = item:getFullType()
         if not seen[kind] then
             seen[kind] = true
-            out[#out + 1] = {item = item, name = item:getDisplayName(),
+            out[#out + 1] = {item = item, name = Name.of(item, "item"),
                 where = entry.carried and "carried" or entry.reach and "within reach" or "walks for it"}
         end
     end

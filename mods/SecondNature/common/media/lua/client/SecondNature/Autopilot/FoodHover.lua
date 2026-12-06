@@ -441,7 +441,7 @@ local function itemNames(types)
     local order, counts = {}, {}
     for index = 0, types and types:size() - 1 or -1 do
         local fullType = types:get(index)
-        local name = Name.ofType(fullType, (tostring(fullType):gsub("^.*%.", "")))
+        local name = Name.ofScript(fullType) or tostring(fullType):gsub("^.*%.", "")
         if not counts[name] then order[#order + 1] = name; counts[name] = 0 end
         counts[name] = counts[name] + 1
     end

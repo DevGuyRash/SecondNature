@@ -110,7 +110,7 @@ local recipes = {wash = "CleanBandage", spirit = "DisinfectRag", boil = "Disinfe
 -- The survivor's own containers: the main inventory and the bags in it,
 -- as deep as first aid looks.
 local function carried(player)
-    return Chores.carried(player, 3).containers
+    return Chores.carried(player, 2).containers
 end
 
 -- The game's crafting logic for a recipe, started from one input as its own

@@ -904,7 +904,7 @@ end
 local function classify(ax, ay, bx, by)
     local norm = math.sqrt((ax * ax + ay * ay) * (bx * bx + by * by))
     local cosine = norm > 0 and (ax * bx + ay * by) / norm or 1
-    local angle = math.acos(math.max(-1, math.min(1, cosine))) * 180 / math.pi
+    local angle = math.acos(Num.clamp(cosine, -1, 1)) * 180 / math.pi
     return angle <= 15 and "straight" or angle <= 45 and "slight" or angle <= 120 and "turn" or angle <= 165 and "sharp" or "uturn"
 end
 

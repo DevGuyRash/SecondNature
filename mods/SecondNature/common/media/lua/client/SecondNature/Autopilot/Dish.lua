@@ -8,6 +8,7 @@
 -- the world, not how the actions ended, says what happened: a base usually
 -- becomes a new item when the first ingredient goes in.
 local Diet = require "SecondNature/Autopilot/Diet"
+local Name = require "SecondNature/Core/Items/Name"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
 local Fetch = require "SecondNature/Autopilot/Fetch"
@@ -516,7 +517,7 @@ function Dish.step(player, state, now, entry, stove)
         end
         local from = sources.base
         if not from or not Fetch.present(from) then return fail(player, state, now, entry, "base-lost") end
-        return P.ownBatch(player, state, "kitchen", "Getting " .. from.item:getDisplayName() .. " for " .. lower .. ".", function()
+        return P.ownBatch(player, state, "kitchen", "Getting " .. Name.of(from.item, "item") .. " for " .. lower .. ".", function()
             local square = Fetch.square(from)
             if square and not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
             Fetch.queue(player, from)
@@ -551,7 +552,7 @@ function Dish.step(player, state, now, entry, stove)
         if not vessel then return fail(player, state, now, entry, "base-lost") end
         if wet(defFor(entry) or {water = entry.water}, vessel) then entry.stage = "dish-add"; K.write(player, entry); return Dish.step(player, state, now, entry, stove) end
         if not tap then return fail(player, state, now, entry, "no-water") end
-        return P.ownBatch(player, state, "kitchen", "Filling " .. vessel:getDisplayName() .. " with water.", function()
+        return P.ownBatch(player, state, "kitchen", "Filling " .. Name.of(vessel, "item") .. " with water.", function()
             local square = tap:getSquare()
             if not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
             ISTimedActionQueue.add(ISTakeWaterAction:new(player, vessel, tap, false))
@@ -591,7 +592,7 @@ function Dish.step(player, state, now, entry, stove)
         entry.before = {}
         for _, item in ipairs(ofType(inventory, entry.result)) do entry.before[#entry.before + 1] = item:getID() end
         K.write(player, entry)
-        return P.ownBatch(player, state, "kitchen", "Adding " .. nextItem:getDisplayName() .. " to the " .. lower .. ".", function()
+        return P.ownBatch(player, state, "kitchen", "Adding " .. Name.of(nextItem, "item") .. " to the " .. lower .. ".", function()
             ISTimedActionQueue.add(ISAddItemInRecipe:new(player, recipe, base, nextItem))
         end)
     end

@@ -3,6 +3,13 @@
 -- Body parts, items and the world are doubles; every expected order comes
 -- from those rules, not from the planner.
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
+-- Fluids needs the game's own fluid classes: a double with its one reader here, counted so that the planner is seen to ask it.
+local fluidReads = 0
+package.loaded["SecondNature/Autopilot/Fluids"] = {container = function(item)
+    fluidReads = fluidReads + 1
+    local world = item:getWorldItem()
+    return world and world:getFluidContainer() or item:getFluidContainer()
+end}
 for _, name in ipairs({"ISApplyBandage", "ISRemoveGlass", "ISRemoveBullet", "ISDisinfect", "ISStitch", "ISSplint",
         "ISCleanBurn", "ISComfreyCataplasm", "ISGarlicCataplasm", "ISPlantainCataplasm"}) do
     package.loaded["TimedActions/" .. name] = true
@@ -610,3 +617,5 @@ do
     getGameTime = realClock
 end
 print("PASS a broken bone shows what a splint would make of it, at the survivor's Doctor level")
+assert(fluidReads > 0, "the planner reads an item's fluid through Fluids.container")
+print("PASS first aid reads fluids through Fluids.container")

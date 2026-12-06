@@ -112,7 +112,7 @@ local function encodeValue(value, output, visiting, depth, budget)
     elseif kind == "boolean" then
         append(output, budget, value and "y" or "n")
     elseif kind == "number" then
-        if not Num.finite(value, -math.huge, math.huge) then error("Saved numbers must be finite") end
+        if not Num.number(value) then error("Saved numbers must be finite") end
         append(output, budget, "d" .. string.format("%.17g", value) .. ";")
     elseif kind == "table" then
         if depth >= Store.limits.depth then error("Saved data is nested too deeply") end
@@ -190,7 +190,7 @@ local function decodeBody(body, sum)
             local text = body:sub(position, ending - 1)
             if #text > 32 or text:find("[^0-9%.%+%-eE]") then error("Invalid saved number") end
             local number = tonumber(text)
-            if not Num.finite(number, -math.huge, math.huge) then error("Invalid saved number") end
+            if not Num.number(number) then error("Invalid saved number") end
             position = ending + 1
             return number
         elseif tag == "m" then

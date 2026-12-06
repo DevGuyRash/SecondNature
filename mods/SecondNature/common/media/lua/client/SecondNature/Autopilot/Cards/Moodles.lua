@@ -9,6 +9,7 @@ local Registry = require "SecondNature/Autopilot/Registry"
 local ZenMoodle = require "SecondNature/Autopilot/ZenMoodle"
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Num = require "SecondNature/Core/Lang/Num"
 local colors = Theme.colors
 
 local Card = {id = "moodles", title = "Moodles", order = 30}
@@ -94,7 +95,7 @@ local function lifestyleRows(rows, entry)
             {" after you stop" .. (t.next > 0 and ", then a tier at a time." or ".")}}}
         return
     end
-    local fraction = math.max(0, math.min(1, zenFraction(t)))
+    local fraction = Num.clamp(zenFraction(t), 0, 1)
     rows[#rows + 1] = {kind = "bar", label = entry.label, color = Theme.timeLeft(fraction), fraction = fraction,
         rightSpans = {{game, colors.text}, {" left", colors.dim}, {" (" .. realTime .. " real)", colors.faint}}}
     goneLine(rows, t.gone, t.next == 0 and "Last tier, gone in " or "All tiers gone in ")

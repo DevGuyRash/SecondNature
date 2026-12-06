@@ -15,7 +15,7 @@ local function quote(s)
 end
 
 local function number(n)
-    if not Num.finite(n, -math.huge, math.huge) then return "null" end
+    if not Num.number(n) then return "null" end
     if n == math.floor(n) and n > -1e15 and n < 1e15 then
         return string.format("%d", n)
     end

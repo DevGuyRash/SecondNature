@@ -182,9 +182,7 @@ function Exercise.capture(ctx, _, previous)
 end
 
 local function find(player, id)
-    for _, entry in ipairs(Chores.carried(player, 6).items) do
-        if Chores.idOf(entry.item) == id then return entry.item end
-    end
+    return Chores.firstCarried(player, function(item) return Chores.idOf(item) == id end, 6)
 end
 
 -- One step at a time, the Runner's way: the hands as they were. An item that is gone is not waited for.

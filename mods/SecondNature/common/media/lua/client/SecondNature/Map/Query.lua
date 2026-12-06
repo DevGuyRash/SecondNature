@@ -134,12 +134,12 @@ local function number(field, text)
     if exp then
         -- 1e999 is not a number anyone can compare with (it prints as inf).
         local v = tonumber(exp)
-        if not Num.finite(v, -math.huge, math.huge) then return nil end
+        if not Num.number(v) then return nil end
         return v
     end
     local value, unit = string.match(text, "^(%-?%d+%.?%d*)(%a*)$")
     value = tonumber(value)
-    if not Num.finite(value, -math.huge, math.huge) then return nil end
+    if not Num.number(value) then return nil end
     unit = string.lower(unit)
     if unit == "" then return value end
     if field == "age" then

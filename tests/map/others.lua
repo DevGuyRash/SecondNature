@@ -381,4 +381,13 @@ test("journal: what an entry says of other players is kept, and one it does not 
     Journal.reset()
 end)
 
+test("other players: a saved span ending exactly at the saved-data limit sets its place aside", function()
+    Others.reset()
+    Others.load({ { t = "place", k = "c0,0", l = "r0,0", w = "w0,0", s = { 1, 1e12 } } })
+    eq(Others.fine.places["c0,0"], nil, "a span at 1e12")
+    Others.reset()
+    Others.load({ { t = "place", k = "c0,0", l = "r0,0", w = "w0,0", s = { 1, 999999999999 } } })
+    eq(Others.fine.places["c0,0"] ~= nil, true, "one just inside")
+end)
+
 T.finish()

@@ -4,6 +4,7 @@
 -- of that list becomes the forage action: walk there, pick it up. Nothing can
 -- be put into the list, crafted from it or used from it.
 local Watch = require "SecondNature/Core/Items/Watch"
+local Name = require "SecondNature/Core/Items/Name"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local Find = require "SecondNature/Core/Items/Find"
 local Geom = require "SecondNature/Core/Lang/Geom"
@@ -664,7 +665,7 @@ function Spotted.menu(playerIndex, items, x, y, build, original)
         end
     end
     Sort.sortBy(every, function(copy) return tostring(findOf[copy]) end)
-    local name = items[1]:getDisplayName()
+    local name = Name.of(items[1], "item")
     local count = 0
     for _ in pairs(finds) do count = count + 1 end
     -- Each its own picture: the finds' search icon for the ones picked, the asterisk of "all" for everything.

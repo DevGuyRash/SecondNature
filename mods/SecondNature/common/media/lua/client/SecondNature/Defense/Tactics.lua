@@ -39,6 +39,7 @@ local Advice = require "SecondNature/Defense/Advice"
 local Budget = require "SecondNature/Defense/Budget"
 local Relevance = require "SecondNature/Defense/Relevance"
 local Brain = require "SecondNature/Defense/Brain"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Tactics = {}
 
@@ -259,7 +260,7 @@ local function onHideRoute(plan, me)
     local dx, dy = plan.x - origin.x, plan.y - origin.y
     local length2 = dx*dx + dy*dy
     local f = length2 > 0 and ((me.x-origin.x)*dx + (me.y-origin.y)*dy) / length2 or 0
-    f = math.max(0, math.min(1, f))
+    f = Num.clamp(f, 0, 1)
     return Planner.dist(origin.x + f*dx, origin.y + f*dy, me.x, me.y) <= Route.THERE
 end
 

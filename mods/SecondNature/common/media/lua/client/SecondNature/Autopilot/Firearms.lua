@@ -55,7 +55,7 @@ function Firearms.fed(gun) return Firearms.magazineType(gun) ~= nil end
 local function displayName(item) return Name.of(item, "firearm") end
 
 local function typeName(fullType)
-    return Name.ofType(fullType, tostring(fullType))
+    return Name.ofType(fullType, tostring(fullType), true)
 end
 
 -- The numbers the rules read off a gun, as plain data.
@@ -418,7 +418,7 @@ end
 
 local function perBatch(unitMs)
     if isClient() then return 1 end
-    return math.max(1, math.min(40, math.ceil(15000 / math.max(1, unitMs))))
+    return Num.clamp(math.ceil(15000 / math.max(1, unitMs)), 1, 40)
 end
 
 local function equip(player, gun)
@@ -607,7 +607,7 @@ function Firearms.insertStep(ctx, setup)
     local unitMs = seedMs("insert", ctx)
     local tally = {n = 0}
     -- On a client a batch is five turns, not one: the 1.35 s opening after every batch is 46% of a single 1.6 s turn.
-    local sets = isClient() and 5 or math.max(1, math.min(40, math.ceil(15000 / unitMs)))
+    local sets = isClient() and 5 or Num.clamp(math.ceil(15000 / unitMs), 1, 40)
     local function clip() return Safe.call(gun, "isContainsClip") == true and 1 or 0 end
     return {phase = "reloading", message = setup.label .. ".", unitMs = unitMs,
         queue = function()

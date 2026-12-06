@@ -16,7 +16,7 @@ local function enabled()
         and ToiletGroundContextMenu and ToiletGroundContextMenu.doBuildMenu
 end
 
-local finite = require("SecondNature/Core/Lang/Num").finite
+local finite = require("SecondNature/Core/Lang/Num").number
 local function read(player)
     if not enabled() or not player or not player:hasModData() then return end
     local d = player:getModData()

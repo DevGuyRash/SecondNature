@@ -233,4 +233,7 @@ test("concurrent foreign pill prevents a legacy observation from unlocking retri
     f.q.queue={}; f:effect(0,0)
     assert(not f:tick(1000) and not f:tick(2000) and not f:queue(2000))
 end)
+test("the wall clock in milliseconds (past 1e12) is a time: pills are still wanted at pain 27",function()
+    local f=fixture(27); assert(f:tick(1780000000000))
+end)
 print("pain care policy: "..count.." passed")

@@ -14,7 +14,7 @@ local function call(object, method, ...)
     if not has(object, method) then return nil end
     return object[method](object, ...)
 end
-local number = Num.real
+local function number(value) return Num.number(value) and value or nil end -- any size: an item may report a weight past the save-data bound
 -- Every percentage the card writes: whole from 10%, up to two places under it, never a signed zero.
 function F.percentText(value)
     local size = math.abs(value)

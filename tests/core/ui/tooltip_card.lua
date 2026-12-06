@@ -1116,4 +1116,9 @@ test("which guns, magazines, rounds and parts go together is read once as the ga
     assert(reads == 1, "and the first hover does not read them again")
 end)
 
+test("an item's own weight is read at any size: the save-data bound does not apply to it", function()
+    local F = require "SecondNature/Core/UI/Tooltip/Formulas"
+    assert(F.weight(obj({ "InventoryItem" }, { getUnequippedWeight = 1e13 })) == 1e13)
+end)
+
 print(passed .. " item card cases passed")

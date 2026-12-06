@@ -15,6 +15,7 @@ local Sort = require "SecondNature/Core/Lang/Sort"
 local Control = require "SecondNature/Core/Body/Control"
 local Holder = require "SecondNature/Logistics/Holder"
 local Body = require "SecondNature/Core/Body/Body"
+local Num = require "SecondNature/Core/Lang/Num"
 local Jobs = {}
 Jobs.__index = Jobs
 
@@ -990,7 +991,7 @@ function Jobs:walkLocation(point, callback, place, loadedOnly)
     if not origin then callback(false, "Player has no loaded location", "unreachable"); return end
     local distance = math.abs(point.x - origin.x) + math.abs(point.y - origin.y)
     self.execution.walk = {point = point, after = callback, place = place, loadedOnly = loadedOnly,
-        visited = {}, hops = 0, limit = math.min(2048, math.max(8, math.ceil(distance / 8) + math.abs(point.z - origin.z) * 8))}
+        visited = {}, hops = 0, limit = Num.clamp(math.ceil(distance / 8) + math.abs(point.z - origin.z) * 8, 8, 2048)}
     self.execution.phase = "walk"
 end
 

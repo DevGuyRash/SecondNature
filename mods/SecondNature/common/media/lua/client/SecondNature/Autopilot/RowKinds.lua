@@ -8,6 +8,7 @@
 -- a menu. Fonts follow the core Theme's text size (small, medium, large).
 local Rows = require "SecondNature/Core/UI/Kit/Rows"
 local Theme = require "SecondNature/Core/UI/Theme"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local RowKinds = {}
 local colors = Theme.colors
@@ -77,7 +78,7 @@ kinds.job = {
         if row.fraction then
             local by = y + h - 11
             self:rect(tx, by, w - (tx - x) - 8, 3, colors.line)
-            self:rect(tx, by, (w - (tx - x) - 8) * math.max(0, math.min(1, row.fraction)), 3, row.color)
+            self:rect(tx, by, (w - (tx - x) - 8) * Num.clamp(row.fraction, 0, 1), 3, row.color)
         end
     end,
 }
@@ -233,7 +234,7 @@ kinds.headline = {
 -- apply right now: it stays dim even with the value in it.
 local function scaleX(row, x, w, value)
     local span = row.high - row.low
-    return x + math.floor(w * math.max(0, math.min(1, (value - row.low) / span)) + 0.5)
+    return x + math.floor(w * Num.clamp((value - row.low) / span, 0, 1) + 0.5)
 end
 
 local swatchWidth, markGap = 7, 6

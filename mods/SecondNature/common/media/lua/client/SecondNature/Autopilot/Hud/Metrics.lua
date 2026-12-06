@@ -569,7 +569,7 @@ local function levelValue(perk, kind)
         local xp = player:getXp():getXP(kind)
         local from = level >= 1 and perk:getTotalXpForLevel(level) or 0
         local to = perk:getTotalXpForLevel(level + 1)
-        local progress = to > from and math.max(0, math.min(1, (xp - from) / (to - from))) or 0
+        local progress = to > from and Num.clamp((xp - from) / (to - from), 0, 1) or 0
         return level + math.min(progress, 0.999)
     end
 end

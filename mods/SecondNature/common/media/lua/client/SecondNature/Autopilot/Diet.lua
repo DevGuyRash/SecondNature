@@ -63,7 +63,7 @@ function Diet.fit(goal, item)
     if goal == "balanced" or not item or not instanceof(item, "Food") then return 0 end
     local relief = math.max(0.01, -Num.of(Safe.call(item, "getHungerChange"), 0))
     local calories = Num.of(Safe.call(item, "getCalories"), 0) / relief
-    local share = function(value) return math.max(-1, math.min(1, value)) end
+    local share = function(value) return Num.clamp(value, -1, 1) end
     if goal == "protein" then return share(Num.of(Safe.call(item, "getProteins"), 0) / relief / 100 - 0.2) end
     if goal == "lowcarb" then return share(0.3 - Num.of(Safe.call(item, "getCarbohydrates"), 0) / relief / 250) end
     if goal == "lowfat" then return share(0.3 - Num.of(Safe.call(item, "getLipids"), 0) / relief / 150) end

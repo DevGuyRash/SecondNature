@@ -12,6 +12,7 @@
 -- Built from Autopilot's Theme (the look, rich text and span layout), the Map module's Theme (size and contrast applied in
 -- place, bounded caches, `t`), the Logistics module's UIKit colours and Defense's activity palette.
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Theme = {}
 
@@ -79,7 +80,7 @@ local timeStops = {
     { 0, rgb(0.62, 0.10, 0.08) }, { 0.25, rgb(0.90, 0.30, 0.22) }, { 0.5, rgb(0.96, 0.74, 0.28) }, { 1, rgb(0.26, 0.82, 0.38) },
 }
 function Theme.timeLeft(fraction)
-    fraction = math.max(0, math.min(1, tonumber(fraction) or 0))
+    fraction = Num.clamp(tonumber(fraction) or 0, 0, 1)
     for index = 2, #timeStops do
         local low, high = timeStops[index - 1], timeStops[index]
         if fraction <= high[1] then

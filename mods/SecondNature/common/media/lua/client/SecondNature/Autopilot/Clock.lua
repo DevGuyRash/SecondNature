@@ -7,7 +7,7 @@ local Clock = {}
 -- The wall clock, in whole milliseconds, is the core's one (Core/Runtime/Clock); the game-time functions below are this module's.
 Clock.wallMs = require("SecondNature/Core/Runtime/Clock").wallMs
 
-local function real(value) return Num.finite(value, -math.huge, math.huge) end
+local function real(value) return Num.number(value) end
 
 local function clock() return getGameTime and getGameTime() or nil end
 

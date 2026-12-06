@@ -18,6 +18,7 @@ local Model = require "SecondNature/Core/Safety/Model"
 local Rules = require "SecondNature/Core/Safety/Rules"
 local Assess = require "SecondNature/Core/Safety/Assess"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Combat = {}
 
@@ -179,7 +180,7 @@ end
 
 function Combat.observeBlow(stats, did, expected)
     if (expected or 0) <= 0 then return end
-    local ratio = math.max(0.1, math.min(4, did / expected))
+    local ratio = Num.clamp(did / expected, 0.1, 4)
     stats.blows = stats.blows + 1
     stats.ratio = stats.ratio and (stats.ratio * 0.85 + ratio * 0.15) or ratio
 end

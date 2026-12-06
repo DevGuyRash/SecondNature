@@ -2,6 +2,7 @@
 -- weight line beside the game's hint, however often the methods are wrapped.
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
 package.loaded["PZAPI/ModOptions"] = true
+for _, name in ipairs({"ISFluidContainer", "ISFluidUtil", "ISFluidTransferAction"}) do package.loaded["Fluids/" .. name] = true end -- Autopilot/Fluids needs the game's fluid classes
 for _, name in ipairs({"ISApplyBandage", "ISRemoveGlass", "ISRemoveBullet", "ISDisinfect", "ISStitch", "ISSplint",
         "ISCleanBurn", "ISComfreyCataplasm", "ISGarlicCataplasm", "ISPlantainCataplasm"}) do
     package.loaded["TimedActions/" .. name] = true

@@ -992,4 +992,35 @@ test("a craft's output is weighed as the item its chosen input makes, not the re
     assert(math.abs(weight - 1.25) < 1e-9, tostring(weight))
 end)
 
+-- Bags in bags: the walk lists a bag one level past its depth limit as a container (a crafting recipe reads its contents itself)
+-- without reading the bag's own items; Chores.firstCarried asks each container's own items before the bags in it, whatever else is read.
+do
+    local Chores = require "SecondNature/Autopilot/Chores"
+    local savedInstanceof = instanceof
+    instanceof = function(item, kind) return kind == "InventoryContainer" and item.inner ~= nil end
+    local function container(items)
+        local c = {items = items}
+        function c:getItems() return {size = function() return #items end, get = function(_, i) return items[i + 1] end} end
+        return c
+    end
+    local function bag(inner) return {inner = inner, getInventory = function(self) return self.inner end} end
+    local innermost = container({{name = "pin"}})
+    local chain = innermost
+    for _ = 1, 5 do chain = container({bag(chain)}) end -- main inventory > 4 bags > a fifth, which holds the pin
+    local player = {getInventory = function() return chain end}
+    local found = Chores.carried(player)
+    assert(#found.containers == 6, "the main inventory and five bags, the fifth being the boundary: " .. #found.containers)
+    assert(#found.bags == 5, "and the bags: " .. #found.bags)
+    for _, entry in ipairs(found.items) do assert(entry.item.name ~= "pin", "the boundary bag's items are not read") end
+    assert(Chores.firstCarried(player, function(item) return item.name == "pin" end, 5).name == "pin", "find reads as deep as it is told")
+    assert(Chores.firstCarried(player, function(item) return item.name == "pin" end) == nil, "and no deeper than that")
+    -- A big bag first, the wanted item after it in the main inventory: found without reading the bag, however big.
+    local many = {}
+    for i = 1, 5000 do many[i] = {name = "x" .. i} end
+    local wanted = {name = "wanted"}
+    local main = container({bag(container(many)), wanted})
+    assert(Chores.firstCarried({getInventory = function() return main end}, function(item) return item == wanted end, 6) == wanted)
+    instanceof = savedInstanceof
+end
+
 print("PASS " .. passes .. " chore cases")

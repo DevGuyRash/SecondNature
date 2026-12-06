@@ -5,6 +5,7 @@
 -- `uninstall()` takes them out again. A class that is in a list while the module is off shows nothing. The classes are
 -- built when `install()` runs (the game's window files are required then), never at load.
 local Body = require "SecondNature/Core/Body/Body"
+local Name = require "SecondNature/Core/Items/Name"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
@@ -282,10 +283,10 @@ local function build()
     function PutAway.preview(entries)
         local groups, byText = {}, {}
         for _, entry in ipairs(entries) do
-            local text = tostring(entry.item:getDisplayName()) .. "|" .. entry.storage.key
+            local text = tostring(Name.of(entry.item, "item")) .. "|" .. entry.storage.key
             local known = byText[text]
             if not known then
-                known = {name = tostring(entry.item:getDisplayName()), storage = entry.storage, count = 0}
+                known = {name = tostring(Name.of(entry.item, "item")), storage = entry.storage, count = 0}
                 byText[text] = known
                 groups[#groups + 1] = known
             end

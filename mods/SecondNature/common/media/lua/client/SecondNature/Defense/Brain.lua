@@ -33,6 +33,7 @@ local Model = require "SecondNature/Core/Safety/Model"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Route = require "SecondNature/Defense/Route"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Brain = {}
 
@@ -107,7 +108,7 @@ end
 local function segmentDist(px, py, ax, ay, bx, by)
     local vx, vy = bx - ax, by - ay
     local l2 = vx * vx + vy * vy
-    local u = l2 > 1e-9 and math.max(0, math.min(1, ((px - ax) * vx + (py - ay) * vy) / l2)) or 0
+    local u = l2 > 1e-9 and Num.clamp(((px - ax) * vx + (py - ay) * vy) / l2, 0, 1) or 0
     return dist(px, py, ax + vx * u, ay + vy * u)
 end
 

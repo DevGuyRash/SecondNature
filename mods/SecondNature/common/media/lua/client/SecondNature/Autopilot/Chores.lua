@@ -40,15 +40,15 @@ function Chores.name(item) return Name.of(item, Safe.call(item, "getFullType") o
 -- ------------------------------------------------------------------ what is carried
 
 -- Every item in the main inventory and in the bags in it, as {item, holder}, with the bag containers too (found.containers)
--- and the bags as {item, container} (found.bags). Bags are looked into `maxDepth` deep (4 unless a caller needs less or more).
+-- and the bags as {item, container} (found.bags). Bags are looked into `maxDepth` deep (4 unless a caller needs less or more);
+-- a bag one level past that is still listed as a container and a bag, but its own items are not read.
 function Chores.carried(player, maxDepth)
     local inventory = player:getInventory()
-    local found = {items = {}, containers = {}, bags = {}, inventory = inventory}
+    local found = {items = {}, containers = {inventory}, bags = {}, inventory = inventory}
     local seen, budget, limit = {}, 4096, maxDepth or 4
     local function walk(container, depth)
         if not container or seen[container] or depth > limit then return end
         seen[container] = true
-        found.containers[#found.containers + 1] = container
         local list = container:getItems()
         for index = 0, list:size() - 1 do
             if budget <= 0 then found.truncated = true; return end
@@ -58,6 +58,7 @@ function Chores.carried(player, maxDepth)
                 found.items[#found.items + 1] = {item = item, holder = container}
                 if instanceof(item, "InventoryContainer") then
                     local inner = item:getInventory()
+                    found.containers[#found.containers + 1] = inner
                     found.bags[#found.bags + 1] = {item = item, container = inner}
                     walk(inner, depth + 1)
                 end
@@ -66,6 +67,30 @@ function Chores.carried(player, maxDepth)
     end
     walk(inventory, 0)
     return found
+end
+
+-- The first carried item `match` accepts: each container's own items are asked before the bags inside it, the main inventory
+-- first, bags `maxDepth` deep (4 unless given), with no cap on how many items are read.
+function Chores.firstCarried(player, match, maxDepth)
+    local seen, limit = {}, maxDepth or 4
+    local function walk(container, depth)
+        if not container or seen[container] or depth > limit then return nil end
+        seen[container] = true
+        local list = container:getItems()
+        for index = 0, list:size() - 1 do
+            local item = list:get(index)
+            if item and match(item) then return item end
+        end
+        for index = 0, list:size() - 1 do
+            local item = list:get(index)
+            if item and instanceof(item, "InventoryContainer") then
+                local found = walk(item:getInventory(), depth + 1)
+                if found then return found end
+            end
+        end
+        return nil
+    end
+    return walk(player:getInventory(), 0)
 end
 
 -- Why a chore must leave this item alone, or nil: a favourite, something in the hands or on the belt, something worn.

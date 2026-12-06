@@ -13,6 +13,7 @@ local Progress = require "SecondNature/Autopilot/Progress"
 local Registry = require "SecondNature/Autopilot/Registry"
 local TrainingCycle = require "SecondNature/Autopilot/TrainingCycle"
 local Decisions = require "SecondNature/Autopilot/DecisionHistory"
+local Name = require "SecondNature/Core/Items/Name"
 local PracticeCare = require "SecondNature/Autopilot/PracticeCare"
 local WellnessInfo = require "SecondNature/Autopilot/WellnessInfo"
 local Fluids = require "SecondNature/Autopilot/Fluids"
@@ -1764,7 +1765,7 @@ local function useSupply(player, state, kind, item, loan)
             if borrowed then borrowed.defer = true; tools[#tools + 1] = borrowed end
         end
         state.preparation = {item = item, descriptor = descriptor, before = Supplies.inventoryIDs(player), loan = loan, kind = kind, tools = tools}
-        queued = ownBatch(player, state, "preparing", "Opening " .. item:getDisplayName() .. " with the game's available tools.", function()
+        queued = ownBatch(player, state, "preparing", "Opening " .. Name.of(item, "item") .. " with the game's available tools.", function()
             Consumables.prepare(player, item, descriptor)
         end)
     else
@@ -1773,7 +1774,7 @@ local function useSupply(player, state, kind, item, loan)
         state.supplyBaseline = baseline
         Supplies.watchLoan(player, loan, item)
         if kind == "literature" then
-            queued = ownBatch(player, state, "reading", "Reading " .. item:getDisplayName() .. " to relieve boredom.", function()
+            queued = ownBatch(player, state, "reading", "Reading " .. Name.of(item, "item") .. " to relieve boredom.", function()
                 local action=ISReadABook:new(player, item)
                 baseline.action=action
                 ISTimedActionQueue.add(action)
@@ -1781,7 +1782,7 @@ local function useSupply(player, state, kind, item, loan)
         else
             Controller.scoutIntakeTrace(player,state,"intake-requested","native-action",
                 Supplies.scoutIntakeDetails(item).." thirstBefore="..state.supplyBaseline.thirst.." hungerBefore="..state.supplyBaseline.hunger)
-            queued = ownBatch(player, state, kind == "food" and "eating" or "drinking", "Using " .. item:getDisplayName() .. ".", function()
+            queued = ownBatch(player, state, kind == "food" and "eating" or "drinking", "Using " .. Name.of(item, "item") .. ".", function()
                 local _, goal, action = Consumables.consume(player, item, kind)
                 if state.supplyBaseline==baseline and type(goal) == "table" then
                     state.supplyGoal, baseline.action = goal, action
@@ -1800,7 +1801,7 @@ local function useSupply(player, state, kind, item, loan)
         end
         state.rejected[item:getID()]=Clock.wallMs()+60000
         if kind=="food" or kind=="water" then Supplies.rejectScoutIntake(state.rejected,item,kind,true) end
-        Controller.giveUp(player, "The game could not start using " .. item:getDisplayName() .. ". Check its tools and action requirements.")
+        Controller.giveUp(player, "The game could not start using " .. Name.of(item, "item") .. ". Check its tools and action requirements.")
     end
     return true
 end
@@ -1855,7 +1856,7 @@ function Controller.scoutTrace(player,state,trip,event,reason)
         or target.item and "ground" or "world") or trip.traceSource or "none"
     trip.traceSource,trip.traceStock,trip.traceKey=source,stock,target and target.key or trip.traceKey
     local x,y=player:getX(),player:getY()
-    log:event("trip."..event, {"leg", trip.traceId, "stage", trip.stage, "mode", state.mode, "need", trip.kind or trip.traceKind, "needLevel", (trip.kind=="water" or trip.kind=="food") and Needs.level(player,trip.kind) or nil, "source", source, "stock", stock, "key", trip.traceKey, "reason", reason, "elapsedMs", trip.traceAt and now-trip.traceAt, "home", origin and origin.x..":"..origin.y..":"..origin.z or "unknown", "homeTiles", origin and x and y and string.format("%.1f",math.sqrt((x-origin.x-.5)^2+(y-origin.y-.5)^2)) or nil, "target", target and Describe.target(target) or nil}, player)
+    log:event("trip."..event, {"leg", trip.traceId, "stage", trip.stage, "mode", state.mode, "need", trip.kind or trip.traceKind, "needLevel", (trip.kind=="water" or trip.kind=="food") and Needs.level(player,trip.kind) or nil, "source", source, "stock", stock, "key", trip.traceKey, "reason", reason, "elapsedMs", trip.traceAt and now-trip.traceAt, "home", origin and origin.x..":"..origin.y..":"..origin.z or "unknown", "homeTiles", origin and x and y and string.format("%.1f",require("SecondNature/Core/Lang/Geom").hypot(x-origin.x-.5,y-origin.y-.5)) or nil, "target", target and Describe.target(target) or nil}, player)
 end
 
 local function vehicleTargetAvailable(player, target)
@@ -2945,7 +2946,7 @@ local function supply(player, state, kind, onlyWorldWater, waterObject, exactCon
     state.supplyItem, state.supplyKind, state.supplyLoan = item, kind, loan
     if item:getContainer() ~= player:getInventory() then
         state.collectingItem = item
-        return ownBatch(player, state, "collecting", "Collecting " .. item:getDisplayName() .. ".", function()
+        return ownBatch(player, state, "collecting", "Collecting " .. Name.of(item, "item") .. ".", function()
             Supplies.transfer(player, item, (kind=="pain" or state.supplyStop) and loan or nil)
         end)
     end
@@ -3066,7 +3067,7 @@ local function train(player, state, kind, bridge, course)
     if bags then
         local receipt
         local names = {}
-        for _, bag in ipairs(bags.bags) do names[#names + 1] = "your " .. tostring(bag.item:getDisplayName()) end
+        for _, bag in ipairs(bags.bags) do names[#names + 1] = "your " .. tostring(Name.of(bag.item, "item")) end
         local which = table.concat(names, " and ")
         local why = bags.why == "room" and "taken off, it would not all fit in your inventory and the game would drop what does not"
             or "carried off your back, the weight would stop your endurance coming back while you stand to train"
@@ -4168,7 +4169,7 @@ function Controller.readBook(player,state,now,book,opts)
     state.study={item=item,loan=loan,read=book.read,pages=book.pages,skill=book.skill,startedAt=now,source=opts.source or "idle",
         perk=book.perk,perkId=book.perkId,fullType=book.fullType,multiplier=book.current}
     local purpose=opts.source=="plan" and (opts.waiting and " while training waits." or " before training it.") or " while nothing needs doing."
-    local queued=ownBatch(player,state,"studying","Reading "..item:getDisplayName().." for "..book.skill..purpose,function()
+    local queued=ownBatch(player,state,"studying","Reading "..Name.of(item, "item").." for "..book.skill..purpose,function()
         if item:getContainer()~=player:getInventory() then ISInventoryPaneContextMenu.transferIfNeeded(player,item) end
         ISTimedActionQueue.add(ISReadABook:new(player,item))
     end)
@@ -6710,8 +6711,8 @@ function Controller.loans(player)
     local result,state={},states[player]
     for _,loan in ipairs(state and state.loans or {}) do
         local item=loan.original
-        local name=item and item.getDisplayName and item:getDisplayName()
-        if loan.fungible then name=tostring(loan.count).." "..tostring(require("SecondNature/Core/Items/Name").ofType(loan.fullType)) end
+        local name=item and Name.of(item)
+        if loan.fungible then name=tostring(loan.count).." "..tostring(Name.ofType(loan.fullType)) end
         result[#result+1]={name=name or "item",
             from=loan.floor and "the ground" or loan.origin and loan.origin.getType and loan.origin:getType() or "its container"}
     end

@@ -29,6 +29,7 @@ local Geom = require "SecondNature/Core/Lang/Geom"
 local hypot = Geom.hypot -- the core's one implementation, bound once for the hot loops
 local Sim = require "SecondNature/Defense/Sim"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Planner = {}
 
@@ -1172,7 +1173,7 @@ local function remainingPath(path, me, speed)
     for i = 1, path.n do
         local dx, dy = path.x[i] - x0, path.y[i] - y0
         local span = dx * dx + dy * dy
-        local part = span > 0 and math.max(0, math.min(1, ((me.x - x0) * dx + (me.y - y0) * dy) / span)) or 0
+        local part = span > 0 and Num.clamp(((me.x - x0) * dx + (me.y - y0) * dy) / span, 0, 1) or 0
         local off = dist(me.x, me.y, x0 + dx * part, y0 + dy * part)
         if off < best then at, best = t0 + (path.t[i] - t0) * part, off end
         x0, y0, t0 = path.x[i], path.y[i], path.t[i]
@@ -1645,7 +1646,7 @@ function Planner.weaponValue(ctx, prof, seconds, pause, incumbent, optimistic)
                     -- Only the part of this service inside the planner's encounter
                     -- earns credit. A target at the boundary contributes smoothly.
                     local service = work - start
-                    local fraction = service > 0 and math.max(0, math.min(1, (horizon - draw - fightingWork) / service)) or 1
+                    local fraction = service > 0 and Num.clamp((horizon - draw - fightingWork) / service, 0, 1) or 1
                     expected = expected + readiness * fraction
                     work = start + service * fraction
                     if counted == 0 then result.ready = readiness end

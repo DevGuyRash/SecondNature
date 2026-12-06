@@ -7,6 +7,8 @@ S.eq(Geom.dist(2, 2, 2, 2), 0, "dist to itself")
 S.eq(Geom.hypot(3, 4), 5, "hypot 3-4-5")
 S.eq(Geom.hypot(-6, 8), 10, "hypot of a negative offset")
 S.eq(Geom.hypot(0, 0), 0, "hypot of no offset")
+S.eq(Geom.hypot2(3, 4), 25, "hypot2 is the squared length")
+S.eq(Geom.hypot2(-6, 8), 100, "hypot2 of a negative offset")
 S.eq(Geom.dist(-3, -4, 0, 0), 5, "dist across the origin")
 
 -- +x east, +y south. Sector k of n is centred on angle (k - 1) * 360 / n degrees, clockwise from east.

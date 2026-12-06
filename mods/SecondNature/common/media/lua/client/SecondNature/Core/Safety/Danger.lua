@@ -37,10 +37,19 @@ local function count(value) return Num.of(value, 0) end
 
 -- The engine's own zombie counts for a character: how many chase it, are in sight within 3 tiles, and are in sight
 -- (each `unknown`, 0 unless given, when the game does not say).
-function Danger.counts(character, unknown)
+local function counter(character, unknown)
     local stats = Safe.call(character, "getStats")
-    local function read(method) return Num.of(Safe.call(stats, method), unknown or 0) end
+    return function(method) return Num.of(Safe.call(stats, method), unknown or 0) end
+end
+
+function Danger.counts(character, unknown)
+    local read = counter(character, unknown)
     return read("getNumChasingZombies"), read("getNumVeryCloseZombies"), read("getNumVisibleZombies")
+end
+
+-- Only how many chase the character: one engine counter read, not three.
+function Danger.chasing(character, unknown)
+    return counter(character, unknown)("getNumChasingZombies")
 end
 
 function Danger.read(body)

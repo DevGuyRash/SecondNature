@@ -25,6 +25,7 @@ local Presence = require "SecondNature/Core/Body/Presence"
 local Threat = require "SecondNature/Core/Safety/Threat"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Fight = {}
 
@@ -448,7 +449,7 @@ end
 local function passDistance(x0, y0, x1, y1, z)
     local dx, dy = x1 - x0, y1 - y0
     local l2 = dx * dx + dy * dy
-    local f = l2 > 0 and math.max(0, math.min(1, ((z.x - x0) * dx + (z.y - y0) * dy) / l2)) or 0
+    local f = l2 > 0 and Num.clamp(((z.x - x0) * dx + (z.y - y0) * dy) / l2, 0, 1) or 0
     return Planner.dist(x0 + dx * f, y0 + dy * f, z.x, z.y)
 end
 

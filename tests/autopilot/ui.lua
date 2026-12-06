@@ -3,6 +3,7 @@
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
 for _, name in ipairs({"ISCollapsableWindow", "ISPanel", "ISPanelJoypad", "ISButton", "ISContextMenu", "ISToolTip", "ISLabel", "ISRichTextPanel", "ISTextEntryBox"}) do package.loaded["ISUI/" .. name] = true end
 package.loaded["PZAPI/ModOptions"] = true
+for _, name in ipairs({"ISFluidContainer", "ISFluidUtil", "ISFluidTransferAction"}) do package.loaded["Fluids/" .. name] = true end -- Autopilot/Fluids needs the game's fluid classes
 package.loaded["ISMeditation/ZenWellnessContextMenu"] = true
 package.loaded["TimedActions/WalkToTimedAction"] = true
 package.loaded["XpSystem/ISUI/ISCharacterInfo"] = true

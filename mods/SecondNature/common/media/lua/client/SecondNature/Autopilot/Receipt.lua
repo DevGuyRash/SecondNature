@@ -29,7 +29,7 @@ local function empty() return {v = Receipt.layout, receipts = {}, loans = {}} en
 local function plain(value, depth)
     local kind = type(value)
     if kind == "number" then
-        if not Num.finite(value, -math.huge, math.huge) then return nil end
+        if not Num.number(value) then return nil end
         return value
     end
     if kind == "string" or kind == "boolean" then return value end

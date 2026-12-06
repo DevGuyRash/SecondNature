@@ -7,18 +7,14 @@ local Counts = require "SecondNature/Core/Lang/Counts"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Work = require "SecondNature/Core/Runtime/Work"
+local Safe = require "SecondNature/Core/Lang/Safe"
 -- The game's metagrid answers, as the module reads them: the building def at a tile, and the zones at one. A test, or a world with
 -- no metagrid, puts its own in `env` and `zonesAt`.
-local function gameBuildingAt(x, y)
-    if not getWorld then return nil end
-    local ok, def = pcall(function() return getWorld():getMetaGrid():getBuildingAt(x, y) end)
-    return ok and def or nil
-end
-local function gameZonesAt(x, y)
-    if not getWorld then return nil end
-    local ok, zones = pcall(function() return getWorld():getMetaGrid():getZonesAt(math.floor(x), math.floor(y), 0) end)
-    return ok and zones or nil
-end
+-- The game's metagrid, and what Places reads of its building and room records (a record is a BuildingDef, a room a RoomDef; the
+-- index below is made of the same records): every read of them goes through here.
+local function grid() return getWorld and Safe.call(getWorld(), "getMetaGrid") or nil end
+local function gameBuildingAt(x, y) return Safe.call(grid(), "getBuildingAt", x, y) end
+local function gameZonesAt(x, y) return Safe.call(grid(), "getZonesAt", math.floor(x), math.floor(y), 0) end
 local World = { env = { buildingAt = gameBuildingAt }, zonesAt = gameZonesAt, ready = false, buildings = {}, byRoom = {}, rooms = {}, frequency = {}, count = 0, byId = {}, under = {}, basements = 0, waiting = {} }
 
 -- The rooms of a building as the count of each kind. Kept as one string ("|bedroom=2|kitchen=1|", Counts.packCounts) where it can be:
@@ -191,16 +187,22 @@ function World.linker(at)
     end
 end
 
+function World.grid() return grid() end
+-- The records of buildings that intersect a box, put in `into` (a Java list the caller made).
+function World.intersecting(g, x, y, w, h, into) return Safe.call(g, "getBuildingsIntersecting", x, y, w, h, into) end
+-- The room record at a tile, and the empty outside of a building at one (a yard).
+function World.roomAt(g, x, y, z) return Safe.call(g, "getRoomAt", x, y, z) end
+function World.emptyOutsideAt(g, x, y, z) return Safe.call(g, "getEmptyOutsideAt", x, y, z) end
+
 -- The index and the links read from the game's own metagrid, for a module that has no list of its own to hand over: the steps for
 -- Runtime/Work (nil when the game has no metagrid yet).
 function World.gameBuilder()
-    local ok, list = pcall(function() return getWorld():getMetaGrid():getBuildings() end)
-    return ok and list and World.builder(list) or nil
+    local list = Safe.call(grid(), "getBuildings")
+    return list and World.builder(list) or nil
 end
 function World.gameLinker()
     return World.linker(function(x, y)
-        local ok, def = pcall(function() return getWorld():getMetaGrid():getBuildingAt(x, y, 0) end)
-        return ok and def or nil
+        return Safe.call(grid(), "getBuildingAt", x, y, 0)
     end)
 end
 

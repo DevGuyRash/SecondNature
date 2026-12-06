@@ -120,7 +120,9 @@ function Controller.engage(ctl, player, reason)
     end
     ctl.mode, ctl.engageReason = "engaged", reason
     -- Whose it is: the player's own (the key, or taken while the player is there) is never given back by the safety ladder.
-    ctl.playerOwned = reason == "key pressed" or Presence.level(ctl.body) == "present"
+    -- A player whose pointer moves but who has not stepped or aimed for the "away" time is away for the trigger, so for this too.
+    ctl.playerOwned = reason == "key pressed"
+        or (Presence.level(ctl.body) == "present" and not Trigger.away(Presence.activity(ctl.body)))
     clearTransient(ctl)
     ctl.fight.killsAtEngage = ctl.fight.kills or 0
     ctl.tactic = "evade"

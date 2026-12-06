@@ -28,6 +28,9 @@ Trigger.MIN_LEVEL = { asleep = 1, afk = 1, sitting = 2, busy = 2, idle = 2, movi
 -- (Seated in a car at rest is sitting: how soon anything is at the survivor counts what its seat holds, Threat's carFor.)
 Trigger.LEAD.seated, Trigger.MIN_LEVEL.seated = Trigger.LEAD.sitting, Trigger.MIN_LEVEL.sitting
 
+-- Nobody at the controls by Defense's own reading of the activity (what the takeover treats as away, and so as its own to give back).
+function Trigger.away(activity) return activity == "asleep" or activity == "afk" end
+
 function Trigger.evaluate(input, opts)
     local result = { engage = false, assist = false, reason = "calm" }
     local activity = input.activity
@@ -57,7 +60,7 @@ function Trigger.evaluate(input, opts)
         result.reason = "auto takeover not enabled for " .. tostring(activity)
         return result
     end
-    local away = activity == "asleep" or activity == "afk"
+    local away = Trigger.away(activity)
     if input.sinceReclaim and input.sinceReclaim < (opts.reclaimCooldown or 20) and not away then
         result.reason = "player recently took control"
         return result

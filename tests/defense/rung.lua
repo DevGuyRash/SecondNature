@@ -369,6 +369,38 @@ do
     Ladder.forget(body)
 end
 
+-- A player whose pointer moves (level "present") but who has not stepped or aimed for the afk time is away for the takeover's
+-- trigger ("afk"), so the takeover is the ladder's to give back too: the claim does not outlive the zombies ------------------
+do
+    local p, ctl, body = scene()
+    Presence.pin(body, false)
+    Presence.observe(body, "pointer")
+    eq(Presence.level(body), "present", "the pointer moved a moment ago: present")
+    Presence.activity = function() return "afk" end
+    picture = { summary = { level = Assess.THREAT, minTtc = 3, engaged = {}, all = {}, population = {}, idle = {}, coverage = 0,
+        enclosure = 0, nearest = 7, nearestEngaged = 7 }, snap = { t = 1, me = { x = 0.5, y = 0.5, z = 0, endurance = 1 }, zeds = {} } }
+    zombies(0, 0, 0)
+    clock.ms = clock.ms + 250
+    picture.snap = { t = clock.ms / 1000, me = picture.snap.me, zeds = {} }
+    Controller.step(ctl, p)
+    eq(ctl.mode, "engaged", "Defense took the afk survivor on its own trigger")
+    eq(ctl.playerOwned, false, "an afk takeover is not the player's own")
+    eq(Ladder.current(body), "defense.fight", "the ladder holds it")
+    sees(ctl, Threat.CALM)
+    clock.ms = clock.ms + 250
+    picture.snap = { t = clock.ms / 1000, me = picture.snap.me, zeds = {} }
+    picture.summary = { level = Assess.CALM, minTtc = math.huge, engaged = {}, all = {}, population = {}, idle = {}, coverage = 0,
+        enclosure = 0, nearest = 99, nearestEngaged = 99 }
+    Controller.step(ctl, p)
+    eq(ctl.mode, "armed", "the zombies are gone: given back")
+    eq(Control.owner(body), nil, "no claim is left")
+    eq(Control.claim(body, "autopilot", "care", "a job"), true, "Autopilot's job has the survivor")
+    Control.release(body, "autopilot")
+    Presence.activity, picture = nil, nil
+    Controller.all[body.num] = nil
+    Ladder.forget(body)
+end
+
 -- Defense's own takeover of an absent player (before the ladder reads any danger) is the ladder's to give back -----------------
 do
     local p, ctl, body = scene()

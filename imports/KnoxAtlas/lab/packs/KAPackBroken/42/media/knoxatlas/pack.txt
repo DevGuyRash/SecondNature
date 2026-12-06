@@ -1,3 +1,0 @@
-{"pack":1,"providerId":"broken","name":"Broken Pack","lineageId":"broken-src","version":1,"license":"CC0-1.0","attribution":"A pack cut short on purpose","domains":["places"],"builds":["42"],"maps":["*"],"access":"test fixture written for KnoxAtlas, not real data"}
-{"id":"x1","name":"Never Shown","x":10840,"y":10140}
-{"end":4}

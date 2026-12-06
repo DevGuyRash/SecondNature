@@ -1,5 +1,0 @@
-name=KAPackGamma
-id=KAPackGamma
-author=KnoxAtlas
-description=Developer-only snapshot pack for testing KnoxAtlas: states no access basis, so it is not used until allowed. Never shipped.
-versionMin=42.0

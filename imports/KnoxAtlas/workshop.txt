@@ -1,6 +1,0 @@
-version=1
-id=3839405735
-title=KnoxAtlas
-description=Find any item or kind of place on the map, plan and follow a route to it, and remember what you saw in every container. Type in the field at the top of the map, or right-click the map, an item, a container you have looked into, a door or your vehicle. Entries appear only where they apply, and nothing else is added to your screen. Items, buildings, loot and roads are read from your running game, so mods and sandbox settings are included. Client only: on a server, add KnoxAtlas to the mod list. Nothing is sent anywhere. For Build 42.22. Independent mod, not officially endorsed. https://github.com/DevGuyRash/KnoxAtlas
-tags=Build 42;Interface;Map
-visibility=private

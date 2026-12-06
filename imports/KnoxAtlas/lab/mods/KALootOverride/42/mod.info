@@ -1,5 +1,0 @@
-name=KALootOverride
-id=KALootOverride
-author=KnoxAtlas
-description=Developer-only: adds one item to one procedural loot list so a test game can show an override. Never shipped.
-versionMin=42.0

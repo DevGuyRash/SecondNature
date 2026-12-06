@@ -1,3 +1,0 @@
-{"pack":1,"providerId":"beta","name":"Beta Places","lineageId":"beta-notes","version":1,"license":"CC0-1.0","attribution":"Notes from the Beta test team","domains":["places"],"builds":["42"],"maps":["*"],"access":"test fixture written for KnoxAtlas, not real data"}
-{"id":"b1","name":"Big Oak","x":10852,"y":10150,"z":0,"cat":"landmark","key":"demo-lookout"}
-{"end":1}

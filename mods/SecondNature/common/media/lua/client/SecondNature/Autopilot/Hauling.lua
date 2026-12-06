@@ -9,12 +9,11 @@
 --
 -- The receipt holds the ids of the logs being carried: a stop, danger or a load puts them down at the survivor's feet.
 local Chores = require "SecondNature/Autopilot/Chores"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local Roam = require "SecondNature/Autopilot/Roam"
 local Receipt = require "SecondNature/Autopilot/Receipt"
-local Grid = require "SecondNature/Autopilot/Grid"
-local Storage = require "SecondNature/Autopilot/Storage"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
@@ -26,7 +25,7 @@ Hauling.types = {["Base.Log"] = true, ["Base.LogStacks2"] = true, ["Base.LogStac
 -- Logs this close to the origin (tiles each way, on its floor) are home already; containers this close take the load.
 Hauling.home, Hauling.reach = 2, 3
 -- What a square's floor holds (ISDropWorldItemAction:isValid), and how long a look at the circle is kept (ms).
-Hauling.floorLimit, Hauling.lookMs = 50, 3000
+Hauling.lookMs = 3000
 
 local function weightOf(item) return Num.of(Safe.call(item, "getActualWeight") or Safe.call(item, "getWeight"), 0) end
 
@@ -97,10 +96,10 @@ end
 
 -- Whether this much more weight keeps the survivor within what it can carry, and has room in the main inventory.
 local function fits(player, item, extra)
-    local limit = Num.of(Safe.call(player, "getMaxWeight"), 0)
-    local carried = Num.of(Safe.call(player, "getInventoryWeight"), 0)
+    local limit = Capacity.maxWeight(player)
+    local carried = Capacity.carried(player)
     if limit > 0 and carried + extra + weightOf(item) > limit then return false end
-    return Safe.call(player:getInventory(), "hasRoomFor", player, item) ~= false
+    return Capacity.room(player, player:getInventory(), item) ~= false
 end
 
 -- Containers that take no logs: stoves, fires and fridges.
@@ -127,7 +126,7 @@ function Hauling.dropPlace(player, origin, items, floorOnly)
                 for _, object in ipairs(Tables.list(Safe.call(square, "getObjects"))) do
                     local container = Safe.call(object, "getContainer")
                     if container and not instanceof(object, "IsoWorldInventoryObject") and not cooks(object, container)
-                            and Safe.call(container, "isItemAllowed", items[1]) ~= false and Safe.call(container, "hasRoomFor", player, total) == true then
+                            and Safe.call(container, "isItemAllowed", items[1]) ~= false and Capacity.room(player, container, total) == true then
                         local away = Geom.dist2(origin.x, origin.y, x, y)
                         if not bestAway or away < bestAway then best, bestAway = {container = container, square = square}, away end
                     end
@@ -146,7 +145,7 @@ function Hauling.dropPlace(player, origin, items, floorOnly)
             if square and Find.permitted(player, square) and not Safe.call(here, "isBlockedTo", square) then candidates[#candidates + 1] = square end
         end
     end
-    for _, square in ipairs(candidates) do room[square] = Hauling.floorLimit - Num.of(Safe.call(square, "getTotalWeightOfItemsOnFloor"), 0) end
+    for _, square in ipairs(candidates) do room[square] = Capacity.FLOOR - Capacity.onFloor(square) end
     for _, item in ipairs(items) do
         local placed
         for _, square in ipairs(candidates) do
@@ -195,7 +194,7 @@ function Hauling.choose(ctx)
     end
     if heaviest then
         return nil, "A log (" .. heaviest.weight .. ") would take the survivor past what it can carry ("
-            .. string.format("%.1f", Num.of(Safe.call(player, "getInventoryWeight"), 0)) .. " of " .. Num.of(Safe.call(player, "getMaxWeight"), 0) .. ")"
+            .. string.format("%.1f", Capacity.carried(player)) .. " of " .. Capacity.maxWeight(player) .. ")"
     end
     return nil, Hauling.nothing(player, ctx.state)
 end

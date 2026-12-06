@@ -1,22 +1,7 @@
--- Shared storage access checks. Never enters vehicles or wakes bodies; a trunk or seat door is opened only by
--- Outdoors, from beside the car, under its own rules.
+-- Which of a car's storage counts, and behind which door: Autopilot's own rule (it never enters a vehicle; a trunk or seat door
+-- is opened only by Outdoors, from beside the car, under its own rules). Whether storage can be reached is Items/Find's.
 local Find = require "SecondNature/Core/Items/Find"
 local Storage = {}
-
-local function outerContainer(container)
-    return container.getOutermostContainer and container:getOutermostContainer() or container
-end
-
-function Storage.partFor(container)
-    local outer = outerContainer(container)
-    return outer.getVehiclePart and outer:getVehiclePart()
-end
-
-function Storage.corpseFor(container)
-    container = outerContainer(container)
-    local parent = container.getParent and container:getParent()
-    return parent and instanceof(parent, "IsoDeadBody") and parent or nil
-end
 
 local function closed(doorPart, requireInstalled)
     return doorPart and doorPart:getDoor() and (not requireInstalled or doorPart:getInventoryItem())
@@ -64,19 +49,7 @@ function Storage.vehiclePart(part, openable)
     return vehicle, square, shut
 end
 
-function Storage.vehicleAccessible(player, part)
-    local vehicle, square = Storage.vehiclePart(part)
-    return vehicle and Find.permitted(player, square) and Find.permitted(player, vehicle:getSquare())
-        and player:getSquare() and player:getSquare():getZ() == square:getZ()
-        and vehicle:canAccessContainer(part:getIndex(), player) or false
-end
-
-function Storage.containerReachable(player, container, squareReachable)
-    local part = Storage.partFor(container)
-    if part then return Storage.vehicleAccessible(player, part) end
-    local body = Storage.corpseFor(container)
-    if body and (not Find.safeCorpse(body) or not Find.permitted(player, body:getSquare())) then return false end
-    return squareReachable
-end
+-- Whether a car's storage can be reached now: the core's rule (Find.accessPart) with this module's idea of which storage counts.
+function Storage.vehicleAccessible(player, part) return Find.accessPart(player, part, Storage.vehiclePart) end
 
 return Storage

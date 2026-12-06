@@ -1,6 +1,5 @@
 -- Admission and negative evidence for care supply routes. The engine
 -- still owns every movement, collision, stop and actual interaction.
-local Grid = require "SecondNature/Autopilot/Grid"
 local Find = require "SecondNature/Core/Items/Find"
 local Route = {}
 local scopeKey,roomsKey={},{}
@@ -140,15 +139,13 @@ function Route.tileState(square,vehicle)
     return string.sub("ABCDEFGHIJKLMNOP",n+1,n+1)
 end
 
-local adjacent=Grid.adjacent
-
 function Route.waterInReach(point,here,partSquare)
     -- The adjacent scanner first visits physical parts within one square,
     -- then uses the same wall correction as the stock Drink interaction.
-    if not adjacent(here,partSquare) then return false end
+    if not Find.beside(here,partSquare) then return false end
     local square=partSquare
     if luautils and luautils.getCorrectSquareForWall then square=luautils.getCorrectSquareForWall(point,partSquare) end
-    return adjacent(here,square) and (here==square or here:canReachTo(square))
+    return Find.reach(point,square,{from=here})
 end
 
 local function pointX(self) return self.x end
@@ -186,7 +183,7 @@ function Route.walk(player,square,world)
         point.x,point.y=x,y
         for _,part in ipairs(squares) do
             if world and Route.waterInReach(point,s,part)
-                    or not world and adjacent(s,part) and (s==part or s:canReachTo(part)) then
+                    or not world and Find.reach(player,part,{from=s}) then
                 goals[#goals+1]=x; goals[#goals+1]=y; goals[#goals+1]=z
                 return
             end

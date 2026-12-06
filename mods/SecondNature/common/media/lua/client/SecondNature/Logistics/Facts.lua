@@ -23,6 +23,7 @@
 -- world:binDistance(near)               -> away of the nearest can close enough to use, or nil when nothing can be thrown away
 
 local Log = require "SecondNature/Core/Runtime/Log"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Num = require "SecondNature/Core/Lang/Num"
 local Clock = require "SecondNature/Core/Runtime/Clock"
@@ -100,8 +101,8 @@ function Facts:containerFacts(container)
     local count = size(list)
     local result = {kind = kindOf(self, container), items = count, takeable = 0, types = {}, categories = {},
         explored = call(container, "isExplored") ~= false, locked = call(container, "isLockedToCharacter", self.player) == true,
-        owned = self:owns(container), used = call(container, "getCapacityWeight") or 0,
-        capacity = call(container, "getEffectiveCapacity", self.player) or 0, truncated = count > MAX_ITEMS}
+        owned = self:owns(container), used = Capacity.used(container),
+        capacity = Capacity.limit(self.player, container) or 0, truncated = count > MAX_ITEMS}
     local custom = {}
     eachTakeable(self, list, function(item)
         if call(item, "isUnwanted", self.player) == true then return end

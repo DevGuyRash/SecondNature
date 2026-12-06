@@ -1,4 +1,5 @@
 local Log = require "SecondNature/Core/Runtime/Log"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Tables = require "SecondNature/Core/Lang/Tables"
@@ -159,7 +160,7 @@ function Carry:next(records, work, revision)
             if call(player, "isEquipped", item) then
                 local container = call(item, "getInventory")
                 worn[#worn + 1] = storage(item, container,
-                    math.max(0, (call(container, "getEffectiveCapacity", player) or 0) - (call(container, "getCapacityWeight") or 0)))
+                    Capacity.space(player, container))
             end
         end
     end
@@ -200,7 +201,7 @@ function Carry:next(records, work, revision)
             end
             for _, target in ipairs(variants(item)) do
                 local container = call(target, "getInventory")
-                local capacity = call(container, "getEffectiveCapacity", player) or 0
+                local capacity = Capacity.limit(player, container) or 0
                 local free = math.max(0, capacity - contents)
                 local added = storage(target, container, free)
                 local replacePrimary = ItemTag and ItemTag.REPLACE_PRIMARY and call(target, "hasTag", ItemTag.REPLACE_PRIMARY)

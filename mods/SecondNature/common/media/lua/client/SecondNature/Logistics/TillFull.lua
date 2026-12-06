@@ -1,6 +1,7 @@
 -- Eats or drinks the chosen stack until the chosen need is met, opening items
 -- first where needed. Every portion comes from the live item and need.
 local Flow = require "SecondNature/Logistics/Flow"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Watch = require "SecondNature/Core/Items/Watch"
 local Opening = require "SecondNature/Logistics/Opening"
@@ -190,7 +191,7 @@ function TillFull:locate(record)
         if not holder then return nil, "It is on the ground beside you; pick it up first" end
         local ok, reason = self.world:consumptionSource(item, holder)
         if not ok then return nil, reason or GONE end
-        if not self.player:getInventory():hasRoomFor(self.player, item) then
+        if not Capacity.room(self.player, self.player:getInventory(), item) then
             return nil, place == "ground" and "You carry too much: it is at your feet" or "You carry too much to take it"
         end
     end

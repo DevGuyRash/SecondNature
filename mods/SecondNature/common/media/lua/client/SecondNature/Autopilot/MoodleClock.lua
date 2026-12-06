@@ -47,7 +47,7 @@ MoodleClock.kinds = {
     {name = "HAS_A_COLD", value = function(player) return player:getBodyDamage():getColdStrength() end, lines = {20, 40, 60, 75}},
     -- Carried weight against what the survivor can carry (Moodle.Update).
     {name = "HEAVY_LOAD", value = function(player)
-        return player:getInventory():getCapacityWeight() / math.max(1, player:getMaxWeight())
+        return Capacity.used(player:getInventory()) / math.max(1, Capacity.maxWeight(player))
     end, lines = Capacity.HEAVY_LINES},
     {name = "INJURED"}, {name = "BLEEDING"}, {name = "HYPOTHERMIA"}, {name = "HYPERTHERMIA"},
     {name = "WINDCHILL"}, {name = "UNCOMFORTABLE"}, {name = "NOXIOUS_SMELL"}, {name = "CANT_SPRINT"},

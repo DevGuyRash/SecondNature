@@ -67,27 +67,60 @@ local car = {kind = "BaseVehicle", getPartCount = function() return 2 end,
 local bagItem = {getCategory = function() return "Container" end, inventory = container("floor bag")}
 function bagItem:getInventory() return self.inventory end
 local pebble = {getCategory = function() return "Junk" end}
+local function lying(held) return {getItem = function() return held end} end
 local square = {
     getObjects = function() return list({object}) end,
     getStaticMovingObjects = function() return list({body({container = safe}), body({container = unsafe, rising = 3}), body({container = animalBox, animal = true})}) end,
     getMovingObjects = function() return list({car, {kind = "IsoZombie"}}) end,
-    getWorldObjects = function() return list({{getItem = function() return bagItem end}, {getItem = function() return pebble end},
-        {getItem = function() return nil end}}) end}
-local seen, kinds, cars = {}, {}, 0
-Find.containers(me, square, function(c, info) seen[#seen + 1] = c.name; kinds[#kinds + 1] = info.kind end, {vehicle = function(v) cars = cars + 1; S.eq(v, car, "the car is told of") end})
-S.eq(table.concat(seen, ","), "shelf,crate,body,animal body,seat,trunk,floor bag", "every container once, objects then bodies (an animal's too, not one about to get up) then cars then bags")
+    getWorldObjects = function() return list({lying(bagItem), lying(pebble), lying(nil)}) end}
+local seen, kinds, cars, floor = {}, {}, 0, {}
+local function read(h)
+    seen, kinds, cars, floor = {}, {}, 0, {}
+    h.container = h.container or function(c, info) seen[#seen + 1] = c.name; kinds[#kinds + 1] = info.kind end
+    Find.square(me, square, h)
+end
+read({loot = true, animals = true, vehicle = function(v) cars = cars + 1; S.eq(v, car, "the car is told of") end})
+S.eq(table.concat(seen, ","), "shelf,crate,body,animal body,seat,trunk,floor bag", "every container once, objects then bodies (an animal's too when asked, not one about to get up) then cars then bags")
 S.eq(table.concat(kinds, ","), "object,object,corpse,corpse,vehicle,vehicle,bag", "and what each is")
 S.eq(cars, 1, "the car is told of once")
--- A feature with rules of its own for a car's parts takes them over.
+read({loot = true})
+S.eq(table.concat(seen, ","), "shelf,crate,body,seat,trunk,floor bag", "a human body's, not an animal's, unless the feature asks for animals")
+-- A feature with rules of its own for a car's parts takes them over, and says which cars (a car may be left out).
+read({loot = true, parts = function(v, give) S.eq(v, car, "its car"); give(trunk, {}); give(trunk, {}) end})
+S.eq(table.concat(seen, ","), "shelf,crate,body,trunk,floor bag", "only the parts it gives, each once")
+read({loot = true, vehicle = function() return false end})
+S.eq(table.concat(seen, ","), "shelf,crate,body,floor bag", "a car it leaves out is not read")
+read({loot = true, vehicles = function() return nil end})
+S.eq(table.concat(seen, ","), "shelf,crate,body,floor bag", "nor one it says there is none of")
+read({loot = true, objects = false})
+S.eq(table.concat(seen, ","), "body,seat,trunk,floor bag", "the objects can be left out")
+-- Everything lying on the floor is told, before the bag it may be.
+local order = {}
+Find.square(me, square, {loot = true, floor = function(item) order[#order + 1] = item == bagItem and "bag" or item == pebble and "pebble" or "nothing" end,
+    container = function(c) order[#order + 1] = c.name end})
+S.eq(table.concat(order, ","), "shelf,crate,body,seat,trunk,bag,floor bag,pebble,nothing", "an item then its container, the objects first")
+-- Without the loot rule only the objects are told of.
+local told = {}
+Find.square(me, square, {loot = false, object = function(o) told[#told + 1] = o end, container = function(c) seen[#seen + 1] = "!" .. c.name end,
+    floor = function() told[#told + 1] = "floor" end})
+S.eq(#told, 1, "the objects only")
+-- An object it says to leave out has no containers read.
 seen = {}
-Find.containers(me, square, function(c) seen[#seen + 1] = c.name end,
-    {parts = function(v, give) S.eq(v, car, "its car"); give(trunk, {}) ; give(trunk, {}) end})
-S.eq(table.concat(seen, ","), "shelf,crate,body,animal body,trunk,floor bag", "only the parts it gives, each once")
+Find.square(me, square, {loot = true, object = function() return true end, container = function(c) seen[#seen + 1] = c.name end})
+S.eq(table.concat(seen, ","), "body,seat,trunk,floor bag", "the objects it left out hold nothing")
+-- The loot rule is asked when it is not known.
+client = true
+SafeHouse = {isSafehouseAllowInteract = function() return true end, isSafehouseAllowLoot = function() return false end}
+seen = {}
+Find.square(me, square, {container = function(c) seen[#seen + 1] = c.name end})
+S.eq(#seen, 0, "no loot there: no containers")
+SafeHouse = nil
+client = false
 -- A container reached twice (the same bag in two lists) is met once.
 local twice = {getObjects = function() return list({object, object}) end, getStaticMovingObjects = function() return list({}) end,
     getMovingObjects = function() return list({}) end, getWorldObjects = function() return list({}) end}
 seen = {}
-Find.containers(me, twice, function(c) seen[#seen + 1] = c.name end)
+Find.square(me, twice, {loot = true, container = function(c) seen[#seen + 1] = c.name end})
 S.eq(table.concat(seen, ","), "shelf,crate", "twice is once")
 
 -- contents: each item once, bags too when asked, and the containers read.

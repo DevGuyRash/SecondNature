@@ -8,6 +8,8 @@
 -- the world, not how the actions ended, says what happened: a base usually
 -- becomes a new item when the first ingredient goes in.
 local Diet = require "SecondNature/Autopilot/Diet"
+local Capacity = require "SecondNature/Core/Items/Capacity"
+local Find = require "SecondNature/Core/Items/Find"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Grid = require "SecondNature/Autopilot/Grid"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
@@ -446,7 +448,7 @@ function Dish.start(player, state, now, plan, reason)
         fetched[tostring(chosen.item:getID())] = not chosen.carried or nil
     end
     -- Too much to carry: the kitchen may set some carried things aside first.
-    if not inventory:hasRoomFor(player, weight) then return false, "room", weight end
+    if not Capacity.room(player, inventory, weight) then return false, "room", weight end
     local heat = plan.heat and plan.heat.object
     local square = heat and heat:getSquare()
     local tapSquare = plan.tap and plan.tap.square
@@ -516,7 +518,7 @@ function Dish.step(player, state, now, entry, stove)
         if not from or not Fetch.present(from) then return fail(player, state, now, entry, "base-lost") end
         return P.ownBatch(player, state, "kitchen", "Getting " .. from.item:getDisplayName() .. " for " .. lower .. ".", function()
             local square = Fetch.square(from)
-            if square and not Grid.reachable(player:getSquare(), square) and not luautils.walkAdj(player, square, true) then return end
+            if square and not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
             Fetch.queue(player, from)
         end)
     elseif entry.stage == "dish-fetch" then
@@ -539,7 +541,7 @@ function Dish.step(player, state, now, entry, stove)
         return P.ownBatch(player, state, "kitchen", "Getting the ingredients for " .. lower .. ".", function()
             -- One place per batch: the walk is decided from where the survivor stands now.
             local square = Fetch.square(missing[1])
-            if square and not Grid.reachable(player:getSquare(), square) and not luautils.walkAdj(player, square, true) then return end
+            if square and not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
             for _, ingredient in ipairs(missing) do
                 if ingredient.from == missing[1].from then Fetch.queue(player, ingredient) end
             end
@@ -551,7 +553,7 @@ function Dish.step(player, state, now, entry, stove)
         if not tap then return fail(player, state, now, entry, "no-water") end
         return P.ownBatch(player, state, "kitchen", "Filling " .. vessel:getDisplayName() .. " with water.", function()
             local square = tap:getSquare()
-            if not Grid.reachable(player:getSquare(), square) and not luautils.walkAdj(player, square, true) then return end
+            if not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
             ISTimedActionQueue.add(ISTakeWaterAction:new(player, vessel, tap, false))
         end)
     elseif entry.stage == "dish-add" then

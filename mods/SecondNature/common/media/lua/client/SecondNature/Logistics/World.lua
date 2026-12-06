@@ -75,25 +75,11 @@ local function squareId(square) return squareKey(position(square)) end
 local loaded = ContainerKey.loaded
 local vehicleIdentity, spriteName, isBag = ContainerKey.vehicleIdentity, ContainerKey.spriteName, ContainerKey.isBag
 
--- The loot window's rule, which asks nothing of a client that has no safehouse rules to ask (the gear and trash steps of Native
--- refuse there, as they always did).
-local function permitted(player, square)
-    if isClient() and not (SafeHouse and SafeHouse.isSafehouseAllowLoot) then return true end
-    return Find.permitted(player, square, "loot")
-end
-
-local function distanceFrom(player)
-    local px, py, pz = call(player, "getX") or 0, call(player, "getY") or 0, call(player, "getZ") or 0
-    return function(square)
-        if not square then return math.huge end
-        local dx, dy = px - (call(square, "getX") or 0), py - (call(square, "getY") or 0)
-        local dz = pz - (call(square, "getZ") or 0)
-        return dx * dx + dy * dy + dz * dz * 100
-    end
-end
+-- Logistics reads and touches what the loot window's rule allows.
+local function permitted(player, square) return Find.permitted(player, square, "loot") end
 
 local function byDistance(self, containers)
-    local away = distanceFrom(self.player)
+    local away = Find.distance(self.player)
     return Sort.sortBy(containers, function(container) return away(self:square(container)), self:key(container) or "" end)
 end
 
@@ -179,12 +165,7 @@ end
 function World:consumptionSource(item, source)
     local member=directMember
     local function nearby(square)
-        local current = call(self.player, "getCurrentSquare")
-        return current and loaded(square) and call(current, "getZ") == call(square, "getZ")
-            and math.abs(call(current, "getX") - call(square, "getX")) <= 1
-            and math.abs(call(current, "getY") - call(square, "getY")) <= 1
-            and (current == square or call(current, "canReachTo", square) == true)
-            and permitted(self.player, square)
+        return loaded(square) and Find.reach(self.player, square) and permitted(self.player, square)
     end
     local function ground(value)
         local object = call(value, "getWorldItem")
@@ -521,23 +502,34 @@ function World:_observe(container, observedVehicle)
     end
 end
 
-local function readContainers(self, square, observe, result)
-    Find.containers(self.player, square, function(container, info)
-        if result then result[#result + 1] = container end
+-- What a square holds, as Logistics reads it: every container the loot window's rule allows, an animal's body too. A car on it is
+-- observed when it is (labels follow its storage).
+local function readSquare(self, square, observe, h)
+    h.loot, h.animals = true, true
+    local given = h.container
+    h.container = function(container, info)
+        if given then given(container, info) end
         if observe then self:_observe(container, info.vehicle) end
-    end, {vehicle = function(vehicle) if observe then self:_observeVehicle(vehicle) end end})
+    end
+    h.vehicle = function(vehicle) if observe then self:_observeVehicle(vehicle) end end
+    Find.square(self.player, square, h)
 end
 
 function World:_containers(square, observe)
     local result = {}
-    if square and permitted(self.player, square) then readContainers(self, square, observe, result) end
+    if square and permitted(self.player, square) then
+        readSquare(self, square, observe, {container = function(container) result[#result + 1] = container end})
+    end
     return result
 end
 
-local function observeSeen(self, square, playerNum)
-    if square and call(square, "isSeen", playerNum) == true and permitted(self.player, square) then
-        readContainers(self, square, true)
-    end
+-- What the player has seen is observed (the containers of a square it has not seen are not read ahead of it).
+local function seen(self, playerNum) return function(square) return call(square, "isSeen", playerNum) == true end end
+
+-- The squares of a walk, each observed once the player has seen it.
+local function observeTiles(self, tiles, playerNum)
+    -- (The unseen are left out first: their safehouse rule is not asked.)
+    Find.sweep(self.player, {tiles = tiles, mode = "loot", only = seen(self, playerNum), visit = function(square) readSquare(self, square, true, {}) end})
 end
 
 function World:_scope(request)
@@ -546,7 +538,6 @@ function World:_scope(request)
     local scope = request.scope or "inventory"
     if scope == "inventory" or scope == "container" or scope == "lootPane" or scope == "labeled" then return {} end
     local squares, seen = {}, {}
-    local cell = getCell()
     local function add(square)
         local key = squareId(square)
         if key and loaded(square) and not seen[key] and #squares < MAX_SQUARES then
@@ -555,13 +546,9 @@ function World:_scope(request)
         end
     end
     if scope == "reach" then
-        local x, y, z = call(current, "getX"), call(current, "getY"), call(current, "getZ")
-        for dy = -1, 1 do for dx = -1, 1 do
-            local square = cell:getGridSquare(x + dx, y + dy, z)
-            if square and (square == current or call(current, "canReachTo", square)) then add(square) end
-        end end
+        for _, square in ipairs(Find.here(self.player)) do add(square) end
     else return nil, "Unknown source scope" end
-    return Sort.sortBy(squares, distanceFrom(self.player))
+    return Sort.sortBy(squares, Find.distance(self.player))
 end
 
 local function readContents(self, container, includeBags, collect)
@@ -633,7 +620,7 @@ function World:_seen(request, survey)
             survey:report(section, true)
         end
     end
-    local result = self:_scan(request, Sort.sortBy(squares, distanceFrom(self.player)))
+    local result = self:_scan(request, Sort.sortBy(squares, Find.distance(self.player)))
     if not survey.complete or survey.sectionsUnsearched > 0 then result.survey = survey end
     return result
 end
@@ -644,17 +631,12 @@ function World:_scan(request, squares)
     local labeled = request.scope == "labeled" or (request.sourceLabels ~= nil and #request.sourceLabels > 0)
     local playerNum = call(self.player, "getPlayerNum")
     local floor = ISInventoryPage and ISInventoryPage.GetFloorContainer and ISInventoryPage.GetFloorContainer(playerNum) or nil
-    local function ground(square)
-        local objects = call(square, "getWorldObjects")
-        for index = 0, size(objects) - 1 do
-            local item = call(at(objects, index), "getItem")
-            local id = item and self:itemId(item)
-            local key = id or item
-            if key and not itemSeen[key] then
-                itemSeen[key] = true
-                result.items[#result.items + 1] = {item = item, source = floor, descriptor = self:describe(item, id), groundSquare = square,
-                    itemName = tostring(call(item, "getName") or call(item, "getFullType") or "Item"), from = "Floor"}
-            end
+    local function ground(square, item, id)
+        local key = id or item
+        if key and not itemSeen[key] then
+            itemSeen[key] = true
+            result.items[#result.items + 1] = {item = item, source = floor, descriptor = self:describe(item, id), groundSquare = square,
+                itemName = tostring(call(item, "getName") or call(item, "getFullType") or "Item"), from = "Floor"}
         end
     end
     local function collect(record, key)
@@ -696,7 +678,7 @@ function World:_scan(request, squares)
             else result.warnings[#result.warnings + 1] = "A selected loot-pane source is no longer visible or eligible; it was left untouched" end
         end
     elseif request.scope == "reach" then
-        local list = ISInventoryPaneContextMenu and ISInventoryPaneContextMenu.getContainers(self.player)
+        local list = Find.pane(self.player)
         for index = 0, size(list) - 1 do
             local container = at(list, index)
             if request.includeInventory or not self:owns(container) then source(container) end
@@ -719,19 +701,22 @@ function World:_scan(request, squares)
             result.warnings[#result.warnings + 1] = tostring(unavailable) .. " matching labeled sources are not loaded or could not be resolved"
         end
     end
-    for _, square in ipairs(squares) do
-        if permitted(self.player, square) then
-            local observed = call(square, "isSeen", playerNum) == true
-            local containers = self:_containers(square, observed)
-            if request.scope ~= "reach" then
-                for _, container in ipairs(containers) do
-                    -- A floor bag that is not opened for its contents is itself a floor item.
-                    if request.includeBags == true or labeled or not call(container, "getContainingItem") then source(container) end
-                end
+    Find.sweep(self.player, {tiles = Find.list(squares), mode = "loot", visit = function(square)
+        local observed = call(square, "isSeen", playerNum) == true
+        local containers, floors = {}, {}
+        readSquare(self, square, observed, {
+            container = function(container) containers[#containers + 1] = container end,
+            floor = function(item) floors[#floors + 1] = item end})
+        if request.scope ~= "reach" then
+            for _, container in ipairs(containers) do
+                -- A floor bag that is not opened for its contents is itself a floor item.
+                if request.includeBags == true or labeled or not call(container, "getContainingItem") then source(container) end
             end
-            if not labeled then ground(square) end
         end
-    end
+        if not labeled then
+            for _, item in ipairs(floors) do ground(square, item, item and self:itemId(item)) end
+        end
+    end})
     return result
 end
 
@@ -748,18 +733,11 @@ function World:sourceAnchor(container) return ContainerKey.anchor(self.player, c
 function World:resolveSource(anchor) return ContainerKey.resolve(self.player, anchor) end
 
 function World:sectionTarget(section)
-    local best, score
-    local cx, cy = (section.x1 + section.x2 - 1) / 2, (section.y1 + section.y2 - 1) / 2
-    local cell = getCell()
-    for y = section.y1, section.y2 - 1 do for x = section.x1, section.x2 - 1 do
-        local square = cell:getGridSquare(x, y, section.z)
-        if square and (not section.room or call(call(square, "getRoom"), "getRoomDef") == section.room)
-            and permitted(self.player, square) and call(square, "getFloor") and call(square, "isFree", false) then
-            local value = (x - cx) ^ 2 + (y - cy) ^ 2
-            if not score or value < score then best, score = {x = x, y = y, z = section.z}, value end
-        end
-    end end
-    return best or {x = math.floor(cx), y = math.floor(cy), z = section.z}
+    local best = Find.waypoint(self.player, section.x1, section.y1, section.x2, section.y2, section.z, {mode = "loot",
+        only = function(square) return not section.room or call(call(square, "getRoom"), "getRoomDef") == section.room end,
+        accept = function(square) return call(square, "getFloor") and call(square, "isFree", false) end})
+    if best then return {x = call(best, "getX"), y = call(best, "getY"), z = section.z} end
+    return {x = math.floor((section.x1 + section.x2 - 1) / 2), y = math.floor((section.y1 + section.y2 - 1) / 2), z = section.z}
 end
 
 -- Where to walk next on the way to a point. place: the place a survey searches, {rooms, buildings}, or nil for anywhere.
@@ -797,18 +775,22 @@ end
 function World:_section(section)
     local squares, missing, denied, cell = {}, 0, 0, getCell()
     local room = section.room
-    local lost = room and call(room, "getBuilding") ~= section.building
-    for y = section.y1, section.y2 - 1 do for x = section.x1, section.x2 - 1 do
-        if lost then missing = missing + 1
-        elseif not room or call(room, "contains", x, y) ~= false then
-            local square = cell:getGridSquare(x, y, section.z)
-            if room and call(call(square, "getRoom"), "getRoomDef") ~= room then square = nil end
-            if square and permitted(self.player, square) then squares[#squares + 1] = square
-            elseif square then denied = denied + 1
-            -- Open air above a loaded tile is not a place.
-            elseif room or section.z == 0 or not cell:getGridSquare(x, y, 0) then missing = missing + 1 end
-        end
-    end end
+    if room and call(room, "getBuilding") ~= section.building then
+        return squares, (section.x2 - section.x1) * (section.y2 - section.y1), 0
+    end
+    Find.sweep(self.player, {mode = "loot",
+        tiles = Find.rect(section.x1, section.y1, section.x2, section.y2, section.z,
+            room and function(x, y) return call(room, "contains", x, y) ~= false end or nil),
+        -- A tile of another room is not this room's.
+        only = function(square)
+            if room and call(call(square, "getRoom"), "getRoomDef") ~= room then missing = missing + 1; return false end
+        end,
+        visit = function(square) squares[#squares + 1] = square end,
+        denied = function() denied = denied + 1 end,
+        -- Open air above a loaded tile is not a place.
+        missing = function(x, y)
+            if room or section.z == 0 or not cell:getGridSquare(x, y, 0) then missing = missing + 1 end
+        end})
     return squares, missing, denied
 end
 
@@ -842,19 +824,16 @@ end
 function World:_discover()
     local current = call(self.player, "getCurrentSquare") or call(self.player, "getSquare")
     if not current then return end
-    local cell, playerNum = getCell(), call(self.player, "getPlayerNum")
+    local playerNum = call(self.player, "getPlayerNum")
     local x, y = call(current, "getX"), call(current, "getY")
     for _, level in ipairs(self:discoveryLevels()) do
-    for dy = -DISCOVERY_RADIUS, DISCOVERY_RADIUS do for dx = -DISCOVERY_RADIUS, DISCOVERY_RADIUS do
-        local square = cell:getGridSquare(x + dx, y + dy, level)
-        observeSeen(self, square, playerNum)
-    end end
+        observeTiles(self, Find.rect(x - DISCOVERY_RADIUS, y - DISCOVERY_RADIUS, x + DISCOVERY_RADIUS + 1, y + DISCOVERY_RADIUS + 1, level), playerNum)
     end
     local away
     for _, vehicle in ipairs(ContainerKey.liveVehicles() or {}) do
         local square = call(vehicle, "getSquare")
         if permitted(self.player, square) and call(square, "isSeen", playerNum) == true then
-            away = away or distanceFrom(self.player)
+            away = away or Find.distance(self.player)
             local nearby = away(square) <= DISCOVERY_RADIUS * DISCOVERY_RADIUS
             if nearby then self:_observeVehicle(vehicle) end
             for index = 0, (call(vehicle, "getPartCount") or 0) - 1 do
@@ -872,7 +851,7 @@ end
 
 -- The labelled fixtures in the loaded world, wherever they are.
 function World:findLabelled(playerNum)
-    local labeledSquares, cell = {}, getCell()
+    local labeledSquares, points = {}, {}
     local keys = {}
     for _, field in ipairs({"containerLabels", "storage"}) do for key in pairs(self.state[field]) do keys[#keys + 1] = key end end
     for _, key in ipairs(keys) do
@@ -882,12 +861,11 @@ function World:findLabelled(playerNum)
             local id = tostring(x) .. ":" .. tostring(y) .. ":" .. tostring(floor)
             if not labeledSquares[id] then
                 labeledSquares[id] = true
-                local square = cell:getGridSquare(x, y, floor)
-                playerNum = playerNum or call(self.player, "getPlayerNum")
-                observeSeen(self, square, playerNum)
+                points[#points + 1] = {x = x, y = y, z = floor}
             end
         end
     end
+    if #points > 0 then observeTiles(self, Find.points(points), playerNum or call(self.player, "getPlayerNum")) end
 end
 
 -- Forgets containers that are gone or unloaded. Kahlua has no weak tables to do it.
@@ -909,7 +887,7 @@ end
 -- Remembers the can on a loaded tile, or forgets the one that is no longer there.
 function World:noteBin(square, key)
     local bin = call(call(square, "getTrashReceptacle"), "getContainer")
-    local before, now = self.state.trash[key], bin and call(bin, "getEffectiveCapacity", self.player) or nil
+    local before, now = self.state.trash[key], bin and Capacity.limit(self.player, bin) or nil
     if before ~= now then
         self.state.trash[key], self.dirty, self.binRevision = now, true, self.binRevision + 1
         log:detail("trash.can", { at = key, holds = now or "gone", before = before or "unknown" }, self.player)
@@ -918,15 +896,13 @@ function World:noteBin(square, key)
 end
 
 function World:lookForBins(radius, levels, seenOnly)
-    local here, cell, playerNum = self:point(), getCell(), call(self.player, "getPlayerNum")
+    local here, playerNum = self:point(), call(self.player, "getPlayerNum")
     if not here then return end
-    for _, z in ipairs(levels) do for dy = -radius, radius do for dx = -radius, radius do
-        local x, y = here.x + dx, here.y + dy
-        local square = cell:getGridSquare(x, y, z)
-        if square and (not seenOnly or call(square, "isSeen", playerNum) == true) and permitted(self.player, square) then
-            self:noteBin(square, x .. ":" .. y .. ":" .. z)
-        end
-    end end end
+    for _, z in ipairs(levels) do
+        Find.sweep(self.player, {mode = "loot", tiles = Find.rect(here.x - radius, here.y - radius, here.x + radius + 1, here.y + radius + 1, z),
+            only = seenOnly and seen(self, playerNum) or nil,
+            visit = function(square, x, y) self:noteBin(square, x .. ":" .. y .. ":" .. z) end})
+    end
 end
 
 -- The container of a can, or nil and why not; "unloaded" when it is out of sight.
@@ -936,7 +912,7 @@ function World:resolveBin(bin)
     if not permitted(self.player, square) then return nil, "This trash can is in a safehouse you may not use" end
     local container = self:noteBin(square, bin.key)
     if not container then return nil, "The trash can is gone" end
-    bin.capacity = call(container, "getEffectiveCapacity", self.player)
+    bin.capacity = Capacity.limit(self.player, container)
     return container
 end
 
@@ -984,13 +960,7 @@ function World:_observeNearby()
     local x, y, z = call(current, "getX"), call(current, "getY"), call(current, "getZ")
     if not x or not y or not z or (x == self.observedX and y == self.observedY and z == self.observedZ) then return changed end
     self.observedX, self.observedY, self.observedZ = x, y, z
-    local cell, playerNum = getCell(), call(self.player, "getPlayerNum")
-    for dy = -1, 1 do for dx = -1, 1 do
-        local square = cell:getGridSquare(x + dx, y + dy, z)
-        if square and (square == current or call(current, "canReachTo", square)) then
-            observeSeen(self, square, playerNum)
-        end
-    end end
+    observeTiles(self, Find.list(Find.here(self.player)), call(self.player, "getPlayerNum"))
     self:lookForBins(SIGHT, {z}, true)
     changed = changed or self.dirty == true
     self.dirty = false
@@ -1042,7 +1012,7 @@ function World:knownVehicles()
             self.vehicles[id] = nil
         elseif not seen[vehicle] then result[#result + 1] = vehicle; seen[vehicle] = true end
     end
-    local away = distanceFrom(self.player)
+    local away = Find.distance(self.player)
     return Sort.sortBy(result, function(vehicle) return away(call(vehicle, "getSquare")), tostring(call(vehicle, "getId")) end)
 end
 
@@ -1417,7 +1387,7 @@ function World:alreadySorted(request, item, graph, pass)
     local placed = self:placement(item, request.destination, graph)
     if not placed or placed == 0 then return placed == 0 end
     for _, container in ipairs(self:destinations(request, item, pass or self:glance()) or {}) do
-        if call(container, "hasRoomFor", self.player, item) ~= false then return false end
+        if Capacity.room(self.player, container, item) ~= false then return false end
     end
     return true
 end

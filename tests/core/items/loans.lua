@@ -147,6 +147,13 @@ local onFloor = {origin = shelf, items = {jar}, original = jar, floor = {square 
 action = Loans.give(me, onFloor, policy)
 S.eq(action.kind, "drop", "a loan from the floor goes back by placement"); S.check(action.isPlaceItem, "as a placement"); S.eq(action.square, "square", "on its square")
 
+-- A loan whose origin is the floor container goes back whatever the floor "holds": the game asks no room of it.
+local floorBox = container("floor"); function floorBox:getType() return "floor" end; floorBox.room = false
+local cup = floorBox:add(item("Base.Cup")); local cupLoan = Loans.exact(me, cup)
+floorBox:remove(cup); inventory:add(cup)
+action, notice = Loans.give(me, cupLoan, policy)
+S.eq(action and action.kind, "transfer", "back to a floor container with no room to ask: " .. tostring(notice))
+
 -- Saved: a fixed shelf by its container key, a carried bag by its item id, the floor by its spot.
 local sq = {x = 3, y = 4, z = 0}
 function sq:getX() return self.x end

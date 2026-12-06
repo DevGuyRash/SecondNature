@@ -172,9 +172,7 @@ function Care.accessible(player, entry)
                 or player:getBuilding() ~= e.square:getBuilding() then return false end
         local sq = luautils.getCorrectSquareForWall(player, e.square)
         return sq and loadedSquare(sq) and here:getZ() == sq:getZ() and permitted(player, sq, false)
-            and math.abs(sq:getX() + 0.5 - player:getX()) <= 1.6
-            and math.abs(sq:getY() + 0.5 - player:getY()) <= 1.6
-            and here:canReachTo(sq)
+            and Find.reach(player, sq, {within = 1.6})
     end)
     return ok and yes == true
 end

@@ -78,7 +78,7 @@ CORE_SUITES += tuple(("core-ui-" + name.replace("_", "-"), "core/ui/" + name + "
 
 # World and Items: the services Autopilot and Logistics share (tests/core/world, tests/core/items), in both lanes.
 CORE_SUITES += tuple(("core-world-" + name.replace("_", "-"), "core/world/" + name + ".lua") for name in ("places",)) + tuple(
-    ("core-items-" + name.replace("_", "-"), "core/items/" + name + ".lua") for name in ("wants", "container_key", "capacity", "watch", "recipes", "transfer", "find", "loans"))
+    ("core-items-" + name.replace("_", "-"), "core/items/" + name + ".lua") for name in ("wants", "container_key", "capacity", "watch", "recipes", "transfer", "find", "find_scan", "loans"))
 
 # Logistics: the module's suites under tests/logistics/, in both lanes (stock_pour_stacks reads the game's own Lua and runs with it below).
 LOGISTICS_SUITES = tuple(("logistics-" + name.replace("_", "-"), "logistics/" + name + ".lua") for name in (
@@ -430,7 +430,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("consumable-contracts", "consumables.lua"), ("supply-policy-contracts", "supply_policy.lua"),
                          ("water-source-contracts", "water_sources.lua"), ("fluid-transfer-contracts", "fluid_transfers.lua"),
                          ("pain-policy", "pain_care.lua"), ("pain-supplies", "pain_supplies.lua"),
-                         ("pain-journey", "pain_journey.lua"), ("nearby-contracts", "nearby.lua"),
+                         ("pain-journey", "pain_journey.lua"), ("nearby-contracts", "nearby.lua"), ("scan-autopilot", "scan_autopilot.lua"),
                          ("places", "places.lua"), ("places-trip", "places_trip.lua"),
                          ("outdoors", "outdoors.lua"), ("outdoors-trip", "outdoors_trip.lua"), ("forecast", "forecast.lua"),
                          ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"), ("receipt-durable", "receipt_durable.lua"), ("receipt-origin", "receipt_origin.lua"), ("grid-square", "grid_square.lua")) + CORE_SUITES + LOGISTICS_SUITES + LOGISTICS_PLAIN_SUITES + DEFENSE_SUITES:
@@ -538,7 +538,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-consumable-contracts", "consumables.lua"),
                                      ("native-water-source-contracts", "water_sources.lua"),
                                      ("native-fluid-transfer-contracts", "fluid_transfers.lua"),
-                                     ("native-nearby-contracts", "nearby.lua"),
+                                     ("native-nearby-contracts", "nearby.lua"), ("native-scan-autopilot", "scan_autopilot.lua"),
                                      ("native-places", "places.lua"), ("native-places-trip", "places_trip.lua"),
                                      ("native-outdoors", "outdoors.lua"), ("native-outdoors-trip", "outdoors_trip.lua"),
                                      ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"), ("native-receipt-durable", "receipt_durable.lua"), ("native-receipt-origin", "receipt_origin.lua"), ("native-grid-square", "grid_square.lua"))\

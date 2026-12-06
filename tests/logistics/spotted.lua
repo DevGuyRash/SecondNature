@@ -113,6 +113,10 @@ ISInventoryTransferAction = { setAllowMissingItems = function() end, setOnComple
     return { Type = "ISInventoryTransferAction", item = i, source = source, destination = destination,
         setOnComplete = function(self, fn) self.onComplete = fn end, setAllowMissingItems = function() end }
 end }
+-- The game's own maker of a transfer (shared/TimedActions/ISInventoryTransferUtil): the action itself, but for a body's item.
+ISInventoryTransferUtil = {newInventoryTransferAction = function(character, i, source, destination, time)
+    return ISInventoryTransferAction:new(character, i, source, destination, time)
+end}
 -- A context menu as the game's: rows with a handler, a target and params,
 -- submenus, and rows added on top.
 local function contextMenu()

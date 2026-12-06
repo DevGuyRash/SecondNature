@@ -20,7 +20,7 @@ end
 
 local function loanOf(entry)
     if entry.scope ~= "loot" then return nil end
-    entry.loan = entry.loan or { id = entry.id, from = entry.container }
+    entry.loan = entry.loan or { id = entry.id, origin = entry.container }
     return entry.loan
 end
 
@@ -54,7 +54,6 @@ function Fixture:next()
         if protected or live.item:isFavorite() then return self:stop("cancelled", "Protected: " .. tostring(reason or "Favorite")) end
         loan = loanOf(entry)
         loan.item = live.item
-        loan.spot = loan.spot or Vessels.spot(player, live.item)
         return Vessels.fetch(self, loan, function() end, function(problem) self:stop("cancelled", problem) end)
     end
     ok, why = W.can(player, self.world, anchor, live, self.take)

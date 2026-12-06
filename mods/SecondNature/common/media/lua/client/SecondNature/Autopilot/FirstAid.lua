@@ -19,8 +19,8 @@ require "TimedActions/ISComfreyCataplasm"
 require "TimedActions/ISGarlicCataplasm"
 require "TimedActions/ISPlantainCataplasm"
 local Fetch = require "SecondNature/Autopilot/Fetch"
+local Find = require "SecondNature/Core/Items/Find"
 local Grid = require "SecondNature/Autopilot/Grid"
-local Storage = require "SecondNature/Autopilot/Storage"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Sort = require "SecondNature/Core/Lang/Sort"
@@ -198,7 +198,7 @@ local function collect(player, radius)
         local carried = container == inventory
         local entry = Fetch.entry(item, container, world, carried, holder, body)
         list[#list + 1] = {item = item, entry = entry, carried = carried, square = square,
-            reach = carried or square == nil or Grid.reachable(here, square)}
+            reach = carried or square == nil or Find.reach(player, square)}
     end
     local function inside(list, container, square, depth, holder, body)
         local items = container:getItems()
@@ -219,8 +219,8 @@ local function collect(player, radius)
     if not (cached and cached.square == here and cached.radius == radius and now >= cached.at and now - cached.at < FirstAid.policy.scanMs) then
         local around = {}
         -- At least the eight squares around: diagonals are within reach too.
-        Grid.around(player, math.max(radius, 2), function(square)
-            Fetch.floor(square, function(item, container, world, holder, body)
+        Find.around(player, math.max(radius, 2), function(square)
+            Find.lying(player, square, function(item, container, world, holder, body)
                 if instanceof(item, "InventoryContainer") then
                     if not body then inside(around, item:getInventory(), square, 1, world or holder, body) end
                 else add(around, item, container, world, holder, body, square) end
@@ -230,7 +230,7 @@ local function collect(player, radius)
                 local object = objects:get(index)
                 for c = 0, (object.getContainerCount and object:getContainerCount() or 0) - 1 do
                     local container = object:getContainerByIndex(c)
-                    if container and Storage.containerReachable(player, container, true) then inside(around, container, square, 1) end
+                    if container and Find.access(player, container, {reach = true}) then inside(around, container, square, 1) end
                 end
             end
         end, true)
@@ -623,7 +623,7 @@ function FirstAid.done(player, step)
         for _, entry in ipairs(step.entries) do if not held(player, entry) then return false end end
         return true
     end
-    if k == "walk" then return Grid.reachable(player:getSquare(), step.square) end
+    if k == "walk" then return Find.reach(player, step.square) end
     if k == "unbandage" then return not part:bandaged() end
     if k == "bandage" then return part:bandaged() end
     if k == "glass" then return not part:haveGlass() end

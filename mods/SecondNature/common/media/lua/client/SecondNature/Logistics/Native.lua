@@ -15,6 +15,7 @@ require "TimedActions/ISEquipWeaponAction"
 require "TimedActions/ISUnequipAction"
 
 local Carry = require "SecondNature/Logistics/Carry"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local Num = require "SecondNature/Core/Lang/Num"
@@ -56,12 +57,9 @@ end
 -- The player's own steering, as Presence reads it, or the engine's own motion.
 local function manualMovement(self) return require("SecondNature/Logistics/Flow").moving(bodyOf(self)) end
 
+-- Near enough to act without a walk: the game's own luautils.walkAdj rule (within 1.6 tiles of the square's centre).
 local function nearSquare(player, square)
-    local current = player:getCurrentSquare()
-    return current and square and current:getZ() == square:getZ()
-        and math.abs(player:getX() - square:getX() - 0.5) <= 1.6
-        and math.abs(player:getY() - square:getY() - 0.5) <= 1.6
-        and current:canReachTo(square)
+    return Find.reach(player, square, {within = 1.6})
 end
 
 local function onSquare(player, square)
@@ -162,7 +160,7 @@ local function anchorReachable(player, anchor)
     if not anchor then return false end
     if anchor.carried then return true end
     local part = anchor.container:getVehiclePart()
-    if part then return part:getVehicle():canAccessContainer(part:getIndex(), player) end
+    if part then return Find.accessPart(player, part, nil, "loot") end
     return nearSquare(player, anchor.square)
 end
 
@@ -702,7 +700,7 @@ local function gearStep(self, state)
         if op.variant then
             if not item:IsInventoryContainer() or not target:IsInventoryContainer()
                 or not Carry.permittedVariant(item, op.variant) then return nil, "This is not a declared native bag variant" end
-            if item:getContentsWeight() > target:getInventory():getEffectiveCapacity(player) then
+            if item:getContentsWeight() > (Capacity.limit(player, target:getInventory()) or 0) then
                 return nil, "The native bag variant is too small for its existing contents"
             end
         end
@@ -736,7 +734,7 @@ local function gearStep(self, state)
         if isClient() and anchor and not anchor.carried and not Find.permitted(player, anchor.square, "loot") then
             return nil, "Safehouse permissions do not allow taking this gear"
         end
-        if not main:hasRoomFor(player, item) then return nil, "The native hard carrying limit prevents taking this bag", "capacity" end
+        if not Capacity.room(player, main, item) then return nil, "The native hard carrying limit prevents taking this bag", "capacity" end
         return submit(self, state, Transfer.move(player, item, source, main),
             function()
                 local present = main:getItemWithID(state.itemId)
@@ -859,7 +857,7 @@ local function transferRefusal(self, op, item)
         local world = item:getWorldItem()
         if not world or not nearSquare(self.player, world:getSquare()) then return "The floor item is out of reach" end
     end
-    if op.destination:getType() ~= "floor" and not op.destination:hasRoomFor(self.player, item) then return "The destination is full", "capacity" end
+    if op.destination:getType() ~= "floor" and not Capacity.room(self.player, op.destination, item) then return "The destination is full", "capacity" end
     if not op.source:isRemoveItemAllowed(item) or not op.destination:isItemAllowed(item) or op.destination:isInside(item) then
         return "The native container rules refuse this item"
     end

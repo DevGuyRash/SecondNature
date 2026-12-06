@@ -1085,11 +1085,11 @@ function Places.neighbours(scope, distance, settings, limit, canEnter)
     return Places.near(points, walk, distance, settings, limit, canEnter)
 end
 
--- Calls visit(x, y, z, room) for each tile of the scope's rooms on the floors in `floors` (a set), up to budget tiles. Returns
--- how many it gave, whether it stopped for the budget, and the rooms read in full (a room the budget stopped in is not one).
--- from ({x, y, z}), when given, puts the nearest rooms first (the floor penalty applies), so a building too big for the budget
--- is read from where the survivor is outward.
-function Places.eachTile(scope, floors, budget, visit, from)
+-- The tiles of the scope's rooms on the floors in `floors` (a set), one at a time: calling the first result gives x, y, z and the room of the
+-- next tile (nil at the end), a room's tiles from its top left row by row; `done` is the set of rooms passed in full (a room
+-- the caller stops in is not one). `from` ({x, y, z}), when given, puts the nearest rooms first (the floor penalty applies),
+-- so a building too big for the budget is read from where the survivor is outward. Items/Find walks these under a budget.
+function Places.tiles(scope, floors, from)
     local rooms = {}
     for _, room in ipairs(scope.rooms) do
         if floors[room.z] then rooms[#rooms + 1] = room end
@@ -1111,20 +1111,56 @@ function Places.eachTile(scope, floors, budget, visit, from)
             return p.id < q.id
         end)
     end
-    local count, done = 0, {}
-    for _, room in ipairs(rooms) do
-        for _, rect in ipairs(room.rects) do
-            for y = rect.y, rect.y2 - 1 do
-                for x = rect.x, rect.x2 - 1 do
-                    count = count + 1
-                    if count > budget then return count - 1, true, done end
-                    visit(x, y, room.z, room)
+    local done = {}
+    local at, rectAt, room, rect, x, y = 0, 0, nil, nil, nil, nil
+    -- The next rect that has a tile, in this room or the rooms after it; a room is done once its last rect is passed.
+    local function nextRect()
+        while true do
+            if room then
+                rectAt = rectAt + 1
+                local found = room.rects[rectAt]
+                if not found then
+                    done[room.id] = true
+                    room = nil
+                elseif found.x < found.x2 and found.y < found.y2 then
+                    rect, x, y = found, found.x - 1, found.y
+                    return true
                 end
+            else
+                at = at + 1
+                room = rooms[at]
+                if not room then return false end
+                rectAt = 0
             end
         end
-        done[room.id] = true
     end
-    return count, false, done
+    local function tile()
+        while true do
+            if rect then
+                x = x + 1
+                if x < rect.x2 then return x, y, room.z, room end
+                y = y + 1
+                if y < rect.y2 then x = rect.x; return x, y, room.z, room end
+                rect = nil
+            end
+            if not nextRect() then return nil end
+        end
+    end
+    return tile, done
+end
+
+-- Calls visit(x, y, z, room) for each tile of Places.tiles, up to budget tiles. Returns how many it gave, whether it stopped
+-- for the budget, and the rooms read in full (a room the budget stopped in is not one).
+function Places.eachTile(scope, floors, budget, visit, from)
+    local tile, done = Places.tiles(scope, floors, from)
+    local count = 0
+    while true do
+        local x, y, z, room = tile()
+        if x == nil then return count, false, done end
+        if count >= budget then return count, true, done end
+        count = count + 1
+        visit(x, y, z, room)
+    end
 end
 
 -- ------------------------------------------------------------------ exploration

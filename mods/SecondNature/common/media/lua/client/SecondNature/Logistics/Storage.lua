@@ -17,6 +17,7 @@
 -- world:nearHere(fixed)         -> destination.near for a job that stays around here
 -- world:atHome(range)           -> the nearest storage that stays where it is, within range tiles
 local Labels = require "SecondNature/Logistics/Labels"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Clock = require "SecondNature/Core/Runtime/Clock"
@@ -241,7 +242,7 @@ function Storage:forgetGlance() self.glanced = nil end
 local function takes(self, storage, item)
     local container = storage.container
     return container == nil or container ~= call(item, "getContainer") and call(container, "isInside", item) ~= true
-        and call(container, "isItemAllowed", item) ~= false and call(container, "hasRoomFor", self.player, item) ~= false
+        and call(container, "isItemAllowed", item) ~= false and Capacity.room(self.player, container, item) ~= false
 end
 
 -- Where it may go from where it lies, best first. What has a place moves on only to a closer one.
@@ -346,8 +347,8 @@ function Storage:putAway(fixed, only)
             for _, home in ipairs(weight and self:homes(item, record.descriptor) or {}) do
                 local container = home.storage.container
                 if self:atHand(home.storage, near) and takes(self, home.storage, item) then
-                    local used = (call(container, "getCapacityWeight") or 0) + (promised[container] or 0)
-                    local capacity = call(container, "getEffectiveCapacity", self.player)
+                    local used = Capacity.used(container) + (promised[container] or 0)
+                    local capacity = Capacity.limit(self.player, container)
                     if not capacity or used + weight <= capacity + 0.001 then
                         promised[container] = (promised[container] or 0) + weight
                         result[#result + 1] = {item = item, storage = home.storage, rank = home.rank}

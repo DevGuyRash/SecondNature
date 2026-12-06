@@ -3,13 +3,13 @@
 --   on a yoga mat   "practise here", because that is what the mat is for
 --   a job running   on your survivor, because Wellness hides itself then
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Find = require "SecondNature/Core/Items/Find"
 require "ISUI/ISContextMenu"
 require "ISMeditation/ZenWellnessContextMenu"
 require "TimedActions/WalkToTimedAction"
 local Controller = require "SecondNature/Autopilot/Controller"
 local Jobs = require "SecondNature/Autopilot/Jobs"
 local Registry = require "SecondNature/Autopilot/Registry"
-local Grid = require "SecondNature/Autopilot/Grid"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Facts = require "SecondNature/Autopilot/WellnessFacts"
@@ -196,7 +196,7 @@ local function onSurvivor(player, worldobjects)
     local here = player:getSquare()
     if not here then return false end
     for _, object in ipairs(worldobjects or {}) do
-        if Grid.adjacent(here, object.getSquare and object:getSquare()) then return true end
+        if Find.beside(here, object.getSquare and object:getSquare()) then return true end
     end
     return false
 end

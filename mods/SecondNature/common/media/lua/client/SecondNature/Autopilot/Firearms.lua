@@ -11,6 +11,7 @@
 --   * Inserting racks (chambers a round, may jam) only when no round is chambered and the magazine
 --     holds at least one shot: so a loaded magazine in an unchambered gun is never touched.
 local Wants = require "SecondNature/Core/Items/Wants"
+local Find = require "SecondNature/Core/Items/Find"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Chores = require "SecondNature/Autopilot/Chores"
 local Safe = require "SecondNature/Core/Lang/Safe"
@@ -797,7 +798,7 @@ function Firearms.live(player, record)
             local cell = getCell()
             for _, pile in ipairs(park.piles or {}) do
                 local square = cell and cell:getGridSquare(pile.x, pile.y, pile.z)
-                if square and Grid.reachable(player:getSquare(), square) then
+                if square and Find.reach(player, square) then
                     local objects = Safe.call(square, "getWorldObjects")
                     for index = 0, objects and objects:size() - 1 or -1 do
                         local object = objects:get(index)
@@ -1099,14 +1100,14 @@ local function transferRounds(player, entries, destination, count, from)
     return sent
 end
 
--- Set down on the floor beside the survivor, one item at a time (the game's own drop).
+-- Set down on the floor beside the survivor, one item at a time (the game's own drop, Core/Items/Transfer: a placement would need the square beside the survivor's).
 local function dropRounds(player, entries, count, from)
     local square = player:getSquare()
     local moved, sent = 0, {}
     for _, entry in ipairs(entries) do
         if moved >= count then break end
         if entry.holder == from then
-            local action = ISDropWorldItemAction:new(player, entry.ref, square, 0.5, 0.5, 0, 0, false)
+            local action = Transfer.drop(player, entry.ref, square, 0.5, 0.5, 0, 0)
             if not action.ignoreAction then
                 ISTimedActionQueue.add(action)
                 sent[#sent + 1] = Chores.idOf(entry.ref)

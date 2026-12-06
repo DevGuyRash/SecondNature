@@ -3,6 +3,8 @@
 -- is, what may be done about which need, and when to ask for help. The survival
 -- parts (danger, first aid, last resort) also stand behind every training job.
 local Alerts = require "SecondNature/Autopilot/Alerts"
+local Capacity = require "SecondNature/Core/Items/Capacity"
+local Find = require "SecondNature/Core/Items/Find"
 local Body = require "SecondNature/Core/Body/Body"
 local Kitchen = require "SecondNature/Autopilot/Kitchen"
 local Places = require "SecondNature/Core/World/Places"
@@ -411,7 +413,7 @@ local function returnTrip(player, state, now)
     for _, loan in ipairs(state.loans) do
         if loan.aidReturn and not loan.defer and (loan.aidWalks or 0) < 2 then
             local square = loan.floor and loan.floor.square or loan.origin and Supplies.sourceSquare(loan.origin)
-            if square and not Grid.reachable(player:getSquare(), square) then
+            if square and not Find.reach(player, square) then
                 if P.bagsHold(state) then return false end
                 loan.aidWalks = (loan.aidWalks or 0) + 1
                 return P.ownBatch(player, state, "firstaid", "Taking borrowed first aid supplies back.", function()
@@ -475,7 +477,7 @@ local function takeAll(player, state, now, entries, message, list, interrupt)
                 if not known then state[list][#state[list] + 1] = loan end
             end
             local taken
-            if entry.entry.world and player:getInventory():hasRoomFor(player, entry.item) then
+            if entry.entry.world and Capacity.room(player, player:getInventory(), entry.item) then
                 -- Several grabs merge into one action: whether each was
                 -- taken is read afterwards, from the inventory.
                 taken = Fetch.queue(player, entry.entry, interrupt) ~= false
@@ -660,7 +662,7 @@ end
 -- done once the dressing it started from has turned into something else.
 local function dressDone(player, try)
     local inventory = player:getInventory()
-    if try.kind == "walk" then return Grid.reachable(player:getSquare(), try.square) end
+    if try.kind == "walk" then return Find.reach(player, try.square) end
     if try.kind == "take" then
         for _, entry in ipairs(try.entries) do
             local item = inventory:getItemById(entry.item:getID())
@@ -976,14 +978,15 @@ end
 -- if it is missing or not positive; what hangs on a belt uses a factor of 0.7.
 local function light(player, kilograms, item)
     local inventory = player:getInventory()
-    if not inventory.getCapacityWeight or not player.getMaxWeight then return true end
+    local limit = Capacity.maxWeight(player)
+    if limit <= 0 then return true end
     if item and ((item.isWorn and item:isWorn()) or (item.isEquipped and item:isEquipped())) then
         local factor = ZomboidGlobals and tonumber(ZomboidGlobals.EquippedOrWornEncumbranceMultiplier)
         kilograms = kilograms * (factor and factor > 0 and factor or 1)
     elseif item and wornOrAttached(item) then
         kilograms = kilograms * 0.7
     end
-    return inventory:getCapacityWeight() + kilograms <= player:getMaxWeight()
+    return Capacity.used(inventory) + kilograms <= limit
 end
 
 local function fitsFor(player) return function(item, room) return light(player, room, item) end end

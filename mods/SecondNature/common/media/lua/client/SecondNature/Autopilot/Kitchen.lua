@@ -3,13 +3,13 @@
 -- never leaves a burner it lit unattended: the stove and the dish are written
 -- down in the survivor's modData until both are dealt with.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Describe = require("SecondNature/Core/Runtime/Log").describe
 local Grid = require "SecondNature/Autopilot/Grid"
-local Storage = require "SecondNature/Autopilot/Storage"
 local State = require "SecondNature/Core/Data/State"
 local Keys = require "SecondNature/Autopilot/Keys"
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
@@ -285,7 +285,7 @@ function Kitchen.scan(player, rejected, now, fridgesOnly)
     end
     take(player:getInventory(), true)
     local home = player:getSquare():getBuilding()
-    Grid.around(player, Kitchen.policy.radius, function(square, dx, dy)
+    Find.around(player, Kitchen.policy.radius, function(square, dx, dy)
         local distance = dx * dx + dy * dy
         -- From indoors the yard is only for a grill: food, fridges and taps stay inside.
         local yard = home ~= nil and square:getBuilding() == nil
@@ -293,7 +293,7 @@ function Kitchen.scan(player, rejected, now, fridgesOnly)
         -- from the yard, only firewood and the like. Floor food is fetched for
         -- cooking, but is not "ready" food: eating never reaches it.
         if not fridgesOnly then
-            Fetch.floor(square, function(item, container, world, holder, body)
+            Find.lying(player, square, function(item, container, world, holder, body)
                 classify(item, container, world, false, true, holder, yard, body)
             end)
         end
@@ -448,12 +448,11 @@ local function others(container, entry)
     return false
 end
 
-local function adjacent(player, square) return Grid.reachable(player:getSquare(), square) end
 
 -- A walk away from bags set down for a practice waits until they are back on: the one
 -- rule lives in the controller (bagsHold). True when this walk must wait.
 local function held(player, state, square)
-    return square ~= nil and not adjacent(player, square) and P.bagsHold ~= nil and P.bagsHold(state)
+    return square ~= nil and not Find.reach(player, square) and P.bagsHold ~= nil and P.bagsHold(state)
 end
 
 -- A toggle that only ever moves the stove the way it was meant to: someone
@@ -511,7 +510,7 @@ local function finish(player, state, entry, stove, take, all, message)
     end
     write(player, entry)
     return P.ownBatch(player, state, "kitchen", message, function()
-        if not adjacent(player, stove:getSquare()) and not luautils.walkAdj(player, stove:getSquare(), true) then return end
+        if not Find.reach(player, stove:getSquare()) and not luautils.walkAdj(player, stove:getSquare(), true) then return end
         if all and entry.lit and isOn(stove) then toggle(player, stove, false) end
         for _, dish in ipairs(take) do transfer(player, dish, stove:getContainer(), player:getInventory()) end
     end)
@@ -607,7 +606,7 @@ function Kitchen.duty(player, state, now, walk)
     if all or #ready > 0 or blocked then
         if blocked then
             -- Beside it, at least the heat goes off.
-            if on and entry.lit and adjacent(player, stove:getSquare()) and walk ~= false then
+            if on and entry.lit and Find.reach(player, stove:getSquare()) and walk ~= false then
                 P.ownBatch(player, state, "kitchen", "Turning the " .. Kitchen.heatName(stove) .. " off.", function() toggle(player, stove, false) end)
             end
             state.kitchenNotice = "The " .. Kitchen.heatName(stove) .. " is still on. Second Nature could not reach it."
@@ -619,7 +618,7 @@ function Kitchen.duty(player, state, now, walk)
             end
             return false
         end
-        if walk == false and not adjacent(player, stove:getSquare()) then
+        if walk == false and not Find.reach(player, stove:getSquare()) then
             state.kitchenNotice = "The " .. Kitchen.heatName(stove) .. " is on. It will be turned off once it is safe to walk."
             return false
         end
@@ -747,7 +746,7 @@ function Kitchen.makeRoom(player, state, weight, found, keep)
     local target, targetSquare, best
     for _, container in ipairs(found.containers or {}) do
         local kind = container:getType()
-        local square = Grid.containerSquare(container)
+        local square = Find.squareOf(container)
         local owner = container.getParent and container:getParent()
         -- A cupboard, counter or shelf: never a fridge, a freezer, the floor, or anything that heats.
         if square and kind ~= "fridge" and kind ~= "freezer" and kind ~= "floor" and not heatOf(owner)
@@ -760,7 +759,7 @@ function Kitchen.makeRoom(player, state, weight, found, keep)
     local chosen, freed = {}, 0
     for _, item in ipairs(candidates) do
         if freed >= weight then break end
-        if target:hasRoomFor(player, freed + item:getActualWeight()) then
+        if Capacity.room(player, target, freed + item:getActualWeight()) then
             chosen[#chosen + 1] = item
             freed = freed + item:getActualWeight()
         end
@@ -774,7 +773,7 @@ function Kitchen.makeRoom(player, state, weight, found, keep)
     log:event("kitchen.setaside", {"count", #chosen, "weight", freed, "to", Grid.key(targetSquare)}, player)
     if held(player, state, targetSquare) then return false end
     local queued = P.ownBatch(player, state, "kitchen", "Setting a few things down to make room for cooking.", function()
-        if not adjacent(player, targetSquare) and not luautils.walkAdj(player, targetSquare, true) then return end
+        if not Find.reach(player, targetSquare) and not luautils.walkAdj(player, targetSquare, true) then return end
         for _, item in ipairs(chosen) do transfer(player, item, inventory, target) end
     end)
     -- Not picked up again before the dish has had its chance to start.
@@ -805,7 +804,7 @@ function Kitchen.reclaim(player, state, now)
                     if item then found = {item = item, container = container} end
                 end
             end
-            if found and (not square or sq == square) and inventory:hasRoomFor(player, weight + found.item:getActualWeight()) then
+            if found and (not square or sq == square) and Capacity.room(player, inventory, weight + found.item:getActualWeight()) then
                 square = sq
                 weight = weight + found.item:getActualWeight()
                 take[#take + 1] = found
@@ -826,7 +825,7 @@ function Kitchen.reclaim(player, state, now)
     State.set(player, "SetAside", left)
     if held(player, state, square) then return false end
     local queued = P.ownBatch(player, state, "kitchen", "Picking up what was set down for cooking.", function()
-        if not adjacent(player, square) and not luautils.walkAdj(player, square, true) then return end
+        if not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
         for _, found in ipairs(take) do transfer(player, found.item, found.container, inventory) end
     end)
     if not queued then state.pending = nil end
@@ -914,7 +913,7 @@ end
 -- Whether any powered fridge found has room for this item or weight (not only the nearest).
 local function coldRoom(found, player, what)
     for _, fridge in ipairs(found.fridges) do
-        if fridge.container:hasRoomFor(player, what) then return true end
+        if Capacity.room(player, fridge.container, what) then return true end
     end
     return false
 end
@@ -976,7 +975,7 @@ end
 function Kitchen.cook(player, state, now, entry, stove, pool, reason, found)
     local item, object = entry.item, stove.object
     local inventory = player:getInventory()
-    if not entry.carried and not inventory:hasRoomFor(player, item) then
+    if not entry.carried and not Capacity.room(player, inventory, item) then
         skip(state)[item:getID()] = now + Kitchen.policy.retryMs
         return false
     end
@@ -984,8 +983,8 @@ function Kitchen.cook(player, state, now, entry, stove, pool, reason, found)
     local batch, weight = {entry}, item:getActualWeight()
     for _, extra in ipairs(Kitchen.companions(entry, pool, Kitchen.policy.batch - 1)) do
         local extraWeight = extra.item:getActualWeight()
-        if Kitchen.accepts(object, extra.item) and object:getContainer():hasRoomFor(player, weight + extraWeight)
-                and (extra.carried or inventory:hasRoomFor(player, weight + extraWeight)) then
+        if Kitchen.accepts(object, extra.item) and Capacity.room(player, object:getContainer(), weight + extraWeight)
+                and (extra.carried or Capacity.room(player, inventory, weight + extraWeight)) then
             batch[#batch + 1], weight = extra, weight + extraWeight
         end
     end
@@ -1023,7 +1022,7 @@ function Kitchen.cook(player, state, now, entry, stove, pool, reason, found)
     end
     local load = 0
     for _, found in ipairs(fetch) do load = load + found.item:getActualWeight() end
-    if load > 0 and not inventory:hasRoomFor(player, load) then
+    if load > 0 and not Capacity.room(player, inventory, load) then
         skip(state)[item:getID()] = now + Kitchen.policy.retryMs
         return false
     end
@@ -1078,7 +1077,7 @@ function Kitchen.fetchStep(player, state, now, entry)
     if held(player, state, Fetch.square(first)) then return false end
     local queued = P.ownBatch(player, state, "kitchen", "Getting what it takes to cook " .. entry.name .. ".", function()
         local square = Fetch.square(first)
-        if square and not adjacent(player, square) and not luautils.walkAdj(player, square, true) then return end
+        if square and not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
         for _, found in ipairs(missing) do
             if found.from == first.from then Fetch.queue(player, found) end
         end
@@ -1119,7 +1118,7 @@ function Kitchen.place(player, state, now, entry, object)
     write(player, entry)
     local square = object:getSquare()
     local queued = P.ownBatch(player, state, "kitchen", "Cooking " .. (entry.name or item:getDisplayName()) .. " on the " .. Kitchen.heatName(object) .. ".", function()
-        if not adjacent(player, square) and not luautils.walkAdj(player, square, true) then return end
+        if not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
         for _, dish in ipairs(carried) do
             local into = transfer(player, dish, dish:getContainer(), container)
             local valid = into.isValid
@@ -1243,7 +1242,7 @@ function Kitchen.thaw(player, state, now)
         if #take >= Kitchen.policy.thawCount then break end
         if entry.container == first.container then
             weight = weight + entry.item:getActualWeight()
-            if player:getInventory():hasRoomFor(player, weight) then take[#take + 1] = entry end
+            if Capacity.room(player, player:getInventory(), weight) then take[#take + 1] = entry end
         end
     end
     if #take == 0 then return false end
@@ -1253,7 +1252,7 @@ function Kitchen.thaw(player, state, now)
     log:event("kitchen.thaw", {"count", #take, "first", Describe.item(take[1].item)}, player)
     local queued = P.ownBatch(player, state, "kitchen", "Taking " .. take[1].item:getDisplayName() .. " out of the freezer to thaw.", function()
         local square = Fetch.square(take[1])
-        if square and not adjacent(player, square) and not luautils.walkAdj(player, square, true) then return end
+        if square and not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
         for _, entry in ipairs(take) do Fetch.queue(player, entry) end
     end)
     if not queued then state.pending = nil end
@@ -1282,7 +1281,7 @@ function Kitchen.store(player, state, now)
     local cold = Kitchen.scan(player, nil, now, true)
     for _, list in ipairs({cold.fridges, cold.freezers}) do
         for _, candidate in ipairs(list) do
-            if not fridge and candidate.container:hasRoomFor(player, weight) then fridge = candidate end
+            if not fridge and Capacity.room(player, candidate.container, weight) then fridge = candidate end
         end
     end
     if not fridge then return false end
@@ -1290,12 +1289,12 @@ function Kitchen.store(player, state, now)
     log:event("kitchen.store", {"count", #items, "fridge", square:getX() .. ":" .. square:getY()}, player)
     if held(player, state, square) then return false end
     local queued = P.ownBatch(player, state, "kitchen", "Putting the leftovers in the fridge.", function()
-        if not adjacent(player, square) and not luautils.walkAdj(player, square, true) then return end
+        if not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
         for _, item in ipairs(items) do
             local into = transfer(player, item, item:getContainer(), fridge.container)
             local valid = into.isValid
             function into:isValid()
-                return (not valid or valid(self)) and fridge.container:isPowered() and fridge.container:hasRoomFor(player, item)
+                return (not valid or valid(self)) and fridge.container:isPowered() and Capacity.room(player, fridge.container, item)
             end
         end
     end)
@@ -1313,7 +1312,7 @@ function Kitchen.ended(player)
         Dish.forget(player); Craft.forget(player); write(player, nil); return nil
     end
     if not stove or not isOn(stove) or not entry.lit then return nil end
-    if adjacent(player, stove:getSquare()) and not player:isDead() then
+    if Find.reach(player, stove:getSquare()) and not player:isDead() then
         toggle(player, stove, false)
         for _, dish in ipairs(dishesIn(stove, entry)) do transfer(player, dish, stove:getContainer(), player:getInventory()) end
         return "Turning the " .. Kitchen.heatName(stove) .. " off."

@@ -76,4 +76,7 @@ S.check(not Transfer.guard({isValid = function() return true end}, function() re
 local bare = {}
 reachable = true
 S.check(Transfer.guard(bare, function() return reachable end) and bare:isValid(), "an action with no check of its own is guarded too")
+-- drop: the game's drop, not a placement (a placement asks for the square beside the character's).
+local dropped = Transfer.drop(me, thing, "square", 0.5, 0.5, 0)
+S.check(not dropped.isPlaceItem, "a drop is not a placement"); S.eq(dropped.flag, false, "and not the 'drop all' flag")
 S.pass("items/transfer")

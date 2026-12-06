@@ -8,6 +8,7 @@
 -- are the game's own knob values, read from its oven and microwave windows,
 -- so a mod that changes the knobs is followed.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local Danger = require "SecondNature/Core/Safety/Danger"
@@ -17,7 +18,6 @@ local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Tables = require "SecondNature/Core/Lang/Tables"
-local Storage = require "SecondNature/Autopilot/Storage"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Look = require "SecondNature/Autopilot/Look"
 local colors = Theme.colors
@@ -394,8 +394,7 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
     -- In reach as the game's loot window counts it: its square, or one beside the
     -- survivor's that can be reached from there, not through a wall
     -- (ISInventoryPage: "stop grabbing thru walls").
-    local beside = level and here ~= nil and (here == square
-        or (Safe.read(function() return square:DistToProper(here) end, 99) < 2 and Safe.read(function() return here:canReachTo(square) end, false)))
+    local beside = level and here ~= nil and Find.reach(player, square)
     local inventory = player:getInventory()
     -- Our transfers already queued: the survivor is busy with ours, not something else.
     -- Only what is in the queue now: a transfer that already finished is not.
@@ -411,7 +410,7 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
         -- rest wait for it, except what could not be carried anyway.
         if underWay then
             local blocked = {}
-            for _, item in ipairs(pending) do if not inventory:hasRoomFor(player, item) then blocked[#blocked + 1] = item end end
+            for _, item in ipairs(pending) do if not Capacity.room(player, inventory, item) then blocked[#blocked + 1] = item end end
             return blocked
         end
         -- Walked to only when it is clear, on this floor, close, and nothing else is queued.
@@ -420,7 +419,7 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
     local blocked, walked = {}, beside
     for _, item in ipairs(pending) do
         local id = item:getID()
-        if inventory:hasRoomFor(player, item) then
+        if Capacity.room(player, inventory, item) then
             if not walked then
                 walked = Autocook.walkBeside(player, square, job)
                 if not walked then return pending end

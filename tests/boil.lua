@@ -64,9 +64,9 @@ local P = {loanFor = function(_, state) local loan = {}; state.loans[#state.loan
 Boil.bind(K, P)
 local player = {getInventory = function() return inventory end, getSquare = function() return square end}
 Grid = nil
-package.loaded["SecondNature/Autopilot/Grid"].reachable = function() return true end
-getCell = function() return {getGridSquare = function() return {getObjects = function()
-    return {size = function() return 1 end, get = function() return {} end} end} end} end
+-- (The square the pot lies on is the survivor's own: beside it, as the game judges it.)
+function square.getObjects() return {size = function() return 1 end, get = function() return {} end} end
+getCell = function() return {getGridSquare = function() return square end} end
 local crafted = 0
 Dressings.logic = function(_, name, anchor, extra)
     assert(name == "DisinfectBandage" and extra and extra[1] == grill, "sterilized with the pot still on the heat")

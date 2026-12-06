@@ -134,7 +134,7 @@ function Jobs:admits(item, destination, reservations)
     if delta > 0 or (reserved > 0 and main and not floor) then current, maximum = self.world:carrying() end
     -- The game has already agreed to this item alone; only promised space has to be added up.
     if reserved > 0 and not floor and not (main and maximum == math.huge)
-        and destination:getCapacityWeight() + reserved + added > destination:getEffectiveCapacity(self.player) + 0.005 then
+        and Capacity.used(destination) + reserved + added > (Capacity.limit(self.player, destination) or 0) + 0.005 then
         return nil, FULL, "capacity"
     end
     local reservedCarry = reservations and reservations.carriedMass or 0
@@ -1923,7 +1923,7 @@ function Jobs:reviewBin()
     if not bin or not self.native:reachable(bin) then return nil, reason or "Walk back to the trash can first" end
     local review = {moves = {}, skipped = {}, warnings = {}, pending = 0, canApprove = true,
         bin = {name = self.world:name(bin), point = pending.target.point,
-            capacity = bin:getEffectiveCapacity(self.player), used = bin:getCapacityWeight()}}
+            capacity = Capacity.limit(self.player, bin), used = Capacity.used(bin)}}
     local approved, contents = {}, bin:getItems()
     for index = 0, contents:size() - 1 do
         local item = contents:get(index)
@@ -2032,7 +2032,7 @@ end
 -- The can, ready and with room for this item.
 function Jobs:roomFor(target, record)
     local bin = self:readyBin(target)
-    if not bin or bin:hasRoomFor(self.player, record.item) then return bin end
+    if not bin or Capacity.room(self.player, bin, record.item) then return bin end
     if bin:isEmpty() then self:refuseBin(target, "It is empty and still has no room") else self:empty(target, bin) end
 end
 

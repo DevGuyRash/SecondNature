@@ -8,6 +8,8 @@
 -- planner is asked what it would make if the craft's results existed, one or
 -- two crafts ahead (pie dough, then the crust, then the pie).
 local Dish = require "SecondNature/Autopilot/Dish"
+local Capacity = require "SecondNature/Core/Items/Capacity"
+local Find = require "SecondNature/Core/Items/Find"
 local Diet = require "SecondNature/Autopilot/Diet"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Fluids = require "SecondNature/Autopilot/Fluids"
@@ -442,7 +444,7 @@ function Craft.start(player, state, now, best)
     local option, inventory = best.option, player:getInventory()
     if option.fill then
         local vessel, tapSquare = option.fill.vessel, option.fill.tap.square
-        if not vessel.carried and not inventory:hasRoomFor(player, vessel.item) then return false, "room", vessel.item:getActualWeight() end
+        if not vessel.carried and not Capacity.room(player, inventory, vessel.item) then return false, "room", vessel.item:getActualWeight() end
         local entry = {stage = "craft-fill", craft = option.def.name, vessel = vessel.item:getID(), amount = option.def.fill.amount,
             tap = {x = tapSquare:getX(), y = tapSquare:getY(), z = tapSquare:getZ()}, tries = 0, forDish = true,
             name = "Filling " .. vessel.item:getDisplayName() .. " with water"}
@@ -516,7 +518,7 @@ function Craft.step(player, state, now, entry)
             if not source or not Fetch.present(source) then return fail(player, state, now, entry, "vessel-gone") end
             return P.ownBatch(player, state, "kitchen", "Getting " .. source.item:getDisplayName() .. " to fill.", function()
                 local square = Fetch.square(source)
-                if square and not Grid.reachable(player:getSquare(), square) and not luautils.walkAdj(player, square, true) then return end
+                if square and not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
                 Fetch.queue(player, source)
             end)
         end
@@ -546,7 +548,7 @@ function Craft.step(player, state, now, entry)
         entry.before = {water(vessel)}
         K.write(player, entry)
         return P.ownBatch(player, state, "kitchen", entry.name .. ".", function()
-            if not Grid.reachable(player:getSquare(), square) and not luautils.walkAdj(player, square, true) then return end
+            if not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
             ISTimedActionQueue.add(ISTakeWaterAction:new(player, vessel, tap, false))
         end)
     elseif entry.stage == "craft-fetch" then
@@ -565,7 +567,7 @@ function Craft.step(player, state, now, entry)
         end
         return P.ownBatch(player, state, "kitchen", "Getting what it takes to " .. lower .. ".", function()
             local square = Fetch.square(missing[1])
-            if square and not Grid.reachable(player:getSquare(), square) and not luautils.walkAdj(player, square, true) then return end
+            if square and not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
             for _, source in ipairs(missing) do
                 if source.from == missing[1].from then Fetch.queue(player, source) end
             end
@@ -573,7 +575,7 @@ function Craft.step(player, state, now, entry)
     elseif entry.stage == "craft-walk" then
         local square = entry.surface and getCell():getGridSquare(entry.surface.x, entry.surface.y, entry.surface.z)
         if not square then return fail(player, state, now, entry, "surface-gone") end
-        if Grid.reachable(player:getSquare(), square) then
+        if Find.reach(player, square) then
             entry.stage = "craft-make"; K.write(player, entry)
             return Craft.step(player, state, now, entry)
         end

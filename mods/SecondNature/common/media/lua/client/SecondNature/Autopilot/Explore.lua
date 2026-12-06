@@ -4,6 +4,7 @@
 -- are the core's (Core/World/Places); this is Autopilot's bookkeeping over them.
 local Places = require "SecondNature/Core/World/Places"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Find = require "SecondNature/Core/Items/Find"
 
 local Explore = {}
 
@@ -28,22 +29,12 @@ function Explore.progress(memory, scope)
     return record
 end
 
--- Whether the section's ground is loaded, and the loaded tile nearest its middle that a survivor could stand on. Open air
--- above ground does not count either way.
-local function look(cell, section, permitted)
-    local cx, cy = (section.x1 + section.x2 - 1) / 2, (section.y1 + section.y2 - 1) / 2
-    local count, best, score = 0, nil, nil
-    for y = section.y1, section.y2 - 1 do
-        for x = section.x1, section.x2 - 1 do
-            local square = cell:getGridSquare(x, y, section.z)
-            if not square then
-                if unloaded(cell, x, y, section.z) then count = count + 1 end
-            elseif Safe.call(square, "isFree", false) ~= false and (not permitted or permitted(square)) then
-                local value = (cx - x) ^ 2 + (cy - y) ^ 2
-                if not score or value < score then best, score = square, value end
-            end
-        end
-    end
+-- Whether the section's ground is loaded, and the loaded tile nearest its middle that a survivor could stand on (Items/Find). Open
+-- air above ground does not count either way.
+local function look(player, section, permitted)
+    local cell = getCell()
+    local best, count = Find.waypoint(player, section.x1, section.y1, section.x2, section.y2, section.z,
+        {accept = permitted, unloaded = function(x, y, z) return unloaded(cell, x, y, z) end})
     return count, best
 end
 
@@ -86,7 +77,7 @@ function Explore.next(scope, here, progress, options)
     local function accept(square) return Safe.call(square, "isFree", false) ~= false and (not options.permitted or options.permitted(square)) end
     for _, entry in ipairs(order) do
         local section = entry.section
-        local missing, waypoint = look(cell, section, options.permitted)
+        local missing, waypoint = look(options.player, section, options.permitted)
         local unscanned = options.unscanned and options.unscanned(section)
         if missing == 0 and unscanned and options.scan then
             -- Loaded, but past what the scan could read: read it now, a few at a time, and only then is it looked at.

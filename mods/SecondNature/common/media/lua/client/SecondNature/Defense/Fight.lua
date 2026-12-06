@@ -5,6 +5,7 @@
 -- Combat (pure) decides; Fight reads the controller's snapshot and acts through Motor.
 
 local Journal = require "SecondNature/Defense/Journal"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Rollout = require "SecondNature/Defense/Rollout"
 local Model = require "SecondNature/Core/Safety/Model"
 local Combat = require "SecondNature/Defense/Combat"
@@ -797,7 +798,7 @@ function Fight.treat(ctl, player, s, t)
     end
     if not bandage then ctl.fight.treatRetryT = t + 20; return false end
     -- The game's own actions, and how long they take.
-    local move = bandage:getContainer() ~= inv and ISInventoryTransferAction:new(player, bandage, bandage:getContainer(), inv) or nil
+    local move = bandage:getContainer() ~= inv and Transfer.move(player, bandage, bandage:getContainer(), inv) or nil
     local apply = ISApplyBandage:new(player, player, bandage, part, true)
     if #s.engaged > 0 and s.minTtc < Motor.seconds(apply) + (move and Motor.seconds(move) or 0) + Fight.TREAT_MARGIN then return false end
     Motor.stop(ctl.motor, player)

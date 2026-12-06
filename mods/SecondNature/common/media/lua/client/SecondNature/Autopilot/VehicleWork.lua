@@ -492,7 +492,7 @@ end
 
 local function drainable(full)
     local script = type(getItem) == "function" and getItem(full) or nil
-    return Safe.call(script, "isItemType", ItemType.DRAINABLE) == true
+    return Safe.try(function() return script:isItemType(ItemType.DRAINABLE) end) == true
 end
 
 -- "vfix:<full type>": an item a repair uses up, not a favourite or something in use; many of a kind are borrowed by count, a

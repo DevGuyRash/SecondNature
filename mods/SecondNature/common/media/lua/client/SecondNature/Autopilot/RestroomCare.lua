@@ -155,13 +155,11 @@ local function wipeAllowed(player, item)
     local outer = container:getOutermostContainer() or container
     local obj = outer:getParent()
     if obj and instanceof(obj, "IsoThumpable") and obj:isLockedToCharacter(player) then return false end
-    local part = Storage.partFor(container)
+    local part = Find.partOf(container)
     if part then return Storage.vehicleAccessible(player, part) end
     local world = item:getWorldItem()
     local square = (world and world:getSquare()) or (obj and obj:getSquare()) or outer:getSourceGrid()
-    local here = player:getSquare()
-    return Find.permitted(player, square) and Grid.adjacent(here, square)
-        and Storage.containerReachable(player, container, here == square or here:canReachTo(square))
+    return Find.permitted(player, square) and Find.reach(player, square) and Find.access(player, container, {reach = true})
 end
 
 -- Bind receipts to the actual instance emitted by the stock click. A seated

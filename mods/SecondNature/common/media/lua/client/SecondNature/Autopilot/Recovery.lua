@@ -3,6 +3,7 @@
 -- is, what may be done about which need, and when to ask for help. The survival
 -- parts (danger, first aid, last resort) also stand behind every training job.
 local Alerts = require "SecondNature/Autopilot/Alerts"
+local Find = require "SecondNature/Core/Items/Find"
 local Body = require "SecondNature/Core/Body/Body"
 local Kitchen = require "SecondNature/Autopilot/Kitchen"
 local Places = require "SecondNature/Core/World/Places"
@@ -411,7 +412,7 @@ local function returnTrip(player, state, now)
     for _, loan in ipairs(state.loans) do
         if loan.aidReturn and not loan.defer and (loan.aidWalks or 0) < 2 then
             local square = loan.floor and loan.floor.square or loan.origin and Supplies.sourceSquare(loan.origin)
-            if square and not Grid.reachable(player:getSquare(), square) then
+            if square and not Find.reach(player, square) then
                 if P.bagsHold(state) then return false end
                 loan.aidWalks = (loan.aidWalks or 0) + 1
                 return P.ownBatch(player, state, "firstaid", "Taking borrowed first aid supplies back.", function()
@@ -660,7 +661,7 @@ end
 -- done once the dressing it started from has turned into something else.
 local function dressDone(player, try)
     local inventory = player:getInventory()
-    if try.kind == "walk" then return Grid.reachable(player:getSquare(), try.square) end
+    if try.kind == "walk" then return Find.reach(player, try.square) end
     if try.kind == "take" then
         for _, entry in ipairs(try.entries) do
             local item = inventory:getItemById(entry.item:getID())

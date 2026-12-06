@@ -56,12 +56,9 @@ end
 -- The player's own steering, as Presence reads it, or the engine's own motion.
 local function manualMovement(self) return require("SecondNature/Logistics/Flow").moving(bodyOf(self)) end
 
+-- Near enough to act without a walk: the game's own luautils.walkAdj rule (within 1.6 tiles of the square's centre).
 local function nearSquare(player, square)
-    local current = player:getCurrentSquare()
-    return current and square and current:getZ() == square:getZ()
-        and math.abs(player:getX() - square:getX() - 0.5) <= 1.6
-        and math.abs(player:getY() - square:getY() - 0.5) <= 1.6
-        and current:canReachTo(square)
+    return Find.reach(player, square, {within = 1.6})
 end
 
 local function onSquare(player, square)

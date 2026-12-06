@@ -213,13 +213,12 @@ end
 print("PASS Autopilot's scan reads the circle of its radius outdoors")
 
 -- ---------------------------------------------------------------- 6. the squares round the survivor, and what lies on one
--- Grid.around: each loaded, permitted square of the circle on the survivor's floor, columns first, in the survivor's own building
+-- Find.around (Grid.around before it moved into the core): each loaded, permitted square of the circle on the survivor's floor, columns first, in the survivor's own building
 -- (open air counts with `openAir`, and from outdoors any building).
--- Fetch.floor: the dead lying on the square first (their pockets), then each world object, a bag's items after the bag.
+-- Find.lying (Fetch.floor): the dead lying on the square first (their pockets), then each world object, a bag's items after the bag.
 do
     World.house()
-    local Grid = require "SecondNature/Autopilot/Grid"
-    local Fetch = require "SecondNature/Autopilot/Fetch"
+    local Find = require "SecondNature/Core/Items/Find"
     local cells = World.world().cells
     local building = {}
     for key, sq in pairs(cells) do
@@ -228,13 +227,13 @@ do
     local p = player(1, 1, 0)
     local function around(radius, openAir)
         local seen = {}
-        Grid.around(p, radius, function(sq, dx, dy) seen[#seen + 1] = sq:getX() .. ":" .. sq:getY() .. "(" .. dx .. "," .. dy .. ")" end, openAir)
+        Find.around(p, radius, function(sq, dx, dy) seen[#seen + 1] = sq:getX() .. ":" .. sq:getY() .. "(" .. dx .. "," .. dy .. ")" end, openAir)
         return table.concat(seen, " ")
     end
     -- Radius 1 round (1,1): offsets (dx, dy) with dx*dx+dy*dy <= 1, columns first: (-1,0) (0,-1) (0,0) (0,1) (1,0).
     assert(around(1) == "0:1(-1,0) 1:0(0,-1) 1:1(0,0) 1:2(0,1) 2:1(1,0)", around(1))
     -- Radius 9 reaches the yard at x = 10 (dx = 9, dy = 0 only): building squares only, then with the open air too.
-    assert(not around(9):find("10:1", 1, true), "the yard is not the building")
+    assert(not around(9):find("10:1(", 1, true), "the yard is not the building: " .. around(9))
     assert(around(9, true):find("10:1(9,0)", 1, true), "open air counts with openAir: " .. around(9, true))
     denied["2:1:0"] = true
     client = true
@@ -264,7 +263,7 @@ do
     function sq:getStaticMovingObjects() return World.list(self.corpses) end
     sq.world = {lying(bagItem), lying(loose)}
     local order = {}
-    Fetch.floor(sq, function(it, container, world, holder, dead)
+    Find.lying(p, sq, function(it, container, world, holder, dead)
         order[#order + 1] = it.name .. (container and "/c" or "") .. (world and "/w" or "") .. (holder and "/h" or "") .. (dead and "/b" or "")
     end)
     assert(table.concat(order, " ") == "pocket/c/b bag/w packed/c/h loose/w", table.concat(order, " "))

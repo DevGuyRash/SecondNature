@@ -177,7 +177,7 @@ function GlassLoop.spot(player)
         elseif not GlassLoop.offSquare(square) then square, why = nil, "There is no clear square beside the broken glass you chose" end
     else
         local away
-        Grid.around(player, reach, function(candidate, dx, dy)
+        Find.around(player, reach, function(candidate, dx, dy)
             if GlassLoop.hasGlass(candidate) and not blocked(candidate) and (not away or dx * dx + dy * dy < away) and Find.permitted(player, candidate, "interact")
                     and GlassLoop.offSquare(candidate) then
                 square, away = candidate, dx * dx + dy * dy

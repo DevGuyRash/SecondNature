@@ -6,6 +6,8 @@ Events = Events or setmetatable({}, { __index = function(t, k)
     rawset(t, k, event)
     return event
 end })
+-- A client has the game's safehouse rules to ask (allowed everywhere unless a case says otherwise): without them the core refuses.
+SafeHouse = SafeHouse or {isSafehouseAllowInteract = function() return true end, isSafehouseAllowLoot = function() return true end}
 local Clock = require "SecondNature/Core/Runtime/Clock"
 
 local active

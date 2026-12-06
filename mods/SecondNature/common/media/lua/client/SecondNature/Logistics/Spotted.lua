@@ -4,6 +4,7 @@
 -- of that list becomes the forage action: walk there, pick it up. Nothing can
 -- be put into the list, crafted from it or used from it.
 local Watch = require "SecondNature/Core/Items/Watch"
+local Find = require "SecondNature/Core/Items/Find"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local ItemMenu = require "SecondNature/Logistics/ItemMenu"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
@@ -370,8 +371,7 @@ local function walk(character, square)
     local queue = ISTimedActionQueue.getTimedActionQueue(character)
     local here = character:getCurrentSquare()
     if (not queue or #queue.queue == 0) and here then
-        local dx, dy = math.abs(square:getX() + 0.5 - character:getX()), math.abs(square:getY() + 0.5 - character:getY())
-        if dx <= 1.6 and dy <= 1.6 and here:canReachTo(square) and not square:isBlockedTo(here) then return false end
+        if Find.reach(character, square, {within = 1.6, walls = true}) then return false end
     end
     local adjacent = AdjacentFreeTileFinder.Find(square, character)
     if not standable(square, adjacent) then

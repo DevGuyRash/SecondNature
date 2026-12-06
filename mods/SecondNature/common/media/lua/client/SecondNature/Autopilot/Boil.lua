@@ -9,6 +9,7 @@
 -- only ever cleared once the pot is off the heat and our heat is off; the pot
 -- is borrowed and goes back where it was.
 local Fetch = require "SecondNature/Autopilot/Fetch"
+local Find = require "SecondNature/Core/Items/Find"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local Fire = require "SecondNature/Autopilot/Fire"
 local Grid = require "SecondNature/Autopilot/Grid"
@@ -88,7 +89,6 @@ local function plain(player)
     return best
 end
 
-local function adjacent(player, square) return Grid.reachable(player:getSquare(), square) end
 
 -- The pot's way home: an ordinary loan, held (not returned, not dropped as
 -- done, even through a yield) while the boiling goes on, and let go after.
@@ -227,7 +227,7 @@ function Boil.step(player, state, now, entry, stove)
     local function off(message, after)
         entry.stage, entry.after = "boil-off", after or entry.after
         return batch(player, state, entry, message, function()
-            if not adjacent(player, stove:getSquare()) and not luautils.walkAdj(player, stove:getSquare(), true) then return end
+            if not Find.reach(player, stove:getSquare()) and not luautils.walkAdj(player, stove:getSquare(), true) then return end
             -- A fire is left burning while the pot is topped up: lighting it again
             -- would take tinder it no longer has. Anything else goes off.
             local keep = entry.after == "fill" and K.fueled(stove)
@@ -284,7 +284,7 @@ function Boil.step(player, state, now, entry, stove)
         if not Fetch.present(first) then return fail(player, state, now, entry, stove, "gone") end
         local square = Fetch.square(first)
         -- The pot out of reach: the next largest, if there is one.
-        if square and not adjacent(player, square) and first.item == source.pot and (entry.walks or 0) >= Boil.policy.tries
+        if square and not Find.reach(player, square) and first.item == source.pot and (entry.walks or 0) >= Boil.policy.tries
                 and source.spares and #source.spares > 0 then
             local spare = table.remove(source.spares, 1)
             for index, wanted in ipairs(source.fetch) do if wanted == first then table.remove(source.fetch, index); break end end
@@ -294,7 +294,7 @@ function Boil.step(player, state, now, entry, stove)
             K.write(player, entry)
             return Boil.step(player, state, now, entry, stove)
         end
-        if square and not adjacent(player, square) then
+        if square and not Find.reach(player, square) then
             return walkTo(player, state, now, entry, stove, square, "Going for " .. first.item:getDisplayName() .. " to boil water.")
         end
         entry.fetched = #source.fetch - #missing
@@ -330,7 +330,7 @@ function Boil.step(player, state, now, entry, stove)
             if source and source.taps and #source.taps > 1 then table.remove(source.taps, 1); return Boil.step(player, state, now, entry, stove) end
             return fail(player, state, now, entry, stove, "no-tap")
         end
-        if not adjacent(player, square) then
+        if not Find.reach(player, square) then
             -- Walled off or locked away: the next tap before giving up.
             if (entry.walks or 0) >= Boil.policy.tries and #source.taps > 1 then
                 table.remove(source.taps, 1)
@@ -358,7 +358,7 @@ function Boil.step(player, state, now, entry, stove)
         if not K.accepts(stove, pot) or (K.isOn(stove) and not K.shared(stove) and not entry.lit) or not K.canHeat(stove) then
             return fail(player, state, now, entry, stove, "heat-busy")
         end
-        if not adjacent(player, stove:getSquare()) then
+        if not Find.reach(player, stove:getSquare()) then
             return walkTo(player, state, now, entry, stove, stove:getSquare(), "Taking the water to the " .. K.heatName(stove) .. ".")
         end
         entry.placedAt = now
@@ -391,7 +391,7 @@ function Boil.step(player, state, now, entry, stove)
             -- Watching water is no reason to skip a drink: other care goes on meanwhile.
             return false
         end
-        if not adjacent(player, stove:getSquare()) then return walkTo(player, state, now, entry, stove, stove:getSquare(), "Back to the hot water.") end
+        if not Find.reach(player, stove:getSquare()) then return walkTo(player, state, now, entry, stove, stove:getSquare(), "Back to the hot water.") end
         local logic = Dressings.logic(player, Dressings.recipes.boil, anchor, {container})
         if not logic then return off("The water would not sterilize: the heat off, the pot away.", "cannot") end
         entry.stage, entry.anchor = "boil-make", anchor:getID()
@@ -472,7 +472,7 @@ function Boil.ended(player, entry, stove)
     entry.stage, entry.after = "boil-off", "stopped"
     K.write(player, entry)
     if not stove then return "A heat with a pot of water may still be on, out of sight." end
-    if not adjacent(player, stove:getSquare()) or player:isDead() then
+    if not Find.reach(player, stove:getSquare()) or player:isDead() then
         return "The " .. K.heatName(stove) .. " is still on with a pot of water."
     end
     local container = stove:getContainer()

@@ -1,6 +1,7 @@
 -- Finds somewhere better than the floor to sleep. Read-only: the walk and the
 -- sleep are the game's own.
 local Grid = require "SecondNature/Autopilot/Grid"
+local Find = require "SecondNature/Core/Items/Find"
 
 local Beds = {}
 local quality = {goodBed=4, averageBed=3, badBed=2}
@@ -22,7 +23,7 @@ local function key(object) return Grid.key(object:getSquare()) end
 function Beds.find(player, radius, rejected, now)
     local best, score
     -- Nobody is sent across the street at night for a better mattress.
-    Grid.around(player, radius, function(square, dx, dy)
+    Find.around(player, radius, function(square, dx, dy)
         local objects = square:getObjects()
         for index = 0, objects:size() - 1 do
             local object = objects:get(index)

@@ -29,7 +29,7 @@ function Fetch.square(entry)
     if entry.world then return onSquare(entry.world) end
     if entry.holder then return onSquare(entry.holder) end
     if entry.body then return entry.body:getSquare() end
-    return entry.container and Grid.containerSquare(entry.container) or nil
+    return entry.container and Find.squareOf(entry.container) or nil
 end
 
 -- Still where it was found.
@@ -61,32 +61,6 @@ function Fetch.queue(player, entry, beforeQueue)
         beforeQueue()
     end
     return ISTimedActionQueue.add(action)
-end
-
--- Every item lying on a square, the items inside bags lying there, and what
--- the dead lying there carry: visit(item, container, world, holder, body).
--- Not animals (those are for butchering), nor a body about to get up.
-function Fetch.floor(square, visit)
-    local bodies = square.getStaticMovingObjects and square:getStaticMovingObjects()
-    for index = 0, bodies and bodies:size() - 1 or -1 do
-        local body = bodies:get(index)
-        local inside = Find.safeCorpse(body) and body:getContainer()
-        local items = inside and inside:getItems()
-        for k = 0, items and items:size() - 1 or -1 do visit(items:get(k), inside, nil, nil, body) end
-    end
-    local worlds = square.getWorldObjects and square:getWorldObjects()
-    for index = 0, worlds and worlds:size() - 1 or -1 do
-        local world = worlds:get(index)
-        local item = world.getItem and world:getItem()
-        if item then
-            visit(item, nil, world)
-            if instanceof(item, "InventoryContainer") then
-                local inside = item:getInventory()
-                local items = inside:getItems()
-                for k = 0, items:size() - 1 do visit(items:get(k), inside, nil, world) end
-            end
-        end
-    end
 end
 
 return Fetch

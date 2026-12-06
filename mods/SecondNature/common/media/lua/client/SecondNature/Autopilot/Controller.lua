@@ -1970,7 +1970,7 @@ function Controller.outboundStep(player,state,trip,now,failedPath)
     if target and target.part and target.opening and not trip.openTried then
         trip.openTried=true
         local vehicle=Storage.vehiclePart(target.part,true)
-        if vehicle and not Storage.vehicleAccessible(player,target.part) then
+        if vehicle and not Storage.vehicleAccessible(player, target.part) then
             local door=target.opening.door
             local actions=Outdoors.openActions(player,vehicle,door)
             if actions and #actions>0 then
@@ -6272,7 +6272,7 @@ function Controller.update(player)
         local inspectReason
         if not Options.searchNearby() then inspectReason="scouting-disabled"
         elseif exact and not Controller.scoutedStorageAllowed(player,exact) then inspectReason="storage-no-longer-accessible"
-        elseif trip.target.part and not (vehicleTargetAvailable(player,trip.target) and Storage.vehicleAccessible(player,trip.target.part)) then
+        elseif trip.target.part and not (vehicleTargetAvailable(player,trip.target) and Storage.vehicleAccessible(player, trip.target.part)) then
             inspectReason="vehicle-storage-no-longer-accessible"
         end
         if not inspectReason then

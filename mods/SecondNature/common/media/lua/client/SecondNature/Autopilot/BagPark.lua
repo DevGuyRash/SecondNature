@@ -19,10 +19,10 @@
 local Facts = require "SecondNature/Autopilot/WellnessFacts"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local Fetch = require "SecondNature/Autopilot/Fetch"
-local Grid = require "SecondNature/Autopilot/Grid"
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Capacity = require "SecondNature/Core/Items/Capacity"
+local Find = require "SecondNature/Core/Items/Find"
 
 local BagPark = {}
 -- Steps each bag may take (pick up, place or walk, wear, each with a retry)
@@ -516,7 +516,7 @@ local function step(player, entry, strict)
         end
         return "walk", square
     end
-    if not Grid.reachable(here, square) then
+    if not Find.reach(player, square) then
         return "left", "Your bag is still on the floor at " .. where(square) .. ", out of reach."
     end
     -- Picked up, a bag weighs its full weight until it is worn: never into Heavy Load's damaging tier (1.5 x what the survivor can carry).

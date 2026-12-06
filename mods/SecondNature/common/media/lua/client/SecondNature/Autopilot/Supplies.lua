@@ -23,7 +23,6 @@ local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
 Handles.Supplies = Supplies
-local refreshes = {}
 
 local function readingHistory(player, item)
     local data = item:hasModData() and item:getModData()
@@ -60,23 +59,11 @@ function Supplies.eligibleLiterature(player, item)
     return state == "unread" or state == "reread"
 end
 
--- The loot window belongs to the player: a refresh rebuilds its buttons, sorts
--- its list, and fires an event other inventory and crafting mods act on. The
--- game already refreshes it on every step and turn, and containers are live
--- objects, so looking needs none. One per new square covers a hidden window.
-local staleMs, arrivalMs = 30000, 1000
+-- The loot window belongs to the player: a refresh rebuilds its buttons, sorts its list, and fires an event other inventory and
+-- crafting mods act on. The game already refreshes it on every step and turn, and containers are live objects, so looking needs
+-- none. One per new square covers a hidden window (Find.pane keeps the clock).
 local function containers(player, arriving)
-    local index = player:getPlayerNum()
-    local loot = getPlayerLoot(index)
-    if not getPlayerInventory(index) or not loot then return nil end
-    local now, square = getTimestampMs(), player:getSquare()
-    local previous = refreshes[player]
-    if not previous or previous.square ~= square or now < previous.time
-            or now - previous.time >= (arriving and arrivalMs or staleMs) then
-        loot:refreshBackpacks()
-        refreshes[player] = {square = square, time = now}
-    end
-    return ISInventoryPaneContextMenu.getContainers(player)
+    return Find.pane(player, {refresh = arriving and "arriving" or "stale"})
 end
 
 -- Arrived somewhere, or about to use something: current contents matter, and
@@ -85,28 +72,9 @@ function Supplies.refreshNearby(player)
     return containers(player, true)
 end
 
--- Next to the survivor, with nothing in between.
-local function reachable(player, square)
-    local here = player:getSquare()
-    return Grid.reachable(here, square)
-end
-
-local containerSquare = Grid.containerSquare
-
--- Where a container is: its own square, the bag lying there, the vehicle it
--- belongs to or the body whose pockets it is. nil when none of those (a
--- vehicle that is moving or shut counts as nowhere).
-local function sourceSquare(container)
-    local square = containerSquare(container)
-    if square then return square end
-    local part = Storage.partFor(container)
-    if part then
-        local _, vehicleSquare = Storage.vehiclePart(part)
-        return vehicleSquare
-    end
-    local body = Storage.corpseFor(container)
-    return body and body:getSquare() or nil
-end
+-- Where a container is: its own square, the bag lying there, the vehicle it belongs to or the body whose pockets it is. nil when
+-- none of those (a vehicle that is moving or shut counts as nowhere).
+local function sourceSquare(container) return Find.squareOf(container, Storage.vehiclePart) end
 Supplies.sourceSquare = sourceSquare
 
 local function canCollect(player, entry)
@@ -216,7 +184,7 @@ function Supplies.skillBook(player, filter)
         for index = 0, items:size() - 1 do
             local item = items:get(index)
             local world = floor and item:getWorldItem()
-            if not floor or (world and reachable(player, world:getSquare())
+            if not floor or (world and Find.reach(player, world:getSquare())
                     and Find.permitted(player, world:getSquare())) then
                 consider(item, owned)
             end
@@ -231,7 +199,7 @@ function Supplies.skillBook(player, filter)
             local owned = container:getOutermostContainer() == inventory
             local floor = container:getType() == "floor"
             -- (Not from a vehicle: a loan from its trunk could not be named in the saved record, and so not returned after a load.)
-            if owned or floor or (not Storage.partFor(container) and Storage.containerReachable(player, container, reachable(player, containerSquare(container)))
+            if owned or floor or (not Find.partOf(container) and Find.access(player, container, {part = Storage.vehiclePart})
                     and Find.permitted(player, sourceSquare(container))) then
                 visit(container, owned, owned, floor)
             end
@@ -284,7 +252,7 @@ local function scanSupplies(player, includeNearby, useNearbyTools, wanted)
         for index = 0, items:size() - 1 do
             local item = items:get(index)
             local world = floor and item:getWorldItem()
-            if not floor or (world and reachable(player, world:getSquare())) then
+            if not floor or (world and Find.reach(player, world:getSquare())) then
                 local entry = {item = item, owned = owned}
                 local hits = #wants > 0 and Wants.matching(player, item, wants)
                 for _, id in ipairs(hits or {}) do
@@ -335,7 +303,7 @@ local function scanSupplies(player, includeNearby, useNearbyTools, wanted)
                 local container = nearby:get(index)
                 local owned = container:getOutermostContainer() == inventory
                 local floor = container:getType() == "floor"
-                if owned or floor or Storage.containerReachable(player, container, reachable(player, containerSquare(container))) then
+                if owned or floor or Find.access(player, container, {part = Storage.vehiclePart}) then
                     visit(container, owned, owned, floor)
                 end
             end
@@ -377,7 +345,7 @@ function Supplies.findCareItem(player, eligible, includeNearby)
             local item=items:get(i)
             if item and item:getContainer()==container then
                 local world=floor and item:getWorldItem()
-                local legal=not floor or (world and reachable(player,world:getSquare())
+                local legal=not floor or (world and Find.reach(player,world:getSquare())
                     and Find.permitted(player, world:getSquare()))
                 if legal and not Grid.favorite(item) and eligible(item)
                         and (container==main or main:hasRoomFor(player,item)) then return item end
@@ -402,9 +370,9 @@ function Supplies.findCareItem(player, eligible, includeNearby)
         local container=nearby:get(i)
         if container and not visited[container] then
             local floor=container:getType()=="floor"
-            local square=containerSquare(container)
+            local square=Find.squareOf(container)
             if floor or (Find.permitted(player, square)
-                    and Storage.containerReachable(player,container,reachable(player,square))) then
+                    and Find.access(player, container, {part = Storage.vehiclePart})) then
                 item=visit(container,8,floor)
                 if item then return item end
             end
@@ -646,7 +614,7 @@ function Supplies.scoutProbe(player,kind,rejected)
         local want=Wants.get(kind)
         if want then
             local ok,hit=pcall(want.match,player,item)
-            return ok and hit==true and not Grid.favorite(item) and not (want.base=="book" and (entry.part or holder and Storage.partFor(holder)))
+            return ok and hit==true and not Grid.favorite(item) and not (want.base=="book" and (entry.part or holder and Find.partOf(holder)))
         end
         local d=Consumables.inspect(player,item,false,holder)
         if not d[kind] then return false end
@@ -829,9 +797,9 @@ function Supplies.markRead(player, item)
 end
 
 local function guardStorageAction(player, action, container)
-    if not (Storage.partFor(container) or Storage.corpseFor(container)) then return true end
+    if not (Find.partOf(container) or Find.bodyOf(container)) then return true end
     return Transfer.guard(action, function()
-        return Storage.containerReachable(player, container, reachable(player, containerSquare(container)))
+        return Find.access(player, container, {part = Storage.vehiclePart})
     end)
 end
 
@@ -843,14 +811,13 @@ function Supplies.careLoanAllowed(player, loan, worldAllowed)
     if not worldAllowed then return false end
     if loan.floor then
         local square = loan.floor.square
-        return reachable(player, square) and Find.permitted(player, square)
+        return Find.reach(player, square) and Find.permitted(player, square)
     end
     local nearby = containers(player)
     if not nearby or not nearby:contains(origin) then return false end
-    local part = Storage.partFor(origin)
+    local part = Find.partOf(origin)
     if part then return Storage.vehicleAccessible(player, part) end
-    local square = containerSquare(origin)
-    return Find.permitted(player, square) and Storage.containerReachable(player, origin, reachable(player, square))
+    return Find.permitted(player, Find.squareOf(origin)) and Find.access(player, origin, {part = Storage.vehiclePart})
 end
 
 Supplies.painLoanAllowed = Supplies.careLoanAllowed
@@ -915,11 +882,11 @@ end
 -- is a car or a body.
 local function loanPolicy(player)
     return {
-        floor = function(square) return reachable(player, square) end,
+        floor = function(square) return Find.reach(player, square) end,
         origin = function(origin)
             local nearby = containers(player)
             return nearby ~= nil and nearby:contains(origin)
-                and Storage.containerReachable(player, origin, reachable(player, containerSquare(origin)))
+                and Find.access(player, origin, {part = Storage.vehiclePart})
         end,
         guard = function(action, origin) return guardStorageAction(player, action, origin) end,
         allowed = function(loan) return Supplies.painLoanAllowed(player, loan, true) end,

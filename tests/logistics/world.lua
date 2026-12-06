@@ -24,6 +24,8 @@ package.loaded["SecondNature/Core/World/Places"] = setmetatable({
 }, {__index = require "SecondNature/Core/World/Places"})
 local World = require "SecondNature/Logistics/World"
 local Categories = require "SecondNature/Logistics/Categories"
+-- A client has the game's safehouse rules to ask (allowed everywhere unless a case says otherwise): without them the core refuses.
+SafeHouse = SafeHouse or {isSafehouseAllowInteract = function() return true end, isSafehouseAllowLoot = function() return true end}
 local saved = {getCell = getCell, instanceof = instanceof, isClient = isClient,
     ISInventoryPaneContextMenu = ISInventoryPaneContextMenu, getTextOrNull = getTextOrNull, getVehicleById = getVehicleById}
 local failures, passed = {}, 0

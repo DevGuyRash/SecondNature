@@ -13,19 +13,19 @@ Perks = {Meditation = "Meditation"}
 SandboxVars = {Yoga = {}, Meditation = {}}
 
 local squares = {}
+-- As the game's: beside it and not walled off (IsoGridSquare.canReachTo).
+local walled = {}
 local function square(x, y)
     local key = x .. "," .. y
     squares[key] = squares[key] or {x = x, y = y, worlds = {},
         getX = function(self) return self.x end, getY = function(self) return self.y end, getZ = function() return 0 end,
         isFree = function() return true end, isBlockedTo = function() return false end,
         isAdjacentTo = function(self, other) return math.abs(self.x - other.x) <= 1 and math.abs(self.y - other.y) <= 1 end,
+        canReachTo = function(self, other) return not walled[other] end,
         getWorldObjects = function(self) return {size = function() return #self.worlds end, get = function(_, i) return self.worlds[i + 1] end} end}
     return squares[key]
 end
 function getCell() return {getGridSquare = function(_, x, y) return square(x, y) end} end
--- As the game's: beside it and not walled off.
-local walled = {}
-package.loaded["SecondNature/Autopilot/Grid"] = {reachable = function(from, target) return from:isAdjacentTo(target) and not walled[target] end}
 local picked
 package.loaded["SecondNature/Autopilot/Fetch"] = {entry = function(item, container, world) return {item = item, world = world} end,
     queue = function(_, entry) picked = entry end}

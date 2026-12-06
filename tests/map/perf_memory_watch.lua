@@ -76,7 +76,7 @@ test("a fresh look at a crate of 200 items reads its list once, and the line it 
     local container = crate(20, 10)
     local out = look(container, "opened", true)
     -- 200 items: a get and a getFullType each. The old code read the list again for the line: 847 calls in all.
-    eq(byName.getFullType, 200) eq(byName.get, 201, "each item, and the object on the square (Watch.key)")
+    eq(byName.getFullType, 200) eq(byName.get, 201, "each item, and the object on the square (Memory.keyOf)")
     assert(calls < 500, "calls: " .. calls)
     local line = lineOf(out, "D seen")
     assert(line, "the line")

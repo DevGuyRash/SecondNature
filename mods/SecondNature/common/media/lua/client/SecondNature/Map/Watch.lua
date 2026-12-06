@@ -105,45 +105,8 @@ function Watch.installAsking()
     if wrapped then log:event("seen", { what = "following the game's requests for contents" }) end
 end
 
--- Only things that stay put can be remembered by position.
-local function fixture(container)
-    local parent = container:getParent()
-    if not parent or container:getType() == "floor" then return nil, "no fixed parent" end
-    if container:getContainingItem() then return nil, "inside an item" end
-    if instanceof(parent, "IsoDeadBody") then return nil, "corpse" end
-    if instanceof(parent, "IsoPlayer") or instanceof(parent, "IsoGameCharacter") then return nil, "character" end
-    local sq = parent:getSquare()
-    if not sq then return nil, "no square" end
-    return parent, nil, sq
-end
-
--- Position, type, and which one of that type on the square: survives restarts
--- and sprite changes, unlike object pointers and indexes.
-function Watch.key(container)
-    local part = container:getVehiclePart()
-    if part then
-        local vehicle = part:getVehicle()
-        if not vehicle or container:getContainingItem() then return nil, "not cargo" end
-        return "v" .. tostring(vehicle:getKeyId()) .. ":" .. part:getId()
-    end
-    local parent, why, sq = fixture(container)
-    if not parent then return nil, why end
-    local ctype, nth, objects = container:getType(), 0, sq:getObjects()
-    for i = 0, objects:size() - 1 do
-        local o = objects:get(i)
-        for c = 0, o:getContainerCount() - 1 do
-            local other = o:getContainerByIndex(c)
-            if other == container then
-                return tostring(sq:getX()) .. "," .. tostring(sq:getY()) .. "," .. tostring(sq:getZ()) .. ":" .. ctype .. ":" .. tostring(nth), nil, sq, parent
-            end
-            if other:getType() == ctype then nth = nth + 1 end
-        end
-    end
-    return nil, "not on its square"
-end
-
 function Watch.record(container)
-    local key, _, sq = Watch.key(container)
+    local key, _, sq = Memory.keyOf(container)
     return key and sq and Memory.find(key, sq:getX(), sq:getY()) or nil, key
 end
 
@@ -317,7 +280,7 @@ end
 
 local function see(container, why, fresh)
     if container:getVehiclePart() then return seeCargo(container, why, fresh) end
-    local key, skip, sq, parent = Watch.key(container)
+    local key, skip, sq, parent = Memory.keyOf(container)
     if not key then return nil, skip end
     local seen = describe(container, key, sq, parent)
     -- What it holds as counted for this look (Memory.observe keeps it as a string and lets go of the table), for the log line below.
@@ -389,7 +352,7 @@ function Watch.removed(object)
     if not Options.get("remember") or not instanceof(object, "IsoObject") or instanceof(object, "IsoWorldInventoryObject") then return end
     Watch.wayRemoved(object)
     for c = 0, object:getContainerCount() - 1 do
-        local key, _, sq = Watch.key(object:getContainerByIndex(c))
+        local key, _, sq = Memory.keyOf(object:getContainerByIndex(c))
         local record = key and sq and Memory.find(key, sq:getX(), sq:getY())
         if record and not record.gone then
             Memory.setGone(record)
@@ -405,7 +368,7 @@ local function partsOf(object)
     local list = {}
     for c = 0, object:getContainerCount() - 1 do
         local container = object:getContainerByIndex(c)
-        local key, _, sq = Watch.key(container)
+        local key, _, sq = Memory.keyOf(container)
         if not key then return nil end
         list[#list + 1] = { type = container:getType(), record = Memory.find(key, sq:getX(), sq:getY()), items = container:getItems():size() }
     end
@@ -427,7 +390,7 @@ function Watch.lowered(item, object)
     local seens = {}
     for c = 0, object:getContainerCount() - 1 do
         local container = object:getContainerByIndex(c)
-        local key, _, sq, parent = Watch.key(container)
+        local key, _, sq, parent = Memory.keyOf(container)
         if not key then
             log:event("move", { what = "put down", why = "a container cannot be told by position", containers = object:getContainerCount() })
             return
@@ -499,12 +462,12 @@ function Watch.installEmptying()
     Hooks.wrap("map", ISInventoryPane, "onConfirmDelete", function(nextFn, self, button)
         local container = nil
         Log.guard("map.empty", function()
-            if button and button.internal == "YES" and self.inventory and Watch.key(self.inventory) then container = self.inventory end
+            if button and button.internal == "YES" and self.inventory and Memory.keyOf(self.inventory) then container = self.inventory end
         end)
         local result = pack(nextFn(self, button))
         if container then
             Log.guard("map.empty", function()
-                log:event("transfer", { what = "emptying", key = Watch.key(container), items = container:getItems():size() })
+                log:event("transfer", { what = "emptying", key = Memory.keyOf(container), items = container:getItems():size() })
                 Watch.expect(container, "emptied", function() return container:getItems():size() == 0 and "all" or "none" end, isClient() and 1000 or 300, 5000)
             end)
         end
@@ -580,7 +543,7 @@ function Watch.tick(who)
     if not visit or visit.container ~= container then
         if visit and visit.counted then log:detail("visit", { what = "ended", key = visit.key, ms = now - visit.began, items = visit.items }) end
         Watch.heldBack(visit, now)
-        local key, skip = Watch.key(container)
+        local key, skip = Memory.keyOf(container)
         visit = { container = container, key = key, skip = skip, began = now, counted = false }
         setVisit(visit)
         log:detail("visit", { what = key and "started" or "not tracked", key = key, why = skip, type = container:getType(), explored = container:isExplored(), looted = container:isHasBeenLooted() })
@@ -666,7 +629,7 @@ end
 
 local function ends(action)
     local src, dest = action.srcContainer, action.destContainer
-    return { from = { type = src:getType(), key = Watch.key(src), items = src:getItems():size() }, to = { type = dest:getType(), key = Watch.key(dest), items = dest:getItems():size() } }
+    return { from = { type = src:getType(), key = Memory.keyOf(src), items = src:getItems():size() }, to = { type = dest:getType(), key = Memory.keyOf(dest), items = dest:getItems():size() } }
 end
 
 -- Transfers can touch containers that are not on screen (looting mods, "put in"
@@ -770,7 +733,7 @@ end
 -- `wait` ms more, some of it is taken as it stands, and none of it is nothing having happened (nothing is
 -- remembered then). Until then the old baseline stands, so a half-arrived transfer is never taken for one.
 function Watch.expect(container, why, ready, delay, wait)
-    if not Watch.key(container) then return end
+    if not Memory.keyOf(container) then return end
     local due = getTimestampMs() + delay
     Watch.recheck = Watch.recheck or {}
     Watch.recheck[container] = { due = due, deadline = due + wait, ready = ready, why = why }
@@ -789,11 +752,11 @@ function Watch.rechecks()
             elseif state == "all" or (state == "some" and now >= r.deadline) then
                 -- A container nobody has looked into yet may not have its contents here.
                 if Options.get("remember") and container:isExplored() then see(container, r.why, false) end
-                if state ~= "all" then log:event("seen", { why = r.why .. ": only some of it arrived", key = Watch.key(container) }) end
+                if state ~= "all" then log:event("seen", { why = r.why .. ": only some of it arrived", key = Memory.keyOf(container) }) end
             elseif now < r.deadline then
                 left[container] = r
             else
-                log:event("seen", { why = r.why .. " was not confirmed; nothing taken", key = Watch.key(container) })
+                log:event("seen", { why = r.why .. " was not confirmed; nothing taken", key = Memory.keyOf(container) })
             end
         end
     end

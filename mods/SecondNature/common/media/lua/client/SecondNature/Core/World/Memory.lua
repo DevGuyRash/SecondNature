@@ -118,6 +118,69 @@ local function mutate(part, key)
 end
 Memory.gen = {}
 
+-- The key of a container --------------------------------------------------------------------------------------------------
+-- A remembered container is found again by where it is and which of its type it is: "x,y,z:type:n" (n counts the containers of
+-- that type on the square in the order of their objects), a car's storage by "v<key id>:<part id>". Only what stays put has one:
+-- not a container in an item, a corpse, a character, the floor, or one with no square. This is the grammar the saved records
+-- carry (a saved record has no sprite to say more), so it is kept; Items/ContainerKey names a container by its sprite as well,
+-- and a record's container is found again with `Memory.containerOf`.
+local function fixture(container)
+    local parent = container:getParent()
+    if not parent or container:getType() == "floor" then return nil, "no fixed parent" end
+    if container:getContainingItem() then return nil, "inside an item" end
+    if instanceof(parent, "IsoDeadBody") then return nil, "corpse" end
+    if instanceof(parent, "IsoPlayer") or instanceof(parent, "IsoGameCharacter") then return nil, "character" end
+    local sq = parent:getSquare()
+    if not sq then return nil, "no square" end
+    return parent, nil, sq
+end
+
+-- key, or nil and why; then the square and the object it stands in.
+function Memory.keyOf(container)
+    local part = container:getVehiclePart()
+    if part then
+        local vehicle = part:getVehicle()
+        if not vehicle or container:getContainingItem() then return nil, "not cargo" end
+        return "v" .. tostring(vehicle:getKeyId()) .. ":" .. part:getId()
+    end
+    local parent, why, sq = fixture(container)
+    if not parent then return nil, why end
+    local ctype, nth, objects = container:getType(), 0, sq:getObjects()
+    for i = 0, objects:size() - 1 do
+        local o = objects:get(i)
+        for c = 0, o:getContainerCount() - 1 do
+            local other = o:getContainerByIndex(c)
+            if other == container then
+                return tostring(sq:getX()) .. "," .. tostring(sq:getY()) .. "," .. tostring(sq:getZ()) .. ":" .. ctype .. ":" .. tostring(nth), nil, sq, parent
+            end
+            if other:getType() == ctype then nth = nth + 1 end
+        end
+    end
+    return nil, "not on its square"
+end
+
+-- The container a record names, now, or nil and why ("unloaded" while its square is not in the world, "missing" when it is and
+-- nothing there matches): what a module that found a record holding what it wants walks to. A car's storage is not found this way.
+function Memory.containerOf(record)
+    local x, y, z, ctype, nth = tostring(record.key):match("^(-?%d+),(-?%d+),(-?%d+):(.+):(%d+)$")
+    if not x then return nil, "missing" end
+    local cell = getCell and getCell()
+    local sq = cell and cell:getGridSquare(tonumber(x), tonumber(y), tonumber(z))
+    if not sq then return nil, "unloaded" end
+    local seen, objects = 0, sq:getObjects()
+    for i = 0, objects:size() - 1 do
+        local o = objects:get(i)
+        for c = 0, o:getContainerCount() - 1 do
+            local other = o:getContainerByIndex(c)
+            if other:getType() == ctype then
+                if seen == tonumber(nth) then return other end
+                seen = seen + 1
+            end
+        end
+    end
+    return nil, "missing"
+end
+
 -- What a container holds, kept as one string when it can be: "|Base.Axe=1|Base.Nails=20|" in `held` (the names in order, a bar
 -- either side so that an item is found by its name and an equals sign), not a table of the items (which cost a table and a field
 -- each in the game, about a quarter of all a remembered container costs: docs/developing.md, Memory budget). A table is the one

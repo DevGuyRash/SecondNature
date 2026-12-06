@@ -406,6 +406,26 @@ function World:describe(item, id)
         labels = copy(id and self.state.itemLabels[id])}
 end
 
+-- Whether the item is the player's own gear: worn, held, a key ring in use or attached to a slot. Items worn by a corpse
+-- report themselves as equipped; only the player's own count.
+local function gearOf(self, item, main, own)
+    if ask(self.player, "isEquipped", item) or own and (ask(item, "isEquipped") or ask(item, "isWorn")) then return true, "Equipped" end
+    if item == ask(self.player, "getPrimaryHandItem") or item == ask(self.player, "getSecondaryHandItem") then return true, "Held" end
+    -- A key ring in main inventory counts as worn without being put on.
+    if main and ask(item, "isFakeEquipped", self.player) then return true, "Equipped" end
+    local attached = own and ask(item, "getAttachedSlot")
+    if attached and attached >= 0 then return true, "Attached" end
+    return false
+end
+
+-- Gear of the player's that sits in a carried container (main inventory or a bag in it), for what must never count as
+-- "something I carry" (Smart Take Matching) any more than it may be moved.
+function World:gear(item)
+    local inventory = ask(self.player, "getInventory")
+    local holder = ask(item, "getContainer")
+    return (gearOf(self, item, holder ~= nil and holder == inventory, true))
+end
+
 local function guarded(self, item, options)
     asking = "recovery"
     if self.recovery and self.recovery:isProtected(item) then return true, "Personal gear reserved for recovery" end
@@ -429,14 +449,8 @@ local function guarded(self, item, options)
     local receivesInPlace = receive and fluid and main
     local equippedConsumption = consume and main and (food or fluid)
     if not receivesInPlace and not equippedConsumption then
-        -- Items worn by a corpse report themselves as equipped; only the player's own count.
-        local own = carried or holder == nil
-        if ask(self.player, "isEquipped", item) or own and (ask(item, "isEquipped") or ask(item, "isWorn")) then return true, "Equipped" end
-        if item == ask(self.player, "getPrimaryHandItem") or item == ask(self.player, "getSecondaryHandItem") then return true, "Held" end
-        -- A key ring in main inventory counts as worn without being put on.
-        if main and ask(item, "isFakeEquipped", self.player) then return true, "Equipped" end
-        local attached = own and ask(item, "getAttachedSlot")
-        if attached and attached >= 0 then return true, "Attached" end
+        local gear, why = gearOf(self, item, main, carried or holder == nil)
+        if gear then return true, why end
     end
     if receivesInPlace or not (ask(item, "getCategory") == "Container" or instance(item, "InventoryContainer")) then return false end
     local pending, seen, cursor = {ask(item, "getInventory")}, {}, 1
@@ -1206,6 +1220,16 @@ function World:matchingRecords(mode, ordered)
     return records, targets
 end
 
+-- The kinds a carried container's item map adds to what Smart Take Matches against: not those held only as worn, held or
+-- attached gear, which Smart Take never moves and so is no reason to take more of its kind.
+function World:seedTypes(map, into)
+    for fullType, items in pairs(map) do
+        for _, item in ipairs(items) do
+            if not self:gear(item) then into[fullType] = true; break end
+        end
+    end
+end
+
 function World:smartLootSources(container, allContainers)
     if not allContainers then
         if not container or self:owns(container) or not self:valid(container) or not self:canAccess(container) then
@@ -1263,7 +1287,7 @@ function World:smartLootAny(mode, container, allContainers)
             end
             local map = itemTypes(source)
             if not map then return false end
-            for fullType in pairs(map) do carried[fullType] = true end
+            self:seedTypes(map, carried)
         end
     end
     -- Every map is read first: the full list refuses when any of them cannot be.
@@ -1301,7 +1325,7 @@ function World:smartLootRecords(mode, container, allContainers)
                 seen[source] = true
                 local map = itemTypes(source)
                 if not map then return nil, "The game's matching-transfer rules could not read carried storage" end
-                for fullType in pairs(map) do carried[fullType] = true end
+                self:seedTypes(map, carried)
             end
         end
         for _, source in ipairs(sources) do

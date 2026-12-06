@@ -1642,6 +1642,26 @@ case("Smart Take Matching preserves per-container native aliases across visible 
     ISInventoryWindowControlHandler_TransferSameType.getItemsTable = native
 end)
 
+-- The game's Transfer Same Type never moves equipped items (TransferSameType.lua getItemsToTransfer: not isEquipped); Smart Take
+-- Matching likewise must not take more of a kind because it is only worn, held or attached.
+case("Smart Take Matching is not seeded by equipped, held or attached gear", function(f)
+    local maps = matchingFixture(f)
+    local worn = f.item(f.inventory, "Worn"); worn.isEquipped = function() return true end
+    local held, hung = f.item(f.inventory, "Held"), f.item(f.inventory, "Hung"); hung.getAttachedSlot = function() return 2 end
+    f.player.getPrimaryHandItem = function() return held end
+    maps[f.inventory] = {["Shared.Worn"] = {worn}, ["Shared.Held"] = {held}, ["Shared.Hung"] = {hung},
+        ["Fixture.Beans"] = {f.inventory.items[1]}}
+    maps[f.junk] = {["Shared.Worn"] = {f.item(f.junk, "WornToo")}, ["Shared.Held"] = {f.item(f.junk, "HeldToo")},
+        ["Shared.Hung"] = {f.item(f.junk, "HungToo")}, ["Fixture.Beans"] = {f.junk.items[1]}}
+    f.loot.backpacks = {{inventory = f.junk}}
+    local records = assert(f.world:smartLootRecords("matching", f.junk, true))
+    equal(f.names({items = records}), "Beans", "Only a kind carried loose seeds the match")
+    equal(f.world:smartLootAny("matching", f.junk, true), true)
+    maps[f.inventory]["Fixture.Beans"] = nil
+    equal(#assert(f.world:smartLootRecords("matching", f.junk, true)), 0)
+    equal(f.world:smartLootAny("matching", f.junk, true), false)
+end)
+
 case("Loot-pane floor and crate scanning uses actual floor permissions and never widens a stale floor reference", function(f)
     matchingFixture(f)
     local floor = f.container("floor")

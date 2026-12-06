@@ -269,6 +269,16 @@ SSOT_FORBIDDEN = (
     (re.compile(r"local function (?:dist|clamp|clamp01|lower|trimSpace)\("), "distance is Geom.dist, clamping Num.clamp, lower case Text.lower", ("Core/UI/Kit/Window.lua", "Core/UI/Tooltip/Card.lua", "Core/Lang/Sort.lua")),
     (re.compile(r"pcall\(function\(\) return [\w.]+:\w+\([^()]*\) end\)"), "a game call that may throw is Safe.call",
      ("Map/Files.lua", "Core/Data/Store.lua", "Defense/Readers.lua")),
+    (re.compile(r"(?<![\w.])(?:math\.)?sqrt\(\s*([\w.\[\]]+)\s*\*\s*\1\s*\+\s*([\w.\[\]]+)\s*\*\s*\2\s*\)|sqrt\(\([^()]*\) \^ 2 \+ \([^()]*\) \^ 2\)"),
+     "the length of an offset is Geom.hypot (Defense binds it once: local hypot = Geom.hypot)", ("Core/Lang/Geom.lua",)),
+    (re.compile(r"getNum(?:Chasing|VeryClose|Visible)Zombies"), "the engine's zombie counts are Danger.counts", ("Core/Safety/Danger.lua", "Core/Runtime/Log.lua")),
+    (re.compile(r"getRoomDef"), "the room definition of a square is Places.roomDef", ("Core/World/Places.lua", "Map/Watch.lua")),
+    (re.compile(r"local function roomOf\("), "the room of a square is Places.roomDef", ("Core/World/Places.lua", "Autopilot/SurvivalRoute.lua")),
+    (re.compile(r"getCurrentSquare[^\n]{0,40} or [^\n]{0,40}getSquare"), "the square a character stands on is Places.standing", ("Core/World/Places.lua", "Core/Runtime/Log.lua")),
+    (re.compile(r"getItemDisplayName"), "the name of a kind of item is Name.ofType, of an item Name.of", ("Core/Items/Name.lua",)),
+    (re.compile(r"0\+\$"), "a number without its trailing zeros is Text.decimal", ("Core/Lang/Text.lua", "Core/UI/Tooltip/Formulas.lua")),
+    (re.compile(r"for (\w+), (\w+) in pairs\(([\w.]+)\) do ([\w.]+)\[\1\] = \2 end"), "copying or merging fields is Tables.assign or Tables.shallow", ("Core/Lang/Tables.lua",)),
+    (re.compile(r"EngineErrorTexture"), "whether a texture is usable is Theme.usable, its name Theme.textureName", ("Core/UI/Theme.lua",)),
 )
 
 

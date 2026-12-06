@@ -10,7 +10,7 @@ T.S.load("core/ui/doubles.lua")
 local game = T.installGame()
 local function wipe() game.files = {} end
 
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Files = require "SecondNature/Map/Files"
 local Places = require "SecondNature/Map/Places"
 local Packs = require "SecondNature/Map/Packs"

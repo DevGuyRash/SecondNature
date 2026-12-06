@@ -64,9 +64,9 @@ function isGamePaused() return false end
 function getSpecificPlayer() return nil end
 
 T.installUI()
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Files = require "SecondNature/Map/Files"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Journal = require "SecondNature/Map/Journal"
 local Revisit = require "SecondNature/Map/Revisit"
 local Rounds = require "SecondNature/Map/Rounds"

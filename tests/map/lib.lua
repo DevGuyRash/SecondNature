@@ -155,7 +155,7 @@ end
 
 -- Items, buildings, loot rules, roads: the search index of a small world, built fresh.
 function T.index()
-    local Items, World, Memory, Places = require "SecondNature/Map/Items", require "SecondNature/Map/World", require "SecondNature/Map/Memory", require "SecondNature/Map/Places"
+    local Items, World, Memory, Places = require "SecondNature/Map/Items", require "SecondNature/Map/World", require "SecondNature/Core/World/Memory", require "SecondNature/Map/Places"
     local step = Items.builder(list({ item("Claw Hammer", "Base.Hammer", "Tool"), item("Hammer", "Base.HammerX", "Tool"), item("Sledgehammer", "Base.Sledge", "Tool"), item("Nails", "Base.Nails", "Material"),
         item("Nails", "Base.NailsBox", "Material"), item("Old", "Base.Old", "Tool", true) }))
     while not step() do end
@@ -210,7 +210,7 @@ end
 -- Plain Lua only (the game's Lua has no files): returns the table of strings, or nil in Kahlua.
 function T.englishWords()
     if not T.isPlain then return nil end
-    local Json = require "SecondNature/Map/Json"
+    local Json = require "SecondNature/Core/Lang/Json"
     local file = assert(io.open("mods/SecondNature/common/media/lua/shared/Translate/EN/UI.json", "r"))
     local strings = assert(Json.decode(file:read("*a")))
     file:close()

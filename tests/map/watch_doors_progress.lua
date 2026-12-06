@@ -29,7 +29,7 @@ local Watched = require "SecondNature/Map/Watched"
 local Revisit = require "SecondNature/Map/Revisit"
 local Hypotheses = require "SecondNature/Map/Hypotheses"
 local Why = require "SecondNature/Map/Why"
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Tables = require "SecondNature/Core/Lang/Tables"
 
 -- What the map's log has written since `recording()`: its lines, in memory (the core keeps them). The core lets a name write only so many
@@ -396,7 +396,7 @@ local World = require "SecondNature/Map/World"
 local realFromDef = World.fromDef
 local Watch = require "SecondNature/Map/Watch"
 local Options = require "SecondNature/Map/Options"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Items = require "SecondNature/Map/Items"
 
 local squares, cellCalls = {}, 0

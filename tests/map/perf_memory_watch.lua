@@ -21,7 +21,7 @@ function instanceof(o, cls)
     return false
 end
 
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Watch = require "SecondNature/Map/Watch"
 
 -- The look at an open container ----------------------------------------------------------------------------------------

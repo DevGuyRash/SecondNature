@@ -40,7 +40,7 @@ ADAPTERS = {"Game", "Watch", "Vehicles", "Install", "Feature", "Options", "Files
 ENTRY = {"Install", "Feature"}
 PURE_MAY_REQUIRE = {
     (name, "Files"): name + " saves and loads its own rows through Files, which only calls the core Store the tests stand in for"
-    for name in ("Access", "Memory", "Places", "Sightings", "Travel")
+    for name in ("Access", "Places", "Sightings", "Travel")
 }
 ADAPTER_MAY_REQUIRE = {}
 RUNTIME_CYCLES = {

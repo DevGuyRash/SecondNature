@@ -12,7 +12,7 @@ local test, eq, near = T.test, T.eq, T.near
 local Work = require "SecondNature/Core/Runtime/Work"
 local Items = require "SecondNature/Map/Items"
 local World = require "SecondNature/Map/World"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Access = require "SecondNature/Map/Access"
 local Search = require "SecondNature/Map/Search"
 local Query = require "SecondNature/Map/Query"
@@ -476,7 +476,7 @@ end)
 -- "1 sources are off, out of date or not read" (the search's sources row) was said for one source. A count of a thing says it as the thing is said for that number: a
 -- text for exactly one beside the text for any other number (its key and "One"), chosen where the count is known; and where a sentence holds several counts, each is a
 -- phrase of its own (places, routes, collections) put in.
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 -- The translation file is JSON: plain Lua reads it, and these tests are skipped in Kahlua, which has no file system.
 local strings
 if T.isPlain then

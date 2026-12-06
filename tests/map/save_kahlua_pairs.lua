@@ -13,7 +13,7 @@ local game = T.installGame()
 -- The world's key is the core's to settle (tests/core/data/owner.lua); here it is given.
 local Owner = require "SecondNature/Core/Data/Owner"
 Owner.world = function() return "sp-test" end
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 
 -- The game's walk: the keys copied when pairs is called, handed out in turn, the key passed in ignored.
 local realPairs = pairs

@@ -1,5 +1,5 @@
 -- Where the player left vehicles, and what driving teaches about pace and fuel.
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Route = require "SecondNature/Map/Route"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")

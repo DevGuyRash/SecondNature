@@ -7,7 +7,7 @@ local test, eq = T.test, T.eq
 local Loot = require "SecondNature/Map/Loot"
 local Items = require "SecondNature/Map/Items"
 local Search = require "SecondNature/Map/Search"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 T.quietLog()
 
 T.installGame()

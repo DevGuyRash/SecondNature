@@ -18,7 +18,7 @@ local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Revisit = { groups = {}, scores = {}, seen = {}, dirty = false, version = 0, hypo = Hypotheses.new(),
     -- Which groups share a parent (rules generation, mode and time bucket, any kind of room).
     members = {},

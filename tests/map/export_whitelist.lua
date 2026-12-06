@@ -5,7 +5,7 @@
 local T = loadTest and loadTest("map/lib.lua") or dofile("tests/map/lib.lua")
 local test, eq = T.test, T.eq
 
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Roads = require "SecondNature/Map/Roads"
 local Route = require "SecondNature/Map/Route"
 local Trip = require "SecondNature/Map/Trip"

@@ -76,13 +76,13 @@ function getTimestampMs() clock = clock + 0.01 return clock end
 local Owner = require "SecondNature/Core/Data/Owner"
 local Store = require "SecondNature/Core/Data/Store"
 local Files = require "SecondNature/Map/Files"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Journal = require "SecondNature/Map/Journal"
 local Revisit = require "SecondNature/Map/Revisit"
 local Others = require "SecondNature/Map/Others"
 local Rounds = require "SecondNature/Map/Rounds"
 local Work = require "SecondNature/Core/Runtime/Work"
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Game = require "SecondNature/Map/Game"
 
 -- The world's key is the core's to settle (a server's takes a clock and twelve seconds: tests/core/data/owner.lua); here it is given.

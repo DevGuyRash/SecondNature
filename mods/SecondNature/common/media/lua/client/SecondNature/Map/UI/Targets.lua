@@ -6,7 +6,7 @@
 local World = require "SecondNature/Map/World"
 local Roads = require "SecondNature/Map/Roads"
 local Names = require "SecondNature/Map/Names"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Game = require "SecondNature/Map/Game"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Words = require "SecondNature/Map/Words"

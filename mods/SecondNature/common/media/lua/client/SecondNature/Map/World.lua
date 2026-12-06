@@ -2,26 +2,26 @@
 -- The engine keeps all of this in memory (IsoMetaGrid), so nothing is cached on
 -- disk: about 10,000 buildings and 86,000 rooms index in under half a second.
 local Names = require "SecondNature/Map/Names"
-local Format = require "SecondNature/Map/Format"
+local Counts = require "SecondNature/Core/Lang/Counts"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Work = require "SecondNature/Core/Runtime/Work"
 local World = { env = {}, ready = false, buildings = {}, byRoom = {}, rooms = {}, frequency = {}, count = 0, byId = {}, under = {}, basements = 0 }
 
--- The rooms of a building as the count of each kind. Kept as one string ("|bedroom=2|kitchen=1|", Format.packCounts) where it can be:
+-- The rooms of a building as the count of each kind. Kept as one string ("|bedroom=2|kitchen=1|", Counts.packCounts) where it can be:
 -- a table of them was a table and a field each in the game, about a quarter of what a building cost.
 -- A table stays where a name or count cannot be kept in one, so a building may hold either; these three read both.
 -- World.roomsOf is a table for the question that needs the whole, to be thrown away and not changed.
 function World.roomsOf(b)
     local rooms = b.rooms
     if type(rooms) == "table" then return rooms end
-    return Format.unpackCounts(rooms)
+    return Counts.unpackCounts(rooms)
 end
 -- How many rooms of a kind (0 if none), without making a table.
 function World.roomCount(b, name)
     local rooms = b.rooms
     if type(rooms) == "table" then return rooms[name] or 0 end
-    return Format.packedCount(rooms, name)
+    return Counts.packedCount(rooms, name)
 end
 -- How many rooms in all.
 function World.roomTotal(b)
@@ -95,7 +95,7 @@ function World.builder(list)
         if n > 0 then
             local x, y, x2, y2 = def:getX(), def:getY(), def:getX2(), def:getY2()
             local b = { index = #st.buildings + 1, id = World.idOf(def, st.shared),
-                x = x, y = y, x2 = x2, y2 = y2, rooms = Format.packCounts(rooms) or rooms }
+                x = x, y = y, x2 = x2, y2 = y2, rooms = Counts.packCounts(rooms) or rooms }
             setmetatable(b, BUILDING)
             -- BuildingDef.isBasement() in 42.22.2 is "the first room is below ground" (javap -c). A
             -- basement is a building of its own (Basements.createBasementBuildingDefs), put

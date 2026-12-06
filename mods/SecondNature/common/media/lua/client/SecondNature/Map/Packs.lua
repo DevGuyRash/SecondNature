@@ -22,7 +22,7 @@
 -- has allowed it. Its attribution and licence are required by the manifest itself. A copy is kept
 -- for as long as the provider allows, else Packs.KEEP_DAYS, counted from when its pack was last read:
 -- nothing at all when the provider allows none, and not past that once the pack is gone.
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
 local Packs = {

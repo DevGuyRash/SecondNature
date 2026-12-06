@@ -14,11 +14,11 @@ local T = loadTest and loadTest("map/lib.lua") or dofile("tests/map/lib.lua")
 local test, eq, near = T.test, T.eq, T.near
 local random = T.seeded(1) -- the game's Kahlua has no math.random
 
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Roads = require "SecondNature/Map/Roads"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Files = require "SecondNature/Map/Files"
 local Store = require "SecondNature/Core/Data/Store"
 local World = require "SecondNature/Map/World"

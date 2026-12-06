@@ -1,7 +1,7 @@
 -- Watches the native loot window and transfers, and turns what the player can
 -- actually see into Memory observations. Nothing here opens, requests or moves
 -- anything (it follows the game's own requests for contents: Watch.installAsking).
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local World = require "SecondNature/Map/World"
 local Names = require "SecondNature/Map/Names"
 local Log = require "SecondNature/Core/Runtime/Log"

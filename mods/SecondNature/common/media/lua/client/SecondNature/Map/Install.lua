@@ -28,7 +28,7 @@ local function bind()
     Trip = require "SecondNature/Map/Trip"
     Watch = require "SecondNature/Map/Watch"
     Vehicles = require "SecondNature/Map/Vehicles"
-    Memory = require "SecondNature/Map/Memory"
+    Memory = require "SecondNature/Core/World/Memory"
     Items = require "SecondNature/Map/Items"
     World = require "SecondNature/Map/World"
     Picked = require "SecondNature/Map/Picked"

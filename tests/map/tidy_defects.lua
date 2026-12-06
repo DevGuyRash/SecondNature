@@ -15,7 +15,7 @@ local Owner = require "SecondNature/Core/Data/Owner"
 Owner.world = function() return "sp-test" end
 local Store = require "SecondNature/Core/Data/Store"
 local Files = require "SecondNature/Map/Files"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 
 local function fresh()
     game.files = {}

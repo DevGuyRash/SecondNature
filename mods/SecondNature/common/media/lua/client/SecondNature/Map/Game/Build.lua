@@ -15,7 +15,7 @@ local Loot = require "SecondNature/Map/Loot"
 local World = require "SecondNature/Map/World"
 local Roads = require "SecondNature/Map/Roads"
 local Index = require "SecondNature/Map/Index"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Route = require "SecondNature/Map/Route"
 local Streets = require "SecondNature/Map/Game/Streets"
 

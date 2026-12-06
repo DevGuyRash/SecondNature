@@ -11,7 +11,7 @@ local D = T.ui()
 T.localPlayer()
 getTimestamp = function() return 1700000000 end
 
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Search = require "SecondNature/Map/Search"
 local Packs = require "SecondNature/Map/Packs"
 local Why = require "SecondNature/Map/Why"
@@ -107,7 +107,7 @@ end)
 -- UX-04 ------------------------------------------------------------------------------
 -- 130 tool stores 20 tiles apart, each holding nails in the loot tables, all known to the player.
 local function worldOfStores()
-    local Items, Memory, Places = require "SecondNature/Map/Items", require "SecondNature/Map/Memory", require "SecondNature/Map/Places"
+    local Items, Memory, Places = require "SecondNature/Map/Items", require "SecondNature/Core/World/Memory", require "SecondNature/Map/Places"
     local step = Items.builder(T.list({ T.item("Nails", "Base.Nails", "Material") }))
     while not step() do end
     local stores = {}

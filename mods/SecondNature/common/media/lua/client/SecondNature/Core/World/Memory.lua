@@ -4,16 +4,18 @@
 -- window, or when the player moves something in or out of it. The last contents
 -- seen are the baseline; the next time it is opened, differences are recorded as
 -- a change that happened in between. Only the latest change is kept.
-local Files = require "SecondNature/Map/Files"
-local Json = require "SecondNature/Map/Json"
+local Rows = require "SecondNature/Core/Data/Rows"
+local Json = require "SecondNature/Core/Lang/Json"
 local Log = require "SecondNature/Core/Runtime/Log"
-local log = Log.module("map")
-local Format = require "SecondNature/Map/Format"
+local log = Log.module("core")
+local Counts = require "SecondNature/Core/Lang/Counts"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Work = require "SecondNature/Core/Runtime/Work"
+-- The rows are kept where they have always been, in the `map` folder of the world's data.
+local Files = Rows.at("map")
 local Memory = { cells = {}, buildings = {}, buildingList = {}, vehicles = {}, dirtyCells = {}, dirty = false, byItem = {}, itemTotals = {}, itemNewest = {}, itemNewestStale = {}, version = 0, total = 0,
     -- Basements under each building, by id; what the map is, not what was seen, so reset() leaves it.
     under = {} }
@@ -110,13 +112,13 @@ local NAMES = "|([^|=]+)="
 function Memory.itemsOf(record)
     local held = record.held
     if not held then return record.items end
-    return Format.unpackCounts(held)
+    return Counts.unpackCounts(held)
 end
 -- How many of an item (0 if none).
 function Memory.countOf(record, item)
     local held = record.held
     if not held then return record.items[item] or 0 end
-    return Format.packedCount(held, item)
+    return Counts.packedCount(held, item)
 end
 -- The count of one item in many records: made once for the item, it finds the count with one pattern match and one tonumber where
 -- Memory.countOf builds a needle and does a find, a match and a tonumber each time. A reader that asks of every record holding an
@@ -133,7 +135,7 @@ end
 -- How many kinds of item.
 function Memory.itemCount(record)
     local held = record.held
-    if held then return Format.packedSize(held) end
+    if held then return Counts.packedSize(held) end
     local n = 0
     for _ in pairs(record.items or {}) do n = n + 1 end
     return n
@@ -150,7 +152,7 @@ local function packChange(change)
     local out = {}
     for k, v in pairs(change) do out[k] = v end
     for _, f in ipairs(CHANGE_MAPS) do
-        if type(change[f]) == "table" then out[f] = Format.packCounts(change[f]) or change[f] end
+        if type(change[f]) == "table" then out[f] = Counts.packCounts(change[f]) or change[f] end
     end
     return out
 end
@@ -164,7 +166,7 @@ function Memory.changeOf(record)
     local out = {}
     for k, v in pairs(change) do out[k] = v end
     for _, f in ipairs(CHANGE_MAPS) do
-        if type(change[f]) == "string" then out[f] = Format.unpackCounts(change[f]) end
+        if type(change[f]) == "string" then out[f] = Counts.unpackCounts(change[f]) end
     end
     return out
 end
@@ -189,7 +191,7 @@ end
 function Memory.compact(record)
     local items = record.items
     if type(items) == "table" then
-        local packed = Format.packCounts(items)
+        local packed = Counts.packCounts(items)
         if packed then record.held, record.items = packed, nil end
     end
     if type(record.change) == "table" then record.change = packChange(record.change) end
@@ -1012,7 +1014,7 @@ end
 -- by its items, a vehicle by the cargo it carries, the rest a few fields. Walking past a row, or ending a part, is one.
 -- A map of items kept as the string it is stored in, or as a table: how many kinds.
 local function mapKinds(v)
-    if type(v) == "string" then return Format.packedSize(v) end
+    if type(v) == "string" then return Counts.packedSize(v) end
     if type(v) ~= "table" then return 0 end
     local n = 0
     for _ in pairs(v) do n = n + 1 end

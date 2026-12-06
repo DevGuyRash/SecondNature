@@ -47,12 +47,12 @@ function getCore()
 end
 
 local Log = require "SecondNature/Core/Runtime/Log"
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Owner = require "SecondNature/Core/Data/Owner"
 local Kit = require "SecondNature/Core/UI/Kit"
 local Files = require "SecondNature/Map/Files"
 local Places = require "SecondNature/Map/Places"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Journal = require "SecondNature/Map/Journal"
 local Game = require "SecondNature/Map/Game"
 Game.told, Game.tell = function() end, function() end

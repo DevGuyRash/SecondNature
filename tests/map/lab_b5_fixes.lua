@@ -42,7 +42,7 @@ end)
 -- A container looked into before the index has read the buildings (lab batch 5: containers looked into in the first minute after
 -- a world loaded were recorded with no building, that is, as outdoors). Worked out by hand: a house at box 0,0,10,10 above ground
 -- is "0,0,10,10" whatever the index knows; a basement's id depends on what shares its box, which only the index knows: unknown.
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local Journal = require "SecondNature/Map/Journal"
 local Revisit = require "SecondNature/Map/Revisit"
 local Others = require "SecondNature/Map/Others"

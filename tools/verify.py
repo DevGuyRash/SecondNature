@@ -57,7 +57,7 @@ def name_skips(log: Path) -> str:
 
 # Core suites under tests/core/, named by package and service; they run in both lanes.
 CORE_SUITES = tuple(("core-lang-" + name, "core/lang/" + name + ".lua")
-                    for name in ("safe", "num", "sort", "tables", "text", "geom")) + (
+                    for name in ("safe", "num", "sort", "tables", "text", "geom", "json", "counts")) + (
     ("core-runtime-log", "core/runtime/log.lua"), ("core-runtime-clock", "core/runtime/clock.lua"),
     ("core-runtime-hooks", "core/runtime/hooks.lua"), ("core-runtime-work", "core/runtime/work.lua"),
     ("core-runtime-features", "core/runtime/features.lua"), ("core-runtime-boot", "core/runtime/boot.lua"),

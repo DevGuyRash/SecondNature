@@ -4,7 +4,7 @@
 local T = loadTest and loadTest("map/lib.lua") or dofile("tests/map/lib.lua")
 local test, eq, near = T.test, T.eq, T.near
 
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local World = require "SecondNature/Map/World"
 local Items = require "SecondNature/Map/Items"
 local Search = require "SecondNature/Map/Search"

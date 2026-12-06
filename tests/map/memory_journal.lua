@@ -4,11 +4,11 @@
 local T = loadTest and loadTest("map/lib.lua") or dofile("tests/map/lib.lua")
 local test, eq = T.test, T.eq
 
-local Json = require "SecondNature/Map/Json"
+local Json = require "SecondNature/Core/Lang/Json"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Body = require "SecondNature/Core/Body/Body"
-local Memory = require "SecondNature/Map/Memory"
+local Memory = require "SecondNature/Core/World/Memory"
 local World = require "SecondNature/Map/World"
 local Places = require "SecondNature/Map/Places"
 local Files = require "SecondNature/Map/Files"

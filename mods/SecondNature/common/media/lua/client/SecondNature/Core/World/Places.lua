@@ -64,8 +64,14 @@ function Places.typeName(raw)
     return names[raw] or nil
 end
 
+-- The room definition of a square (nil outdoors or unloaded), and the square a character stands on.
 local function roomOf(square)
     return call(call(square, "getRoom"), "getRoomDef")
+end
+Places.roomDef = roomOf
+
+function Places.standing(character)
+    return call(character, "getCurrentSquare") or call(character, "getSquare")
 end
 
 local function rectsOf(def)
@@ -1200,7 +1206,7 @@ end
 function Places.apart(section, x, y, z)
     local dx = math.max(section.x1 - x, 0, x - section.x2 + 1)
     local dy = math.max(section.y1 - y, 0, y - section.y2 + 1)
-    return math.sqrt(dx * dx + dy * dy) + math.abs(section.z - z) * Places.FLOOR_TILES
+    return Geom.hypot(dx, dy) + math.abs(section.z - z) * Places.FLOOR_TILES
 end
 
 -- Where to walk next on the way to ground that has not loaded: up to `limit` (16) loaded tiles of the rooms nearer to the point

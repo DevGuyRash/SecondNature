@@ -72,6 +72,7 @@ local Log = require "SecondNature/Core/Runtime/Log"
 local Body = require "SecondNature/Core/Body/Body"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Hud = {}
 
@@ -845,7 +846,7 @@ function Hud.piece(module, id, def)
     if type(def) ~= "table" then return nil end
     local key = tostring(module) .. "." .. tostring(id)
     local piece = {}
-    for name, value in pairs(def) do piece[name] = value end
+    Tables.assign(piece, def)
     piece.key, piece.module = key, module
     if not pieces[key] then order[#order + 1] = key end
     pieces[key] = piece

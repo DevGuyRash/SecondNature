@@ -4,6 +4,7 @@
 -- settings are reflected without per-case tuning. Pure Lua: no game API.
 
 local Facts = require "SecondNature/Core/Safety/Facts/GameFacts"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Model = {}
 
@@ -57,7 +58,7 @@ Model.REACH = 1.05
 
 function Model.new()
     local m = { player = {}, zombie = {}, samples = { player = {}, zombie = {} } }
-    for k, v in pairs(Model.playerPrior) do m.player[k] = v end
+    Tables.assign(m.player, Model.playerPrior)
     for i, v in ipairs(Model.zombiePrior) do m.zombie[i] = v end
     return setmetatable(m, { __index = Model })
 end

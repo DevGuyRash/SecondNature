@@ -71,7 +71,7 @@ function Assess.sameArmApproach(was, z, me, elapsed)
     if dx * dx + dy * dy <= margin * margin then return true end
     if not (was.hunting or was.engaged) or was.biting or was.down or was.staggered or was.climbing then return false end
     local x, y = me.x - was.x, me.y - was.y
-    local distance = math.sqrt(x * x + y * y)
+    local distance = Geom.hypot(x, y)
     if distance <= margin then return false end
     local along = (dx * x + dy * y) / distance
     local sideways = (dx * y - dy * x) / distance

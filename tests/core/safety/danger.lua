@@ -209,4 +209,19 @@ do
     S.pass("Danger.first: every loaded zombie, stopped at the first hit, once a frame")
 end
 
+-- Danger.counts: the engine's three counts, in the order chasing, very close, visible; `unknown` (0) where the game gives none.
+do
+    local function stats(chasing, close, visible)
+        return {getStats = function() return {getNumChasingZombies = function() return chasing end,
+            getNumVeryCloseZombies = function() return close end, getNumVisibleZombies = function() return visible end} end}
+    end
+    local a, b, c = Danger.counts(stats(3, 2, 1))
+    eq(a .. "," .. b .. "," .. c, "3,2,1", "chasing, close, visible")
+    a, b, c = Danger.counts({})
+    eq(a .. "," .. b .. "," .. c, "0,0,0", "a character with no stats has no counts")
+    a, b, c = Danger.counts({}, 1)
+    eq(a .. "," .. b .. "," .. c, "1,1,1", "or the count asked for as unknown")
+    S.pass("Danger.counts")
+end
+
 S.pass("core/safety/danger")

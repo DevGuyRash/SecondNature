@@ -10,6 +10,7 @@
 local Dish = require "SecondNature/Autopilot/Dish"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
+local Chores = require "SecondNature/Autopilot/Chores"
 local Diet = require "SecondNature/Autopilot/Diet"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Fluids = require "SecondNature/Autopilot/Fluids"
@@ -18,6 +19,7 @@ local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Watch = require "SecondNature/Core/Items/Watch"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 -- penalty: what a craft
 -- step must earn over the best dish without it; tries: walks, cuts and checks
@@ -147,13 +149,7 @@ end
 
 -- The survivor's own containers: the main inventory and the bags in it.
 local function carried(player)
-    local inventory = player:getInventory()
-    local list, items = {inventory}, inventory:getItems()
-    for index = 0, items:size() - 1 do
-        local item = items:get(index)
-        if instanceof(item, "InventoryContainer") then list[#list + 1] = item:getInventory() end
-    end
-    return list
+    return Chores.carried(player, 1).containers
 end
 
 -- The game's crafting logic for this recipe with these containers, or nil
@@ -269,7 +265,7 @@ end
 -- or nil when the plan does not use any of them.
 local function trial(player, found, virtual, gone, heatFor, skipped, now)
     local copy = {}
-    for key, value in pairs(found) do copy[key] = value end
+    Tables.assign(copy, found)
     copy.bases, copy.ingredients = without(found.bases, gone), without(found.ingredients, gone)
     for _, entry in ipairs(virtual) do
         if Dish.recipesFor(entry.item) then copy.bases[#copy.bases + 1] = entry end

@@ -100,6 +100,7 @@
 --                                            arriving somewhere does (in multiplayer it is what requests the contents)
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Vehicles = require "SecondNature/Core/World/Vehicles"
+local Places = require "SecondNature/Core/World/Places"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Sort = require "SecondNature/Core/Lang/Sort"
@@ -140,9 +141,7 @@ end
 
 -- ------------------------------------------------------------------ reach
 
-local function standing(character)
-    return call(character, "getCurrentSquare") or call(character, "getSquare")
-end
+local standing = Places.standing
 
 -- Two squares one tile apart, or the same, on one floor (no wall asked about).
 function Find.beside(a, b)

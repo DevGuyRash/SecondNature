@@ -39,7 +39,7 @@ end
 local function pointKey(point) return point.x .. ":" .. point.y .. ":" .. point.z end
 local function copyRecord(record)
     local result = {}
-    for key, value in pairs(record) do result[key] = value end
+    Tables.assign(result, record)
     result.itemId = record.itemId or record.item:getID()
     result.fullType = record.fullType or tostring(record.item:getFullType())
     return result
@@ -78,7 +78,7 @@ end
 
 function Jobs:status()
     local result = {}
-    for key, value in pairs(self.view) do result[key] = value end
+    Tables.assign(result, self.view)
     result.hasJob = self.execution ~= nil or self.ending ~= nil or self.suspended ~= nil
     result.recoveryRequired = self.recoveryRequired == true
     result.intent = result.hasJob and self.plan and self.plan.request and self.plan.request.shortcutIntent or nil

@@ -16,12 +16,14 @@ function Tables.copy(value, seen)
     return out
 end
 
--- A copy of the table's own fields, one level deep.
-function Tables.shallow(t)
-    local copy = {}
-    for key, value in pairs(t) do copy[key] = value end
-    return copy
+-- Sets every field of `from` on `into` (what is not in `from` stays) and returns `into`.
+function Tables.assign(into, from)
+    for key, value in pairs(from) do into[key] = value end
+    return into
 end
+
+-- A copy of the table's own fields, one level deep.
+function Tables.shallow(t) return Tables.assign({}, t) end
 
 function Tables.keys(t)
     local out = {}

@@ -25,6 +25,7 @@
 -- the bar the progress, both on the game's own XP lines (getTotalXpForLevel).
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Theme = require "SecondNature/Core/UI/Theme"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
 
@@ -418,7 +419,7 @@ local function moodleIconFor(id)
     end
 end
 
-local function textureName(texture) return texture and Safe.read(function() return texture:getName() end, nil) end
+local textureName = Theme.textureName
 
 -- A script item's picture: its texture once loaded, else the icon its script
 -- names (an item whose picture is picked per copy, IconsForTexture, has no

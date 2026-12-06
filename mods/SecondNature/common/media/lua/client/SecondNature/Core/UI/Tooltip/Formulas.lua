@@ -6,6 +6,7 @@ local Links = require "SecondNature/Core/UI/Tooltip/Links"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Text = require "SecondNature/Core/Lang/Text"
 local F = {}
 
 local has = Safe.has
@@ -21,7 +22,7 @@ function F.percentText(value)
     if size >= 10 then
         text = tostring(math.floor(size + 0.5))
     else
-        text = (string.format("%.2f", size):gsub("(%.%d-)0+$", "%1"):gsub("%.$", ""))
+        text = Text.decimal(size)
     end
     if value < 0 and text ~= "0" then text = "-" .. text end
     return text .. "%"
@@ -849,7 +850,7 @@ function F.damage(item)
 end
 function F.damageText(value, item)
     local low, high = get(item, "getMinDamage"), get(item, "getMaxDamage")
-    local function short(v) return (string.format("%.2f", v):gsub("%.?0+$", "")) end
+    local function short(v) return Text.decimal(v) end
     if low and high and math.abs(high - low) > 0.005 then return short(low) .. "-" .. short(high) end
     return short(value)
 end

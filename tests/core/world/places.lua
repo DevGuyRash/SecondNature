@@ -2,12 +2,12 @@
 -- say between them: one graph read for two views (what a player calls a building, what a survivor can walk through), a
 -- missing basement tile under loaded ground, the shared exploration helpers and the room reader. Expected values are worked
 -- out by hand from the rules in the service's header (a locked door is no way through; a missing tile is out of sight only
--- where the ground under it is too) and from tile arithmetic, over the multi-floor building double of tests/place_world.lua.
+-- where the ground under it is too) and from tile arithmetic, over the multi-floor building double of tests/autopilot/place_world.lua.
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
 local now = 1000
 function getTimestampMs() return now end
 getTextOrNull = nil
-local World = S.load("place_world.lua")
+local World = S.load("autopilot/place_world.lua")
 local Places = require "SecondNature/Core/World/Places"
 local list, square, record, room, edge, yard = World.list, World.square, World.record, World.room, World.edge, World.yard
 
@@ -154,4 +154,14 @@ S.eq(records[1].building, home, "its building record")
 S.eq(records[1].rects[1].x2 .. "," .. records[1].rects[1].y2, "6,5", "its rectangle, as corners")
 S.eq(records[1].area, 8, "its area")
 S.eq(records[1].id, "den@1", "its own id")
+-- The room definition of a square and the square a character stands on.
+do
+    local def = {}
+    S.eq(Places.roomDef({getRoom = function() return {getRoomDef = function() return def end} end}), def, "a square in a room gives its definition")
+    S.eq(Places.roomDef({getRoom = function() return nil end}), nil, "a square out of doors has none")
+    S.eq(Places.roomDef(nil), nil, "no square has none")
+    local current, plain = {}, {}
+    S.eq(Places.standing({getCurrentSquare = function() return current end, getSquare = function() return plain end}), current, "the current square first")
+    S.eq(Places.standing({getSquare = function() return plain end}), plain, "else the square")
+end
 S.pass("world/places")

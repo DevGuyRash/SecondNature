@@ -3,6 +3,7 @@ local Clock = require "SecondNature/Core/Runtime/Clock"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Progress = require "SecondNature/Autopilot/Progress"
 local Handles = require "SecondNature/Autopilot/Handles"
+local Tables = require "SecondNature/Core/Lang/Tables"
 local Skills = Handles.SkillsPane or {}
 Handles.SkillsPane = Skills
 local REFRESH_MS = 250
@@ -31,7 +32,7 @@ local function project(pane, state)
     local row = state.row
     row.name = name
     local view, rows = {}, {}
-    for key, list in pairs(pane.perks) do view[key] = list end
+    Tables.assign(view, pane.perks)
     for i, perk in ipairs(view[group]) do
         rows[#rows+1] = perk
         if i == anchor then rows[#rows+1] = row end

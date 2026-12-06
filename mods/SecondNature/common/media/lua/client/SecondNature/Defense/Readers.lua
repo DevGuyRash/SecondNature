@@ -8,6 +8,7 @@ local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Model = require "SecondNature/Core/Safety/Model"
 local Rules = require "SecondNature/Core/Safety/Rules"
+local Danger = require "SecondNature/Core/Safety/Danger"
 local Core = require "SecondNature/Core/Safety/Sense"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Access = require "SecondNature/Core/World/Access"
@@ -782,8 +783,7 @@ function Sense.armPing()
 end
 
 function Sense.armChasing(player, fallback)
-    local ok, count = pcall(function() return player:getStats():getNumChasingZombies() end)
-    return ok and type(count) == "number" and count or fallback
+    return (Danger.counts(player, fallback))
 end
 
 function Sense.armRear(player, z, reach, sightKnown)

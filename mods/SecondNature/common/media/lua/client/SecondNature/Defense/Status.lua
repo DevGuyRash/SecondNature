@@ -2,6 +2,8 @@
 -- Feature.lua): what to say, in parts the strip drops from the end until it fits, and in what colour. Pure but for the
 -- facing it reads from the player. Directions are relative to the survivor's facing.
 local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local hypot = Geom.hypot -- the core's one implementation, bound once for the hot loops
 local Assess = require "SecondNature/Core/Safety/Assess"
 local Model = require "SecondNature/Core/Safety/Model"
 local Options = require "SecondNature/Defense/Options"
@@ -21,7 +23,7 @@ local TACTIC_WORD = {
 function Status.bearing(player, x, y)
     local fx, fy = player:getForwardDirectionX(), player:getForwardDirectionY()
     local dx, dy = x - player:getX(), y - player:getY()
-    local len = math.sqrt(dx * dx + dy * dy)
+    local len = hypot(dx, dy)
     if len < 0.01 then return "here" end
     dx, dy = dx / len, dy / len
     local dot = fx * dx + fy * dy

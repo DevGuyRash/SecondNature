@@ -25,11 +25,14 @@
 -- actions are Sim actions, with `entry` naming the zombie entry they aim at.
 
 local Rules = require "SecondNature/Core/Safety/Rules"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local hypot = Geom.hypot -- the core's one implementation, bound once for the hot loops
 local Sim = require "SecondNature/Defense/Sim"
 local Combat = require "SecondNature/Defense/Combat"
 local Model = require "SecondNature/Core/Safety/Model"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Route = require "SecondNature/Defense/Route"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Brain = {}
 
@@ -117,7 +120,7 @@ function Brain.relevant(z, me, R, H, goal)
     if z.dist - closes <= reach + Brain.AHEAD then return true end
     if goal then
         local gx, gy = goal.x - me.x, goal.y - me.y
-        local gl = math.sqrt(gx * gx + gy * gy)
+        local gl = hypot(gx, gy)
         if gl > 1e-6 then
             local run = math.min(gl, (goal.speed or Model.playerPrior.run) * H)
             local d = segmentDist(z.x, z.y, me.x, me.y, me.x + gx / gl * run, me.y + gy / gl * run)
@@ -269,7 +272,7 @@ function Brain.state(me, entries, prof, opts)
         maxRange = prof.maxRange, damageAt = prof.damageAt, critMultiplier = prof.critMultiplier,
         length = prof.length, stomp = prof.stomp and prof.stomp * scale or nil,
     }
-    for key, v in pairs(timed) do sp[key] = v end
+    Tables.assign(sp, timed)
     local state = {
         character = c,
         me = {
@@ -389,11 +392,11 @@ end
 function Brain.clearFor(w, n, kind)
     local me = w.me
     local nx, ny = n.x - me.x, n.y - me.y
-    local nd = math.sqrt(nx * nx + ny * ny)
+    local nd = hypot(nx, ny)
     for _, z in ipairs(w.zs) do
         if z ~= n and not z.dead then
             local zx, zy = z.x - me.x, z.y - me.y
-            local zd = math.sqrt(zx * zx + zy * zy)
+            local zd = hypot(zx, zy)
             local c = (nd > 1e-6 and zd > 1e-6) and (nx * zx + ny * zy) / (nd * zd) or 1
             local angle = math.acos(c > 1 and 1 or (c < -1 and -1 or c))
             if Sim.eta(w, z, me.x, me.y) < Brain.commitment(w.prof, kind, w.R, angle) then return false end
@@ -695,7 +698,7 @@ function Brain.choose(state, opts)
     local ways = { playOpts }
     local function way(key)
         local opts = { [key] = true }
-        for k, v in pairs(playOpts) do opts[k] = v end
+        Tables.assign(opts, playOpts)
         ways[#ways + 1] = opts
     end
     local stays, fenced = false, false
@@ -773,7 +776,7 @@ function Brain.choose(state, opts)
                 local lying = z.crawling or z.kneels or (z.downLeft or 0) > rises
                 if not (move.kind == "wait" and lying) then seconds[#seconds + 1] = { kind = "shove", target = n } end
                 local dx, dy = state.me.x - z.x, state.me.y - z.y
-                local l = math.sqrt(dx * dx + dy * dy)
+                local l = hypot(dx, dy)
                 if l > 1e-6 then
                     local speed = state.me.walk or Model.playerPrior.walk
                     local x, y = state.me.x + dx / l * speed * 0.6, state.me.y + dy / l * speed * 0.6
@@ -812,7 +815,7 @@ function Brain.choose(state, opts)
         end
         -- How the best of them plays out.
         local watched = {}
-        for k, v in pairs(playOpts) do watched[k] = v end
+        Tables.assign(watched, playOpts)
         watched.watch = function(w)
             local near = {}
             for _, z in ipairs(w.zs) do
@@ -841,7 +844,7 @@ local function liveWorld(me, entries, prof, opts)
     for _, z in ipairs(entries) do
         if not z.dead then
             local e = {}
-            for k, v in pairs(z) do e[k] = v end
+            Tables.assign(e, z)
             e.dist = dist(z.x, z.y, me.x, me.y)
             seen[#seen + 1] = e
             from[e] = z
@@ -904,7 +907,7 @@ function Brain.close(v, mode, goal, allow)
         allow = allow, rules = v.rules, explain = v.explain, preferRoute = true })
     local a = plan[1]
     local act = {}
-    for k, val in pairs(a) do act[k] = val end
+    Tables.assign(act, a)
     if a.target then act.entry = refs[a.target] end
     local why = string.format("%s (sim %.0f, bites %d, kills %d, next %s%s)", a.charge and "run into" or a.pin and "stand on it" or SIM_WHY[a.kind] or a.kind, score, out.bites,
         out.kills, tostring(out.runnerUp), (routeScore and not a.route) and string.format(", route %.0f", routeScore) or "")

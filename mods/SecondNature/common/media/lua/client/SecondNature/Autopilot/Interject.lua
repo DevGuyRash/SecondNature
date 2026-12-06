@@ -14,6 +14,7 @@ local MaskRestore = require "SecondNature/Autopilot/MaskRestore"
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
 local Describe = require("SecondNature/Core/Runtime/Log").describe
 local Supplies = require "SecondNature/Autopilot/Supplies"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Interject = {}
 -- Whose a bite is (Core/Body/Actions): Autopilot's, but not a batch of its session's, so its own Stop never clears it.
@@ -33,7 +34,7 @@ end
 function Interject.supply(player, kind, rejected)
     if kind == "food" and player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN) >= 3 then return nil end
     local skipped = {}
-    for key, value in pairs(rejected) do skipped[key] = value end
+    Tables.assign(skipped, rejected)
     for _ = 1, tries do
         local entry = Supplies.choose(player, kind, false, skipped)
         local item = entry and entry.item

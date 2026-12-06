@@ -29,6 +29,7 @@ local Body = require "SecondNature/Core/Body/Body"
 local Marker = require "SecondNature/Core/UI/Marker"
 local Presence = require "SecondNature/Core/Body/Presence"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local hypot = Geom.hypot -- the core's one implementation, bound once for the hot loops
 local Log = require "SecondNature/Core/Runtime/Log"
 local Actions = require "SecondNature/Core/Body/Actions"
 local Fight = require "SecondNature/Defense/Fight"
@@ -1330,7 +1331,7 @@ function Tactics.salvage(ctl, player, snap, s, t, pause)
     for _, part in ipairs(w.parts) do
         local sq = part.world:getSquare()
         if sq and part.auto and not part.unreachable and Capacity.room(player, inv, part.item) then
-            part.d = math.sqrt((sq:getX() + 0.5 - px) ^ 2 + (sq:getY() + 0.5 - py) ^ 2)
+            part.d = hypot(sq:getX() + 0.5 - px, sq:getY() + 0.5 - py)
             if part.d / walk <= Rollout.HORIZON then list[#list + 1] = part end
         end
     end
@@ -1552,7 +1553,7 @@ local function awayOrder(snap, s)
     local ax, ay = 0, 0
     for _, z in ipairs(s.engaged) do
         local dx, dy = me.x - z.x, me.y - z.y
-        local d = math.max(0.5, math.sqrt(dx * dx + dy * dy))
+        local d = math.max(0.5, hypot(dx, dy))
         ax, ay = ax + dx / (d * d), ay + dy / (d * d)
     end
     local order = {}

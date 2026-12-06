@@ -192,7 +192,7 @@ end
 -- back its head is behind its facing; on its front, or crawling, ahead of it.
 function Sense.lying(z, crawling)
     local fx, fy = z:getForwardDirectionX(), z:getForwardDirectionY()
-    local l = math.sqrt(fx * fx + fy * fy)
+    local l = Geom.hypot(fx, fy)
     if l < 1e-6 then return nil end
     if crawling then return "crawl", fx / l, fy / l end
     if z:isFallOnFront() then return "front", fx / l, fy / l end

@@ -23,6 +23,7 @@ local Roam = require "SecondNature/Autopilot/Roam"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Name = require "SecondNature/Core/Items/Name"
 
 local Runner = {}
 local P -- the Controller's parts, bound once it has loaded
@@ -612,13 +613,13 @@ function Runner.returnedText(state)
     for fullType in pairs(state.planReturned or {}) do names[#names + 1] = fullType end
     table.sort(names)
     for _, fullType in ipairs(names) do
-        local name = type(getItemDisplayName) == "function" and getItemDisplayName(fullType) or fullType
+        local name = Name.ofType(fullType)
         parts[#parts + 1] = state.planReturned[fullType] .. " " .. name
     end
     local text = #parts > 0 and ("Returned: " .. table.concat(parts, ", ") .. ".") or nil
     local stays = {}
     for fullType, n in pairs(state.planStays or {}) do
-        local name = type(getItemDisplayName) == "function" and getItemDisplayName(fullType) or fullType
+        local name = Name.ofType(fullType)
         stays[#stays + 1] = n .. " " .. name
     end
     table.sort(stays)
@@ -1295,7 +1296,7 @@ function Runner.advance(player, state, at)
             for _, loan in ipairs(state.loans or {}) do
                 if loan.plan and not loan.loggedNotice then
                     local kind = loan.fullType or (loan.original and loan.original:getFullType())
-                    local name = type(getItemDisplayName) == "function" and kind and getItemDisplayName(kind) or kind or "an item"
+                    local name = kind and Name.ofType(kind) or "an item"
                     names[#names + 1] = name
                 end
             end

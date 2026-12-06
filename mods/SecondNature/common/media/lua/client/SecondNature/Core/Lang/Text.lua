@@ -4,6 +4,11 @@ local Text = {}
 -- Lower case text of anything (nil and numbers included).
 function Text.lower(s) return string.lower(tostring(s)) end
 
+-- A number to `digits` places (2 unless given) without the zeros the places leave at the end: 1.50 is "1.5", 2.00 is "2".
+function Text.decimal(n, digits)
+    return (string.format("%." .. (digits or 2) .. "f", n):gsub("(%..-)0+$", "%1"):gsub("%.$", ""))
+end
+
 function Text.trim(s)
     return (string.gsub(string.gsub(s, "^%s+", ""), "%s+$", ""))
 end

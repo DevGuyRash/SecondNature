@@ -478,7 +478,7 @@ function World.nearJob(x, y, reach, per, fn)
                     seen[index] = true
                     local dx = math.max(b.x - x, 0, x - b.x2)
                     local dy = math.max(b.y - y, 0, y - b.y2)
-                    local d = math.sqrt(dx * dx + dy * dy)
+                    local d = Geom.hypot(dx, dy)
                     if d <= reach then fn(b, d) end
                 end
                 if looked >= per then return false end

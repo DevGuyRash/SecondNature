@@ -20,6 +20,7 @@ local Capacity = require "SecondNature/Core/Items/Capacity"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Name = require "SecondNature/Core/Items/Name"
 
 local Carry = {}
 
@@ -393,7 +394,7 @@ end
 function Carry.differences(record)
     local parts = {}
     for kind, count in pairs(record and record.placed or {}) do
-        local name = type(getItemDisplayName) == "function" and getItemDisplayName(kind) or kind
+        local name = Name.ofType(kind)
         parts[#parts + 1] = count .. " " .. name
     end
     table.sort(parts)

@@ -22,6 +22,7 @@ local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Wants = require "SecondNature/Core/Items/Wants"
 local Theme = require "SecondNature/Core/UI/Theme"
+local Name = require "SecondNature/Core/Items/Name"
 
 local Chores = {}
 
@@ -34,18 +35,20 @@ function Chores.tag(item, name)
     return tag ~= nil and Safe.call(item, "hasTag", tag) == true
 end
 
-function Chores.name(item) return Safe.call(item, "getDisplayName") or Safe.call(item, "getFullType") or "an item" end
+function Chores.name(item) return Name.of(item, Safe.call(item, "getFullType") or "an item") end
 
 -- ------------------------------------------------------------------ what is carried
 
--- Every item in the main inventory and in the bags in it, as {item, holder}, with the bag containers too.
-function Chores.carried(player)
+-- Every item in the main inventory and in the bags in it, as {item, holder}, with the bag containers too (found.containers)
+-- and the bags as {item, container} (found.bags). Bags are looked into `maxDepth` deep (4 unless a caller needs less or more).
+function Chores.carried(player, maxDepth)
     local inventory = player:getInventory()
-    local found = {items = {}, containers = {inventory}, inventory = inventory}
-    local seen, budget = {}, 4096
+    local found = {items = {}, containers = {}, bags = {}, inventory = inventory}
+    local seen, budget, limit = {}, 4096, maxDepth or 4
     local function walk(container, depth)
-        if not container or seen[container] or depth > 4 then return end
+        if not container or seen[container] or depth > limit then return end
         seen[container] = true
+        found.containers[#found.containers + 1] = container
         local list = container:getItems()
         for index = 0, list:size() - 1 do
             if budget <= 0 then found.truncated = true; return end
@@ -55,7 +58,7 @@ function Chores.carried(player)
                 found.items[#found.items + 1] = {item = item, holder = container}
                 if instanceof(item, "InventoryContainer") then
                     local inner = item:getInventory()
-                    found.containers[#found.containers + 1] = inner
+                    found.bags[#found.bags + 1] = {item = item, container = inner}
                     walk(inner, depth + 1)
                 end
             end

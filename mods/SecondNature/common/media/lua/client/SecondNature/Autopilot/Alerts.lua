@@ -7,6 +7,7 @@ local CoreTheme = require "SecondNature/Core/UI/Theme"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Theme = require "SecondNature/Core/UI/Theme"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Alerts = {}
 local active = {}
@@ -21,7 +22,7 @@ Alerts.mark = {{0,-10,0,-8}, {-3,-5,3,-5}, {3,-5,6,-2}, {6,-2,6,2},
 function Alerts.card(player, fields)
     if not CoreTheme.accent(ACCENT) then CoreTheme.setAccent(ACCENT, SAGE) end
     local card = {brand = Theme.brandMark, theme = ACCENT, mark = Alerts.mark}
-    for key, value in pairs(fields) do card[key] = value end
+    Tables.assign(card, fields)
     return Toast.show(player:getPlayerNum(), card)
 end
 local firstRepeatMs, repeatLimitMs, sameTroubleMs = 120000, 900000, 600000

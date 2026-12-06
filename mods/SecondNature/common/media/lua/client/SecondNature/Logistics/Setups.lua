@@ -11,17 +11,17 @@ local Setups = {}
 -- the lists and tables of the player's own choices are copied. The one clone every caller uses.
 function Setups.copy(request)
     local result = {}
-    for key, value in pairs(request) do result[key] = value end
+    Tables.assign(result, request)
     local filter, destination = request.filter or {}, request.destination or {}
     result.filter = { all = filter.all == true, ids = Tables.list(filter.ids), types = Tables.list(filter.types) }
     result.destination = {}
-    for key, value in pairs(destination) do result.destination[key] = value end
+    Tables.assign(result.destination, destination)
     if destination.labels then result.destination.labels = Tables.list(destination.labels) end
     result.sourceLabels = Tables.list(request.sourceLabels)
     if request.sourceContainers then result.sourceContainers = Tables.list(request.sourceContainers) end
     if type(request.area) == "table" then
         result.area = {}
-        for key, value in pairs(request.area) do result.area[key] = value end
+        Tables.assign(result.area, request.area)
     end
     return result
 end

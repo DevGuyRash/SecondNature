@@ -16,6 +16,7 @@ local Vehicles = require "SecondNature/Map/Vehicles"
 local Fuel = require "SecondNature/Map/Fuel"
 local Options = require "SecondNature/Map/Options"
 local Game = require "SecondNature/Map/Game"
+local Tables = require "SecondNature/Core/Lang/Tables"
 local log = Log.module("map")
 
 local Hud = {}
@@ -126,7 +127,7 @@ end
 -- A core entry of the Actions module, run with this surface in its context.
 local function onStrip(entry)
     local copy = {}
-    for name, value in pairs(entry) do copy[name] = value end
+    Tables.assign(copy, entry)
     if entry.when then copy.when = function(ctx) ctx.surface = "hud"; return entry.when(ctx) end end
     if entry.run then copy.run = function(ctx) ctx.surface = "hud"; return entry.run(ctx) end end
     return copy

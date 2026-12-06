@@ -2,6 +2,8 @@
 -- registered through Hooks (Feature.lua) so a switched-off Defense has none. `Ring.arrows` is the pure geometry.
 require "ISUI/ISUIElement"
 local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local hypot = Geom.hypot -- the core's one implementation, bound once for the hot loops
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Assess = require "SecondNature/Core/Safety/Assess"
 
@@ -257,10 +259,10 @@ function Ring:paint()
     local cx, cy = at(px, py)
     -- (A tile's width on screen now, for what is sized on screen: the chevron, the ping, the edge's glow.)
     local ex, ey = at(px + 1, py)
-    local tile = math.sqrt((ex - cx) ^ 2 + (ey - cy) ^ 2)
+    local tile = hypot(ex - cx, ey - cy)
     local function toward(x, y)
         local dx, dy = x - cx, y - cy
-        local d = math.sqrt(dx * dx + dy * dy)
+        local d = hypot(dx, dy)
         if d < 1e-6 then return 0, -1 end
         return dx / d, dy / d
     end

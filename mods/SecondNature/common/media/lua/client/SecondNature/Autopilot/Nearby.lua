@@ -24,6 +24,7 @@ local Wants = require "SecondNature/Core/Items/Wants"
 local Nearby = {}
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Tables = require "SecondNature/Core/Lang/Tables"
 local snapshots, offFloor, neighbourCache = {}, {}, {}
 
 local key = Grid.key
@@ -104,7 +105,7 @@ local function collector(player, result, wants)
     -- nearby building, chosen by the radius (radiusBound, so the way to it is bounded by it too).
     local tag
     local function stamp(entry)
-        if tag then for field, value in pairs(tag) do entry[field] = value end end
+        if tag then Tables.assign(entry, tag) end
         return entry
     end
     local function visitItem(item, square, container, part, scopedKey, storageScoped, shut)
@@ -229,10 +230,7 @@ local function collector(player, result, wants)
     return visit, function(fields) tag = fields end, visitVehicle
 end
 
-local function roomOf(square)
-    local room = square.getRoom and square:getRoom()
-    return room and room.getRoomDef and room:getRoomDef() or nil
-end
+local roomOf = Places.roomDef
 
 -- The place's rooms on floors other than the origin's, kept offFloorMs. Their tiles go through
 -- one collector, so a container seen twice counts once.
@@ -818,7 +816,7 @@ function Nearby.fetchable(player, area, rejected)
         return true
     end
     local copy = {}
-    for field, value in pairs(area) do copy[field] = value end
+    Tables.assign(copy, area)
     local kinds = {food = "food", water = "water", literature = "literature", pain = "pain", waterSources = "water"}
     for _, name in ipairs(LISTS) do
         local kept = {}

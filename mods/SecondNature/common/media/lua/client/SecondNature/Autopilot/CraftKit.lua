@@ -36,6 +36,8 @@ local Wants = require "SecondNature/Core/Items/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Name = require "SecondNature/Core/Items/Name"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local CraftKit = {}
 
@@ -465,7 +467,7 @@ local function survey(ctx)
         s.hereFree[kind] = {}
         for _, item in ipairs(list) do table.insert(s.hereFree[kind], item) end
     end
-    for kind, n in pairs(s.have) do s.here[kind] = n end
+    Tables.assign(s.here, s.have)
     for _, item in ipairs(hereItems(player, s.floor)) do
         count(item, s.here, s.hereFree)
         local kind = Safe.call(item, "getFullType")
@@ -1249,9 +1251,7 @@ end
 
 -- An item kind as the player knows it: its script's DisplayName.
 local function kindName(kind)
-    local name = Safe.read(function() return getScriptManager():getItem(kind):getDisplayName() end, nil)
-        or (type(getItemDisplayName) == "function" and Safe.read(function() return getItemDisplayName(kind) end, nil))
-    return name or tostring(kind):gsub("^.*%.", "")
+    return Name.ofType(kind, (tostring(kind):gsub("^.*%.", "")))
 end
 
 -- What a loop's slot lacks, in words, or nil when it has what a cycle takes. `fuelKeep`: what the fuel allowance leaves.
@@ -1488,7 +1488,7 @@ end
 
 local function labelOf(slot)
     local first = slot.types[1] or "something"
-    local name = type(getItemDisplayName) == "function" and getItemDisplayName(first) or first
+    local name = Name.ofType(first)
     if #slot.types > 1 then return name .. " or something like it" end
     return name
 end
@@ -1586,7 +1586,7 @@ function CraftKit.settle(ctx, setup, before, units)
                 if (now[kind] or 0) < (runs.base[kind] or 0) then short = {kind = kind, by = (runs.base[kind] or 0) - (now[kind] or 0)} end
             end
             if short then
-                local name = type(getItemDisplayName) == "function" and getItemDisplayName(short.kind) or short.kind
+                local name = Name.ofType(short.kind)
                 local reason = "its first cycle ended with " .. short.by .. " fewer " .. name .. " than it began with"
                 CraftKit.block(player, loop.key, reason)
                 plan.notes = plan.notes or {}

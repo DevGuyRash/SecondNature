@@ -21,6 +21,7 @@ local Safe = require "SecondNature/Core/Lang/Safe"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Look = require "SecondNature/Autopilot/Look"
+local Name = require "SecondNature/Core/Items/Name"
 local colors = Theme.colors
 
 local Autocook = {}
@@ -177,7 +178,7 @@ function Autocook.tip(plan)
     end
     local lines = {}
     local names = {}
-    for index, item in ipairs(plan.foods) do if index <= 4 then names[#names + 1] = Safe.read(function() return item:getDisplayName() end, "food") end end
+    for index, item in ipairs(plan.foods) do if index <= 4 then names[#names + 1] = Name.of(item, "food") end end
     lines[#lines + 1] = {{"Cooks ", colors.dim}, {table.concat(names, ", ") .. (#plan.foods > 4 and (" and " .. (#plan.foods - 4) .. " more") or ""), colors.text}}
     lines[#lines + 1] = {{"Highest heat", colors.text}, {", timer ", colors.dim}, {plan.timer .. " min", colors.text}, {".", colors.dim}}
     lines[#lines + 1] = {{"Each item comes out once cooked ", colors.dim}, {"(it would keep cooking in the heat)", colors.faint},
@@ -267,7 +268,7 @@ function Autocook.start(player, stove)
     if not plan then say(player, why, false); return false end
     local key = keyOf(stove)
     local names = {}
-    for _, item in ipairs(plan.foods) do names[item:getID()] = Safe.read(function() return item:getDisplayName() end, "food") end
+    for _, item in ipairs(plan.foods) do names[item:getID()] = Name.of(item, "food") end
     local switched = true
     if stove:Activated() then setKnobs(stove, plan.temperature, plan.timer) else switched = switchOn(player, stove, plan) end
     if not switched then
@@ -307,7 +308,7 @@ function Autocook.guard(player, stove)
     local foods, raw, names = Autocook.foods(stove), false, {}
     for _, item in ipairs(foods) do
         if not item:isCooked() then raw = true end
-        names[item:getID()] = Safe.read(function() return item:getDisplayName() end, "food")
+        names[item:getID()] = Name.of(item, "food")
     end
     -- Only warming leftovers: nothing to guard.
     if not raw then return end
@@ -509,7 +510,7 @@ local function watch(player, key, job, now)
             pace = seen.pace and measured > 0 and (seen.pace + measured) / 2 or measured
             job.rates[id] = {at = minutes, cooking = cooking, pace = pace}
         elseif not seen then job.rates[id] = {at = minutes, cooking = cooking} end
-        job.names[id] = job.names[id] or Safe.read(function() return item:getDisplayName() end, "food")
+        job.names[id] = job.names[id] or Name.of(item, "food")
         local burn = item:getMinutesToBurn()
         -- Out once cooked, or (an odd item that burns before it cooks) a little before it burns.
         if Safe.read(function() return item:getHeat() end, 1) > 1.6 then hot = true end

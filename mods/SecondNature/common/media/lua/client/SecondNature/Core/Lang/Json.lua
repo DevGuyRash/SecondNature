@@ -1,4 +1,5 @@
 local Num = require "SecondNature/Core/Lang/Num"
+local Text = require "SecondNature/Core/Lang/Text"
 local Sort = require "SecondNature/Core/Lang/Sort"
 -- Minimal JSON for private save files and structured log lines.
 -- Arrays are tables whose keys are exactly 1..n; everything else is an object.
@@ -18,7 +19,7 @@ local function number(n)
     if n == math.floor(n) and n > -1e15 and n < 1e15 then
         return string.format("%d", n)
     end
-    return (string.gsub(string.gsub(string.format("%.8f", n), "0+$", ""), "%.$", ""))
+    return Text.decimal(n, 8)
 end
 
 -- The keys of an object in the order they are written: by their text. Keys that are all strings (a map of items, the

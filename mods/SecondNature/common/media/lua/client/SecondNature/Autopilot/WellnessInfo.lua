@@ -1,6 +1,7 @@
 -- Display-only advice from the dependent Lifestyle mod. Never construct a
 -- timed action, read another survivor, initialize moodles, or grant any XP.
 local Num = require "SecondNature/Core/Lang/Num"
+local Text = require "SecondNature/Core/Lang/Text"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Facts = require "SecondNature/Autopilot/WellnessFacts"
 local Safe = require "SecondNature/Core/Lang/Safe"
@@ -192,7 +193,7 @@ local function zenRange(rank, compact)
 end
 
 local function number(value)
-    return (string.format("%.2f", math.floor(value * 100 + 0.5) / 100):gsub("0+$", ""):gsub("%.$", ""))
+    return Text.decimal(math.floor(value * 100 + 0.5) / 100)
 end
 
 local function addDelta(lines, label, before, after, units)

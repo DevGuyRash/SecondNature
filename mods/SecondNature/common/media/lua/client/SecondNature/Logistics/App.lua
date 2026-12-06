@@ -181,7 +181,7 @@ local function refill(target, clean)
     local keys = {}
     for key in pairs(target) do keys[#keys + 1] = key end
     for _, key in ipairs(keys) do target[key] = nil end
-    for key, value in pairs(clean) do target[key] = value end
+    Tables.assign(target, clean)
     return target
 end
 
@@ -432,7 +432,7 @@ function Instance:setStorage(target, details)
     local key, err = keyOf(self, target)
     if not key then return nil, err end
     local now, container = self:storageDetails(key), target ~= key and target or self.world.endpoints[key]
-    for field, value in pairs(details) do now[field] = value end
+    Tables.assign(now, details)
     now = Labels.details(now) or {}
     if details.name ~= nil and container and self.world:valid(container) then
         local ok

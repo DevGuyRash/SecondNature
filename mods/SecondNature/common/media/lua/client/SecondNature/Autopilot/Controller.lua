@@ -524,7 +524,7 @@ local function recordHomeStop(player, state, action)
         if action.secondNatureHomeStartX then
             local dx = player:getX() - action.secondNatureHomeStartX
             local dy = player:getY() - action.secondNatureHomeStartY
-            moved = string.format("%.2f", math.sqrt(dx * dx + dy * dy))
+            moved = string.format("%.2f", require("SecondNature/Core/Lang/Geom").hypot(dx, dy))
         end
         -- Count and log here, including the final failure, before the stock
         -- stop clears the queue or the next tick disarms this session.
@@ -6711,7 +6711,7 @@ function Controller.loans(player)
     for _,loan in ipairs(state and state.loans or {}) do
         local item=loan.original
         local name=item and item.getDisplayName and item:getDisplayName()
-        if loan.fungible then name=tostring(loan.count).." "..(type(getItemDisplayName)=="function" and getItemDisplayName(loan.fullType) or tostring(loan.fullType)) end
+        if loan.fungible then name=tostring(loan.count).." "..tostring(require("SecondNature/Core/Items/Name").ofType(loan.fullType)) end
         result[#result+1]={name=name or "item",
             from=loan.floor and "the ground" or loan.origin and loan.origin.getType and loan.origin:getType() or "its container"}
     end

@@ -24,6 +24,7 @@ local State = require "SecondNature/Core/Data/State"
 local Store = require "SecondNature/Core/Data/Store"
 local Body = require "SecondNature/Core/Body/Body"
 local Theme = require "SecondNature/Core/UI/Theme"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Boot = {}
 
@@ -136,7 +137,7 @@ function Boot.hud()
         load = function(num) return (Store.load(hudPath(num), "tagged")) end,
         save = function(num, values, done)
             local copy = {}
-            for key, value in pairs(values) do copy[key] = value end
+            Tables.assign(copy, values)
             Store.queueSave(hudPath(num), copy, "tagged", done and function(out) done(out.ok == true) end)
         end,
     })

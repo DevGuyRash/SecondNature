@@ -22,6 +22,7 @@
 -- driving the survivor, every claim below the player's own is revoked and its movement writes are undone.
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 
 local Control = {}
@@ -160,7 +161,7 @@ function Control.move(body, module, how)
     if not ok then return false, held end
     local d = drive(body)
     local dx, dy = how and Num.of(how.dx, 0) or 0, how and Num.of(how.dy, 0) or 0
-    local length = math.sqrt(dx * dx + dy * dy)
+    local length = Geom.hypot(dx, dy)
     if not how or length == 0 then
         if d.walking then set(body, "setAutoWalk", false) end
         d.walking = nil
@@ -173,7 +174,7 @@ function Control.move(body, module, how)
         d.vector = d.vector or Safe.try(Vector2.new, 0, 0)
         if d.vector then
             local ix, iy = (dx - dy) / 2, (dx + dy) / 2
-            local size = math.sqrt(ix * ix + iy * iy)
+            local size = Geom.hypot(ix, iy)
             Safe.call(d.vector, "set", ix / size, iy / size)
             set(body, "setAutoWalkDirection", d.vector)
         end

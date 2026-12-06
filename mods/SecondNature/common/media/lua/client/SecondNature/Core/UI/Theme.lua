@@ -11,6 +11,8 @@
 -- go and fills again, which costs only measures); the lists `wrap` returns are shared, read them, never change them.
 -- Built from Autopilot's Theme (the look, rich text and span layout), the Map module's Theme (size and contrast applied in
 -- place, bounded caches, `t`), the Logistics module's UIKit colours and Defense's activity palette.
+local Safe = require "SecondNature/Core/Lang/Safe"
+
 local Theme = {}
 
 Theme.brand = "Second Nature"
@@ -324,14 +326,22 @@ end
 -- Icons --------------------------------------------------------------------------------------------------------------
 
 -- A texture still loading is fine (it appears a frame later); one the engine failed to find is not.
-function Theme.usable(texture)
+-- With `ready`, one still loading is not usable either (a caller that draws it this frame).
+function Theme.usable(texture, ready)
     if not texture then return false end
     local ok, good = pcall(function()
         local name = texture.getName and texture:getName()
         return name ~= "EngineErrorTexture" and name ~= "EngineErrorTexture.png"
             and not (texture.isFailure and texture:isFailure()) and not (texture.isDestroyed and texture:isDestroyed())
+            and (not ready or not texture.isReady or texture:isReady())
     end)
     return ok and good == true
+end
+
+-- A texture's name (nil when it has none), so two lookups of one texture compare equal.
+function Theme.textureName(texture)
+    if not texture then return nil end
+    return Safe.call(texture, "getName")
 end
 
 local function lookup(key)

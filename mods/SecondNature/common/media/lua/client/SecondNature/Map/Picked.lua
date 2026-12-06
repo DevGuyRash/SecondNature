@@ -132,9 +132,7 @@ end
 function Picked.copy()
     local out = {}
     for i, e in ipairs(Picked.list) do
-        local c = {}
-        for k, v in pairs(e) do c[k] = v end
-        out[i] = c
+        out[i] = Tables.shallow(e)
     end
     return out
 end

@@ -22,6 +22,8 @@
 
 local Facts = require "SecondNature/Core/Safety/Facts/GameFacts"
 local Measured = require "SecondNature/Core/Safety/Facts/Measured"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Rules = {}
 Rules.facts = Facts
@@ -731,8 +733,8 @@ function Rules.profile(name)
         local p = Rules.profiles[name]
         if not p then error("unknown rules profile " .. tostring(name)) end
         local r = { name = name }
-        for k, v in pairs(Rules.engine) do r[k] = v end
-        for k, v in pairs(p) do r[k] = v end
+        Tables.assign(r, Rules.engine)
+        Tables.assign(r, p)
         merged[name] = r
     end
     return merged[name]
@@ -1050,7 +1052,7 @@ end
 
 function Rules.floorBlow(prof, z, me, d, k, R, base, rng)
     local dx, dy = z.x - me.x, z.y - me.y
-    local length = math.sqrt(dx * dx + dy * dy)
+    local length = Geom.hypot(dx, dy)
     local ux, uy = me.fx or 1, me.fy or 0
     if length > 1e-6 then ux, uy = dx / length, dy / length end
     local pose, hx, hy = Rules.floorPose(z, ux, uy)
@@ -1285,7 +1287,7 @@ function Rules.spotScore(w, p, x, y, z, light, cover, sneaking, movement, doom, 
     local dx, dy = x - w.x, y - w.y
     local manhattan = math.abs(dx) + math.abs(dy)
     if (not forced and manhattan > (doom and w.doomRadius or w.radius)) or (not doom and w.targetDistance and manhattan > w.targetDistance) then return 0 end
-    local d = math.sqrt(dx * dx + dy * dy)
+    local d = Geom.hypot(dx, dy)
     if d > p.view then return 0 end
     local a = math.min(f[9] * d, p.viewMax)
     local score = f[1] * math.min(1, math.max(0, light)) / (1 + f[6] * math.abs(z - w.z))

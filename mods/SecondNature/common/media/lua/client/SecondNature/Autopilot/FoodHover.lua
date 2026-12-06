@@ -13,6 +13,7 @@ local Nutrition = require "SecondNature/Autopilot/Nutrition"
 local Options = require "SecondNature/Autopilot/Options"
 
 local Handles = require "SecondNature/Autopilot/Handles"
+local Name = require "SecondNature/Core/Items/Name"
 local Hover = Handles.FoodHover or {}
 Handles.FoodHover = Hover
 
@@ -440,7 +441,7 @@ local function itemNames(types)
     local order, counts = {}, {}
     for index = 0, types and types:size() - 1 or -1 do
         local fullType = types:get(index)
-        local name = Safe.read(function() return getScriptManager():getItem(fullType):getDisplayName() end, nil) or tostring(fullType):gsub("^.*%.", "")
+        local name = Name.ofType(fullType, (tostring(fullType):gsub("^.*%.", "")))
         if not counts[name] then order[#order + 1] = name; counts[name] = 0 end
         counts[name] = counts[name] + 1
     end

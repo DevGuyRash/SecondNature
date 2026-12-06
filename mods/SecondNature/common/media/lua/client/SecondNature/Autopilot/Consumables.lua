@@ -9,6 +9,7 @@ local IntakeGuard = require "SecondNature/Autopilot/IntakeGuard"
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
 
 local Handles = require "SecondNature/Autopilot/Handles"
+local Tables = require "SecondNature/Core/Lang/Tables"
 -- Zero is satisfied; negative hunger is the game's stuffed range. Only ignore
 -- floating-point residue, never an entire percentage point of unmet need.
 local Consumables = {careThreshold = Needs.careThreshold, restoredThreshold = Needs.restoredThreshold,
@@ -192,7 +193,7 @@ function Consumables.inspect(player, item, includeNearby, holder)
             return description
         end
         description.nativeFoodRemaining = nil
-        for key, value in pairs(fluidDescription) do description[key] = value end
+        Tables.assign(description, fluidDescription)
         description.needsVessel = not Fluids.drinkable(item, fluid, description.openingRecipe ~= nil)
         if description.needsVessel then description.reason = "This supply needs a clean, empty drinking vessel." end
     end

@@ -281,4 +281,13 @@ do
     local again = Theme.wrapSpans(spans2, 400)
     eq(Theme.wrapSpans(spans2, 400), again, "the latest is still kept")
 end
+-- Textures: a name, and a still-loading texture is usable unless the caller needs it ready.
+do
+    local loading = {getName = function() return "icon.png" end, isReady = function() return false end}
+    eq(Theme.textureName(loading), "icon.png", "a texture's name")
+    eq(Theme.textureName(nil), nil, "no texture has no name")
+    eq(Theme.usable(loading), true, "loading is usable")
+    eq(Theme.usable(loading, true), false, "loading is not ready")
+    eq(Theme.usable({getName = function() return "EngineErrorTexture" end}), false, "the engine's error texture is not usable")
+end
 S.pass("theme: icon misses kept, UTF-16 characters, bounded span layouts")

@@ -547,7 +547,7 @@ local function fluids(s, parent, extra)
     local mctx = context(s)
     local given = { playerIndex = s.playerIndex, parent = parent, app = s.app, menuContext = mctx,
         branded = function(entries) return MenuRoot.add(parent, entries, mctx) end }
-    for key, value in pairs(extra) do given[key] = value end
+    Tables.assign(given, extra)
     return given
 end
 

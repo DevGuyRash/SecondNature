@@ -25,6 +25,7 @@ local Grid = require "SecondNature/Autopilot/Grid"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 -- goodStitch: the stitch time at which the health panel calls stitches good
 -- and taking them out no longer opens the wound. scanMs: how long a look
@@ -662,7 +663,7 @@ end
 
 -- Other care's roles, found in the same look around (Dressings).
 function FirstAid.addRoles(more)
-    for name, role in pairs(more) do roles[name] = role end
+    Tables.assign(roles, more)
     looks = {}
 end
 

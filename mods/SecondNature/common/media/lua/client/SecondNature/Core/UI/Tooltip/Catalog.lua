@@ -27,6 +27,7 @@
 --   tone(value, item, ctx)  the value's colour otherwise
 local F = require "SecondNature/Core/UI/Tooltip/Formulas"
 local Links = require "SecondNature/Core/UI/Tooltip/Links"
+local Text = require "SecondNature/Core/Lang/Text"
 
 local Catalog = { stats = {} }
 
@@ -78,15 +79,14 @@ end
 
 -- Text -------------------------------------------------------------------
 
-local function trim(text) return (text:gsub("(%.%d-)0+$", "%1"):gsub("%.$", "")) end
 
 -- A number as people read it: whole when large, two figures after the point when small.
 -- A small amount is never written as nothing: what rounds to zero says it is under a hundredth.
 function Catalog.number(value)
     local size = math.abs(value)
     if size >= 100 or value == math.floor(value) then return tostring(math.floor(value + 0.5)) end
-    if size >= 10 then return trim(string.format("%.1f", value)) end
-    local text = trim(string.format("%.2f", value))
+    if size >= 10 then return Text.decimal(value, 1) end
+    local text = Text.decimal(value)
     if text == "0" or text == "-0" then return value > 0 and "< 0.01" or "> -0.01" end
     return text
 end
@@ -116,7 +116,7 @@ local units = {
     tiles = function(v) return Catalog.number(v) .. " tiles" end,
     -- Two places at any size, for rates and nutrients the game gives to the hundredth.
     hundredths = function(v)
-        local text = trim(string.format("%.2f", v))
+        local text = Text.decimal(v)
         if v ~= 0 and (text == "0" or text == "-0") then return v > 0 and "< 0.01" or "> -0.01" end
         return text
     end,
@@ -1041,7 +1041,7 @@ for _, spec in ipairs({
         end,
         unit = scale and "signedPercent" or nil,
         text = not scale and function(v)
-            return trim(string.format(suffix == " kcal" and "%.0f" or "%.1f", v)) .. suffix
+            return Text.decimal(v, suffix == " kcal" and 0 or 1) .. suffix
         end or nil }
 end
 
@@ -1267,7 +1267,7 @@ add { id = "plantWater", group = GROW, label = "Needs water", value = F.plantWat
 
 local ITEM = "Item"
 local function stockWeightText(value)
-    return trim(string.format("%.2f", truncate((value + 0.005) * 100) / 100))
+    return Text.decimal(truncate((value + 0.005) * 100) / 100)
 end
 
 -- The stack under the pointer, as the game's tooltip shows it when the pane

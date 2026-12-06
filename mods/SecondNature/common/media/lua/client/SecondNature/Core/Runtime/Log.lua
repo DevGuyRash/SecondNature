@@ -48,6 +48,7 @@ local sessionText = ""
 
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Text = require "SecondNature/Core/Lang/Text"
 local now = require("SecondNature/Core/Runtime/Clock").wallMs
 
 -- Redaction -----------------------------------------------------------------
@@ -129,7 +130,7 @@ function value(v, inner)
     if kind == "number" then
         if v ~= v then return "nan" end
         if v == math.floor(v) and math.abs(v) < 1e12 then return string.format("%d", v) end
-        return (string.format("%.4f", v):gsub("0+$", ""):gsub("%.$", ""))
+        return Text.decimal(v, 4)
     elseif kind == "boolean" then
         return v and "true" or "false"
     elseif kind == "table" then
@@ -772,7 +773,7 @@ end
 local function number(v, digits)
     if type(v) ~= "number" or v ~= v then return nil end
     if v == math.huge then return "inf" end
-    return (string.format("%." .. (digits or 2) .. "f", v):gsub("(%..-)0+$", "%1"):gsub("%.$", ""))
+    return Text.decimal(v, digits)
 end
 
 local function add(out, name, v)

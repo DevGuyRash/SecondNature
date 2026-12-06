@@ -4,14 +4,16 @@ require "Fluids/ISFluidTransferAction"
 local IntakeGuard = require "SecondNature/Autopilot/IntakeGuard"
 
 local Handles = require "SecondNature/Autopilot/Handles"
+local Tables = require "SecondNature/Core/Lang/Tables"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Fluids = {allowTainted = false}
 Handles.Fluids = Fluids
 
 local unsafeReason = "This fluid mixture contains a tainted, poisonous, alcoholic, or otherwise unsafe component."
 
 function Fluids.container(item)
-    local world = item:getWorldItem()
-    return (world and world:getFluidContainer()) or item:getFluidContainer()
+    local world = Safe.call(item, "getWorldItem")
+    return (world and world:getFluidContainer()) or Safe.call(item, "getFluidContainer")
 end
 
 -- Nothing in the food itself would harm the survivor: not rotten, poisoned,
@@ -115,7 +117,7 @@ end
 
 function Fluids.project(description, amountLiters)
     local result = {}
-    for key, value in pairs(description) do result[key] = value end
+    Tables.assign(result, description)
     local amount = math.max(0, math.min(amountLiters, description.remainingLiters))
     local fraction = amount / description.remainingLiters
     for _, field in ipairs({"hungerEffect", "thirstEffect", "hungerRelief", "thirstRelief", "calories"}) do

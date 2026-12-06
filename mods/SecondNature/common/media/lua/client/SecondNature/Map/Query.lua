@@ -18,6 +18,8 @@
 -- (a street has no weight) behaves the same way, but is not counted as missing.
 local Num = require "SecondNature/Core/Lang/Num"
 local Regex = require "SecondNature/Map/Regex"
+local Text = require "SecondNature/Core/Lang/Text"
+local Tables = require "SecondNature/Core/Lang/Tables"
 local Query = {}
 
 -- Fields, what kind of value they hold, and their unit where there is one.
@@ -405,7 +407,7 @@ end
 -- reads back as another number), so each precision is tried and checked with tonumber.
 local function numberText(n)
     if n == math.floor(n) and math.abs(n) < 1e15 then return string.format("%d", n) end
-    local short = (string.gsub(string.gsub(string.format("%.10f", n), "0+$", ""), "%.$", ""))
+    local short = Text.decimal(n, 10)
     if tonumber(short) == n then return short end
     for digits = 1, 17 do
         local text = string.format("%." .. digits .. "g", n)
@@ -553,7 +555,7 @@ function Query.toggle(tree, field, value)
             -- A group left with nothing in it is gone.
             if #list == 0 then return nil end
             local copy = {}
-            for k, v in pairs(node) do copy[k] = v end
+            Tables.assign(copy, node)
             copy.list = list
             return copy
         end
@@ -770,7 +772,7 @@ function Query.withoutField(tree, field)
             end
             if #list == 0 then return nil end
             local copy = {}
-            for k, v in pairs(node) do copy[k] = v end
+            Tables.assign(copy, node)
             copy.list = list
             return copy
         end
@@ -863,7 +865,7 @@ function Query.withoutFields(tree, fields)
             end
             if #list == 0 then return nil end
             local copy = {}
-            for k, v in pairs(node) do copy[k] = v end
+            Tables.assign(copy, node)
             copy.list = list
             return copy
         end
@@ -977,7 +979,7 @@ end
 -- A number as a person reads it in a reason: whole, or to two places.
 local function shownNumber(n)
     if n == math.floor(n) then return string.format("%d", n) end
-    return (string.gsub(string.gsub(string.format("%.2f", n), "0+$", ""), "%.$", ""))
+    return Text.decimal(n)
 end
 Query.shownNumber = shownNumber
 

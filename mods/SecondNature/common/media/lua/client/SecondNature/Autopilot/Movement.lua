@@ -164,7 +164,7 @@ local function moveClass()
         local tx, ty = goal:getX() + 0.5, goal:getY() + 0.5
         if homing then tx, ty = self.home.x, self.home.y end
         local dx, dy = tx - player:getX(), ty - player:getY()
-        local distance = math.sqrt(dx * dx + dy * dy)
+        local distance = Geom.hypot(dx, dy)
         if homing then
             if distance < 0.4 then self:forceComplete() return end
         elseif distance < Movement.turn[self.want] then

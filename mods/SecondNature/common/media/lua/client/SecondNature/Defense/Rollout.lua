@@ -37,6 +37,7 @@ local Assess = require "SecondNature/Core/Safety/Assess"
 local Combat = require "SecondNature/Defense/Combat"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local hypot = Geom.hypot -- the core's one implementation, bound once for the hot loops
 local Route = require "SecondNature/Defense/Route"
 
 local Rollout = {}
@@ -328,7 +329,7 @@ local function hideDoom(c, opt, H)
                 walked, t, x, y = walked + speed*dt, t+dt, nx, ny
             end
             local dx, dy = path.x[1]-x, path.y[1]-y
-            local len = sqrt(dx*dx+dy*dy)
+            local len = hypot(dx, dy)
             local turn = len > 0 and moveDelay(R, (c.fx*dx + c.fy*dy)/len) or R.moveStart
             leg(x,y,c.busy + turn)
             -- Once across an impassable wall, a watcher still on the near side
@@ -542,7 +543,7 @@ function Rollout.play(c, opt)
                 ox, oy = z.x, z.y
                 if c.gate then
                     local dx,dy = c.gate.outX-ox, c.gate.outY-oy
-                    local share = min(1, zv[i]*t/max(1e-6,sqrt(dx*dx+dy*dy)))
+                    local share = min(1, zv[i]*t/max(1e-6,hypot(dx, dy)))
                     ox,oy = ox+dx*share, oy+dy*share
                 end
             end
@@ -574,7 +575,7 @@ function Rollout.play(c, opt)
         end
         if not dead[i] and not zs[i] and (not opt.notice or not c.ref[i].z or c.ref[i].z == opt.floor) then
             local dx, dy = x - zx[i], y - zy[i]
-            local d = sqrt(dx * dx + dy * dy)
+            local d = hypot(dx, dy)
             if zw[i] > 0 then
                 zw[i] = zw[i] - dt
                 if zw[i] <= 0 then zf[i] = false end
@@ -587,7 +588,7 @@ function Rollout.play(c, opt)
                     local from = max(t, min(goFrom, t1))
                     local f = t1 > from and min(1, max(0, (at - from) / (t1 - from))) or 0
                     dx, dy = sx + (x - sx) * f - zx[i], sy + (y - sy) * f - zy[i]
-                    d = sqrt(dx * dx + dy * dy)
+                    d = hypot(dx, dy)
                     local guarded = guardFrom <= at and guardTill >= at + R.biteLate and (-dx * gx - dy * gy) / max(d, 1e-6) >= R.guardDot
                     if fair[i] and blowAt and blowOn == i then
                         -- (Its answer is on its way: the blow that lands settles it.)
@@ -612,7 +613,7 @@ function Rollout.play(c, opt)
                 local v = zv[i]
                 local gx, gy = track and track.x or x, track and track.y or y
                 local ax, ay = gx - zx[i], gy - zy[i]
-                local gap = (gx == x and gy == y) and d or sqrt(ax*ax + ay*ay)
+                local gap = (gx == x and gy == y) and d or hypot(ax, ay)
                 if d <= lungeRange and zl[i] > v and (not track or track.target) then v = zl[i] end
                 local len = min(v * dt, gap - ((gx == x and gy == y) and bodyGap or 0))
                 if len > 0 then
@@ -628,7 +629,7 @@ function Rollout.play(c, opt)
                 local f, climbed = zcr[i], false
                 if f and (zx[i] - f.x) * f.nx + (zy[i] - f.y) * f.ny <= 0 then
                     zcr[i], climbed = nil, true
-                    local lunges = f.lunges ~= false and sqrt((x - zx[i]) ^ 2 + (y - zy[i]) ^ 2) < R.climbLunge.within
+                    local lunges = f.lunges ~= false and hypot(x - zx[i], y - zy[i]) < R.climbLunge.within
                     local cl = climbOf({ kind = f.kind, outcome = not lunges and "success" or nil }, 0, R)
                     zw[i] = max(0, cl.over)
                     if cl.up > cl.flop then zfa[i], zfb[i] = t1 + max(0, cl.flop), t1 + cl.up end
@@ -664,7 +665,7 @@ function Rollout.play(c, opt)
             local gx = c.zgx[i]
             if gx and zw[i] <= 0 then
                 local ax, ay = gx - zx[i], c.zgy[i] - zy[i]
-                local gap = sqrt(ax * ax + ay * ay)
+                local gap = hypot(ax, ay)
                 local len = min(zv[i] * dt, gap)
                 if len > 1e-9 then zx[i], zy[i] = zx[i] + ax / gap * len, zy[i] + ay / gap * len end
             end
@@ -718,7 +719,7 @@ function Rollout.play(c, opt)
         local move, tx, ty, treach
             local target, kind, d
             if urgent then
-                target, d = urgent, sqrt((zx[urgent] - x) ^ 2 + (zy[urgent] - y) ^ 2)
+                target, d = urgent, hypot(zx[urgent] - x, zy[urgent] - y)
                 -- A bite under way is answered with what lands before it: a blow, else a shove.
                 kind = (zc[urgent] or zf[urgent]) and "floor" or (c.unarmed or not fair[urgent] and max(t, strikeFrom) + c.hitAt > urgentAt - R.timing) and "shove" or "swing"
             elseif near then
@@ -744,7 +745,7 @@ function Rollout.play(c, opt)
                     for i = 1, n do
                         if i ~= target and not dead[i] and lands[i] < answered then
                             local ox, oy = zx[i] - x, zy[i] - y
-                            local od = max(1e-6, sqrt(ox * ox + oy * oy))
+                            local od = max(1e-6, hypot(ox, oy))
                             local guarded = kind ~= "floor" and (ox * ux + oy * uy) / od >= R.guardDot and lands[i] + R.biteLate <= press - t + takes
                             if not guarded then target = nil; break end
                         end
@@ -775,7 +776,7 @@ function Rollout.play(c, opt)
             if not target and not move and meet and ((first and zm[first]) or stayer) then
                 local m = (first and zm[first]) and first or stayer
                 local reach = (zc[m] or zf[m]) and c.floorReach or c.range
-                if sqrt((zx[m] - x) ^ 2 + (zy[m] - y) ^ 2) > reach then
+                if hypot(zx[m] - x, zy[m] - y) > reach then
                     move, tx, ty, treach = "to", zx[m], zy[m], reach
                     if not out.first then out.first = { kind = "meet", target = c.ref[m] } end
                 end
@@ -783,7 +784,7 @@ function Rollout.play(c, opt)
             if not target and not move then
                 going = false
                 if first then
-                    local fd = max(1e-6, sqrt((zx[first] - x) ^ 2 + (zy[first] - y) ^ 2))
+                    local fd = max(1e-6, hypot(zx[first] - x, zy[first] - y))
                     fx, fy = (zx[first] - x) / fd, (zy[first] - y) / fd
                 end
                 if not out.first then out.first = { kind = "wait", target = first and c.ref[first] or nil } end
@@ -832,7 +833,7 @@ function Rollout.play(c, opt)
             if c.complete and opt.pause then opt.pause() end
             if not dead[i] then
                 local dx, dy = zx[i] - x, zy[i] - y
-                local d = sqrt(dx * dx + dy * dy)
+                local d = hypot(dx, dy)
                 if zs[i] then
                     lands[i] = huge
                     if zm[i] and (not stayerD or d < stayerD) then stayer, stayerD = i, d end
@@ -917,7 +918,7 @@ function Rollout.play(c, opt)
             local previous = pt
             local nx, ny = along(path, pt + dt, pk)
             local ux, uy = nx - x, ny - y
-            local len = sqrt(ux * ux + uy * uy)
+            local len = hypot(ux, uy)
             if len > 1e-6 then
                 if fight or not going then
                     setOff(ux / len, uy / len, t)
@@ -971,7 +972,7 @@ function Rollout.play(c, opt)
             end
         elseif move == "to" then
             local ux, uy = tx - x, ty - y
-            local d = sqrt(ux * ux + uy * uy)
+            local d = hypot(ux, uy)
             setOff(ux / d, uy / d, t)
             if t1 > goFrom then
                 local len = min(c.walk * (t1 - max(t, goFrom)), max(0, d - treach * 0.9))
@@ -985,7 +986,7 @@ function Rollout.play(c, opt)
             local i, kind = blowOn, blowKind
             if not dead[i] then
                 local dx, dy = zx[i] - x, zy[i] - y
-                local d = sqrt(dx * dx + dy * dy)
+                local d = hypot(dx, dy)
                 if fair[i] or d <= (kind == "floor" and c.floorReach or c.range) + ((bite[i] or d <= lungeRange) and kind ~= "floor" and R.lungeBonus or 0) then
                     if kind == "shove" then
                         held[i] = blowAt + R.shoveStagger
@@ -1079,7 +1080,7 @@ function Rollout.play(c, opt)
         -- a zombie walks to where it truly is: IsoZombie.isTargetLocationKnown), at the pace left once a sprint is spent.
         local slack, left, caught, lost = huge, 0, huge, 0
         local pace = (not fight and path) and (opt.speed or 0) or 0
-        local moved = sqrt((x - c.x) ^ 2 + (y - c.y) ^ 2)
+        local moved = hypot(x - c.x, y - c.y)
         local heading = moved >= 0.5 and pace > 0
         local hx, hy = heading and (x - c.x) / moved or 0, heading and (y - c.y) / moved or 0
         local sprintEnds = t + sprintLeft()
@@ -1089,7 +1090,7 @@ function Rollout.play(c, opt)
             if not dead[i] then
                 left = left + 1
                 if not zs[i] then
-                    local d = sqrt((zx[i] - x) ^ 2 + (zy[i] - y) ^ 2)
+                    local d = hypot(zx[i] - x, zy[i] - y)
                     local out_ = zw[i] + max(0, held[i] - t)
                     -- (A fence still between it and the survivor is climbed first, over at the soonest at the worst.)
                     local f = zcr[i]

@@ -32,6 +32,7 @@ local Text = require "SecondNature/Core/Lang/Text"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Work = require "SecondNature/Core/Runtime/Work"
+local Tables = require "SecondNature/Core/Lang/Tables"
 require "ISUI/ISContextMenu"
 require "ISUI/ISToolTip"
 
@@ -63,10 +64,7 @@ local function value(v, ctx)
 end
 
 -- A texture's name, so two lookups of one texture compare equal.
-local function nameOf(texture)
-    local ok, name = pcall(function() return texture.getName and texture:getName() end)
-    return ok and name or texture
-end
+local function nameOf(texture) return Theme.textureName(texture) or texture end
 
 -- An icon is its picture and its tint: the same picture in another colour is another icon.
 local function sameTint(a, b)
@@ -410,7 +408,7 @@ function Menu.open(playerIndex, entries, ctx, x, y, above)
     if not getSpecificPlayer(playerIndex) then return nil end
     local from = ctx or {}
     local request = {}
-    for k, v in pairs(from) do request[k] = v end
+    Tables.assign(request, from)
     request.playerIndex = playerIndex
     local menu = ISContextMenu.get(playerIndex, x, y)
     if Menu.fill(menu, entries, request) == 0 then

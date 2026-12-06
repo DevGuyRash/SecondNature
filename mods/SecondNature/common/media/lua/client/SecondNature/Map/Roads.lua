@@ -64,7 +64,7 @@ local PARALLEL = math.sin(math.rad(15))
 -- returned too, as its start and end along the first segment.
 function Roads.alongside(ax, ay, bx, by, cx, cy, dx, dy, reach)
     local ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
-    local la, lb = math.sqrt(ux * ux + uy * uy), math.sqrt(vx * vx + vy * vy)
+    local la, lb = Geom.hypot(ux, uy), Geom.hypot(vx, vy)
     if la == 0 or lb == 0 then return 0 end
     ux, uy = ux / la, uy / la
     if math.abs(ux * vy - uy * vx) / lb > PARALLEL then return 0 end
@@ -1565,8 +1565,8 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
             return true
         end
         local relaxed, allowed = {}, {}
-        for k, v in pairs(opts) do relaxed[k] = v end
-        for k, v in pairs(turns) do allowed[k] = v end
+        Tables.assign(relaxed, opts)
+        Tables.assign(allowed, turns)
         allowed.noUturn = false
         relaxed.turns, relaxed.directed = allowed, true
         again, againOut = plainRouteJob(x1, y1, x2, y2, relaxed, vias, dirs, intervals, heading)

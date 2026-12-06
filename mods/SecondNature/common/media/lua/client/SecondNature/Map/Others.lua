@@ -1,4 +1,5 @@
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Tables = require "SecondNature/Core/Lang/Tables"
 -- Where and when other players were, as far as this client could tell (RSP-05). Plain Lua, tested
 -- outside the game; Game reads the players the engine has loaded for this client (getOnlinePlayers
 -- on a client: the local players and the remote ones the server is still sending, see
@@ -279,11 +280,7 @@ end
 -- How many places are kept (for the log).
 function Others.size() return Others.fine.count end
 
-local function copy(src)
-    local s = {}
-    for i, v in ipairs(src) do s[i] = v end
-    return s
-end
+local copy = Tables.list
 local KINDS = { { "place", "fine" }, { "region", "regions" }, { "wide", "wide" } }
 -- The newest hour any of the rows say something about (nil when there are none): what the file proves of itself.
 function Others.newest()

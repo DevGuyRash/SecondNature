@@ -1,3 +1,4 @@
+local Text = require "SecondNature/Core/Lang/Text"
 local Progress = {}
 
 local function sample(level, current, required, total)
@@ -40,7 +41,7 @@ end
 
 function Progress.number(value)
     if value == math.floor(value) then return tostring(value) end
-    return string.format("%.2f", value):gsub("0+$", ""):gsub("%.$", "")
+    return Text.decimal(value)
 end
 
 function Progress.xpText(value)

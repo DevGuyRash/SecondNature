@@ -1,6 +1,6 @@
 -- Defense's rung of the core safety ladder (Defense/Rung.lua) with the real ladder, Control, and Defense's controller, against
 -- a survivor double. Autopilot's rungs are stood in for by two plain ones at their documented orders (pause 100, log off 400:
--- the ladder's own contract, tests/core/safety/ladder.lua; Autopilot's side is tests/shelter.lua and module_contract.lua).
+-- the ladder's own contract, tests/core/safety/ladder.lua; Autopilot's side is tests/autopilot/shelter.lua and module_contract.lua).
 -- Expected values come from the contracts, worked by hand: the ladder's order (100 pause, 200 fight, 300 hide, 400 log off),
 -- Control's priorities (input 400 > defense 300 > care 200 > jobs 100: a lower claim is refused while a higher one is held and
 -- is admitted again when it is released), and the plan the real planner makes of a ring of sixteen sprinters 7 tiles round the

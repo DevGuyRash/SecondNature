@@ -34,7 +34,7 @@ jobs:
         run: |
           lua5.1 tests/core/body/stock_actions.lua .stock-aim
           lua5.1 tests/core/body/stock_actions.lua .stock-aim --kahlua-queue-lookup
-          lua5.1 tests/stock_aim.lua .stock-aim
-          lua5.1 tests/stock_pain.lua .stock-aim
-          lua5.1 tests/stock_menu.lua .stock-aim
-          lua5.1 tests/stock_skills_pane.lua .stock-aim
+          lua5.1 tests/autopilot/stock_aim.lua .stock-aim
+          lua5.1 tests/autopilot/stock_pain.lua .stock-aim
+          lua5.1 tests/autopilot/stock_menu.lua .stock-aim
+          lua5.1 tests/autopilot/stock_skills_pane.lua .stock-aim

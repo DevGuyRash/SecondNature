@@ -174,7 +174,7 @@ Registry.define{
 
 ### 3.2 Plans and policies (generalised `TrainingCycle`)
 
-- `TrainingCycle.choose(policy, lastCompleted, owed, entries)` takes an ordered list of `{id, needed, eligible, progress, allowCapped}` instead of two named arguments. The two-entry case must behave exactly as today; `tests/training_cycle.lua` runs unchanged through a two-entry adapter.
+- `TrainingCycle.choose(policy, lastCompleted, owed, entries)` takes an ordered list of `{id, needed, eligible, progress, allowCapped}` instead of two named arguments. The two-entry case must behave exactly as today; `tests/autopilot/training_cycle.lua` runs unchanged through a two-entry adapter.
 - Policies (stored per plan; the existing `cyclePolicy` option keeps its index for Train Both): `alternate` becomes round robin (next entry after the one that last completed a session), `lowest` (lowest level plus fraction first), `closest` (closest to its target first), and a new `sequential` (finish entries in the listed order).
 - Owed turns generalise unchanged: the preferred entry that is temporarily not ready is owed; a fallback entry may run without spending that turn (`TrainingCycle.lua:255-273`).
 - A session is the activity's natural unit (one load and unload cycle, one exercise set, one native Meditation, one patch and unpick), held for at least `session.minMs` under round robin so equipment is not swapped every minute.
@@ -452,7 +452,7 @@ Every phase is a small release that works end to end. Tests follow the user's ru
 ### P1a: Registry, no behaviour change
 
 - `Registry.lua`, `Activities/` for Autopilot, First aid, Meditation, Yoga, Cooking practice; every surface in 2.1 reads the registry.
-- Tests: a contract that defines a stub entry and checks it appears in `Jobs.list`, the world menu, the Now tab's bars, the strip, the card and the Log labels (`tests/registry.lua`); existing `tests/ui.lua`, `tests/stock_menu.lua`, `tests/training_scheduler_integration.lua`, `tests/completion_hud.lua` unchanged and passing.
+- Tests: a contract that defines a stub entry and checks it appears in `Jobs.list`, the world menu, the Now tab's bars, the strip, the card and the Log labels (`tests/autopilot/registry.lua`); existing `tests/autopilot/ui.lua`, `tests/autopilot/stock_menu.lua`, `tests/autopilot/training_scheduler_integration.lua`, `tests/completion_hud.lua` unchanged and passing.
 - Real game: the release journeys in `docs/verification.md` for Yoga, Meditation, Train Both and Autopilot.
 
 ### P1b: Wants, fungible loans, the engine, Reloading
@@ -466,7 +466,7 @@ Every phase is a small release that works end to end. Tests follow the user's ru
 
 - Building-floor scanning through rooms, z pins relaxed, ranking with stairs cost, the new tick, the outlook rewrite.
 - Unit: outlook severities from hand-computed cases (rank 6 relief -0.0072 per minute for 30 minutes; rank 10 about 6 game hours; unexplored containers; seen-but-unusable reasons).
-- Integration: `tests/nearby.lua` gains a three-floor building double with rooms and stairs; `tests/smarter_recovery.lua` gains an upstairs-survivor, downstairs-pantry trip.
+- Integration: `tests/autopilot/nearby.lua` gains a three-floor building double with rooms and stairs; `tests/autopilot/smarter_recovery.lua` gains an upstairs-survivor, downstairs-pantry trip.
 - Real game: survivor on floor 2, pantry on floor 1 (the research's smallest check), a basement, a 3-floor house; `outlook` log lines before and after.
 
 ### P3: Books
@@ -479,14 +479,14 @@ Every phase is a small release that works end to end. Tests follow the user's ru
 ### P4: Plans with several entries; Yoga and Meditation in the scheduler
 
 - The plan editor (frontend rules apply), generalised `TrainingCycle`, readiness-driven interleaving, Lifestyle adapters driving their native practice through the plan, idle entries, optional single-player speed-up.
-- Unit: `tests/training_cycle.lua` unchanged through the two-entry adapter, plus N-entry cases for each policy and owed turns.
-- Integration: `tests/training_scheduler_integration.lua` with a plan of Reloading, Meditation and Yoga: care beats practice, owed Yoga turn survives a Reloading fallback.
+- Unit: `tests/autopilot/training_cycle.lua` unchanged through the two-entry adapter, plus N-entry cases for each policy and owed turns.
+- Integration: `tests/autopilot/training_scheduler_integration.lua` with a plan of Reloading, Meditation and Yoga: care beats practice, owed Yoga turn survives a Reloading fallback.
 - Real game: Train Both behaves as before; a plan of Reloading and Meditation rotates and the card lists both.
 
 ### P5: The safety ladder
 
 - Exposure classes, `Shelter`, `SafetyExit`, Rejoin hold, the away-danger setting and note.
-- Unit: the ladder table as cases; Rejoin `held="danger"` round trip in `tests/rejoin.lua`.
+- Unit: the ladder table as cases; Rejoin `held="danger"` round trip in `tests/autopilot/rejoin.lua`.
 - Real game: AFK with a zombie spawned in view and then close (single player: quit to menu, note on load; MP loopback: disconnect, no auto-rejoin); present player with the same zombie (pause and sound only).
 
 ### P6: Fitness and Strength

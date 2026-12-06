@@ -78,7 +78,7 @@ CORE_SUITES += tuple(("core-ui-" + name.replace("_", "-"), "core/ui/" + name + "
 
 # World and Items: the services Autopilot and Logistics share (tests/core/world, tests/core/items), in both lanes.
 CORE_SUITES += tuple(("core-world-" + name.replace("_", "-"), "core/world/" + name + ".lua") for name in ("places", "buildings", "access", "vehicles", "hints", "user", "memory")) + tuple(
-    ("core-items-" + name.replace("_", "-"), "core/items/" + name + ".lua") for name in ("wants", "container_key", "capacity", "watch", "recipes", "transfer", "find", "find_scan", "loans"))
+    ("core-items-" + name.replace("_", "-"), "core/items/" + name + ".lua") for name in ("wants", "container_key", "capacity", "watch", "recipes", "transfer", "find", "find_scan", "loans", "name"))
 
 # Logistics: the module's suites under tests/logistics/, in both lanes (stock_pour_stacks reads the game's own Lua and runs with it below).
 LOGISTICS_SUITES = tuple(("logistics-" + name.replace("_", "-"), "logistics/" + name + ".lua") for name in (
@@ -466,7 +466,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                      "lua/shared/TimedActions/LSMeditateAction.lua", "lua/shared/TimedActions/LSYogaAction.lua",
                      "lua/client/ISMeditation/Mindfulness.lua", "lua/client/LSMoodleManager.lua", "lua/client/ZLSUpdate.lua"):
             references[name] = hashlib.sha256((reference_root / name).read_bytes()).hexdigest()
-    command = [lua, "tests/contracts.lua"]
+    command = [lua, "tests/autopilot/contracts.lua"]
     if reference_root:
         command.append(str(reference_root))
     checks = [check(evidence, "portable-contracts", command)]
@@ -480,37 +480,37 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
         checks.append(check(evidence, "lifestyle-wellness-source", [sys.executable, "tools/extract_wellness_facts.py",
             str(lifestyle.expanduser().resolve()), "--check",
             "mods/SecondNature/common/media/lua/client/SecondNature/Autopilot/WellnessFacts.lua"]))
-    for name, script in (("lifestyle-care-journey", "lifestyle_care_journey.lua"),
-                         ("lifestyle-restroom", "restroom_care.lua"), ("lifestyle-hygiene", "hygiene_care.lua"),
-                         ("ui-contracts", "ui.lua"), ("log-contracts", "log.lua"), ("regressions", "regressions.lua"), ("recovery-steward", "recovery_steward.lua"), ("first-aid", "first_aid.lua"), ("nutrition", "nutrition.lua"), ("food-hover", "food_hover.lua"), ("bag-park", "bag_park.lua"), ("spans", "spans.lua"), ("autocook", "autocook.lua"), ("rejoin", "rejoin.lua"), ("moodle-clock", "moodle_clock.lua"), ("care-menu", "care_menu.lua"), ("hud-regions", "hud_regions.lua"), ("hud", "hud.lua"), ("hud-studio", "hud_studio.lua"), ("skill-decay", "skill_decay.lua"), ("health-panel", "health_panel.lua"), ("countdowns", "countdowns.lua"), ("dressings", "dressings.lua"), ("boil", "boil.lua"), ("fire-fuel", "fire_fuel.lua"), ("no-lifestyle", "no_lifestyle.lua"), ("coexist", "coexist.lua"), ("kitchen", "kitchen.lua"), ("diet", "diet.lua"), ("diet-need", "diet_need.lua"), ("relief-end", "relief_end.lua"), ("decision-status", "decision_status.lua"), ("registry", "registry.lua"), ("reloading", "reloading.lua"), ("books", "books.lua"), ("firearms", "firearms.lua"), ("training-cycle", "training_cycle.lua"), ("plan-cycle", "plan_cycle.lua"), ("plans", "plans.lua"), ("exercise", "exercise.lua"), ("movement", "movement.lua"), ("chores", "chores.lua"), ("craft-kit", "craft_kit.lua"), ("craft", "craft.lua"), ("mechanics", "mechanics.lua"), ("roaming", "roaming.lua"), ("stations-chores", "stations_chores.lua"), ("first-aid-practice", "first_aid_practice.lua"), ("stations-craft", "stations_craft.lua"),
-                         ("training-scheduler-integration", "training_scheduler_integration.lua"),
-                         ("tier-targets", "tier_targets.lua"), ("tier-options", "tier_options.lua"),
-                         ("wellness-provider", "wellness_provider.lua"),
-                         ("tier-goals-integration", "tier_goals_integration.lua"), ("tier-one-shot-witness", "tier_one_shot_witness.lua"),
-                         ("hunger-relief", "hunger_relief.lua"), ("hunger-prerequisite", "hunger_prerequisite.lua"), ("starving", "starving.lua"), ("practice-care", "practice_care.lua"), ("practice-care-integration", "practice_care_integration.lua"),
-                         ("recovery-mode", "recovery_mode.lua"), ("smarter-recovery", "smarter_recovery.lua"), ("strict-recovery-tier", "strict_recovery_tier.lua"), ("idle", "idle.lua"), ("sleep-healing", "sleep_healing.lua"), ("walking-handoff", "walking_handoff.lua"),
-                         ("progress-contracts", "progress.lua"),
-                         ("skills-pane-contracts", "skills_pane.lua"), ("yoga-bar-contracts", "yoga_bar.lua"),
-                         ("wellness-guide-contracts", "wellness.lua"), ("zen-moodle", "zen_moodle.lua"),
-                         ("module-contract", "module_contract.lua"),
-                         ("consumable-contracts", "consumables.lua"), ("supply-policy-contracts", "supply_policy.lua"),
-                         ("water-source-contracts", "water_sources.lua"), ("fluid-transfer-contracts", "fluid_transfers.lua"),
-                         ("pain-policy", "pain_care.lua"), ("pain-supplies", "pain_supplies.lua"),
-                         ("pain-journey", "pain_journey.lua"), ("nearby-contracts", "nearby.lua"), ("nearby-memory", "nearby_memory.lua"), ("scan-autopilot", "scan_autopilot.lua"),
-                         ("places", "places.lua"), ("places-trip", "places_trip.lua"),
-                         ("outdoors", "outdoors.lua"), ("outdoors-trip", "outdoors_trip.lua"), ("forecast", "forecast.lua"),
-                         ("shared-actions", "shared_actions.lua"), ("shelter", "shelter.lua"), ("receipt-durable", "receipt_durable.lua"), ("receipt-origin", "receipt_origin.lua"), ("grid-square", "grid_square.lua")) + CORE_SUITES + LOGISTICS_SUITES + LOGISTICS_PLAIN_SUITES + DEFENSE_SUITES:
+    for name, script in (("lifestyle-care-journey", "autopilot/lifestyle_care_journey.lua"),
+                         ("lifestyle-restroom", "autopilot/restroom_care.lua"), ("lifestyle-hygiene", "autopilot/hygiene_care.lua"),
+                         ("ui-contracts", "autopilot/ui.lua"), ("log-contracts", "autopilot/log.lua"), ("regressions", "autopilot/regressions.lua"), ("recovery-steward", "autopilot/recovery_steward.lua"), ("first-aid", "autopilot/first_aid.lua"), ("nutrition", "autopilot/nutrition.lua"), ("food-hover", "autopilot/food_hover.lua"), ("bag-park", "autopilot/bag_park.lua"), ("spans", "autopilot/spans.lua"), ("autocook", "autopilot/autocook.lua"), ("rejoin", "autopilot/rejoin.lua"), ("moodle-clock", "autopilot/moodle_clock.lua"), ("care-menu", "autopilot/care_menu.lua"), ("hud-regions", "autopilot/hud_regions.lua"), ("hud", "autopilot/hud.lua"), ("hud-studio", "autopilot/hud_studio.lua"), ("skill-decay", "autopilot/skill_decay.lua"), ("health-panel", "autopilot/health_panel.lua"), ("countdowns", "autopilot/countdowns.lua"), ("dressings", "autopilot/dressings.lua"), ("boil", "autopilot/boil.lua"), ("fire-fuel", "autopilot/fire_fuel.lua"), ("no-lifestyle", "autopilot/no_lifestyle.lua"), ("coexist", "autopilot/coexist.lua"), ("kitchen", "autopilot/kitchen.lua"), ("diet", "autopilot/diet.lua"), ("diet-need", "autopilot/diet_need.lua"), ("relief-end", "autopilot/relief_end.lua"), ("decision-status", "autopilot/decision_status.lua"), ("registry", "autopilot/registry.lua"), ("reloading", "autopilot/reloading.lua"), ("books", "autopilot/books.lua"), ("firearms", "autopilot/firearms.lua"), ("training-cycle", "autopilot/training_cycle.lua"), ("plan-cycle", "autopilot/plan_cycle.lua"), ("plans", "autopilot/plans.lua"), ("exercise", "autopilot/exercise.lua"), ("movement", "autopilot/movement.lua"), ("chores", "autopilot/chores.lua"), ("craft-kit", "autopilot/craft_kit.lua"), ("craft", "autopilot/craft.lua"), ("mechanics", "autopilot/mechanics.lua"), ("roaming", "autopilot/roaming.lua"), ("stations-chores", "autopilot/stations_chores.lua"), ("first-aid-practice", "autopilot/first_aid_practice.lua"), ("stations-craft", "autopilot/stations_craft.lua"),
+                         ("training-scheduler-integration", "autopilot/training_scheduler_integration.lua"),
+                         ("tier-targets", "autopilot/tier_targets.lua"), ("tier-options", "autopilot/tier_options.lua"),
+                         ("wellness-provider", "autopilot/wellness_provider.lua"),
+                         ("tier-goals-integration", "autopilot/tier_goals_integration.lua"), ("tier-one-shot-witness", "autopilot/tier_one_shot_witness.lua"),
+                         ("hunger-relief", "autopilot/hunger_relief.lua"), ("hunger-prerequisite", "autopilot/hunger_prerequisite.lua"), ("starving", "autopilot/starving.lua"), ("practice-care", "autopilot/practice_care.lua"), ("practice-care-integration", "autopilot/practice_care_integration.lua"),
+                         ("recovery-mode", "autopilot/recovery_mode.lua"), ("smarter-recovery", "autopilot/smarter_recovery.lua"), ("strict-recovery-tier", "autopilot/strict_recovery_tier.lua"), ("idle", "autopilot/idle.lua"), ("sleep-healing", "autopilot/sleep_healing.lua"), ("walking-handoff", "autopilot/walking_handoff.lua"),
+                         ("progress-contracts", "autopilot/progress.lua"),
+                         ("skills-pane-contracts", "autopilot/skills_pane.lua"), ("yoga-bar-contracts", "autopilot/yoga_bar.lua"),
+                         ("wellness-guide-contracts", "autopilot/wellness.lua"), ("zen-moodle", "autopilot/zen_moodle.lua"),
+                         ("module-contract", "autopilot/module_contract.lua"),
+                         ("consumable-contracts", "autopilot/consumables.lua"), ("supply-policy-contracts", "autopilot/supply_policy.lua"),
+                         ("water-source-contracts", "autopilot/water_sources.lua"), ("fluid-transfer-contracts", "autopilot/fluid_transfers.lua"),
+                         ("pain-policy", "autopilot/pain_care.lua"), ("pain-supplies", "autopilot/pain_supplies.lua"),
+                         ("pain-journey", "autopilot/pain_journey.lua"), ("nearby-contracts", "autopilot/nearby.lua"), ("nearby-memory", "autopilot/nearby_memory.lua"), ("scan-autopilot", "autopilot/scan_autopilot.lua"),
+                         ("places", "autopilot/places.lua"), ("places-trip", "autopilot/places_trip.lua"),
+                         ("outdoors", "autopilot/outdoors.lua"), ("outdoors-trip", "autopilot/outdoors_trip.lua"), ("forecast", "autopilot/forecast.lua"),
+                         ("shared-actions", "autopilot/shared_actions.lua"), ("shelter", "autopilot/shelter.lua"), ("receipt-durable", "autopilot/receipt_durable.lua"), ("receipt-origin", "autopilot/receipt_origin.lua"), ("grid-square", "autopilot/grid_square.lua")) + CORE_SUITES + LOGISTICS_SUITES + LOGISTICS_PLAIN_SUITES + DEFENSE_SUITES:
         suite = [lua, "tests/" + script]
-        if game and script in ("water_sources.lua", "fluid_transfers.lua", "tier_options.lua", "sleep_healing.lua", "shared_actions.lua",
+        if game and script in ("autopilot/water_sources.lua", "autopilot/fluid_transfers.lua", "autopilot/tier_options.lua", "autopilot/sleep_healing.lua", "autopilot/shared_actions.lua",
                                   "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua") + LOGISTICS_GAME_MEDIA:
             suite.append(str(game.expanduser().resolve() / "media"))
-        elif game and reference_root and script == "hygiene_care.lua":
+        elif game and reference_root and script == "autopilot/hygiene_care.lua":
             suite.extend((str(game.expanduser().resolve() / "media"), str(reference_root)))
-        elif reference_root and script in ("progress.lua", "restroom_care.lua", "training_scheduler_integration.lua", "tier_targets.lua", "zen_moodle.lua"):
+        elif reference_root and script in ("autopilot/progress.lua", "autopilot/restroom_care.lua", "autopilot/training_scheduler_integration.lua", "autopilot/tier_targets.lua", "autopilot/zen_moodle.lua"):
             suite.append(str(reference_root))
         checks.append(check(evidence, name, suite))
     if reference_root:
-        native_effects = [lua, "tests/mindfulness_native.lua", str(reference_root)]
+        native_effects = [lua, "tests/autopilot/mindfulness_native.lua", str(reference_root)]
         if game:
             native_effects.append(str(game.expanduser().resolve() / "media"))
         checks.append(check(evidence, "lifestyle-mindfulness-effects", native_effects))
@@ -532,28 +532,28 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
     if game:
         game = game.expanduser().resolve()
         checks.append(card_text_keys(evidence, game))
-        checks.append(check(evidence, "stock-native-aim-stop", [lua, "tests/stock_aim.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-scout-route-outcome", [lua, "tests/stock_route_outcome.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-interject", [lua, "tests/stock_interject.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-takeover", [lua, "tests/stock_takeover.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-native-aim-stop", [lua, "tests/autopilot/stock_aim.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-scout-route-outcome", [lua, "tests/autopilot/stock_route_outcome.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-interject", [lua, "tests/autopilot/stock_interject.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-takeover", [lua, "tests/autopilot/stock_takeover.lua", str(game / "media")]))
         if autoall:
-            checks.append(check(evidence, "stock-autoall-reload", [lua, "tests/autoall_reload.lua",
+            checks.append(check(evidence, "stock-autoall-reload", [lua, "tests/autopilot/autoall_reload.lua",
                 str(game / "media"), str(autoall.expanduser().resolve())]))
-        checks.append(check(evidence, "stock-menu", [lua, "tests/stock_menu.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-reload", [lua, "tests/stock_reload.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-exercise", [lua, "tests/stock_exercise.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-chores", [lua, "tests/stock_chores.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-craft", [lua, "tests/stock_craft.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-mechanics", [lua, "tests/stock_mechanics.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-roaming", [lua, "tests/stock_roaming.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-stations-chores", [lua, "tests/stock_stations_chores.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-first-aid-practice", [lua, "tests/stock_first_aid_practice.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-stations-craft", [lua, "tests/stock_stations_craft.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-books", [lua, "tests/stock_books.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-pain-action", [lua, "tests/stock_pain.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-supply-loans", [lua, "tests/stock_supply_loans.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-care-ownership", [lua, "tests/stock_care_ownership.lua", str(game / "media")]))
-        checks.append(check(evidence, "stock-skills-pane", [lua, "tests/stock_skills_pane.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-menu", [lua, "tests/autopilot/stock_menu.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-reload", [lua, "tests/autopilot/stock_reload.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-exercise", [lua, "tests/autopilot/stock_exercise.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-chores", [lua, "tests/autopilot/stock_chores.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-craft", [lua, "tests/autopilot/stock_craft.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-mechanics", [lua, "tests/autopilot/stock_mechanics.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-roaming", [lua, "tests/autopilot/stock_roaming.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-stations-chores", [lua, "tests/autopilot/stock_stations_chores.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-first-aid-practice", [lua, "tests/autopilot/stock_first_aid_practice.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-stations-craft", [lua, "tests/autopilot/stock_stations_craft.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-books", [lua, "tests/autopilot/stock_books.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-pain-action", [lua, "tests/autopilot/stock_pain.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-supply-loans", [lua, "tests/autopilot/stock_supply_loans.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-care-ownership", [lua, "tests/autopilot/stock_care_ownership.lua", str(game / "media")]))
+        checks.append(check(evidence, "stock-skills-pane", [lua, "tests/autopilot/stock_skills_pane.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-core-body-actions", [lua, "tests/core/body/stock_actions.lua", str(game / "media")]))
         checks.append(check(evidence, "stock-core-body-actions-kahlua-lookup",
                             [lua, "tests/core/body/stock_actions.lua", str(game / "media"), "--kahlua-queue-lookup"]))
@@ -574,50 +574,50 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
             if checks[-1]["passed"]:
                 env = {key: value for key, value in os.environ.items() if key not in {
                     "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_OPTS", "CLASSPATH", "LD_PRELOAD"}}
-                for name, script in (("native-stock-scout-route-outcome", "stock_route_outcome.lua"),
-                                     ("native-lifestyle-care-journey", "lifestyle_care_journey.lua"),
-                                     ("native-lifestyle-restroom", "restroom_care.lua"),
-                                     ("native-lifestyle-stock-wash", "stock_hygiene.lua"),
-                                     ("native-lifestyle-hygiene", "lifestyle_hygiene.lua"),
-                                     ("native-contracts", "contracts.lua"), ("native-ui-contracts", "ui.lua"), ("native-log-contracts", "log.lua"), ("native-regressions", "regressions.lua"), ("native-recovery-steward", "recovery_steward.lua"), ("native-first-aid", "first_aid.lua"), ("native-nutrition", "nutrition.lua"), ("native-food-hover", "food_hover.lua"), ("native-bag-park", "bag_park.lua"), ("native-spans", "spans.lua"), ("native-autocook", "autocook.lua"), ("native-rejoin", "rejoin.lua"), ("native-moodle-clock", "moodle_clock.lua"), ("native-care-menu", "care_menu.lua"), ("native-hud-regions", "hud_regions.lua"), ("native-hud", "hud.lua"), ("native-hud-studio", "hud_studio.lua"), ("native-skill-decay", "skill_decay.lua"), ("native-health-panel", "health_panel.lua"), ("native-countdowns", "countdowns.lua"), ("native-dressings", "dressings.lua"), ("native-boil", "boil.lua"), ("native-fire-fuel", "fire_fuel.lua"), ("native-no-lifestyle", "no_lifestyle.lua"), ("native-coexist", "coexist.lua"), ("native-kitchen", "kitchen.lua"), ("native-diet", "diet.lua"), ("native-diet-need", "diet_need.lua"), ("native-relief-end", "relief_end.lua"), ("native-stock-interject", "stock_interject.lua"),
-                                     ("native-decision-status", "decision_status.lua"), ("native-registry", "registry.lua"), ("native-reloading", "reloading.lua"), ("native-books", "books.lua"), ("native-firearms", "firearms.lua"),
-                                     ("native-training-cycle", "training_cycle.lua"),
-                                     ("native-plan-cycle", "plan_cycle.lua"), ("native-exercise", "exercise.lua"), ("native-movement", "movement.lua"), ("native-chores", "chores.lua"), ("native-craft-kit", "craft_kit.lua"), ("native-craft", "craft.lua"), ("native-mechanics", "mechanics.lua"), ("native-roaming", "roaming.lua"), ("native-stations-chores", "stations_chores.lua"), ("native-first-aid-practice", "first_aid_practice.lua"), ("native-stations-craft", "stations_craft.lua"),
-                                     ("native-training-scheduler-integration", "training_scheduler_integration.lua"),
-                                     ("native-tier-targets", "tier_targets.lua"), ("native-tier-options", "tier_options.lua"),
-                                     ("native-wellness-provider", "wellness_provider.lua"),
-                                     ("native-tier-goals-integration", "tier_goals_integration.lua"), ("native-tier-one-shot-witness", "tier_one_shot_witness.lua"),
-                                     ("native-hunger-relief", "hunger_relief.lua"), ("native-hunger-prerequisite", "hunger_prerequisite.lua"), ("native-starving", "starving.lua"), ("native-practice-care", "practice_care.lua"), ("native-practice-care-integration", "practice_care_integration.lua"),
-                                     ("native-recovery-mode", "recovery_mode.lua"), ("native-smarter-recovery", "smarter_recovery.lua"), ("native-strict-recovery-tier", "strict_recovery_tier.lua"), ("native-sleep-healing", "sleep_healing.lua"), ("native-walking-handoff", "walking_handoff.lua"),
-                                     ("native-lifestyle-mindfulness-effects", "mindfulness_native.lua"),
-                                     ("native-skills-pane", "skills_pane.lua"), ("native-yoga-bar", "yoga_bar.lua"),
-                                     ("native-wellness-guide", "wellness.lua"), ("native-zen-moodle", "zen_moodle.lua"),
-                                     ("native-stock-skills-pane", "stock_skills_pane.lua"),
-                                     ("native-stock-menu", "stock_menu.lua"),
-                                     ("native-stock-supply-loans", "stock_supply_loans.lua"),
-                                     ("native-stock-care-ownership", "stock_care_ownership.lua"),
-                                     ("native-stock-aim-stop", "stock_aim.lua"), ("native-stock-pain-action", "stock_pain.lua"),
-                                     ("native-pain-policy", "pain_care.lua"), ("native-pain-supplies", "pain_supplies.lua"),
-                                     ("native-pain-journey", "pain_journey.lua"),
-                                     ("native-progress-contracts", "progress.lua"), ("native-supply-policy-contracts", "supply_policy.lua"),
-                                     ("native-consumable-contracts", "consumables.lua"),
-                                     ("native-water-source-contracts", "water_sources.lua"),
-                                     ("native-fluid-transfer-contracts", "fluid_transfers.lua"),
-                                     ("native-nearby-contracts", "nearby.lua"), ("native-nearby-memory", "nearby_memory.lua"), ("native-scan-autopilot", "scan_autopilot.lua"),
-                                     ("native-places", "places.lua"), ("native-places-trip", "places_trip.lua"),
-                                     ("native-outdoors", "outdoors.lua"), ("native-outdoors-trip", "outdoors_trip.lua"),
-                                     ("native-forecast", "forecast.lua"), ("native-shared-actions", "shared_actions.lua"), ("native-shelter", "shelter.lua"), ("native-receipt-durable", "receipt_durable.lua"), ("native-receipt-origin", "receipt_origin.lua"), ("native-grid-square", "grid_square.lua"))\
+                for name, script in (("native-stock-scout-route-outcome", "autopilot/stock_route_outcome.lua"),
+                                     ("native-lifestyle-care-journey", "autopilot/lifestyle_care_journey.lua"),
+                                     ("native-lifestyle-restroom", "autopilot/restroom_care.lua"),
+                                     ("native-lifestyle-stock-wash", "autopilot/stock_hygiene.lua"),
+                                     ("native-lifestyle-hygiene", "autopilot/lifestyle_hygiene.lua"),
+                                     ("native-contracts", "autopilot/contracts.lua"), ("native-ui-contracts", "autopilot/ui.lua"), ("native-log-contracts", "autopilot/log.lua"), ("native-regressions", "autopilot/regressions.lua"), ("native-recovery-steward", "autopilot/recovery_steward.lua"), ("native-first-aid", "autopilot/first_aid.lua"), ("native-nutrition", "autopilot/nutrition.lua"), ("native-food-hover", "autopilot/food_hover.lua"), ("native-bag-park", "autopilot/bag_park.lua"), ("native-spans", "autopilot/spans.lua"), ("native-autocook", "autopilot/autocook.lua"), ("native-rejoin", "autopilot/rejoin.lua"), ("native-moodle-clock", "autopilot/moodle_clock.lua"), ("native-care-menu", "autopilot/care_menu.lua"), ("native-hud-regions", "autopilot/hud_regions.lua"), ("native-hud", "autopilot/hud.lua"), ("native-hud-studio", "autopilot/hud_studio.lua"), ("native-skill-decay", "autopilot/skill_decay.lua"), ("native-health-panel", "autopilot/health_panel.lua"), ("native-countdowns", "autopilot/countdowns.lua"), ("native-dressings", "autopilot/dressings.lua"), ("native-boil", "autopilot/boil.lua"), ("native-fire-fuel", "autopilot/fire_fuel.lua"), ("native-no-lifestyle", "autopilot/no_lifestyle.lua"), ("native-coexist", "autopilot/coexist.lua"), ("native-kitchen", "autopilot/kitchen.lua"), ("native-diet", "autopilot/diet.lua"), ("native-diet-need", "autopilot/diet_need.lua"), ("native-relief-end", "autopilot/relief_end.lua"), ("native-stock-interject", "autopilot/stock_interject.lua"),
+                                     ("native-decision-status", "autopilot/decision_status.lua"), ("native-registry", "autopilot/registry.lua"), ("native-reloading", "autopilot/reloading.lua"), ("native-books", "autopilot/books.lua"), ("native-firearms", "autopilot/firearms.lua"),
+                                     ("native-training-cycle", "autopilot/training_cycle.lua"),
+                                     ("native-plan-cycle", "autopilot/plan_cycle.lua"), ("native-exercise", "autopilot/exercise.lua"), ("native-movement", "autopilot/movement.lua"), ("native-chores", "autopilot/chores.lua"), ("native-craft-kit", "autopilot/craft_kit.lua"), ("native-craft", "autopilot/craft.lua"), ("native-mechanics", "autopilot/mechanics.lua"), ("native-roaming", "autopilot/roaming.lua"), ("native-stations-chores", "autopilot/stations_chores.lua"), ("native-first-aid-practice", "autopilot/first_aid_practice.lua"), ("native-stations-craft", "autopilot/stations_craft.lua"),
+                                     ("native-training-scheduler-integration", "autopilot/training_scheduler_integration.lua"),
+                                     ("native-tier-targets", "autopilot/tier_targets.lua"), ("native-tier-options", "autopilot/tier_options.lua"),
+                                     ("native-wellness-provider", "autopilot/wellness_provider.lua"),
+                                     ("native-tier-goals-integration", "autopilot/tier_goals_integration.lua"), ("native-tier-one-shot-witness", "autopilot/tier_one_shot_witness.lua"),
+                                     ("native-hunger-relief", "autopilot/hunger_relief.lua"), ("native-hunger-prerequisite", "autopilot/hunger_prerequisite.lua"), ("native-starving", "autopilot/starving.lua"), ("native-practice-care", "autopilot/practice_care.lua"), ("native-practice-care-integration", "autopilot/practice_care_integration.lua"),
+                                     ("native-recovery-mode", "autopilot/recovery_mode.lua"), ("native-smarter-recovery", "autopilot/smarter_recovery.lua"), ("native-strict-recovery-tier", "autopilot/strict_recovery_tier.lua"), ("native-sleep-healing", "autopilot/sleep_healing.lua"), ("native-walking-handoff", "autopilot/walking_handoff.lua"),
+                                     ("native-lifestyle-mindfulness-effects", "autopilot/mindfulness_native.lua"),
+                                     ("native-skills-pane", "autopilot/skills_pane.lua"), ("native-yoga-bar", "autopilot/yoga_bar.lua"),
+                                     ("native-wellness-guide", "autopilot/wellness.lua"), ("native-zen-moodle", "autopilot/zen_moodle.lua"),
+                                     ("native-stock-skills-pane", "autopilot/stock_skills_pane.lua"),
+                                     ("native-stock-menu", "autopilot/stock_menu.lua"),
+                                     ("native-stock-supply-loans", "autopilot/stock_supply_loans.lua"),
+                                     ("native-stock-care-ownership", "autopilot/stock_care_ownership.lua"),
+                                     ("native-stock-aim-stop", "autopilot/stock_aim.lua"), ("native-stock-pain-action", "autopilot/stock_pain.lua"),
+                                     ("native-pain-policy", "autopilot/pain_care.lua"), ("native-pain-supplies", "autopilot/pain_supplies.lua"),
+                                     ("native-pain-journey", "autopilot/pain_journey.lua"),
+                                     ("native-progress-contracts", "autopilot/progress.lua"), ("native-supply-policy-contracts", "autopilot/supply_policy.lua"),
+                                     ("native-consumable-contracts", "autopilot/consumables.lua"),
+                                     ("native-water-source-contracts", "autopilot/water_sources.lua"),
+                                     ("native-fluid-transfer-contracts", "autopilot/fluid_transfers.lua"),
+                                     ("native-nearby-contracts", "autopilot/nearby.lua"), ("native-nearby-memory", "autopilot/nearby_memory.lua"), ("native-scan-autopilot", "autopilot/scan_autopilot.lua"),
+                                     ("native-places", "autopilot/places.lua"), ("native-places-trip", "autopilot/places_trip.lua"),
+                                     ("native-outdoors", "autopilot/outdoors.lua"), ("native-outdoors-trip", "autopilot/outdoors_trip.lua"),
+                                     ("native-forecast", "autopilot/forecast.lua"), ("native-shared-actions", "autopilot/shared_actions.lua"), ("native-shelter", "autopilot/shelter.lua"), ("native-receipt-durable", "autopilot/receipt_durable.lua"), ("native-receipt-origin", "autopilot/receipt_origin.lua"), ("native-grid-square", "autopilot/grid_square.lua"))\
                                      + tuple(("native-" + name, script) for name, script in CORE_SUITES + LOGISTICS_SUITES) \
                                      + tuple(("native-" + name, script) for name, script in DEFENSE_SUITES) \
                                      + (("native-core-body-stock-actions", "core/body/stock_actions.lua"),
                                         ("native-logistics-stock-pour-stacks", "logistics/stock_pour_stacks.lua"),
                                         ("native-defense-weapon", "defense/weapon.lua")):
-                    if script in ("lifestyle_hygiene.lua", "mindfulness_native.lua") and not reference_root:
+                    if script in ("autopilot/lifestyle_hygiene.lua", "autopilot/mindfulness_native.lua") and not reference_root:
                         continue
-                    suite_reference = game / "media" if script in ("stock_route_outcome.lua", "stock_hygiene.lua", "stock_supply_loans.lua", "stock_care_ownership.lua", "sleep_healing.lua", "water_sources.lua", "fluid_transfers.lua", "stock_aim.lua", "stock_pain.lua", "stock_menu.lua", "stock_interject.lua", "stock_skills_pane.lua", "tier_options.lua", "shared_actions.lua", "core/body/stock_actions.lua", "logistics/stock_pour_stacks.lua", "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua", "core/world/user.lua", "core/world/memory.lua", "defense/weapon.lua") + LOGISTICS_GAME_MEDIA else reference_root
+                    suite_reference = game / "media" if script in ("autopilot/stock_route_outcome.lua", "autopilot/stock_hygiene.lua", "autopilot/stock_supply_loans.lua", "autopilot/stock_care_ownership.lua", "autopilot/sleep_healing.lua", "autopilot/water_sources.lua", "autopilot/fluid_transfers.lua", "autopilot/stock_aim.lua", "autopilot/stock_pain.lua", "autopilot/stock_menu.lua", "autopilot/stock_interject.lua", "autopilot/stock_skills_pane.lua", "autopilot/tier_options.lua", "autopilot/shared_actions.lua", "core/body/stock_actions.lua", "logistics/stock_pour_stacks.lua", "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua", "core/world/user.lua", "core/world/memory.lua", "defense/weapon.lua") + LOGISTICS_GAME_MEDIA else reference_root
                     command = [str(java), "-Xmx512m", "-Djava.awt.headless=true", "-cp", os.pathsep.join((str(classes), str(jar))),
                                "KahluaCheck", str(ROOT), str(suite_reference) if suite_reference else "-", script]
-                    if script == "mindfulness_native.lua":
+                    if script == "autopilot/mindfulness_native.lua":
                         command.append(str(game / "media"))
                     checks.append(check(evidence, name, command, cwd=game, env=env))
                 # The game compiles every client and shared file whatever is switched on, and a -debug session keeps a line for each

@@ -6,7 +6,8 @@ for _, name in ipairs({"ISApplyBandage", "ISRemoveGlass", "ISRemoveBullet", "ISD
         "ISCleanBurn", "ISComfreyCataplasm", "ISGarlicCataplasm", "ISPlantainCataplasm"}) do
     package.loaded["TimedActions/" .. name] = true
 end
-package.loaded["SecondNature/Autopilot/Fluids"] = {isWater = function(fluid) return fluid.water == true end}
+package.loaded["SecondNature/Autopilot/Fluids"] = {isWater = function(fluid) return fluid.water == true end,
+    container = function(item) return item:getFluidContainer() end}
 function getTimestampMs() return 0 end
 function instanceof(value, kind) return type(value) == "table" and value.kind == kind end
 ItemTag, ComponentType, Perks = {}, {FluidContainer = "fluid"}, {Doctor = "doctor"}

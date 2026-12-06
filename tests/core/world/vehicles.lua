@@ -92,4 +92,33 @@ local pack = { haveThisKeyId = function(_, id) if id == 77 then return {} end en
 local who = { getInventory = function() return pack end }
 check(Vehicles.hasKey(who, pickup), "the key to the pickup is carried")
 check(not Vehicles.hasKey(who, van), "the van's is not")
+-- Opening: a locked door is unlocked first, a shut one opened; who may unlock and whether an alarm stops it are the caller's policy.
+local function leaf(opts) return { isLocked = function() return opts.locked == true end, IsOpen = function() return opts.open == true end } end
+local function doorPart(opts) local l = leaf(opts) return { getDoor = function() return l end } end
+local function rig(opts)
+    return { canUnlockDoor = function() return opts.canUnlock == true end, isAlarmed = function() return opts.alarmed == true end,
+        isPreviouslyEntered = function() return opts.entered == true end, isKeysInIgnition = function() return false end,
+        getKeyId = function() return 77 end }
+end
+local o = Vehicles.opening(who, rig({}), doorPart({}))
+check(o and not o.unlock and o.open, "a shut, unlocked door is opened")
+o = Vehicles.opening(who, rig({}), doorPart({ open = true }))
+check(o and not o.unlock and not o.open, "an open one needs nothing")
+local none, why = Vehicles.opening(who, rig({ canUnlock = false }), doorPart({ locked = true }))
+eq(none, nil, "a locked door the game's rule will not unlock") eq(why, "locked", "says so")
+o = Vehicles.opening(who, rig({ canUnlock = true }), doorPart({ locked = true }))
+check(o.unlock and o.open, "a locked one the game lets us unlock: unlock, then open")
+local keyOnly = { unlockable = function(car, part, character) return Vehicles.hasKey(character, car), "no key" end }
+check(Vehicles.opening(who, rig({ canUnlock = false }), doorPart({ locked = true }), keyOnly).unlock, "the caller's rule: the key we carry is enough")
+eq(select(2, Vehicles.opening({ getInventory = function() return { haveThisKeyId = function() end } end }, rig({}), doorPart({ locked = true }), keyOnly)), "no key", "and its own words when there is none")
+eq(select(2, Vehicles.opening(who, rig({ alarmed = true }), doorPart({}), { refuseAlarm = true })), nil, "(with the key at hand an alarm is no bar)")
+local noKey = { getInventory = function() return { haveThisKeyId = function() end } end }
+eq(select(2, Vehicles.opening(noKey, rig({ alarmed = true }), doorPart({}), { refuseAlarm = true })), "its alarm would sound", "an alarmed car not entered before, no key: the caller that refuses gives up")
+check(Vehicles.opening(noKey, rig({ alarmed = true }), doorPart({})), "and one that does not goes on")
+eq(Vehicles.opening(who, rig({}), {}), nil, "a part with no door")
+local made = {}
+local function class(name) return { new = function(_, ...) made[#made + 1] = { name, ... } return name end } end
+local acts = Vehicles.openActions(who, "car", { door = "part", unlock = true, open = true }, { unlock = class("unlock"), open = class("open") })
+eq(table.concat(acts, ","), "unlock,open", "unlock then open") eq(made[1][3], "part", "the unlock is made for the door part") eq(made[2][3], "car", "the open for the car")
+eq(#Vehicles.openActions(who, "car", { door = "part", unlock = false, open = true }, { unlock = class("unlock"), open = class("open") }), 1, "no unlock when it is not locked")
 S.pass("core/world/vehicles")

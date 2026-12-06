@@ -35,7 +35,7 @@ function Storage.vehiclePart(part, openable)
             or id == "SeatMiddleRight" or id == "SeatRearLeft" or id == "SeatRearRight" then
         local seat = part:getContainerSeatNumber()
         if seat < 0 or not part:getInventoryItem() then return nil end
-        local door = vehicle:getPassengerDoor(seat)
+        local door = Vehicles.passengerDoor(vehicle, seat)
         if not door and vehicle:getPartById("DoorFrontLeft") then return nil end
         if closed(door, true) then
             if not openable then return nil end

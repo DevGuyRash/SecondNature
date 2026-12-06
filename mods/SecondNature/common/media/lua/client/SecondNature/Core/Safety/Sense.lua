@@ -8,6 +8,7 @@
 -- throwables, the survivor's character table, recoil and strike timing, building entries) are not here: they are in
 -- Defense/Readers.lua (building entries move to World/Access when that lands).
 
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
@@ -127,7 +128,7 @@ function Sense.vehicle(player)
     local out = { obj = car, seat = seat, driver = car:isDriver(player), stopped = car:isStopped(),
         engine = car:isEngineRunning(), area = car:getPassengerArea(seat), blocked = car:isExitBlocked(player, seat),
         lore = Sense.lore() }
-    local door = car:getPassengerDoor(seat)
+    local door = Vehicles.passengerDoor(car, seat)
     if door and door:getDoor() then
         if not door:getInventoryItem() or Access.open(door:getDoor()) then
             out.exposed = true

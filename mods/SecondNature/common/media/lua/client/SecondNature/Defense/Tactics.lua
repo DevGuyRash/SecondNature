@@ -14,6 +14,7 @@ local Journal = require "SecondNature/Defense/Journal"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local Access = require "SecondNature/Core/World/Access"
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Rules = require "SecondNature/Core/Safety/Rules"
 local Model = require "SecondNature/Core/Safety/Model"
 local Assess = require "SecondNature/Core/Safety/Assess"
@@ -1650,7 +1651,7 @@ function Tactics.carStep(ctl, player, snap, s, t)
                 -- open, and out by it.)
                 local car = player:getVehicle()
                 ISTimedActionQueue.add(ISSwitchVehicleSeat:new(player, exit.seat))
-                local door = car:getPassengerDoor(exit.seat)
+                local door = Vehicles.passengerDoor(car, exit.seat)
                 if door and door:getDoor() and Access.open(door:getDoor()) then
                     ISTimedActionQueue.add(ISCloseVehicleDoor:new(player, car, door))
                 end

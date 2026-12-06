@@ -274,17 +274,12 @@ end
 -- nil and why. No engine, no entering; the game's alarm sounds when an alarmed car that has not been
 -- entered is opened without its key, and a locked door opens only to the key.
 function Outdoors.vehicleOpening(player, vehicle, door)
-    local leaf = Safe.call(door, "getDoor")
-    if not leaf then return nil, "it has no door" end
-    local hasKey = Vehicles.hasKey(player, vehicle)
-    if Safe.call(vehicle, "isAlarmed") == true and Safe.call(vehicle, "isPreviouslyEntered") ~= true
-            and not hasKey and Safe.call(vehicle, "isKeysInIgnition") ~= true then
-        return nil, "its alarm would sound"
-    end
-    -- The game locks a trunk through its door part (ISVehicleMenu.onToggleTrunkLocked): the part's own state.
-    local locked = Access.locked(leaf)
-    if locked and not hasKey then return nil, "it is locked and the survivor has no key to it" end
-    return {door = door, unlock = locked}
+    -- (The sequence is World/Vehicles'; what is Autopilot's is the policy: it gives up on an alarm, and opens a locked door only
+    -- to a key it carries.)
+    return Vehicles.opening(player, vehicle, door, {refuseAlarm = true, unlockable = function(car, part, who)
+        if Vehicles.hasKey(who, car) then return true end
+        return false, "it is locked and the survivor has no key to it"
+    end})
 end
 
 -- Whether the mod's own door and car actions may be queued: only where whatever builds them has them. A single-player
@@ -307,12 +302,9 @@ local function actionClass(mine, stock) return Outdoors.sharedActions() and mine
 function Outdoors.openActions(player, vehicle, door)
     local opening = Outdoors.vehicleOpening(player, vehicle, door)
     if not opening then return nil end
-    local actions = {}
-    local unlock = actionClass(SNUnlockVehicleDoor, ISUnlockVehicleDoor) or ISUnlockVehicleDoor
-    local open = actionClass(SNOpenVehicleDoor, ISOpenVehicleDoor) or ISOpenVehicleDoor
-    if opening.unlock and unlock then actions[#actions + 1] = unlock:new(player, door) end
-    if open then actions[#actions + 1] = open:new(player, vehicle, door) end
-    return actions
+    return Vehicles.openActions(player, vehicle, opening, {
+        unlock = actionClass(SNUnlockVehicleDoor, ISUnlockVehicleDoor) or ISUnlockVehicleDoor,
+        open = actionClass(SNOpenVehicleDoor, ISOpenVehicleDoor) or ISOpenVehicleDoor})
 end
 
 -- ----------------------------------------------------------------- the doors

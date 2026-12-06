@@ -442,11 +442,11 @@ local function approachAccess(self, state, container, arrivedPhase)
     local doorPart = Vehicles.accessDoor(vehicle, part)
     if doorPart and doorPart:getInventoryItem() and doorPart:getDoor() then
         local door = doorPart:getDoor()
-        if door:isLocked() then
-            if not vehicle:canUnlockDoor(doorPart, self.player) then return nil, "The vehicle is locked", "locked" end
-            return unlock(self, state, vehicle, doorPart, "access")
-        end
-        if not door:isOpen() then
+        -- (The sequence is World/Vehicles'; Logistics' policy is the game's own rule for who may unlock.)
+        local opening = Vehicles.opening(self.player, vehicle, doorPart)
+        if not opening then return nil, "The vehicle is locked", "locked" end
+        if opening.unlock then return unlock(self, state, vehicle, doorPart, "access") end
+        if opening.open then
             return submit(self, state, ISOpenVehicleDoor:new(self.player, vehicle, doorPart),
                 function() return door:isOpen() end, "access")
         end
@@ -463,7 +463,7 @@ local function vehicleChanged(self, state)
 end
 
 local function driverDoor(vehicle)
-    local part = vehicle:getPassengerDoor(0)
+    local part = Vehicles.passengerDoor(vehicle, 0)
     return part and part:getInventoryItem() and part:getDoor() and part or nil
 end
 
@@ -547,7 +547,7 @@ local function vehicleStep(self, state)
             return nil, "The driver seat is occupied, removed, or blocked"
         end
         local part = driverDoor(vehicle)
-        if part and part:getDoor():isLocked() and not vehicle:canUnlockDoor(part, self.player) then
+        if part and not Vehicles.opening(self.player, vehicle, part) then
             return nil, "The driver door is locked and you cannot unlock it"
         end
         local primary, secondary = self.player:getPrimaryHandItem(), self.player:getSecondaryHandItem()
@@ -560,10 +560,9 @@ local function vehicleStep(self, state)
         return submitPath(self, state, action, function() return state.pathArrived end, "driverUnlock")
     elseif state.phase == "driverUnlock" then
         local part = driverDoor(vehicle)
-        if part and part:getDoor():isLocked() then
-            if not vehicle:canUnlockDoor(part, self.player) then return nil, "You cannot unlock the driver door" end
-            return unlock(self, state, vehicle, part, "driverOpen")
-        end
+        local opening = part and Vehicles.opening(self.player, vehicle, part)
+        if part and not opening then return nil, "You cannot unlock the driver door" end
+        if opening and opening.unlock then return unlock(self, state, vehicle, part, "driverOpen") end
         state.phase = "driverOpen"
     elseif state.phase == "driverOpen" then
         return openDriverDoor(self, state, "enter")
@@ -582,7 +581,7 @@ local function vehicleStep(self, state)
         if vehicle:isAnyDoorLocked() then
             state.op.unlocked = state.op.unlocked or {}
             for seat = 0, vehicle:getMaxPassengers() - 1 do
-                local part = vehicle:getPassengerDoor(seat)
+                local part = Vehicles.passengerDoor(vehicle, seat)
                 if part and part:getDoor() and part:getDoor():isLocked() then
                     table.insert(state.op.unlocked, {vehicle = vehicle, partId = part:getId()})
                 end

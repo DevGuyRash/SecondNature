@@ -14,9 +14,20 @@
 --   Vehicles.accessDoor(vehicle, part)    -> the door part a storage part is reached through (its seat's door, the glove box's, the
 --                                            trunk's, or the part itself when it has a door), or nil
 --   Vehicles.hasKey(character, vehicle)   -> whether the character carries a key to it
+--   Vehicles.passengerDoor(vehicle, seat) -> the door part of a seat
+--   Vehicles.opening(character, vehicle, doorPart, policy) -> { door, unlock, open } (what stands between a character beside the car and
+--                                            the storage behind that door: unlock it first, open it), or nil and why. The sequence is
+--                                            the game's: a door that is locked is unlocked, one that is shut is opened. Policy, which is
+--                                            each module's own: `policy.unlockable(vehicle, doorPart, character)` -> true, or false and
+--                                            why (default: the game's rule, vehicle:canUnlockDoor; Autopilot's is a carried key), and
+--                                            `policy.refuseAlarm` (an alarmed car not entered before would sound when opened without
+--                                            its key: Autopilot gives up there, Logistics goes on)
+--   Vehicles.openActions(character, vehicle, opening, classes) -> the timed actions of that opening, in order (`classes.unlock`,
+--                                            `classes.open`: the stock classes, or the mod's own where the server builds them too)
 local Num = require "SecondNature/Core/Lang/Num"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Places = require "SecondNature/Core/World/Places"
+local Access = require "SecondNature/Core/World/Access"
 
 local Vehicles = {}
 local call = Safe.call
@@ -119,7 +130,7 @@ end
 
 function Vehicles.accessDoor(vehicle, part)
     local seat = part:getContainerSeatNumber()
-    if seat >= 0 then return vehicle:getPassengerDoor(seat) end
+    if seat >= 0 then return Vehicles.passengerDoor(vehicle, seat) end
     local id = part:getId()
     if id == "GloveBox" then return vehicle:getPartById("DoorFrontRight") end
     if id == "TruckBed" then return Vehicles.trunkDoor(vehicle) end
@@ -131,6 +142,39 @@ function Vehicles.hasKey(character, vehicle)
     local id = Num.of(call(vehicle, "getKeyId"))
     local inventory = call(character, "getInventory")
     return id ~= nil and call(inventory, "haveThisKeyId", id) ~= nil
+end
+
+function Vehicles.passengerDoor(vehicle, seat) return vehicle:getPassengerDoor(seat) end
+
+function Vehicles.alarmWouldSound(character, vehicle)
+    return call(vehicle, "isAlarmed") == true and call(vehicle, "isPreviouslyEntered") ~= true
+        and not Vehicles.hasKey(character, vehicle) and call(vehicle, "isKeysInIgnition") ~= true
+end
+
+local function gameRule(vehicle, doorPart, character)
+    if call(vehicle, "canUnlockDoor", doorPart, character) == true then return true end
+    return false, "locked"
+end
+
+function Vehicles.opening(character, vehicle, doorPart, policy)
+    policy = policy or {}
+    local leaf = call(doorPart, "getDoor")
+    if not leaf then return nil, "it has no door" end
+    if policy.refuseAlarm and Vehicles.alarmWouldSound(character, vehicle) then return nil, "its alarm would sound" end
+    -- The game locks a trunk through its door part (ISVehicleMenu.onToggleTrunkLocked): the part's own state.
+    local locked = Access.locked(leaf)
+    if locked then
+        local can, why = (policy.unlockable or gameRule)(vehicle, doorPart, character)
+        if not can then return nil, why or "locked" end
+    end
+    return { door = doorPart, unlock = locked, open = not Access.open(leaf) }
+end
+
+function Vehicles.openActions(character, vehicle, opening, classes)
+    local actions = {}
+    if opening.unlock and classes.unlock then actions[#actions + 1] = classes.unlock:new(character, opening.door) end
+    if classes.open then actions[#actions + 1] = classes.open:new(character, vehicle, opening.door) end
+    return actions
 end
 
 return Vehicles

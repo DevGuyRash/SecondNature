@@ -204,16 +204,6 @@ test("a cell named twice in the list of cells is read once, so its containers ar
     Memory.LIMIT = savedLimit
 end)
 
-test("the days are put in order whatever order they come in", function()
-    -- Worked out by hand: the same numbers, smallest first.
-    eq(table.concat(Memory.ascending({ 5, 3, 9, 1, 1, 7 }), ","), "1,1,3,5,7,9")
-    eq(table.concat(Memory.ascending({}), ","), "")
-    local up, down = {}, {}
-    for i = 1, 1000 do up[i], down[i] = i, 1001 - i end
-    local a, b = Memory.ascending(up), Memory.ascending(down)
-    for i = 1, 1000 do eq(a[i], i) eq(b[i], i) end
-end)
-
 test("a container whose hour is not a number the tidy can put on a day is not let go, and does not stop it", function()
     fresh()
     Memory.LIMIT = 2

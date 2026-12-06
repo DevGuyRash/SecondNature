@@ -90,11 +90,7 @@ local function lineValue(part, row)
     return row
 end
 local function line(part, row) return Json.encode(lineValue(part, row)) end
-local function shallow(t)
-    local c = {}
-    for k, v in pairs(t) do c[k] = v end
-    return c
-end
+local shallow = Tables.shallow
 -- A row as it is now, to be turned into its line later: the row's own fields, and for a vehicle the cargo map and
 -- the records in it (the only tables inside a row that are changed in place; items and the rest are put in place whole).
 local function copyOf(part, row)
@@ -1331,29 +1327,6 @@ end
 -- was counted is not let go by that run.
 Memory.TIDY_DROP = 12
 
--- Numbers in order, by merging runs that double in length (no recursion, n log n whatever the order they come in: the game's
--- table.sort is a quicksort on the first element, n squared on a list already in order, as the days of a table can come).
-local function ascending(list)
-    local n, width, from, to = #list, 1, list, {}
-    while width < n do
-        local i = 1
-        while i <= n do
-            local mid, last = math.min(i + width, n + 1), math.min(i + 2 * width, n + 1)
-            local a, b, k = i, mid, i
-            while a < mid and b < last do
-                if from[a] <= from[b] then to[k] = from[a] a = a + 1 else to[k] = from[b] b = b + 1 end
-                k = k + 1
-            end
-            while a < mid do to[k] = from[a] a, k = a + 1, k + 1 end
-            while b < last do to[k] = from[b] b, k = b + 1, k + 1 end
-            i = i + 2 * width
-        end
-        from, to = to, from
-        width = width * 2
-    end
-    return from
-end
-Memory.ascending = ascending -- the tests read it
 
 function Memory.tidyJob()
     local excess = Memory.total - Memory.LIMIT
@@ -1435,7 +1408,7 @@ function Memory.tidyJob()
                 for day = low, high do if byDay[day] then days[#days + 1] = day end end
             else
                 for day in pairs(byDay) do days[#days + 1] = day end
-                days = ascending(days)
+                days = Sort.sort(days, Sort.lower, nil)
             end
             return false
         end

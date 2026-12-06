@@ -49,7 +49,7 @@ All of it is on the client, under `Zomboid/Lua/SecondNature/logistics/`, through
 |---|---|
 | `categories` | the player's own item categories (global, shared by every world and survivor) |
 | `<world key>/<player key>/state` | labels on items, kept items and kinds, the remembered vehicle, the loot list, the put-away trip |
-| `memory/<world key>/<player key>` | what the player set on containers, the core's `World/Memory` user records: labels, vehicle part names and fill order, remembered trash cans (version 1 of the state file held them itself; the first session takes them over) |
+| `memory/<world key>/<player key>` | what the player set on containers, the core's `World/Memory` user records: labels, vehicle part names and fill order, remembered trash cans |
 | `<world key>/<player key>/setups` | saved job setups and presets, and the last job |
 | `<world key>/<player key>/recovery` | personal-gear receipts left by a clean-up |
 | `window-<player number>` | where the Logistics window was left |

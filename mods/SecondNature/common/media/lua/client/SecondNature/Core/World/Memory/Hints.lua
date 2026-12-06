@@ -6,6 +6,7 @@
 local Wants = require "SecondNature/Core/Items/Wants"
 local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Num = require "SecondNature/Core/Lang/Num"
 local Hints = { PROV = "hint" }
 local MAX_PER_KIND, MAX_ORIGINS, TTL_MS = 4, 4, 2*60*60*1000
 local fixtures = {restroom=true, hygiene=true, water=true}
@@ -13,9 +14,8 @@ local supplies = {literature=true, food=true, pain=true, water=true}
 -- A registered want (Wants.lua) is a supply kind like the rest.
 local function isSupply(kind) return supplies[kind] == true or Wants.get(kind) ~= nil end
 
-local function finite(n)
-    return type(n) == "number" and n == n and math.abs(n) < math.huge
-end
+-- (Times are milliseconds of the clock, past Num.LIMIT: only NaN and infinity are not readings.)
+local function finite(n) return Num.finite(n, -math.huge, math.huge) end
 
 local function static(target,kind)
     if type(target) ~= "table" or not target.object or not target.square
@@ -117,7 +117,7 @@ function Hints.liveStorage(target)
     return ok and result==true
 end
 
-local function coordinate(n) return finite(n) and math.floor(n) == n end
+local function coordinate(n) return Num.integer(n, -math.huge, math.huge) end
 
 local function originIs(t,x,y,z) return t.x == x and t.y == y and t.z == z end
 

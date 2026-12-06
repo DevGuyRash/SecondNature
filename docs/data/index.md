@@ -35,7 +35,7 @@ Files under `Zomboid/Lua/SecondNature/logistics/` (each `Store` file is two copi
 | File | What | Owner |
 |---|---|---|
 | `categories` | the player's item categories (`categories`, `nextId`) | none (shared by every world) |
-| `<world key>/<player key>/state` | `itemLabels`, `keep`, `keepTypes`, `vehicle`, `checklist` (the loot list), `trip` (version 2; version 1 also held the three fields now in `memory/`, and a session takes them over once) | `Owner.world()` and `Owner.player(character)`: labels and setups outlive a survivor |
+| `<world key>/<player key>/state` | `itemLabels`, `keep`, `keepTypes`, `vehicle`, `checklist` (the loot list), `trip` (the container fields are in `memory/`) | `Owner.world()` and `Owner.player(character)`: labels and setups outlive a survivor |
 | `memory/<world key>/<player key>` (in the core's own folder, `Zomboid/Lua/SecondNature/memory/`) | the player's records of containers (`World/Memory/User`, provenance `user`, `{ v = 1 }` through `Core/Data/Schema`): `labels` (`containerLabels` of the old state), `details` (`storage`: the name and fill order of a container) and `bins` (`trash`: remembered bins and their capacity), each by container key | the same |
 | `<world key>/<player key>/setups` | saved job setups and presets (at most 32) and the last job | the same |
 | `<world key>/<player key>/recovery` | the receipts of personal gear a clean-up left staged | the same |

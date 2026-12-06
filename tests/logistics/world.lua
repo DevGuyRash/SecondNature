@@ -1827,6 +1827,133 @@ case("consumption vehicle storage uses the exact native part access gate", funct
     equal(f.world:consumptionSource(food, storage), nil)
 end)
 
+-- Characterization of the scan (written before it moved into Items/Find; the expected values are worked out by hand from each
+-- fixture): what is read, in what order, under what budget, and what the player's safehouse rules and a body's state leave out.
+local function room_of(squareList, definition, native)
+    for _, value in ipairs(squareList) do value.room, value.building = native, definition end
+end
+
+case("An area scan reads the squares nearest the player first, each source before the items on the floor of its square", function(f)
+    for x = 1, 8 do f.square(x, 0) end
+    for _, x in ipairs({7, 2, 4}) do
+        local at = f.squares[x .. ":0:0"]
+        f.item(f.crate(at, "crate" .. x), "Item" .. x)
+        local ground = f.item(nil, "Floor" .. x)
+        local world = {getItem = function() return ground end}
+        ground.world = world
+        at.ground[1] = world
+    end
+    f.player.location = f.origin
+    local scan = assert(f.world:scan({scope = "area", area = {x1 = 1, x2 = 8, y1 = 0, y2 = 0, z = 0}}))
+    -- Squares 2, 4 and 7 lie 2, 4 and 7 tiles from (0,0): that is the order of the sources and of their items.
+    local order = {}
+    for _, record in ipairs(scan.items) do order[#order + 1] = record.itemName end
+    equal(table.concat(order, ","), "Item2,Floor2,Item4,Floor4,Item7,Floor7")
+    local sources = {}
+    for _, source in ipairs(scan.sources) do sources[#sources + 1] = source.parent.sprite end
+    equal(table.concat(sources, ","), "crate2,crate4,crate7")
+    equal(scan.survey, nil, "the whole strip was read")
+end)
+
+case("A building scan reads sixty-four sections of the plan and leaves the rest to the walk", function(f)
+    local definition, native, room = building()
+    -- A room 128 x 40: 16 x 5 sections of 8 x 8, 80 in all; the plan holds 4096 squares, 64 sections.
+    local value, attach = room("long hall", 0, 0, 0, 128, 40)
+    local tiles = {}
+    for y = 0, 39 do for x = 0, 127 do
+        local at = f.squares[x .. ":" .. y .. ":0"] or f.square(x, y)
+        tiles[#tiles + 1] = at
+        attach(at)
+    end end
+    for sx = 0, 15 do for sy = 0, 4 do f.item(f.crate(f.squares[(sx * 8) .. ":" .. (sy * 8) .. ":0"], "c" .. sx .. "_" .. sy), "I" .. sx .. "_" .. sy) end end
+    f.player.location = f.squares["0:0:0"]
+    local scan = assert(f.world:scan({scope = "building"}))
+    local read = 0
+    for _, source in ipairs(scan.sources) do if source.parent and source.parent.sprite:find("^c%d") then read = read + 1 end end
+    equal(read, 64, "sixty-four sections of sixty-four squares")
+    equal(scan.survey:status().sectionsUnsearched, 0)
+    assert(not scan.survey.complete, "sixteen sections are left")
+    -- The nearest section is read, the farthest (the last column and row) is not.
+    local names = {}
+    for _, source in ipairs(scan.sources) do names[source.parent.sprite] = true end
+    assert(names["c0_0"] and not names["c15_4"])
+end)
+
+case("A scan reads a body's pockets, an animal's too, and never a body that is about to get up or is only playing dead", function(f)
+    local at = f.square(3, 0)
+    local function body(name, fields)
+        local pockets = f.container("body", nil)
+        local value = {name = name, container = pockets, square = at}
+        function value:getContainer() return self.container end
+        function value:getSquare() return self.square end
+        function value:getContainerIndex(candidate) return candidate == self.container and 0 or -1 end
+        function value:getContainerByIndex(index) if index == 0 then return self.container end end
+        function value:getStaticMovingObjectIndex() return 0 end
+        function value:isAnimal() return fields.animal == true end
+        function value:isFakeDead() return fields.fake == true end
+        function value:getReanimateTime() return fields.rising or -1 end
+        pockets.parent = value
+        f.item(pockets, name .. "Pocket")
+        at.corpses[#at.corpses + 1] = value
+        return value
+    end
+    body("human", {}); body("animal", {animal = true}); body("fake", {fake = true}); body("rising", {rising = 3})
+    local previous = instanceof
+    instanceof = function(object, class) return class == "IsoDeadBody" and type(object) == "table" and object.isAnimal ~= nil end
+    local scan = assert(f.world:scan({scope = "area", area = {x1 = 3, x2 = 3, y1 = 0, y2 = 0, z = 0}}))
+    instanceof = previous
+    local order = {}
+    for _, record in ipairs(scan.items) do order[#order + 1] = record.itemName end
+    table.sort(order)
+    equal(table.concat(order, ","), "animalPocket,humanPocket")
+end)
+
+case("A reach scan lists the floor of the squares it can touch, its own first, never through a wall", function(f)
+    local function ground(at, name)
+        local thing = f.item(nil, name)
+        thing.world = {getItem = function() return thing end}
+        at.ground[#at.ground + 1] = thing.world
+    end
+    ground(f.origin, "Here")
+    ground(f.square(1, 0), "East")
+    ground(f.square(-1, 0), "Walled")
+    f.squares["-1:0:0"].beyondWall = true
+    f.origin.canReachTo = function(_, other) return not other.beyondWall and math.abs(other.x) <= 1 and math.abs(other.y) <= 1 end
+    ground(f.square(1, 1), "Diagonal")
+    ground(f.square(2, 0), "TooFar")
+    local scan = assert(f.world:scan({scope = "reach"}))
+    local order = {}
+    for _, record in ipairs(scan.items) do order[#order + 1] = record.itemName end
+    -- (0,0), then the squares one away, nearest first (the order of their distances: 1 for East, 2 for Diagonal): the carried
+    -- bags and the loot pane's own containers come first, and are the same four crates and the carried items of the fixture.
+    local floorOnly = {}
+    for _, name in ipairs(order) do if name == "Here" or name == "East" or name == "Diagonal" then floorOnly[#floorOnly + 1] = name end end
+    equal(table.concat(floorOnly, ","), "Here,East,Diagonal")
+    for _, name in ipairs(order) do assert(name ~= "Walled" and name ~= "TooFar", name .. " is out of reach") end
+end)
+
+case("A scan leaves out what the safehouse rules refuse: a square's sources and its floor, with a warning", function(f)
+    -- (A section with a square the rules refuse is left whole: the strip is two sections of eight squares, x 0..7 and 8..15.)
+    for x = 1, 15 do f.square(x, 0) end
+    local refused = f.squares["12:0:0"]
+    f.item(f.crate(refused, "refused crate"), "RefusedItem")
+    local thing = f.item(nil, "RefusedFloor")
+    thing.world = {getItem = function() return thing end}
+    refused.ground[1] = thing.world
+    local allowed = f.squares["5:0:0"]
+    f.item(f.crate(allowed, "allowed crate"), "AllowedItem")
+    isClient = function() return true end
+    local previous = SafeHouse
+    SafeHouse = {isSafehouseAllowLoot = function(at) return at ~= refused end}
+    local scan = assert(f.world:scan({scope = "area", area = {x1 = 0, x2 = 15, y1 = 0, y2 = 0, z = 0}}))
+    SafeHouse = previous
+    isClient = function() return false end
+    local order = {}
+    for _, record in ipairs(scan.items) do order[#order + 1] = record.itemName end
+    equal(table.concat(order, ","), "Beans,Scrap,Cake,Soup,AllowedItem", "the origin's three crates, then the allowed crate; nothing of the refused square")
+    assert(scan.survey and not scan.survey.complete, "the refused section is left to the walk, which will not read it either")
+end)
+
 ISInventoryWindowControlHandler_TransferSameType = matchingGlobals.rules
 getPlayerLoot, ISInventoryPage, SafeHouse = matchingGlobals.loot, matchingGlobals.inventoryPage, matchingGlobals.safeHouse
 getCell, instanceof, isClient = saved.getCell, saved.instanceof, saved.isClient

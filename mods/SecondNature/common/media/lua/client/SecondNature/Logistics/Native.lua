@@ -14,6 +14,7 @@ require "TimedActions/ISClothingExtraAction"
 require "TimedActions/ISEquipWeaponAction"
 require "TimedActions/ISUnequipAction"
 
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Carry = require "SecondNature/Logistics/Carry"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
@@ -436,18 +437,9 @@ local function approachAccess(self, state, container, arrivedPhase)
     if not part then return nil, "The container is no longer reachable" end
     local vehicle = part:getVehicle()
     if not vehicle:isStopped() then return nil, "The selected vehicle must remain parked" end
-    local doorPart
     local seat = part:getContainerSeatNumber()
-    if seat >= 0 then
-        if vehicle:getCharacter(seat) then return nil, "The destination seat is occupied" end
-        doorPart = vehicle:getPassengerDoor(seat)
-    elseif part:getId() == "GloveBox" then
-        doorPart = vehicle:getPartById("DoorFrontRight")
-    elseif part:getId() == "TruckBed" then
-        doorPart = vehicle:getPartById("TrunkDoor") or vehicle:getPartById("DoorRear") or vehicle:getPartById("TrunkDoorOpened")
-    elseif part:getDoor() then
-        doorPart = part
-    end
+    if seat >= 0 and vehicle:getCharacter(seat) then return nil, "The destination seat is occupied" end
+    local doorPart = Vehicles.accessDoor(vehicle, part)
     if doorPart and doorPart:getInventoryItem() and doorPart:getDoor() then
         local door = doorPart:getDoor()
         if door:isLocked() then
@@ -536,11 +528,7 @@ local function vehicleStep(self, state)
     if changed then return nil, changed end
     local current = self.player:getVehicle()
     if state.phase == "prepare" then
-        local hasStorage = false
-        for index = 0, vehicle:getPartCount() - 1 do
-            if vehicle:getPartByIndex(index):getItemContainer() then hasStorage = true end
-        end
-        if not hasStorage then return nil, "The selected vehicle has no item storage" end
+        if #Vehicles.storage(vehicle) == 0 then return nil, "The selected vehicle has no item storage" end
         if state.op.relock then
             local accepted, reason = relockStep(self, state)
             if accepted or reason ~= "seat" then return accepted, reason end
@@ -604,7 +592,7 @@ local function vehicleStep(self, state)
         end
         state.phase = "unlockTrunk"
     elseif state.phase == "unlockTrunk" then
-        local part = vehicle:getPartById("TrunkDoor") or vehicle:getPartById("DoorRear") or vehicle:getPartById("TrunkDoorOpened")
+        local part = Vehicles.trunkDoor(vehicle)
         if part and part:getDoor() and part:getDoor():isLocked() then
             return unlock(self, state, vehicle, part, "restore")
         end

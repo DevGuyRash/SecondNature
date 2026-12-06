@@ -12,6 +12,7 @@ local Danger = require "SecondNature/Core/Safety/Danger"
 local Body = require "SecondNature/Core/Body/Body"
 local Places = require "SecondNature/Core/World/Places"
 local Access = require "SecondNature/Core/World/Access"
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Geom = require "SecondNature/Core/Lang/Geom"
@@ -229,35 +230,6 @@ end
 
 -- ------------------------------------------------------------------ vehicles
 
--- Every loaded vehicle for which near(vehicle, square) says yes, from the game's own list.
-function Outdoors.vehicles(player, near)
-    local cell = getCell and getCell()
-    local iterator = Safe.call(Safe.call(cell, "getVehicles"), "iterator")
-    local found, seen = {}, 0
-    while iterator and Safe.call(iterator, "hasNext") == true and seen < 400 do
-        seen = seen + 1
-        local vehicle = Safe.call(iterator, "next")
-        local square = vehicle and Safe.call(vehicle, "getSquare")
-        if square and near(vehicle, square) then found[#found + 1] = {vehicle = vehicle, square = square} end
-    end
-    return found
-end
-
--- The squares a vehicle's storage is reached from: one per storage area, and its own.
-function Outdoors.vehicleTiles(vehicle)
-    local tiles = {Safe.call(vehicle, "getSquare")}
-    local count = Num.of(Safe.call(vehicle, "getPartCount")) or 0
-    for index = 0, count - 1 do
-        local part = Safe.call(vehicle, "getPartByIndex", index)
-        if part and Safe.call(part, "getItemContainer") then
-            local area = Safe.call(part, "getArea")
-            local square = area and Safe.call(vehicle, "getSquareForArea", area)
-            if square then tiles[#tiles + 1] = square end
-        end
-    end
-    return tiles
-end
-
 -- Vehicles standing outside the place, within `distance` tiles of its doors. A car inside it (a garage) is an
 -- indoor target and is read with the rooms. "Whole rooms and vehicles": a car counts when any of its tiles is
 -- that near and all of it is read; "exact tiles": only its storage within the distance is.
@@ -268,14 +240,14 @@ function Outdoors.vehiclesByDoors(player, scope, distance, area)
         local door, away = Places.nearestDoor(place, tile:getX(), tile:getY())
         return door ~= nil and away <= distance and tile:getZ() == door.z
     end
-    local found = Outdoors.vehicles(player, function(vehicle, square)
+    local found = Vehicles.near(function(vehicle, square)
         local room = Safe.call(square, "getRoom")
         local def = room and Safe.call(room, "getRoomDef")
         if def and place.byDef[def] then return false end
         -- A car well beyond a car's length from the reach is not worth reading the parts of.
         local _, centre = Places.nearestDoor(place, square:getX(), square:getY())
         if not centre or centre > distance + 8 then return false end
-        for _, tile in ipairs(Outdoors.vehicleTiles(vehicle)) do
+        for _, tile in ipairs(Vehicles.tiles(vehicle)) do
             if near(tile) then return true end
         end
         return false
@@ -288,8 +260,8 @@ end
 -- that is inside the circle (car.within), whatever the car's middle is.
 function Outdoors.vehiclesNear(player, x, y, z, radius, area)
     local function inside(tile) return tile:getZ() == z and Geom.dist2(x, y, tile:getX(), tile:getY()) <= radius * radius end
-    local found = Outdoors.vehicles(player, function(vehicle, square)
-        for _, tile in ipairs(Outdoors.vehicleTiles(vehicle)) do
+    local found = Vehicles.near(function(vehicle, square)
+        for _, tile in ipairs(Vehicles.tiles(vehicle)) do
             if inside(tile) then return true end
         end
         return false
@@ -298,19 +270,13 @@ function Outdoors.vehiclesNear(player, x, y, z, radius, area)
     return found
 end
 
-local function keyFor(player, vehicle)
-    local id = Num.of(Safe.call(vehicle, "getKeyId"))
-    local inventory = Safe.call(player, "getInventory")
-    return id ~= nil and Safe.call(inventory, "haveThisKeyId", id) ~= nil
-end
-
 -- May the closed door in front of a vehicle's storage be opened, from beside the car? {door, unlock}, or
 -- nil and why. No engine, no entering; the game's alarm sounds when an alarmed car that has not been
 -- entered is opened without its key, and a locked door opens only to the key.
 function Outdoors.vehicleOpening(player, vehicle, door)
     local leaf = Safe.call(door, "getDoor")
     if not leaf then return nil, "it has no door" end
-    local hasKey = keyFor(player, vehicle)
+    local hasKey = Vehicles.hasKey(player, vehicle)
     if Safe.call(vehicle, "isAlarmed") == true and Safe.call(vehicle, "isPreviouslyEntered") ~= true
             and not hasKey and Safe.call(vehicle, "isKeysInIgnition") ~= true then
         return nil, "its alarm would sound"
@@ -644,7 +610,7 @@ end
 -- save), with the door part there. nil, and whether the ground it stood on is loaded.
 local function findCar(entry)
     local found, best
-    Outdoors.vehicles(nil, function(vehicle, square)
+    Vehicles.near(function(vehicle, square)
         if Safe.call(vehicle, "getScriptName") == entry.script and square:getZ() == entry.z
                 and math.abs(square:getX() - entry.x) <= 4 and math.abs(square:getY() - entry.y) <= 4
                 and Safe.call(vehicle, "getPartById", entry.door) then

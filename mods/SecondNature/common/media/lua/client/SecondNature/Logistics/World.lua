@@ -1,3 +1,4 @@
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Catalog = require "SecondNature/Logistics/Catalog"
 local Places = require "SecondNature/Core/World/Places"
 local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
@@ -72,8 +73,8 @@ local function squareKey(point)
 end
 local function squareId(square) return squareKey(position(square)) end
 
-local loaded = ContainerKey.loaded
-local vehicleIdentity, spriteName, isBag = ContainerKey.vehicleIdentity, ContainerKey.spriteName, ContainerKey.isBag
+local loaded = Places.loaded
+local vehicleIdentity, spriteName, isBag = Vehicles.identity, ContainerKey.spriteName, ContainerKey.isBag
 
 -- Logistics reads and touches what the loot window's rule allows.
 local function permitted(player, square) return Find.permitted(player, square, "loot") end
@@ -352,7 +353,7 @@ function World:square(container) return ContainerKey.square(container, self.play
 function World:valid(container) return ContainerKey.valid(self.player, container) end
 
 function World:_rawKey(container)
-    if self.passing then self.identities = self.identities or ContainerKey.vehicles() end
+    if self.passing then self.identities = self.identities or Vehicles.identities() end
     return ContainerKey.of(self.player, container, {identities = self.passing and self.identities or nil})
 end
 
@@ -836,15 +837,15 @@ function World:_discover()
         observeTiles(self, Find.rect(x - DISCOVERY_RADIUS, y - DISCOVERY_RADIUS, x + DISCOVERY_RADIUS + 1, y + DISCOVERY_RADIUS + 1, level), playerNum)
     end
     local away
-    for _, vehicle in ipairs(ContainerKey.liveVehicles() or {}) do
+    for _, vehicle in ipairs(Vehicles.loaded() or {}) do
         local square = call(vehicle, "getSquare")
         if permitted(self.player, square) and call(square, "isSeen", playerNum) == true then
             away = away or Find.distance(self.player)
             local nearby = away(square) <= DISCOVERY_RADIUS * DISCOVERY_RADIUS
             if nearby then self:_observeVehicle(vehicle) end
-            for index = 0, (call(vehicle, "getPartCount") or 0) - 1 do
-                local container = call(call(vehicle, "getPartByIndex", index), "getItemContainer")
-                local key = container and self:_rawKey(container)
+            for _, storage in ipairs(Vehicles.storage(vehicle)) do
+                local container = storage.container
+                local key = self:_rawKey(container)
                 if key and (nearby or self.state.containerLabels[key] ~= nil) then self:_observe(container, nearby and vehicle) end
             end
         end
@@ -978,7 +979,7 @@ function World:rememberVehicle(vehicle)
     local id = call(vehicle, "getId")
     local keyId, script = vehicleIdentity(vehicle)
     if not nativeInteger(id) or not keyId then return nil, "Vehicle has no usable native key identity" end
-    local resolved, err = ContainerKey.vehicle(keyId, script, vehicle)
+    local resolved, err = Vehicles.find(keyId, script, vehicle)
     if resolved ~= vehicle then return nil, err end
     local point = position(call(vehicle, "getSquare"))
     if not point then return nil, "Vehicle is not in a loaded square" end
@@ -997,7 +998,7 @@ function World:vehicle()
     if type(remembered) ~= "table" or not nativeInteger(remembered.id) or not nativeInteger(remembered.keyId) or remembered.keyId < 0
         or type(remembered.script) ~= "string" then return nil, "Remember this vehicle again to confirm its native identity" end
     local hint = getVehicleById and getVehicleById(remembered.id) or self.vehicles[tostring(remembered.id)]
-    local vehicle, err = ContainerKey.vehicle(remembered.keyId, remembered.script, hint)
+    local vehicle, err = Vehicles.find(remembered.keyId, remembered.script, hint)
     if not vehicle then return nil, err end
     local point, id = position(call(vehicle, "getSquare")), call(vehicle, "getId")
     if not nativeInteger(id) then return nil, "Vehicle has no usable native network ID" end
@@ -1360,12 +1361,11 @@ function World:destinationPass(request, graph)
         if not vehicle then vehicle, err = self:vehicle() end
         if not vehicle or call(vehicle, "isRemovedFromWorld") == true then return nil, err or "Remember or select a loaded vehicle first" end
         pass.parts = {}
-        for index = 0, (call(vehicle, "getPartCount") or 0) - 1 do
-            local part = call(vehicle, "getPartByIndex", index)
-            local container = call(part, "getItemContainer")
-            if container and call(container, "isOccupiedVehicleSeat") ~= true then
+        for _, storage in ipairs(Vehicles.storage(vehicle)) do
+            local part, container = storage.part, storage.container
+            if call(container, "isOccupiedVehicleSeat") ~= true then
                 local id = tostring(call(part, "getId") or "")
-                pass.parts[#pass.parts + 1] = {container = container, index = index,
+                pass.parts[#pass.parts + 1] = {container = container, index = storage.index,
                     priority = call(part, "isVehicleTrunk") and 0 or (string.sub(id, 1, 4) == "Seat" and 1 or 2)}
             end
         end

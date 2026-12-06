@@ -761,6 +761,12 @@ function Places.warm(character)
     Work.add(job.key, job.step, function() ended(character, job, job.graph) end, function() ended(character, job) end)
 end
 
+-- Whether the square is the one the world has now at its place (a square kept from before an unload is not).
+function Places.loaded(square)
+    if not square or not getCell then return false end
+    return call(getCell(), "getGridSquare", call(square, "getX"), call(square, "getY"), call(square, "getZ")) == square
+end
+
 function Places.forget()
     for _, job in pairs(warming) do Work.cancel(job.key) end
     graphs, answers, warming, settled, big = {}, {}, {}, {}, nil

@@ -1,5 +1,6 @@
 -- Which of a car's storage counts, and behind which door: Autopilot's own rule (it never enters a vehicle; a trunk or seat door
 -- is opened only by Outdoors, from beside the car, under its own rules). Whether storage can be reached is Items/Find's.
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Find = require "SecondNature/Core/Items/Find"
 local Storage = {}
 
@@ -20,8 +21,7 @@ function Storage.vehiclePart(part, openable)
     local id = part:getId()
     if part:isInventoryItemUninstalled() and part:getContainerCapacity() <= 0 then return nil end
     if id == "TruckBed" then
-        local door = vehicle:getPartById("TrunkDoor") or vehicle:getPartById("DoorRear")
-            or vehicle:getPartById("TrunkDoorOpened")
+        local door = Vehicles.trunkDoor(vehicle)
         if closed(door, true) then
             if not openable then return nil end
             shut = door

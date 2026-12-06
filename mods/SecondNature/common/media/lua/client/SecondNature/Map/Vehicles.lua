@@ -1,5 +1,6 @@
 -- Where the player left vehicles, and what driving teaches about pace and fuel.
 local Memory = require "SecondNature/Core/World/Memory"
+local Cars = require "SecondNature/Core/World/Vehicles"
 local Route = require "SecondNature/Map/Route"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
@@ -111,11 +112,7 @@ function Vehicles.read(v)
         if c and (not out.tire or c < out.tire) then out.tire = c end
     end
     local load, read = 0, false
-    for i = 0, v:getPartCount() - 1 do
-        local part = v:getPartByIndex(i)
-        local box = part and part:getItemContainer()
-        if box then load, read = load + box:getContentsWeight(), true end
-    end
+    for _, storage in ipairs(Cars.storage(v)) do load, read = load + storage.container:getContentsWeight(), true end
     out.load = read and load or nil
     return out
 end

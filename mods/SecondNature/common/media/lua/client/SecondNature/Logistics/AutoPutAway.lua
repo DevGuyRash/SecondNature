@@ -1,6 +1,7 @@
 -- Puts away what the player brought home. What left with them stays with them:
 -- only what they did not have when they left, carried or in the vehicle they came
 -- back in, is ever moved, and the first sign of the player doing something stops it.
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Actions = require "SecondNature/Core/Body/Actions"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Body = require "SecondNature/Core/Body/Body"
@@ -102,9 +103,8 @@ end
 
 -- Everything in a vehicle's compartments.
 local function cargoIds(vehicle, ids)
-    for index = 0, vehicle:getPartCount() - 1 do
-        local container = vehicle:getPartByIndex(index):getItemContainer()
-        local items = container and container:getItems()
+    for _, storage in ipairs(Vehicles.storage(vehicle)) do
+        local items = storage.container:getItems()
         for at = 0, (items and items:size() or 0) - 1 do ids[tostring(items:get(at):getID())] = true end
     end
     return ids

@@ -4,6 +4,7 @@
 -- explored, with its contents, as its chunk loads). Indoors the search is the whole
 -- place (every room joined by doors, openings and stairs, on every stair-connected
 -- floor within the settings); outdoors it is the radius around the survivor's floor.
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Consumables = require "SecondNature/Autopilot/Consumables"
 local Find = require "SecondNature/Core/Items/Find"
 local Supplies = require "SecondNature/Autopilot/Supplies"
@@ -161,8 +162,8 @@ local function collector(player, result, wants)
     end
     -- A vehicle's storage, once. within(area): whether a storage area counts (the radius, outdoors).
     local function visitParts(vehicle, square, within)
-        for index = 0, vehicle:getPartCount() - 1 do
-            local part = vehicle:getPartByIndex(index)
+        for _, storage in ipairs(Vehicles.storage(vehicle)) do
+            local part = storage.part
             -- Behind a closed door still counts: it is opened from beside the car, if it may be.
             local eligible, area, shut = Storage.vehiclePart(part, true)
             if eligible and area:getZ() == square:getZ() and Find.permitted(player, area)

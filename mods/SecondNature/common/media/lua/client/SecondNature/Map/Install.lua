@@ -16,7 +16,7 @@ local log = Log.module("map")
 local Install = {}
 
 -- What the game's screens and the module's parts give, required when the module installs (the UI files need the game).
-local Game, Route, Trip, Watch, Vehicles, Memory, Items, World, Picked
+local Game, Route, Trip, Watch, Vehicles, Cars, Memory, Items, World, Picked
 local Select, MapLayer, SearchBox, Dock, TripHud, Actions
 local Menu, Rows, Words
 local bound = false
@@ -28,6 +28,7 @@ local function bind()
     Trip = require "SecondNature/Map/Trip"
     Watch = require "SecondNature/Map/Watch"
     Vehicles = require "SecondNature/Map/Vehicles"
+    Cars = require "SecondNature/Core/World/Vehicles"
     Memory = require "SecondNature/Core/World/Memory"
     Items = require "SecondNature/Map/Items"
     World = require "SecondNature/Core/World/Buildings"
@@ -421,7 +422,7 @@ local function worldContext(playerNum, objects)
     end
     if vehicle then
         local known = Vehicles.find(vehicle)
-        local usable = vehicle:isKeysInIgnition() or vehicle:isHotwired() or player:getInventory():haveThisKeyId(vehicle:getKeyId()) ~= nil
+        local usable = vehicle:isKeysInIgnition() or vehicle:isHotwired() or Cars.hasKey(player, vehicle)
         if (known and known.own) or usable then ctx.vehicle = vehicle end
     end
     return ctx

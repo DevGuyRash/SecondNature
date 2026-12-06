@@ -68,6 +68,7 @@ local function lookInto(buildingDef)
     o.getContainerCount = function() return 1 end
     o.getContainerByIndex = function() return c end
     o.getSquare = function() return sq end
+    o.getContainerIndex, o.getObjectIndex = function() return 0 end, function() return 0 end
     sq.objects[1] = o
     return c
 end

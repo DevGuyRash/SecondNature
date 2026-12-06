@@ -615,6 +615,9 @@ do
         o.getContainerCount = function() return #o.containers end
         o.getContainerByIndex = function(_, i) return o.containers[i + 1] end
         o.getSquare = function() return s end
+        o.getSpriteName = function() return "furn_crate" end
+        o.getContainerIndex = function(_, c2) for i, x in ipairs(o.containers) do if x == c2 then return i - 1 end end return -1 end
+        o.getObjectIndex = function() return 0 end
         local c = { list = {} }
         for _, kind in ipairs(types) do c.list[#c.list + 1] = { getFullType = function() return kind end } end
         c.getType = function() return "crate" end
@@ -665,7 +668,7 @@ do
         look(crate, 10)
         eq(#told, 1, "ten looks, one notice")
         eq(told[1].hits[1].id, "Base.Sledgehammer") eq(told[1].hits[1].n, 2, "both Sledgehammers") eq(#told[1].hits, 1)
-        eq(told[1].key, "60,60,0:crate:0") eq(told[1].pn, 0)
+        eq(told[1].key, "world:60:60:0:#0:furn_crate:0:crate") eq(told[1].pn, 0)
         local line = said('what="on the list, seen here"')
         assert(line, "logged") has(line, "told=true")
         -- The contents change while it is open: not a new visit.

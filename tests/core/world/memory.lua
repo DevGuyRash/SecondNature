@@ -70,35 +70,38 @@ local odd = Memory.find("k9", 9, 9)
 check(odd ~= nil, "the row was read")
 eq(Memory.provenance(odd), "seen", "and it is seen: a file of seen records holds seen records")
 
--- A container's key is where it is and which of its type: "x,y,z:type:n", n counting that type's containers on the square in the
--- order of their objects; a record's container is found by the same count, once its square is loaded.
+-- A container is named as every module names one (Items/ContainerKey): where it is, which object of its sprite on the square
+-- (rank, counted from 0 among objects of that sprite), its slot in the object and its type. A record's container is found by the key.
 local function java(list) return { size = function() return #list end, get = function(_, i) return list[i + 1] end } end
 local function crate(kind)
-    local c = { getType = function() return kind end, getContainingItem = function() return nil end, getVehiclePart = function() return nil end }
-    return c
+    return { getType = function() return kind end, getContainingItem = function() return nil end, getVehiclePart = function() return nil end }
 end
 local first, second, shelf = crate("crate"), crate("crate"), crate("shelf")
 local sq = { getX = function() return 7 end, getY = function() return 8 end, getZ = function() return 1 end }
+local objects = {}
 local function piece(containers)
-    local o = { getSquare = function() return sq end, getContainerCount = function() return #containers end,
-        getContainerByIndex = function(_, i) return containers[i + 1] end }
-    for _, c in ipairs(containers) do c.getParent = function() return o end end
+    local o
+    o = { getSquare = function() return sq end, getContainerCount = function() return #containers end,
+        getContainerByIndex = function(_, i) return containers[i + 1] end, getSpriteName = function() return "furn_a" end,
+        getObjectIndex = function() for i, x in ipairs(objects) do if x == o then return i - 1 end end return -1 end,
+        getContainerIndex = function(_, c) for i, x in ipairs(containers) do if x == c then return i - 1 end end return -1 end }
+    for _, c in ipairs(containers) do c.getParent = function() return o end c.getSourceGrid = function() return sq end end
     return o
 end
-local objects = { piece({ first, shelf }), piece({ second }) }
+objects[1], objects[2] = piece({ first, shelf }), piece({ second })
 sq.getObjects = function() return java(objects) end
 instanceof = function() return false end
 function getCell() return { getGridSquare = function(_, x, y, z) if x == 7 and y == 8 and z == 1 then return sq end end } end
-eq(Memory.keyOf(first), "7,8,1:crate:0", "the first crate on the square")
-eq(Memory.keyOf(second), "7,8,1:crate:1", "the second crate, in the order of the objects")
-eq(Memory.keyOf(shelf), "7,8,1:shelf:0", "the shelf is the first of its type")
+eq(Memory.keyOf(first), "world:7:8:1:#0:furn_a:0:crate", "the first object's first container")
+eq(Memory.keyOf(shelf), "world:7:8:1:#0:furn_a:1:shelf", "its second container, a shelf")
+eq(Memory.keyOf(second), "world:7:8:1:#1:furn_a:0:crate", "the twin object of the same sprite is rank 1")
 local floor = crate("floor") floor.getParent = function() return objects[1] end
 local nowhere, why = Memory.keyOf(floor)
 eq(nowhere, nil, "the floor has no key") eq(why, "no fixed parent", "and says why")
-eq(Memory.containerOf({ key = "7,8,1:crate:1" }), second, "the second crate is found from its record")
-eq(Memory.containerOf({ key = "7,8,1:shelf:0" }), shelf, "and the shelf")
-local _, gone = Memory.containerOf({ key = "7,8,1:crate:2" })
-eq(gone, "missing", "a crate that is not there is missing")
-local _, unloaded = Memory.containerOf({ key = "70,80,1:crate:0" })
+eq(Memory.containerOf({ key = "world:7:8:1:#1:furn_a:0:crate" }), second, "the twin is found from its record")
+eq(Memory.containerOf({ key = "world:7:8:1:#0:furn_a:1:shelf" }), shelf, "and the shelf")
+local _, gone = Memory.containerOf({ key = "world:7:8:1:#2:furn_a:0:crate" })
+eq(gone, "missing", "an object that is not there is missing")
+local _, unloaded = Memory.containerOf({ key = "world:70:80:1:#0:furn_a:0:crate" })
 eq(unloaded, "unloaded", "a square that is not in the world is unloaded")
 S.pass("core/world/memory")

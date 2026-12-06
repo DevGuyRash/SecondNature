@@ -202,18 +202,14 @@ function Watch.survey(square, done)
                 if q >= squares:size() then squares = nil return false end
                 local sq = squares:get(q)
                 q = q + 1
-                local objects, types = sq:getObjects(), {}
-                local where = tostring(sq:getX()) .. "," .. tostring(sq:getY()) .. "," .. tostring(sq:getZ()) .. ":"
-                looked[where] = true
+                local objects = sq:getObjects()
+                looked[Memory.squareKey(sq:getX(), sq:getY(), sq:getZ())] = true
                 for o = 0, objects:size() - 1 do
                     local object = objects:get(o)
                     if not instanceof(object, "IsoWorldInventoryObject") then
                         for c = 0, object:getContainerCount() - 1 do
-                            -- The same key Watch.key gives.
-                            local ctype = object:getContainerByIndex(c):getType()
-                            local nth = types[ctype] or 0
-                            types[ctype] = nth + 1
-                            present[where .. ctype .. ":" .. tostring(nth)] = true
+                            local key = Memory.keyOf(object:getContainerByIndex(c))
+                            if key then present[key] = true end
                             known = known + 1
                         end
                     end
@@ -245,7 +241,7 @@ function Watch.survey(square, done)
         if loaded then
             for _, record in ipairs(Memory.inBuilding(b)) do
                 -- Only where its own square was looked at.
-                if not present[record.key] and looked[string.sub(record.key, 1, string.find(record.key, ":", 1, true))] then
+                if not present[record.key] and looked[Memory.squareKey(record.x, record.y, record.z)] then
                     gone = gone + 1
                     Memory.setGone(record)
                 end
@@ -270,7 +266,9 @@ local function seeCargo(container, why, fresh)
         local added, removed = Memory.diff(Memory.itemsOf(old), counts)
         if not (Tables.isEmpty(added) and Tables.isEmpty(removed)) then change = { at = getGameTime():getWorldAgeHours(), since = old.at, added = added, removed = removed } end
     end
-    local record = Memory.observeCargo(v, part:getId(), { key = "v" .. v.key .. ":" .. part:getId(), x = v.x, y = v.y, z = 0, type = container:getType(), vehicle = v.key,
+    local key, skip = Memory.keyOf(container)
+    if not key then return nil, skip end
+    local record = Memory.observeCargo(v, part:getId(), { key = key, x = v.x, y = v.y, z = 0, type = container:getType(), vehicle = v.key,
         items = counts, count = n, at = getGameTime():getWorldAgeHours(), change = change or (old and old.change) or nil })
     -- The container's contents as counted just now go to the line: its list is not read a second time for it, nor at all
     -- for a line that would not be written.

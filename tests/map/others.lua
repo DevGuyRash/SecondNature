@@ -59,6 +59,7 @@ do
         o.getContainerCount = function() return 1 end
         o.getContainerByIndex = function() return c end
         o.getSquare = function() return sq end
+        o.getContainerIndex, o.getObjectIndex = function() return 0 end, function() return 0 end
         table.insert(sq.objects, o)
         return c
     end

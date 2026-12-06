@@ -17,6 +17,7 @@ local Json = require "SecondNature/Core/Lang/Json"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("core")
 local Counts = require "SecondNature/Core/Lang/Counts"
+local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
@@ -47,6 +48,9 @@ Memory.OTHERS = 150
 -- About the most containers remembered (a few more until they are next tidied). Past it, those looked into longest ago are let go,
 -- except the player's own and those left out of search. Buildings stay entered.
 Memory.LIMIT = 6000
+
+-- A square as a key of a set: "x,y,z".
+function Memory.squareKey(x, y, z) return tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) end
 
 local function cellOf(x, y) return tostring(math.floor(x / CELL)) .. "_" .. tostring(math.floor(y / CELL)) end
 
@@ -119,66 +123,27 @@ end
 Memory.gen = {}
 
 -- The key of a container --------------------------------------------------------------------------------------------------
--- A remembered container is found again by where it is and which of its type it is: "x,y,z:type:n" (n counts the containers of
--- that type on the square in the order of their objects), a car's storage by "v<key id>:<part id>". Only what stays put has one:
--- not a container in an item, a corpse, a character, the floor, or one with no square. This is the grammar the saved records
--- carry (a saved record has no sprite to say more), so it is kept; Items/ContainerKey names a container by its sprite as well,
--- and a record's container is found again with `Memory.containerOf`.
-local function fixture(container)
-    local parent = container:getParent()
-    if not parent or container:getType() == "floor" then return nil, "no fixed parent" end
-    if container:getContainingItem() then return nil, "inside an item" end
-    if instanceof(parent, "IsoDeadBody") then return nil, "corpse" end
-    if instanceof(parent, "IsoPlayer") or instanceof(parent, "IsoGameCharacter") then return nil, "character" end
-    local sq = parent:getSquare()
-    if not sq then return nil, "no square" end
-    return parent, nil, sq
-end
+-- A remembered container is named as every module names one: Items/ContainerKey's key (`world:<x>:<y>:<z>:#<rank>:<sprite>:<slot>:<type>`,
+-- `vehicle:<key id>:<model>:<part id>`). Only what stays put is remembered: not a container in an item, a corpse, a character, the
+-- floor, one with no square, or a car's storage when the car cannot be told from another.
+local WHY = { bag = "inside an item", corpse = "corpse", player = "character" }
 
--- key, or nil and why; then the square and the object it stands in.
+-- key, or nil and why; then the square and the object it stands in (for a fixture).
 function Memory.keyOf(container)
-    local part = container:getVehiclePart()
-    if part then
-        local vehicle = part:getVehicle()
-        if not vehicle or container:getContainingItem() then return nil, "not cargo" end
-        return "v" .. tostring(vehicle:getKeyId()) .. ":" .. part:getId()
-    end
-    local parent, why, sq = fixture(container)
-    if not parent then return nil, why end
-    local ctype, nth, objects = container:getType(), 0, sq:getObjects()
-    for i = 0, objects:size() - 1 do
-        local o = objects:get(i)
-        for c = 0, o:getContainerCount() - 1 do
-            local other = o:getContainerByIndex(c)
-            if other == container then
-                return tostring(sq:getX()) .. "," .. tostring(sq:getY()) .. "," .. tostring(sq:getZ()) .. ":" .. ctype .. ":" .. tostring(nth), nil, sq, parent
-            end
-            if other:getType() == ctype then nth = nth + 1 end
-        end
-    end
-    return nil, "not on its square"
+    local key, why = ContainerKey.of(nil, container)
+    if not key then return nil, (container:getType() == "floor" or not container:getParent()) and "no fixed parent" or why end
+    local kind = key:match("^(%a+):")
+    if kind ~= "world" and kind ~= "vehicle" then return nil, WHY[kind] or "not remembered" end
+    if kind == "vehicle" then return key end
+    return key, nil, ContainerKey.square(container), container:getParent()
 end
 
 -- The container a record names, now, or nil and why ("unloaded" while its square is not in the world, "missing" when it is and
--- nothing there matches): what a module that found a record holding what it wants walks to. A car's storage is not found this way.
+-- nothing there matches): what a module that found a record holding what it wants walks to.
 function Memory.containerOf(record)
-    local x, y, z, ctype, nth = tostring(record.key):match("^(-?%d+),(-?%d+),(-?%d+):(.+):(%d+)$")
-    if not x then return nil, "missing" end
-    local cell = getCell and getCell()
-    local sq = cell and cell:getGridSquare(tonumber(x), tonumber(y), tonumber(z))
-    if not sq then return nil, "unloaded" end
-    local seen, objects = 0, sq:getObjects()
-    for i = 0, objects:size() - 1 do
-        local o = objects:get(i)
-        for c = 0, o:getContainerCount() - 1 do
-            local other = o:getContainerByIndex(c)
-            if other:getType() == ctype then
-                if seen == tonumber(nth) then return other end
-                seen = seen + 1
-            end
-        end
-    end
-    return nil, "missing"
+    local container, why = ContainerKey.resolve(nil, record.key)
+    if container then return container end
+    return nil, (why == "unloaded") and "unloaded" or "missing"
 end
 
 -- What a container holds, kept as one string when it can be: "|Base.Axe=1|Base.Nails=20|" in `held` (the names in order, a bar

@@ -33,6 +33,7 @@ local Safe = require "SecondNature/Core/Lang/Safe"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Work = require "SecondNature/Core/Runtime/Work"
+local Access = require "SecondNature/Core/World/Access"
 
 local call = Safe.call
 local Places = {}
@@ -174,10 +175,10 @@ end
 -- the building is still a way out), one its sprite says is forceLocked, a padlocked one and one with a mod lock (mod data
 -- CustomLock). A search that planned on opening these would be breaking a lock the survivor was not meant to.
 local function sealed(from, to, between)
-    local door = call(from, "getDoorTo", to)
+    local door = Safe.try(Access.door, from, to)
     if not door then return false end
     if call(door, "isBarricaded") == true or call(door, "isLockedByPadlock") == true then return true end
-    if between and (call(door, "isLocked") == true or call(door, "isLockedByKey") == true) then return true end
+    if between and Access.locked(door) then return true end
     local props = call(door, "getProperties")
     if props and (call(props, "has", "forceLocked") == true or call(props, "Is", "forceLocked") == true) then return true end
     local data = call(door, "getModData")
@@ -927,8 +928,8 @@ function Places.doors(walk)
             if not sealed(inside, outside) then
                 seen[id] = true
                 -- Locked: opened from inside, but from the street only with its key (keyId, for those who carry it).
-                local object = call(inside, "getDoorTo", outside)
-                local locked = object ~= nil and (call(object, "isLocked") == true or call(object, "isLockedByKey") == true)
+                local object = Safe.try(Access.door, inside, outside)
+                local locked = object ~= nil and Access.locked(object)
                 doors[#doors + 1] = {x = x, y = y, z = room.z, ox = ox, oy = oy, locked = locked or nil,
                     keyId = locked and Num.of(call(object, "getKeyId")) or nil}
             end
@@ -998,9 +999,9 @@ function Places.openFromOutside(door, canEnter)
     local cell = getCell and getCell()
     local inside = cell and cell:getGridSquare(door.x, door.y, door.z)
     local outside = inside and cell:getGridSquare(door.ox, door.oy, door.z)
-    local object = inside and outside and call(inside, "getDoorTo", outside)
+    local object = inside and outside and Safe.try(Access.door, inside, outside)
     if not object then return not door.locked or (canEnter ~= nil and canEnter(door)) end
-    if call(object, "isLocked") ~= true and call(object, "isLockedByKey") ~= true then return true end
+    if not Access.locked(object) then return true end
     return canEnter ~= nil and canEnter({keyId = Num.of(call(object, "getKeyId"))}) == true
 end
 

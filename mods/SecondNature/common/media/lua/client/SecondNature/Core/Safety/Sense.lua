@@ -12,6 +12,7 @@ local Geom = require "SecondNature/Core/Lang/Geom"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Clock = require "SecondNature/Core/Runtime/Clock"
+local Access = require "SecondNature/Core/World/Access"
 local Model = require "SecondNature/Core/Safety/Model"
 local Assess = require "SecondNature/Core/Safety/Assess"
 local Rules = require "SecondNature/Core/Safety/Rules"
@@ -218,22 +219,10 @@ function Sense.lore()
         sight = tonumber(lore.Sight) }
 end
 
--- What a shut door or window has left to take before it gives: its own health and, ahead of it, its barricades' on
--- either side (the thumps go to a barricade first: getThumpableFor).
-function Sense.entryHealth(door)
-    local health = math.max(0, door:getHealth())
-    -- (Each side by itself: a barricade on the far side counts when there is none on the near one.)
-    local near, far = door:getBarricadeOnSameSquare(), door:getBarricadeOnOppositeSquare()
-    if near then health = health + math.max(0, near:getHealth()) end
-    if far then health = health + math.max(0, far:getHealth()) end
-    return health
-end
-
 -- The room the survivor is shut in, if it is: the squares of its floor a zombie could walk to it from without breaking
 -- anything (no wall, shut door or shut window between; an open door or window, a broken pane or a low fence is no bar
 -- to one), `inside(x, y)` saying whether a point is in it, with the shut doors and windows round it that a zombie can
--- stand at the far side of (`entries`: { kind, obj, x, y (the square inside), outX, outY, health (Sense.entryHealth),
--- locked }) and the sandbox's lore. Not shut in (nil) outside a building, or where those squares take in a stair (a way
+-- stand at the far side of (`entries`: Access.entry's: { kind, obj, x, y (the square inside), outX, outY, health, locked }) and the sandbox's lore. Not shut in (nil) outside a building, or where those squares take in a stair (a way
 -- to another floor) or lie over one, or one is outside the building or Sense.SHUT_REACH
 -- tiles off. Looked at again each Sense.SHUT_EVERY s, or once the survivor is on another square.
 Sense.SHUT_REACH = 12   -- tiles to each side (as far as the survivor's ways are flooded: Route.RADIUS)
@@ -288,17 +277,12 @@ function Sense.shutJob(ctl, player, t)
                     break
                 end
                 if o and not squares[key] then
-                    local door = sq:getDoorTo(o)
-                    local window = not door and sq:getWindowTo(o) or nil
-                    local bar = door or window
-                    local barred = window and window:isBarricaded()
-                    local open = (door and door:IsOpen()) or (window and not barred and (window:IsOpen() or window:isSmashed()))
-                    if bar and not open then
+                    local bar, kind = Access.between(sq, o)
+                    local state = bar and Access.read(bar, kind)
+                    if state and not state.open then
                         if not met[bar] and Sense.open(o) then
                             met[bar] = true
-                            entries[#entries + 1] = { kind = door and "door" or "window", obj = bar, x = x + 0.5, y = y + 0.5,
-                                outX = o:getX() + 0.5, outY = o:getY() + 0.5, health = Sense.entryHealth(bar),
-                                locked = (door and (door:isLocked() or door:isLockedByKey())) or (window and window:isLocked()) or false }
+                            entries[#entries + 1] = Access.entry(sq, o, bar, kind, state)
                         end
                     elseif (bar or not sq:isBlockedTo(o) or sq:getHoppableTo(o)) and Sense.open(o) then
                         squares[key] = true

@@ -11,6 +11,7 @@
 local Danger = require "SecondNature/Core/Safety/Danger"
 local Body = require "SecondNature/Core/Body/Body"
 local Places = require "SecondNature/Core/World/Places"
+local Access = require "SecondNature/Core/World/Access"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Geom = require "SecondNature/Core/Lang/Geom"
@@ -366,7 +367,7 @@ function Outdoors.exitLeg(player, target)
     local inside, outside = squareAt(door.x, door.y, door.z), squareAt(door.ox, door.oy, door.z)
     if not outside then return nil end
     -- A gap with no wall has no door to shut; the walk out is the same.
-    local object = inside and Safe.call(inside, "getDoorTo", outside) or nil
+    local object = inside and Safe.try(Access.door, inside, outside) or nil
     return {outside = outside, door = object, x = door.x, y = door.y, z = door.z, ox = door.ox, oy = door.oy}
 end
 
@@ -392,7 +393,7 @@ function Outdoors.doorBeside(player, spec)
     local x, y, z = sq:getX(), sq:getY(), sq:getZ()
     if z ~= spec.z or not ((x == spec.ax and y == spec.ay) or (x == spec.bx and y == spec.by)) then return nil end
     local a, b = squareAt(spec.ax, spec.ay, spec.z), squareAt(spec.bx, spec.by, spec.z)
-    local door = a and b and Safe.call(a, "getDoorTo", b)
+    local door = a and b and Safe.try(Access.door, a, b)
     if door and Safe.call(door, "IsOpen") == true then return door end
     return nil
 end
@@ -603,7 +604,7 @@ function Outdoors.watchDoors(player, trip)
     for _, d in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
         local other = squareAt(x + d[1], y + d[2], z)
         if other and Safe.call(sq, "isDoorTo", other) == true then
-            local door = Safe.call(sq, "getDoorTo", other)
+            local door = Safe.try(Access.door, sq, other)
             if door then
                 local key, open = doorKey(x, y, x + d[1], y + d[2], z), Safe.call(door, "IsOpen") == true
                 -- Seen shut, now open and not yet crossed: the pathfinder opened it a step ahead.
@@ -620,7 +621,7 @@ end
 local function doorOf(entry)
     local a, b = squareAt(entry.ax, entry.ay, entry.z), squareAt(entry.bx, entry.by, entry.z)
     if not a or not b then return nil, false end
-    return Safe.call(a, "getDoorTo", b), true
+    return Safe.try(Access.door, a, b), true
 end
 
 -- "open", "shut", "gone" (no door between the tiles any more) or "unknown" (the ground is not loaded).

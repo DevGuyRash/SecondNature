@@ -515,6 +515,7 @@ local function survey(ctx)
             s.stock[loan.fullType] = (s.stock[loan.fullType] or 0) + n
         end
     end
+    s.fireWait = ctx.cache.fireWait
     ctx.cache.kit = s
     return s
 end
@@ -1225,22 +1226,32 @@ local function better(a, b)
     return a.xp / math.max(1, a.ms) > b.xp / math.max(1, b.ms)
 end
 
+local needRecent = {}
 -- The setup the plan's craft method works from: one craft, the best there is, with what it will do in words; or nil and why.
+-- What an answer that stands for a moment is read against: the main inventory's count, the level and where the survivor stands.
+local function standingStamp(ctx)
+    local held = Safe.read(function() return ctx.player:getInventory():getItems():size() end, 0)
+    return Num.of(held, 0) .. "|" .. ctx.level .. "|" .. math.floor(Num.of(Safe.call(ctx.player, "getX"), 0)) .. ","
+        .. math.floor(Num.of(Safe.call(ctx.player, "getY"), 0))
+end
+
 local recent = {}
-function CraftKit.forgetChoice() recent = {} end
+function CraftKit.forgetChoice() recent = {}; needRecent = {} end
 function CraftKit.choose(ctx, perk, options)
     options = options or {}
-    -- Asked about every second while a plan waits: the answer stands for a moment, until something is carried or crafted.
-    local s = survey(ctx)
+    -- Asked every tick while a plan waits: the answer stands for a moment, until something is carried or crafted. The stamp is read
+    -- before the survey (the survey is the heavy part, and a standing answer needs none): the main inventory's count, the level and
+    -- where the survivor stands (a walk to a station ends somewhere else).
     local key = perk .. (options.loopsOnly and ":loops" or "") .. (ctx.rider and ":rider" or "")
     local at, row = Clock.wallMs(), recent[key]
-    -- What is carried, the level, and where the survivor stands (a walk to a station ends somewhere else).
-    local stamp = #s.carried.items .. "|" .. ctx.level .. "|" .. math.floor(Num.of(Safe.call(ctx.player, "getX"), 0)) .. ","
-        .. math.floor(Num.of(Safe.call(ctx.player, "getY"), 0))
+    local stamp = standingStamp(ctx)
     if row and row.player == ctx.player and row.plan == ctx.plan and row.stamp == stamp and at >= row.at and at - row.at < 1500 then
-        s.fireWait = row.fireWait
+        ctx.cache = ctx.cache or {}
+        ctx.cache.fireWait = row.fireWait
+        if ctx.cache.kit then ctx.cache.kit.fireWait = row.fireWait end
         return row.setup, row.why
     end
+    local s = survey(ctx)
     local setup, why = CraftKit.pick(ctx, perk, options)
     recent[key] = {at = at, player = ctx.player, plan = ctx.plan, stamp = stamp, setup = setup, why = why, fireWait = s.fireWait}
     return setup, why
@@ -1469,7 +1480,7 @@ end
 
 -- The want that would let the best recipe run: its missing tool first, else its missing stuff. nil when no recipe is worth
 -- fetching for. (id, reason, how many to fetch)
-function CraftKit.need(ctx, perk, options)
+local function needNow(ctx, perk, options)
     local s = survey(ctx)
     -- What is missing is made by a melt that waits for the player: nothing to fetch, and the wait is the reason.
     if s.fireWait then return nil end
@@ -1515,6 +1526,18 @@ function CraftKit.need(ctx, perk, options)
     local label = Wants.get(want) and Wants.get(want).label or "what the recipe needs"
     local why = "Needs " .. label .. ": none carried (it looks in nearby containers when it can)"
     return want, why, (not pick.slot.keep) and 10 or nil
+end
+
+-- Asked every tick while a plan waits, and it looks into nearby containers: the answer stands for a moment, as a choice does.
+function CraftKit.need(ctx, perk, options)
+    local key = perk .. (options and options.loopsOnly and ":loops" or "")
+    local at, row, stamp = Clock.wallMs(), needRecent[key], standingStamp(ctx)
+    if row and row.player == ctx.player and row.plan == ctx.plan and row.stamp == stamp and at >= row.at and at - row.at < 1500 then
+        return row.want, row.why, row.limit
+    end
+    local want, why, limit = needNow(ctx, perk, options)
+    needRecent[key] = {at = at, player = ctx.player, plan = ctx.plan, stamp = stamp, want = want, why = why, limit = limit}
+    return want, why, limit
 end
 
 -- ------------------------------------------------------------------ wants

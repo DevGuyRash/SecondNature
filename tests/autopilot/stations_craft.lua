@@ -235,6 +235,45 @@ test("Smithing walks to the forge inside the circle, holds it for the craft, bur
     assert(forge.user == nil and not Stations.holding(p), "the forge is given back")
 end)
 
+-- #264 / the user's sustained freeze: nothing heavy may rerun every tick while a plan waits with nothing to craft.
+test("a Smithing plan with nothing to craft reads the recipes and searches the loops once, and scans the circle only on its own clock", function()
+    reset()
+    install({forgeNails})
+    station(104, 100, "Primitive Forge", {"Forge_Nails"})
+    local p = smith()
+    local Recipes = require "SecondNature/Core/Items/Recipes"
+    local Roam = require "SecondNature/Autopilot/Roam"
+    local counts = {read = 0, cycles = 0, squares = 0, choose = 0}
+    local read, cycles, squares, choose = Recipes.read, CraftKit.cycles, Roam.squares, CraftKit.pick
+    Recipes.read = function(...) counts.read = counts.read + 1; return read(...) end
+    CraftKit.cycles = function(...) counts.cycles = counts.cycles + 1; return cycles(...) end
+    Roam.squares = function(...) counts.squares = counts.squares + 1; return squares(...) end
+    CraftKit.pick = function(...) counts.choose = counts.choose + 1; return choose(...) end
+    local Chores = require "SecondNature/Autopilot/Chores"
+    local carried = Chores.carried
+    Chores.carried = function(...) counts.carried = (counts.carried or 0) + 1; return carried(...) end
+    CraftKit.reset()
+    start(p, "smithing")
+    local ticks = 160
+    for _ = 1, ticks do
+        T.now = T.now + 250
+        C.update(p)
+        local a = head(p)
+        if a and a.Type ~= "ISQueueActionsAction" then act(a) end
+    end
+    Recipes.read, CraftKit.cycles, Roam.squares, CraftKit.pick = read, cycles, squares, choose
+    Chores.carried = carried
+    stopAll(p)
+    local recipes = 1 -- the one recipe the world holds, read once per catalog
+    assert(counts.read <= recipes * 2, "recipes read " .. counts.read .. " times in " .. ticks .. " ticks")
+    assert(counts.cycles <= 1, "loop search run " .. counts.cycles .. " times")
+    assert(counts.squares <= 40 / 5 + 2, "circle scanned " .. counts.squares .. " times in 40 s (once per 5 s look)")
+    -- The survey of what is carried is the heavy part: done for a look, not for every tick the plan asks.
+    assert(counts.carried <= 40 / 1.5 + 4, "the inventory was surveyed " .. counts.carried .. " times in " .. ticks .. " ticks")
+    -- A standing answer lasts 1.5 s (six ticks): 160 ticks of 250 ms are 40 s, at most 27 looks.
+    assert(counts.choose <= 40 / 1.5 + 2, "the candidates were weighed " .. counts.choose .. " times in " .. ticks .. " ticks")
+end)
+
 test("the fuel allowance: keeping ten leaves eleven charcoal nearly alone, and burning none makes no fuel craft and says why", function()
     reset()
     install({forgeNails})

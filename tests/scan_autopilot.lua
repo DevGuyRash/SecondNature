@@ -269,3 +269,35 @@ do
     assert(table.concat(order, " ") == "pocket/c/b bag/w packed/c/h loose/w", table.concat(order, " "))
 end
 print("PASS Autopilot's squares round the survivor and what lies on one")
+
+-- ---------------------------------------------------------------- 7. food on the floor beside the same food on a body
+-- Equal distance, equal key: taking from the dead adds unhappiness (ISInventoryTransferAction), so the loose food is chosen.
+do
+    World.house()
+    local H = World.houseData()
+    H.pantryShelf.items = {}
+    local sq = World.world().cells["3:3:0"]
+    local b = {kind = "IsoDeadBody"}
+    function b:isAnimal() return false end
+    function b:isFakeDead() return false end
+    function b:getReanimateTime() return -1 end
+    local pockets = World.container({item({food = true})})
+    function b:getContainer() return pockets end
+    function pockets:getParent() return b end
+    function pockets:getOutermostContainer() return self end
+    sq.corpses = {b}
+    function sq:getStaticMovingObjects() return World.list(self.corpses) end
+    local loose = item({food = true})
+    local o = {kind = "IsoWorldInventoryObject"}
+    function o:getItem() return loose end
+    function o:getSquare() return sq end
+    function o:getMasterObject() return self end
+    function o:hasWater() return false end
+    function o:isLockedToCharacter() return false end
+    sq.world = {o}
+    local p = player(1, 1, 0)
+    Nearby.invalidate(p)
+    local target = Nearby.find(p, "food", p:getSquare(), 10)
+    assert(target and target.item == loose and not target.container, "the loose food, not the body's pockets")
+end
+print("PASS Autopilot prefers food on the floor to the same food on a body")

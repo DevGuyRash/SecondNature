@@ -19,7 +19,10 @@ local function square(x, y, z)
     function s:getX() return self.x end
     function s:getY() return self.y end
     function s:getZ() return self.z end
-    function s:canReachTo(other) return not walls[self.x .. "," .. self.y .. ">" .. other.x .. "," .. other.y] end
+    -- (IsoGridSquare.canReachTo is the native one-tile reach: never two tiles away, and not through a wall.)
+    function s:canReachTo(other)
+        return math.abs(self.x - other.x) <= 1 and math.abs(self.y - other.y) <= 1 and not walls[self.x .. "," .. self.y .. ">" .. other.x .. "," .. other.y]
+    end
     function s:isBlockedTo(other) return blocked[self.x .. "," .. self.y .. ">" .. other.x .. "," .. other.y] == true end
     cells[s.x .. ":" .. s.y .. ":" .. s.z] = s
     return s
@@ -197,10 +200,12 @@ local blind = {x = 6, y = 5, z = 0, getX = function(s) return s.x end, getY = fu
 local blindHere = {x = 5, y = 5, z = 0, getX = function(s) return s.x end, getY = function(s) return s.y end, getZ = function() return 0 end}
 S.check(Find.reach(stand(5.5, 5.5, blindHere), blind), "a square without a wall check is open")
 -- The walk-to rule: by where the character stands, within 1.6 of the square's centre (luautils.walkAdj).
-local near = stand(5.95, 5.5, here)
-S.check(Find.reach(near, cells["7:5:0"], {within = 1.6}), "from the far edge of its tile, 7.5 - 5.95 = 1.55 away: near enough")
-S.check(not Find.reach(stand(5.85, 5.5, here), cells["7:5:0"], {within = 1.6}), "7.5 - 5.85 = 1.65: not")
-S.check(not Find.reach(near, cells["7:5:0"]), "the loot window's own rule still says two tiles is out of reach")
+-- Standing at the far edge of its tile, a neighbouring square's centre is 1.45 away: within 1.6, not within 1.
+local edge = stand(5.05, 5.5, here)
+S.check(Find.reach(edge, cells["6:5:0"], {within = 1.6}), "a neighbour 6.5 - 5.05 = 1.45 away: near enough")
+S.check(not Find.reach(edge, cells["6:5:0"], {within = 1}), "but not within a tile")
+S.check(not Find.reach(stand(5.95, 5.5, here), cells["7:5:0"], {within = 1.6}), "two tiles away is never reached, whatever the distance (native canReachTo)")
+S.check(not Find.reach(edge, cells["7:5:0"]), "nor by the loot window's own rule")
 -- Not through a wall for a grab (ISGrabItemAction.isValid: the item's square blocked to the character's).
 blocked["6,5>5,5"] = true
 S.check(Find.reach(player, cells["6:5:0"]) and not Find.reach(player, cells["6:5:0"], {walls = true}), "a wall the grab would refuse")
@@ -253,6 +258,14 @@ S.check(not Find.accessPart(stand(5.5, 5.5, cells["5:5:1"]), part), "not from an
 client = true
 SafeHouse = {isSafehouseAllowInteract = function() return false end, isSafehouseAllowLoot = function() return false end}
 S.check(not Find.accessPart(player, part), "not in a safehouse that is not the character's")
+SafeHouse = nil
+client = false
+-- A server that lets everyone loot but only members interact: an open trunk in another's safehouse is for the loot rule.
+client = true
+SafeHouse = {isSafehouseAllowInteract = function() return false end, isSafehouseAllowLoot = function() return true end}
+S.check(not Find.accessPart(player, part), "taking needs interact too")
+S.check(Find.accessPart(player, part, nil, "loot"), "the loot rule alone lets Logistics use it")
+S.check(Find.access(player, trunk, {mode = "loot"}), "through access too")
 SafeHouse = nil
 client = false
 S.check(Find.access(player, pockets, {reach = true}), "a body's pockets while it lies there")
@@ -323,4 +336,15 @@ Find.pane(walker, {refresh = "stale"})
 S.eq(refreshes, 4, "a new square rebuilds it at once")
 getPlayerLoot = function() return nil end
 S.eq(Find.pane(walker, {refresh = "stale"}), nil, "without the window there is nothing to rebuild or list")
+-- Only the floor: a read that asks for no containers never opens a body or a bag lying there.
+local touched = false
+local pocketsBody = {kind = "IsoDeadBody", isAnimal = function() return false end, isFakeDead = function() return false end,
+    getReanimateTime = function() return -1 end, getContainer = function() touched = true end}
+sq.getStaticMovingObjects = function() return items(pocketsBody) end
+local bagTouched = false
+local lyingBag = {getCategory = function() return "Container" end, getInventory = function() bagTouched = true end}
+sq.getWorldObjects = function() return items({getItem = function() return lyingBag end}) end
+local floorSeen = 0
+Find.square(me, sq, {loot = true, objects = false, vehicles = function() return nil end, floor = function() floorSeen = floorSeen + 1 end})
+S.check(floorSeen == 1 and not touched and not bagTouched, "the items lying there are told, no body or bag is opened")
 S.pass("items/find-scan")

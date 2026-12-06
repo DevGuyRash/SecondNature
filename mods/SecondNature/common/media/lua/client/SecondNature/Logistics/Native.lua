@@ -160,7 +160,7 @@ local function anchorReachable(player, anchor)
     if not anchor then return false end
     if anchor.carried then return true end
     local part = anchor.container:getVehiclePart()
-    if part then return Find.accessPart(player, part) end
+    if part then return Find.accessPart(player, part, nil, "loot") end
     return nearSquare(player, anchor.square)
 end
 

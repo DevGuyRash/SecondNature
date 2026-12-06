@@ -27,11 +27,12 @@
 --   Find.here(character)                     the squares of the loot window's 3x3 that can be reached, row by row (the character's
 --                                            own among them)
 --   Find.access(character, container, opts)  a container: a car's storage by the game's own canAccessContainer, a body's pockets
---                                            while the body is safe, anything else by its square; carried bags are always
---                                            accessible. opts.reach gives the answer for a square container (default Find.reach
+--                                            while the body is safe, anything else by its square (a carried bag is not
+--                                            one: the character owns it, and asks Find.reach of nothing). opts.mode: the
+--                                            safehouse rule a car's storage is asked under ("take" by default). opts.reach gives the answer for a square container (default Find.reach
 --                                            of its square), opts.part(part) the car and the square of a car's part (the
 --                                            feature's rules for which storage counts, default the car and the part's own area)
---   Find.accessPart(character, part, rule)  a car's storage part by that same rule (rule(part) -> the car and the square)
+--   Find.accessPart(character, part, rule, mode)  a car's storage part by that same rule (rule(part) -> the car and the square)
 --   Find.partOf(container), Find.bodyOf(container)   the car part or the dead body a container belongs to, or nil
 --   Find.squareOf(container[, rule])         where a container is: its own square, or that of the bag lying on the floor; nothing for
 --                                            a car's storage or a body's pockets unless rule(part) -> car, square says (a car's
@@ -216,7 +217,7 @@ end
 
 -- A car's storage part: the game's own canAccessContainer, from a permitted square on the character's floor. rule(part) gives the
 -- car and the square of the part where the feature has rules of its own for which storage counts.
-function Find.accessPart(character, part, rule)
+function Find.accessPart(character, part, rule, mode)
     local vehicle, square
     if rule then vehicle, square = rule(part)
     else
@@ -224,7 +225,7 @@ function Find.accessPart(character, part, rule)
         square = vehicle and call(vehicle, "getSquareForArea", call(part, "getArea"))
     end
     local here = standing(character)
-    return vehicle ~= nil and square ~= nil and Find.permitted(character, square) and Find.permitted(character, call(vehicle, "getSquare"))
+    return vehicle ~= nil and square ~= nil and Find.permitted(character, square, mode) and Find.permitted(character, call(vehicle, "getSquare"), mode)
         and here ~= nil and call(here, "getZ") == call(square, "getZ")
         and call(vehicle, "canAccessContainer", call(part, "getIndex"), character) == true
 end
@@ -232,7 +233,7 @@ end
 function Find.access(character, container, opts)
     opts = opts or {}
     local part = Find.partOf(container)
-    if part then return Find.accessPart(character, part, opts.part) end
+    if part then return Find.accessPart(character, part, opts.part, opts.mode) end
     local body = Find.bodyOf(container)
     if body and (not Find.safeCorpse(body) or not Find.permitted(character, call(body, "getSquare"))) then return false end
     if opts.reach ~= nil then return opts.reach == true end
@@ -518,7 +519,7 @@ end
 -- ------------------------------------------------------------------ the loot window's list
 
 local STALE_MS, ARRIVING_MS = 30000, 1000
-local refreshed = {}
+local refreshed = {}  -- by player number: a character is never kept
 
 function Find.pane(character, opts)
     local index = call(character, "getPlayerNum")
@@ -526,11 +527,11 @@ function Find.pane(character, opts)
     if opts and opts.refresh then
         if not (getPlayerInventory and getPlayerInventory(index)) or not loot then return nil end
         local now, square = getTimestampMs(), standing(character)
-        local previous = refreshed[character]
+        local previous = refreshed[index]
         if not previous or previous.square ~= square or now < previous.time
                 or now - previous.time >= (opts.refresh == "arriving" and ARRIVING_MS or STALE_MS) then
             loot:refreshBackpacks()
-            refreshed[character] = {square = square, time = now}
+            refreshed[index] = {square = square, time = now}
         end
     end
     return ISInventoryPaneContextMenu and ISInventoryPaneContextMenu.getContainers(character) or nil

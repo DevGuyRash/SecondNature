@@ -731,9 +731,10 @@ local function itemFor(player, row)
     local found, lying
     Find.sweep(player, {tiles = Find.rect(x - 1, y - 1, x + 2, y + 2, z), visit = function(near)
         if found then return end
-        Find.lying(player, near, function(item, container, world)
-            if not found and world and not container and Chores.idOf(item) == row.item then found, lying = item, world end
-        end)
+        -- (Only what lies on the floor itself is read: not the pockets of a body or the bags there.)
+        Find.square(player, near, {loot = true, objects = false, vehicles = function() return nil end, floor = function(item, world)
+            if not found and item and Chores.idOf(item) == row.item then found, lying = item, world end
+        end})
     end})
     if found then return found, lying end
 end

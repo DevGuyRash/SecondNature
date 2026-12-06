@@ -13,7 +13,7 @@
 --   Capacity.limit(character, container)             -> what a container may hold (its effective capacity for this character),
 --                                                       nil when unknown
 --   Capacity.used(container)                         -> what it holds now, 0 when unknown
---   Capacity.space(character, container, rounded)    -> what is left (never below 0); `rounded` reads the weight as the game does
+--   Capacity.space(character, container, rounded, signed) -> what is left (never below 0 unless `signed`: an over-full bag is negative); `rounded` reads the weight as the game does
 --                                                       when it checks for room (to hundredths)
 --   Capacity.FLOOR, Capacity.onFloor(square)         -> what a square's floor holds (50), and the weight lying there now
 --   Capacity.unlimited(character)                    -> whether carry is unlimited (a cheat)
@@ -52,6 +52,8 @@ end
 Capacity.STRAIN = 1.5
 
 function Capacity.room(character, container, what)
+    -- (The game's transfer to a floor container asks nothing: it puts the item down, ISInventoryTransferAction:isValid.)
+    if call(container, "getType") == "floor" then return true end
     return call(container, "hasRoomFor", character, what)
 end
 
@@ -64,10 +66,11 @@ function Capacity.used(container)
     return Num.of(call(container, "getCapacityWeight"), 0)
 end
 
-function Capacity.space(character, container, rounded)
+function Capacity.space(character, container, rounded, signed)
     local used = Capacity.used(container)
     if rounded then used = math.floor(used * 100 + 0.5) / 100 end
-    return math.max(0, (Capacity.limit(character, container) or 0) - used)
+    local space = (Capacity.limit(character, container) or 0) - used
+    return signed and space or math.max(0, space)
 end
 
 function Capacity.unlimited(character)

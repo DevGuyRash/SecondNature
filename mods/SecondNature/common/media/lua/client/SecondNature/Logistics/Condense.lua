@@ -40,7 +40,7 @@ local function capture(self)
             factor = bag.factor, worn = bag.worn, held = call(bag.item, "getEquipParent") ~= nil,
             maxItem = call(bag.item, "getMaxItemSize") or 0,
             -- Rounded as the game rounds it when it checks for room.
-            room = units(Capacity.space(player, bag.container, true))}
+            room = units(Capacity.space(player, bag.container, true, true))}
         byContainer[bag.container], byKey[key] = #nodes, #nodes
     end
     local blocked = not Tables.isEmpty(self.blocked) and self.blocked

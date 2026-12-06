@@ -129,4 +129,14 @@ S.eq(Capacity.accepts(c, {}, nil, nil), false, "a server that refuses")
 isItemTransactionConsistent = function(_, _, _, _, who) return who == c end
 S.check(Capacity.accepts(c, {}, nil, nil), "and one that agrees, asked for this character")
 isClient, isItemTransactionConsistent = nil, nil
+
+-- room asks the game for any container but the floor, which has no limit; space is signed for the one that holds more than it may.
+do
+    local full = {getType = function() return "crate" end, hasRoomFor = function() return false end,
+        getEffectiveCapacity = function() return 10 end, getCapacityWeight = function() return 12.004 end}
+    S.eq(Capacity.room(c, full, {}), false, "a full crate has no room")
+    S.eq(Capacity.room(c, {getType = function() return "floor" end, hasRoomFor = function() return false end}, {}), true, "the floor is never asked")
+    S.eq(Capacity.space(c, full), 0, "an over-full bag has nothing left")
+    S.eq(Capacity.space(c, full, true, true), -2, "or, signed and rounded as the game rounds, 10 - 12 = -2")
+end
 S.pass("items/capacity")

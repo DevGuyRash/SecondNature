@@ -524,13 +524,12 @@ function World:_containers(square, observe)
 end
 
 -- What the player has seen is observed (the containers of a square it has not seen are not read ahead of it).
-local function observeSeen(self, square, playerNum)
-    if call(square, "isSeen", playerNum) == true then readSquare(self, square, true, {}) end
-end
+local function seen(self, playerNum) return function(square) return call(square, "isSeen", playerNum) == true end end
 
 -- The squares of a walk, each observed once the player has seen it.
 local function observeTiles(self, tiles, playerNum)
-    Find.sweep(self.player, {tiles = tiles, mode = "loot", visit = function(square) observeSeen(self, square, playerNum) end})
+    -- (The unseen are left out first: their safehouse rule is not asked.)
+    Find.sweep(self.player, {tiles = tiles, mode = "loot", only = seen(self, playerNum), visit = function(square) readSquare(self, square, true, {}) end})
 end
 
 function World:_scope(request)
@@ -901,9 +900,8 @@ function World:lookForBins(radius, levels, seenOnly)
     if not here then return end
     for _, z in ipairs(levels) do
         Find.sweep(self.player, {mode = "loot", tiles = Find.rect(here.x - radius, here.y - radius, here.x + radius + 1, here.y + radius + 1, z),
-            visit = function(square, x, y)
-                if not seenOnly or call(square, "isSeen", playerNum) == true then self:noteBin(square, x .. ":" .. y .. ":" .. z) end
-            end})
+            only = seenOnly and seen(self, playerNum) or nil,
+            visit = function(square, x, y) self:noteBin(square, x .. ":" .. y .. ":" .. z) end})
     end
 end
 

@@ -551,7 +551,9 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
                 -- Another floor is farther by 12 tiles a floor, as the walk's sections are ranked.
                 if dz > 0 then distance = (math.sqrt(distance) + 12 * dz) ^ 2 end
                 if (not best or distance < best.distance or (distance == best.distance and (targetKey < best.key
-                        or (targetKey == best.key and entry.object and entry.item and entry.item == best.item and not best.object))))
+                        or (targetKey == best.key and entry.object and entry.item and entry.item == best.item and not best.object)
+                        -- (Food lying loose before the same food in a body's pockets: taking from the dead costs the living.)
+                        or (targetKey == best.key and not entry.container and best.container and Find.bodyOf(best.container)))))
                         and usable(entry) then
                     -- Do not mutate the shared snapshot while choosing targets.
                     best = {square = square, key = targetKey, distance = distance, routeLayout=routeLayout, routeScope=routeScope,

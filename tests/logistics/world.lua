@@ -1956,6 +1956,22 @@ case("A scan leaves out what the safehouse rules refuse: a square's sources and 
     assert(scan.survey and not scan.survey.complete, "the refused section is left to the walk, which will not read it either")
 end)
 
+case("A square the player has not seen is not asked about the safehouse rules", function(f)
+    local seenSquare = f.square(1, 0)
+    for dx = -2, 2 do for dy = -2, 2 do
+        local at = f.squares[dx .. ":" .. dy .. ":0"] or f.square(dx, dy)
+        at.seen = (dx == 1 and dy == 0)
+    end end
+    local asked = 0
+    isClient = function() return true end
+    local previous = SafeHouse
+    SafeHouse = {isSafehouseAllowLoot = function() asked = asked + 1; return true end}
+    f.world:lookForBins(2, {0}, true)
+    SafeHouse = previous
+    isClient = function() return false end
+    equal(asked, 1, "one seen square of twenty-five")
+end)
+
 ISInventoryWindowControlHandler_TransferSameType = matchingGlobals.rules
 getPlayerLoot, ISInventoryPage, SafeHouse = matchingGlobals.loot, matchingGlobals.inventoryPage, matchingGlobals.safeHouse
 getCell, instanceof, isClient = saved.getCell, saved.instanceof, saved.isClient

@@ -61,6 +61,13 @@ function Transfer.grab(character, item, world, time)
     return ISGrabItemAction:new(character, world, time)
 end
 
+-- Puts a carried item on the ground the way the game's "drop" does (not a placement: it asks nothing of where the character
+-- stands and world cleanup may take it).
+function Transfer.drop(character, item, square, x, y, z, rotation)
+    if not ISDropWorldItemAction then require "TimedActions/ISDropWorldItemAction" end
+    return ISDropWorldItemAction:new(character, item, square, x, y, z, rotation or 0, false)
+end
+
 function Transfer.place(character, item, square, x, y, z, rotation)
     if not ISDropWorldItemAction then require "TimedActions/ISDropWorldItemAction" end
     local action = ISDropWorldItemAction:new(character, item, square, x, y, z, rotation or 0, false)

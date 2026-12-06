@@ -734,17 +734,11 @@ function World:sourceAnchor(container) return ContainerKey.anchor(self.player, c
 function World:resolveSource(anchor) return ContainerKey.resolve(self.player, anchor) end
 
 function World:sectionTarget(section)
-    local best, score
-    local cx, cy = (section.x1 + section.x2 - 1) / 2, (section.y1 + section.y2 - 1) / 2
-    Find.sweep(self.player, {tiles = Find.rect(section.x1, section.y1, section.x2, section.y2, section.z), mode = "loot",
+    local best = Find.waypoint(self.player, section.x1, section.y1, section.x2, section.y2, section.z, {mode = "loot",
         only = function(square) return not section.room or call(call(square, "getRoom"), "getRoomDef") == section.room end,
-        visit = function(square, x, y)
-            if call(square, "getFloor") and call(square, "isFree", false) then
-                local value = (x - cx) ^ 2 + (y - cy) ^ 2
-                if not score or value < score then best, score = {x = x, y = y, z = section.z}, value end
-            end
-        end})
-    return best or {x = math.floor(cx), y = math.floor(cy), z = section.z}
+        accept = function(square) return call(square, "getFloor") and call(square, "isFree", false) end})
+    if best then return {x = call(best, "getX"), y = call(best, "getY"), z = section.z} end
+    return {x = math.floor((section.x1 + section.x2 - 1) / 2), y = math.floor((section.y1 + section.y2 - 1) / 2), z = section.z}
 end
 
 -- Where to walk next on the way to a point. place: the place a survey searches, {rooms, buildings}, or nil for anywhere.

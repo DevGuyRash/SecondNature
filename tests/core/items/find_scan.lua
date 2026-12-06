@@ -147,6 +147,29 @@ S.eq(state.tiles, 5, "five tiles")
 S.check(state.truncated, "and the rest left")
 S.check(state.done.near and state.done.up and state.done.far == nil, "near and up were read in full, far (two of its four tiles) was not")
 
+-- The tile to stand on nearest the middle of a rectangle, and how much of it is not loaded.
+cells = {}
+grid(0, 0, 3, 3, 0)
+for _, c in pairs(cells) do c.isFree = function() return true end end
+-- [0,4) x [0,4): the middle is (1.5, 1.5), so (1,1), (2,1), (1,2) and (2,2) are alike near (0.5 away squared): the first of them wins.
+local best, unloaded = Find.waypoint(me, 0, 0, 4, 4, 0)
+S.eq(best.x .. "," .. best.y, "1,1", "the tile nearest the middle, the first of equals")
+S.eq(unloaded, 0, "all loaded")
+cells["1:1:0"].isFree = function() return false end
+best = Find.waypoint(me, 0, 0, 4, 4, 0)
+S.eq(best.x .. "," .. best.y, "2,1", "one that is not free is passed over")
+best = Find.waypoint(me, 0, 0, 4, 4, 0, {accept = function(sq) return sq.x ~= 2 end})
+S.eq(best.x .. "," .. best.y, "1,2", "and one the feature will not have")
+best = Find.waypoint(me, 0, 0, 4, 4, 0, {only = function(sq) return sq.y == 3 end})
+S.eq(best.x .. "," .. best.y, "1,3", "or one outside what it reads")
+cells["3:3:0"], cells["0:3:0"] = nil, nil
+best, unloaded = Find.waypoint(me, 0, 0, 4, 4, 0)
+S.eq(unloaded, 2, "two tiles of the sixteen are not loaded")
+best, unloaded = Find.waypoint(me, 0, 0, 4, 4, 0, {unloaded = function(x) return x == 3 end})
+S.eq(unloaded, 1, "and the feature says which of them are a loss")
+cells = {}
+S.eq((Find.waypoint(me, 0, 0, 2, 2, 0)), nil, "nothing loaded, nowhere to stand")
+
 -- ------------------------------------------------------------------ the reach
 cells = {}
 grid(0, 0, 9, 9, 0)

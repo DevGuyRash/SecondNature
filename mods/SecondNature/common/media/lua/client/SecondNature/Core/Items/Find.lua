@@ -57,6 +57,9 @@
 --                                              missing  function(x, y, z, room) for a tile with no square (not loaded)
 --                                              denied   function(square, x, y, z, room) for a square the rules refuse
 --   Find.sweep(character, spec) -> state     the same, run to its end now
+--   Find.waypoint(character, x1, y1, x2, y2, z, opts) -> best, unloaded   the loaded, free tile nearest the middle of a rectangle to
+--                                            stand on, and how many of its tiles are not loaded (opts: mode, only(square),
+--                                            accept(square), unloaded(x, y, z))
 --   Find.disc(x, y, z, radius)               the tiles of a circle on one floor, x then y (every tile whose offset has
 --                                            dx*dx + dy*dy <= radius*radius)
 --   Find.rect(x1, y1, x2, y2, z[, keep])     the tiles of [x1, x2) x [y1, y2), row by row; keep(x, y) = false skips a tile
@@ -342,6 +345,27 @@ function Find.scan(character, spec)
         return false, state
     end
     return step, state
+end
+
+-- The loaded, free tile nearest the middle of [x1, x2) x [y1, y2) on a floor that the character could stand on, and how many of the
+-- tiles are not loaded: best, unloaded. opts.mode (the safehouse rule), opts.only(square) false leaves a loaded square out,
+-- opts.accept(square) false says it is no place to stand, opts.unloaded(x, y, z) false says an unloaded tile is no loss (open air
+-- above loaded ground, for one feature's reading of it).
+function Find.waypoint(character, x1, y1, x2, y2, z, opts)
+    opts = opts or {}
+    local cx, cy = (x1 + x2 - 1) / 2, (y1 + y2 - 1) / 2
+    local best, score, unloaded = nil, nil, 0
+    Find.sweep(character, {tiles = Find.rect(x1, y1, x2, y2, z), mode = opts.mode, only = opts.only,
+        missing = function(x, y)
+            if not opts.unloaded or opts.unloaded(x, y, z) then unloaded = unloaded + 1 end
+        end,
+        visit = function(square, x, y)
+            if call(square, "isFree", false) ~= false and (not opts.accept or opts.accept(square)) then
+                local value = (cx - x) ^ 2 + (cy - y) ^ 2
+                if not score or value < score then best, score = square, value end
+            end
+        end})
+    return best, unloaded
 end
 
 function Find.sweep(character, spec)

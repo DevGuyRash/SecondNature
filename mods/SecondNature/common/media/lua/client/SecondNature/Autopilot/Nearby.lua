@@ -611,6 +611,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
         -- The exact-tiles search area walks only the sections that touch the circle.
         local ox, oy, reach = originSquare:getX(), originSquare:getY(), normalizedRadius(radius)
         local options = {
+            player = player,
             -- With exact tiles the tile chosen to walk to is itself within the distance (not only its section).
             permitted = function(square)
                 if not Find.permitted(player, square) then return false end

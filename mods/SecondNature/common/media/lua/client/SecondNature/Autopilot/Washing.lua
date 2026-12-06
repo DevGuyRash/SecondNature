@@ -12,8 +12,9 @@
 --     bloodied part while soap lasts (it washes without, slower). It leaves the item clean and wet. No XP.
 --   * On a server the wash completes there.
 local Chores = require "SecondNature/Autopilot/Chores"
+local Find = require "SecondNature/Core/Items/Find"
 local Storage = require "SecondNature/Autopilot/Storage"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Geom = require "SecondNature/Core/Lang/Geom"
@@ -74,7 +75,7 @@ function Washing.sources(player)
         for x = px - Washing.reach, px + Washing.reach do
             for y = py - Washing.reach, py + Washing.reach do
                 local square = cell:getGridSquare(x, y, pz)
-                if square and Safe.call(square, "getBuilding") == building and Storage.permitted(player, square, true) then
+                if square and Safe.call(square, "getBuilding") == building and Find.permitted(player, square, "interact") then
                     local objects = Safe.call(square, "getObjects")
                     for index = 0, objects and Num.of(Safe.call(objects, "size"), 0) - 1 or -1 do
                         local object = objects:get(index)

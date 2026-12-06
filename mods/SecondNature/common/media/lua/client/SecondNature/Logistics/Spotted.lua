@@ -3,7 +3,7 @@
 -- window shows copies of what the game holds for it, and every transfer out
 -- of that list becomes the forage action: walk there, pick it up. Nothing can
 -- be put into the list, crafted from it or used from it.
-local Items = require "SecondNature/Logistics/Items"
+local Watch = require "SecondNature/Core/Items/Watch"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local ItemMenu = require "SecondNature/Logistics/ItemMenu"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
@@ -507,8 +507,8 @@ function Spotted.realize(playerIndex, copies, done)
     if isClient and isClient() then
         known = {}
         local function remember(item) known[item:getID()] = true end
-        Items.eachCarried(character, remember)
-        Items.eachNearby(character, remember)
+        Watch.eachCarried(character, remember)
+        Watch.eachNearby(character, remember)
     end
     takeAll(playerIndex, firsts)
     pending[#pending + 1] = { player = character, ids = ids, zones = zones, copies = copies, originals = originals,
@@ -576,8 +576,8 @@ local function settle(follow)
                 end
             end
         end
-        Items.eachCarried(follow.player, consider)
-        if remaining > 0 then Items.eachNearby(follow.player, consider) end
+        Watch.eachCarried(follow.player, consider)
+        if remaining > 0 then Watch.eachNearby(follow.player, consider) end
         if remaining == 0 then
             for item in pairs(used) do claimed[item] = true end
         else real = nil end

@@ -9,6 +9,7 @@
 -- only ever cleared once the pot is off the heat and our heat is off; the pot
 -- is borrowed and goes back where it was.
 local Fetch = require "SecondNature/Autopilot/Fetch"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Fire = require "SecondNature/Autopilot/Fire"
 local Grid = require "SecondNature/Autopilot/Grid"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
@@ -231,7 +232,7 @@ function Boil.step(player, state, now, entry, stove)
             -- would take tinder it no longer has. Anything else goes off.
             local keep = entry.after == "fill" and K.fueled(stove)
             if not keep and (entry.lit or entry.litHere) and K.isOn(stove) then K.toggle(player, stove, false) end
-            if inside then ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, inside, container, inventory)) end
+            if inside then ISTimedActionQueue.add(Transfer.move(player, inside, container, inventory)) end
         end)
     end
 
@@ -365,7 +366,7 @@ function Boil.step(player, state, now, entry, stove)
         -- a fire is ours only once our own light caught; one already burning is borrowed.
         if not K.fueled(stove) and not K.isOn(stove) then entry.lit = true end
         return batch(player, state, entry, "Heating water on the " .. K.heatName(stove) .. " to sterilize dressings.", function()
-            ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, pot, pot:getContainer(), container))
+            ISTimedActionQueue.add(Transfer.move(player, pot, pot:getContainer(), container))
             K.toggle(player, stove, true, pot, Boil.policy.fireMinutes, entry, function()
                 local current = K.ledger(player)
                 if current then current.litHere = true; K.write(player, current) end
@@ -477,7 +478,7 @@ function Boil.ended(player, entry, stove)
     local container = stove:getContainer()
     local inside = container:getItemById(entry.item)
     if (entry.lit or entry.litHere) and K.isOn(stove) then K.toggle(player, stove, false) end
-    if inside then ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, inside, container, player:getInventory())) end
+    if inside then ISTimedActionQueue.add(Transfer.move(player, inside, container, player:getInventory())) end
     -- The pot's loan stays held until the next start closes the plan, so no
     -- return pass mistakes a pot still on its way off the heat for one used up.
     return "Turning the " .. K.heatName(stove) .. " off and taking the water off it."

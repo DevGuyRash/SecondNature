@@ -14,7 +14,7 @@ local Recovery = require "SecondNature/Autopilot/Recovery"
 local Receipt = require "SecondNature/Autopilot/Receipt"
 local Runner = require "SecondNature/Autopilot/Runner"
 local Firearms = require "SecondNature/Autopilot/Firearms"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Nearby = require "SecondNature/Autopilot/Nearby"
 
 Options.practiceCare = function() return false end

@@ -1,7 +1,8 @@
 -- The stock steps on one vessel: fetch it from a shelf or the ground, pour into
 -- another, put it back. Each finds the vessel again by id afterwards, because a
 -- multiplayer move or sync may have replaced the object.
-local Items = require "SecondNature/Logistics/Items"
+local Watch = require "SecondNature/Core/Items/Watch"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("logistics")
 local Num = require "SecondNature/Core/Lang/Num"
@@ -38,7 +39,7 @@ local function pourable(item)
 end
 
 local function reading(flow, id)
-    local item = Items.find(flow.player, id)
+    local item = Watch.find(flow.player, id)
     local fluid = item and Vessels.fluid(item)
     return fluid and fluid:getAmount()
 end
@@ -74,7 +75,7 @@ function Vessels.pour(flow, source, target, opts)
             return opts.failed(why or "The game did not confirm the pour")
         end
     end
-    flow:act({ op = "pour", lasting = function() return Items.find(flow.player, from) ~= nil and Items.find(flow.player, id) ~= nil end,
+    flow:act({ op = "pour", lasting = function() return Watch.find(flow.player, from) ~= nil and Watch.find(flow.player, id) ~= nil end,
         limitMs = 300000, begin = function()
         require "Fluids/ISFluidTransferAction"
         local source_, target_ = ISFluidContainer:new(a), ISFluidContainer:new(b)
@@ -87,7 +88,7 @@ end
 function Vessels.spot(player, item)
     local object = item.getWorldItem and item:getWorldItem()
     local square = object and object:getSquare()
-    if not square or object:getItem() ~= item or object:isExtendedPlacement() or Items.equipped(player, item) then return nil end
+    if not square or object:getItem() ~= item or object:isExtendedPlacement() or Watch.equipped(player, item) then return nil end
     local x, y, z = object:getOffX(), object:getOffY(), object:getOffZ()
     if not finite(x) or not finite(y) or x <= 0 or x >= 1 or y <= 0 or y >= 1 or not finite(z) or math.abs(z) > 0.00002
         or square:getTotalWeightOfItemsOnFloor() >= 50 then return nil end
@@ -98,7 +99,7 @@ end
 function Vessels.fetch(flow, loan, done, failed)
     local main = flow.player:getInventory()
     flow:act({ op = "fetch", begin = function()
-        ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(flow.player, loan.item, loan.from, main))
+        ISTimedActionQueue.add(Transfer.move(flow.player, loan.item, loan.from, main))
     end }, function()
         flow:await(function() return main:getItemWithID(loan.id) end, function(item)
             loan.item = item
@@ -111,22 +112,19 @@ end
 -- Puts a fetched vessel back where it came from.
 function Vessels.giveBack(flow, loan, done, failed)
     local player = flow.player
-    local item = Items.find(player, loan.id)
+    local item = Watch.find(player, loan.id)
     if not item or item:getContainer() ~= player:getInventory() then return failed("The vessel is no longer in your inventory") end
     flow:act({ op = "return", begin = function()
         if loan.spot then
-            require "TimedActions/ISDropWorldItemAction"
             local spot = loan.spot
-            local action = ISDropWorldItemAction:new(player, item, spot.square, spot.x, spot.y, spot.z, spot.rotation, false)
-            action.isPlaceItem = true
-            ISTimedActionQueue.add(action)
+            ISTimedActionQueue.add(Transfer.place(player, item, spot.square, spot.x, spot.y, spot.z, spot.rotation))
         else
-            ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, item, player:getInventory(), loan.from))
+            ISTimedActionQueue.add(Transfer.move(player, item, player:getInventory(), loan.from))
         end
     end }, function()
         local function sameVessel(candidate) return candidate:getID() == loan.id end
         flow:await(function()
-            if loan.spot then return (Items.eachNearby(player, sameVessel)) end
+            if loan.spot then return (Watch.eachNearby(player, sameVessel)) end
             return loan.from:getItemWithID(loan.id)
         end, function(back)
             loan.item = back
@@ -142,7 +140,7 @@ end
 -- A vessel that was fetched and is still with the player.
 function Vessels.held(flow, loan)
     if not loan or not loan.item then return false end
-    return Items.findCarried(flow.player, loan.id) ~= nil
+    return Watch.findCarried(flow.player, loan.id) ~= nil
 end
 
 return Vessels

@@ -2,7 +2,7 @@
 -- own reading action. (Skill books are the Books engine's, read for the skills being trained.) A magazine from a bag is brought
 -- out through the plan's loans and put back. One copy of each title is read: the game marks a title read, not a copy.
 local Chores = require "SecondNature/Autopilot/Chores"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 -- Books requires the Registry, which is loading this file: asked for when first used.
 local function Books() return require "SecondNature/Autopilot/Books" end

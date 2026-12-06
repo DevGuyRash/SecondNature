@@ -2,7 +2,7 @@
 -- alcohol; DisinfectBandage in hot water already in a pot that is carried), found by their exact names. The alcohol is
 -- borrowed like any other supply and goes back where it came from. Dressings.lua reads the recipes and holds the game's calls.
 local Chores = require "SecondNature/Autopilot/Chores"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 

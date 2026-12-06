@@ -1,5 +1,5 @@
 local Stacks = require "SecondNature/Logistics/PourStacks"
-local Items = require "SecondNature/Logistics/Items"
+local Watch = require "SecondNature/Core/Items/Watch"
 local Vessels = require "SecondNature/Logistics/Vessels"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
@@ -142,7 +142,7 @@ local function scan(player, world, loot, allowLoot)
                     local bag = scope~="loot" and call(item,"getInventory") or nil
                     local entry=entryFor(player,item,container,id,floor)
                     -- Ordinary cargo is neither, and most of an inventory is cargo.
-                    local gear = (entry or bag) and container == main and Items.equipped(player,item)
+                    local gear = (entry or bag) and container == main and Watch.equipped(player,item)
                     if entry and (scope~="loot" or (world and (floor
                         or (call(item,"isFavorite")~=true and call(world,"protected",item)~=true))
                         and call(world,"consumptionSource",item,container)==true)) then
@@ -344,7 +344,7 @@ end
 
 -- The vessel as it is now, wherever within reach it has got to, or nil and why.
 local function current(player, world, entry, amountOnly)
-    local item,holder,place=Items.find(player,entry.id,{entry.container})
+    local item,holder,place=Watch.find(player,entry.id,{entry.container})
     if not item or item:getFullType()~=entry.fullType then return nil,"The vessel moved or is gone" end
     holder=holder or place=="ground" and entry.container or nil
     if place~="carried" then
@@ -357,7 +357,7 @@ local function current(player, world, entry, amountOnly)
     local scope="loot"
     if place=="carried" then
         local main=player:getInventory()
-        scope=holder==main and (Items.equipped(player,item) and "equipped" or "main") or "carried"
+        scope=holder==main and (Watch.equipped(player,item) and "equipped" or "main") or "carried"
     end
     return located(live,entry.fullType,scope)
 end

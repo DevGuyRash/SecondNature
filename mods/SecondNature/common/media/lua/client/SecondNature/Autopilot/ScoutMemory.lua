@@ -1,7 +1,8 @@
 -- Optional session hints for verified reusable fixtures or typed storage. Caller owns the table for
 -- one local survivor/world and records only after the exact native success receipt.
 -- Hints are never object IDs, permission, path proof, or entries in game ModData.
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
+local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Memory = {}
 local MAX_PER_KIND, MAX_ORIGINS, TTL_MS = 4, 4, 2*60*60*1000
@@ -20,26 +21,6 @@ local function static(target,kind)
     kind=kind or target.kind
     if target.container then return isSupply(kind) and not target.part end
     return fixtures[kind] and (not target.part or target.part == target.object)
-end
-
-local function storageSlot(object,square,container)
-    if not container or not container.getParent or container:getParent()~=object
-            or not container.getSourceGrid or container:getSourceGrid()~=square
-            or (container.getContainingItem and container:getContainingItem())
-            or (container.getVehiclePart and container:getVehiclePart())
-            or not object.getContainerCount or not object.getContainerByIndex then return end
-    local kind=container:getType()
-    local count=object:getContainerCount()
-    if type(kind)~="string" or kind=="" or kind=="floor" or not finite(count)
-            or count<=0 or count>16 or math.floor(count)~=count then return end
-    local slot
-    for i=0,count-1 do
-        if object:getContainerByIndex(i)==container then
-            if slot~=nil then return end -- ambiguous native membership
-            slot=i
-        end
-    end
-    return slot,kind
 end
 
 local function property(props, key)
@@ -99,37 +80,11 @@ local function unique(hint, square)
     return match
 end
 
-local function suffix(h)
-    local function key(v)
-        local s=type(v)=="string" and v or ""
-        return #s..":"..s
-    end
-    return ":storage:"..h.slot..":"..key(h.containerType)..key(h.tile)..key(h.className)..key(h.group)..key(h.facing)
-end
-
--- Share the exact same identity with normal scouting. Never partition a
--- rejection by an invented position in an ambiguous native object list.
-function Memory.storageSuffix(container,square)
-    local ok,value=pcall(function()
-        local object=container.getParent and container:getParent()
-        if not object then return end
-        local slot,containerType=storageSlot(object,square,container)
-        if slot==nil then return end
-        local tile,className,group,facing=signature(object,square)
-        if not tile then return end
-        local h={slot=slot,containerType=containerType,tile=tile,className=className,group=group,facing=facing}
-        if unique(h,square)==object then return suffix(h) end
-    end)
-    if ok then return value end
-end
-
 local function storageTarget(kind,container)
-    if not isSupply(kind) then return end
-    local object=container and container.getParent and container:getParent()
-    local square=object and object.getSquare and object:getSquare()
-    if square and signature(object,square) and storageSlot(object,square,container)~=nil then
-        return {kind=kind,object=object,square=square,container=container}
-    end
+    if not isSupply(kind) or not container or not ContainerKey.fixture(container) then return end
+    local object=container:getParent()
+    local square=object and object:getSquare()
+    if square then return {kind=kind,object=object,square=square,container=container} end
 end
 
 function Memory.storageTarget(kind,container)
@@ -149,10 +104,10 @@ local function liveStorage(target)
     local object,square=target.object,target.square
     local cell=getCell()
     if not cell or cell:getGridSquare(square:getX(),square:getY(),square:getZ())~=square
-            or not square:getObjects():contains(object) or not signature(object,square) then return false end
-    local slot,kind=storageSlot(object,square,target.container)
+            or not square:getObjects():contains(object) then return false end
+    local key=ContainerKey.fixture(target.container)
     local hint=target.scoutHint
-    return slot~=nil and (not hint or (slot==hint.slot and kind==hint.containerType and unique(hint,square)==object))
+    return key~=nil and (not hint or key==hint.key)
 end
 
 function Memory.liveStorage(target)
@@ -191,16 +146,19 @@ local function remember(memory,target,now,sample)
     if not tile then return false end
     local hint = {x=x,y=y,z=z,tile=tile,className=className,group=group,facing=facing,at=now}
     if target.container then
-        hint.slot,hint.containerType=storageSlot(object,square,target.container)
-        if hint.slot==nil then return false end
-    end
-    if unique(hint,square) ~= object then return false end
+        -- A shelf is remembered by its container key (a twin on its square, or anything not a fixed object, has none).
+        hint.key=ContainerKey.fixture(target.container)
+        if not hint.key then return false end
+        -- The slot and type the key says, kept readable beside it.
+        local parsed=ContainerKey.parse(hint.key)
+        hint.slot,hint.containerType=parsed.slot,parsed.containerType
+    elseif unique(hint,square) ~= object then return false end
     local records = bucket(memory,kind,now) or {}
     memory[kind] = records
     for i=#records,1,-1 do
         local h=records[i]
         if h.x==x and h.y==y and h.z==z and h.tile==tile and h.className==className and h.group==group
-                and h.facing==facing and h.slot==hint.slot and h.containerType==hint.containerType then
+                and h.facing==facing and h.key==hint.key then
             hint.times=h.times
             table.remove(records,i)
         end
@@ -241,40 +199,36 @@ local function choose(memory, kind, currentSquare, radius, now, resolve)
         local h=records[i]
         local d=Geom.dist2(x,y,h.x,h.y)
         local remove
-        if h.z==z and d<=radius*radius and (h.slot==nil or not latest) then
+        if h.z==z and d<=radius*radius and (h.key==nil or not latest) then
             local square = cell:getGridSquare(h.x,h.y,h.z)
             -- An unloaded/unknown tile is not evidence that the fixture is gone.
             if square then
-                local object = unique(h,square)
+                local container, object
+                if h.key then
+                    container=ContainerKey.resolve(nil,h.key,{unique=true})
+                    object=container and container:getParent()
+                else object=unique(h,square) end
                 if not object then
                     remove=true -- loaded but removed/replaced/ambiguous
                 else
-                    local container
-                    if h.slot~=nil then
-                        container=object.getContainerByIndex and object:getContainerByIndex(h.slot)
-                        local slot,containerType=storageSlot(object,square,container)
-                        if slot~=h.slot or containerType~=h.containerType then remove=true end
-                    end
-                    if not remove then
-                        local checked, candidate, obsolete = pcall(resolve,kind,object,square,container,container and suffix(h))
-                        if checked and not candidate and obsolete==true then remove=true end
-                        if checked and static(candidate,kind) and candidate.object==object and candidate.square==square
-                                and candidate.container==container and (not candidate.kind or candidate.kind==kind)
-                                and object:getSquare()==square and cell:getGridSquare(h.x,h.y,h.z)==square
-                                and square:getObjects():contains(object)
-                                and (not container or storageSlot(object,square,container)==h.slot) then
-                            candidate.scoutHint=h
-                            if container then
-                                latest,latestD,latestAt=candidate,d,h.at
-                            else
-                                local ms = timeFor(h,x,y,z)
-                                if closer(d,h.at,nearestD,nearestAt) then
-                                    nearest,nearestD,nearestAt,nearestMs = candidate,d,h.at,ms
-                                end
-                                if ms and (not fastestMs or ms < fastestMs
-                                        or (ms == fastestMs and closer(d,h.at,fastestD,fastestAt))) then
-                                    fastest,fastestD,fastestAt,fastestMs = candidate,d,h.at,ms
-                                end
+                    local checked, candidate, obsolete = pcall(resolve,kind,object,square,container,h.key)
+                    if checked and not candidate and obsolete==true then remove=true end
+                    if checked and static(candidate,kind) and candidate.object==object and candidate.square==square
+                            and candidate.container==container and (not candidate.kind or candidate.kind==kind)
+                            and object:getSquare()==square and cell:getGridSquare(h.x,h.y,h.z)==square
+                            and square:getObjects():contains(object)
+                            and (not container or ContainerKey.fixture(container)==h.key) then
+                        candidate.scoutHint=h
+                        if container then
+                            latest,latestD,latestAt=candidate,d,h.at
+                        else
+                            local ms = timeFor(h,x,y,z)
+                            if closer(d,h.at,nearestD,nearestAt) then
+                                nearest,nearestD,nearestAt,nearestMs = candidate,d,h.at,ms
+                            end
+                            if ms and (not fastestMs or ms < fastestMs
+                                    or (ms == fastestMs and closer(d,h.at,fastestD,fastestAt))) then
+                                fastest,fastestD,fastestAt,fastestMs = candidate,d,h.at,ms
                             end
                         end
                     end
@@ -290,7 +244,7 @@ local function choose(memory, kind, currentSquare, radius, now, resolve)
     return nearest,nearestD
 end
 
--- resolve(kind, liveObject, liveSquare, liveContainer, storageSuffix) returns a new native
+-- resolve(kind, liveObject, liveSquare, liveContainer, containerKey) returns a new native
 -- candidate (or nil for permission/usability). Only explicit, confirmed obsolete
 -- stock returns a second true. No routes get saved, replayed
 -- or assumed. Revalidate the returned exact object normally on arrival.
@@ -346,39 +300,6 @@ end
 
 function Memory.forgetVerdict(memory, key)
     if type(memory) == "table" and memory.verdicts then memory.verdicts[key] = nil end
-end
-
--- The live container a saved identity names: the one on square x, y, z whose
--- storageSuffix is suffix (what a receipt keeps of a shelf, since nothing here is an
--- object id). nil and why when it cannot be found: "unloaded" while the square is not
--- in the world right now (it may be there again), "missing" when the square is loaded
--- and nothing there matches (moved, replaced, or one of two identical).
-function Memory.resolveStorage(x, y, z, suffix)
-    if not (coordinate(x) and coordinate(y) and coordinate(z)) or type(suffix) ~= "string" or suffix == "" then
-        return nil, "missing"
-    end
-    local ok, container, why = pcall(function()
-        local cell = getCell()
-        local square = cell and cell:getGridSquare(x, y, z)
-        if not square then return nil, "unloaded" end
-        local objects = square:getObjects()
-        local found
-        for index = 0, objects:size() - 1 do
-            local object = objects:get(index)
-            local count = object and object.getContainerCount and object:getContainerCount() or 0
-            for slot = 0, count - 1 do
-                local candidate = object:getContainerByIndex(slot)
-                if candidate and Memory.storageSuffix(candidate, square) == suffix then
-                    if found then return nil, "missing" end -- twins are never guessed between
-                    found = candidate
-                end
-            end
-        end
-        if found then return found end
-        return nil, "missing"
-    end)
-    if not ok then return nil, "missing" end
-    return container, why
 end
 
 return Memory

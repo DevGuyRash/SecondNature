@@ -10,10 +10,11 @@
 --   * Ejecting and unloading make new items of the same type; the chambered round stays until a rack.
 --   * Inserting racks (chambers a round, may jam) only when no round is chambered and the magazine
 --     holds at least one shot: so a loaded magazine in an unchambered gun is never touched.
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Chores = require "SecondNature/Autopilot/Chores"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Num = require "SecondNature/Core/Lang/Num"
 
 local Firearms = {}
@@ -809,7 +810,7 @@ function Firearms.live(player, record)
             end
             local weight = 0
             for _, entry in ipairs(here) do weight = weight + (tonumber(Safe.call(entry.ref, "getActualWeight")) or 0) end
-            live.floor[key].fits = require("SecondNature/Autopilot/Carry").fits(player, weight) == true
+            live.floor[key].fits = require("SecondNature/Core/Items/Capacity").fits(player, weight) == true
         end
     end
     return live
@@ -1087,7 +1088,7 @@ local function transferRounds(player, entries, destination, count, from)
     for _, entry in ipairs(entries) do
         if moved >= count then break end
         if entry.holder == from then
-            local action = ISInventoryTransferUtil.newInventoryTransferAction(player, entry.ref, entry.holder, destination)
+            local action = Transfer.move(player, entry.ref, entry.holder, destination)
             if not action.ignoreAction then
                 ISTimedActionQueue.add(action)
                 sent[#sent + 1] = Chores.idOf(entry.ref)
@@ -1212,11 +1213,11 @@ function Firearms.restoreStep(ctx, record, options)
             for _, entry in ipairs((live.parkedHere or {})[step.key] or {}) do
                 if moved >= (step.count or math.huge) then break end
                 if entry.world then
-                    ISTimedActionQueue.add(Grid.grabAction(player, entry.ref, entry.world))
+                    ISTimedActionQueue.add(Transfer.grab(player, entry.ref, entry.world, 50))
                     sent[#sent + 1] = Chores.idOf(entry.ref)
                     moved = moved + 1
                 else
-                    local action = ISInventoryTransferUtil.newInventoryTransferAction(player, entry.ref, entry.holder, inventory)
+                    local action = Transfer.move(player, entry.ref, entry.holder, inventory)
                     if not action.ignoreAction then
                         ISTimedActionQueue.add(action)
                         sent[#sent + 1] = Chores.idOf(entry.ref)

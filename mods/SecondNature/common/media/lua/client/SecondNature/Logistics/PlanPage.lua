@@ -8,7 +8,8 @@ local Log = require "SecondNature/Core/Runtime/Log"
 local App = require "SecondNature/Logistics/App"
 local Describe = require "SecondNature/Logistics/Describe"
 local Setups = require "SecondNature/Logistics/Setups"
-local Places = require "SecondNature/Logistics/Places"
+local Places = require "SecondNature/Core/World/Places"
+local Around = require "SecondNature/Logistics/Around"
 local PlanList = require "SecondNature/Logistics/PlanList"
 local AreaPicker = require "SecondNature/Logistics/AreaPicker"
 local Spotted = require "SecondNature/Logistics/Spotted"
@@ -438,7 +439,7 @@ function Page.fromMenu(page)
         { id = "reach", label = "Within reach", icon = icon("reach"), checked = scoped("reach"), run = scope("reach") },
     }
     local around = Places.around(player)
-    for _, row in ipairs(around and Places.rows(around) or {}) do
+    for _, row in ipairs(around and Around.rows(around) or {}) do
         entries[#entries + 1] = { id = "place." .. tostring(row.scope), label = row.title, icon = icon(row.scope), tooltip = row.tip, checked = scoped(row.scope), run = scope(row.scope) }
     end
     entries[#entries + 1] = { id = "mark", label = request.area and "Mark a different area..." or "Mark an area...", icon = icon("area"), when = function() return not onPad(page.win.playerIndex) end, run = function()

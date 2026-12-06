@@ -4,12 +4,26 @@
 -- stock actions delete an item and make another with a random id. Either way
 -- the server sends the change before it reports the action done, on the same
 -- ordered channel, so a result can be looked up as soon as the action performs.
+--
+--   Watch.eachCarried(character, visit)            visit(item, holder) for everything carried, outermost first
+--   Watch.eachNearby(character, visit)             visit(item, square) for the items lying on and around the character's tile
+--   Watch.find(character, id, containers)          the item with this id, wherever it now is: item, holder, "carried" |
+--                                                  "container" | "ground"
+--   Watch.holds(container, item), Watch.equipped(character, item)
+--   Watch.watch(character, opts)                   the result of one action (below)
+--   Watch.ids(character, where)                    the ids of what is there now, as a set, to tell afterwards what is new:
+--                                                  where "main" (the main inventory's own list), "carried" (every bag too) or
+--                                                  "beside" (carried, and what lies around the character's tile; the default)
+--   Watch.made(character, before, matches, where)  the items now there that `before` (Watch.ids) did not hold and
+--                                                  matches(item) accepts, in the order found: from the main inventory, or every
+--                                                  bag, or (beside) also the character's own tile, where the game puts what a
+--                                                  full inventory cannot take
 local Log = require "SecondNature/Core/Runtime/Log"
 local Safe = require "SecondNature/Core/Lang/Safe"
 
-local log = Log.module("logistics")
+local log = Log.module("core")
 
-local Items = {}
+local Watch = {}
 local MAX_CONTAINERS, MAX_ITEMS = 128, 8192
 
 local function eachCarried(main, visit, id)
@@ -41,28 +55,28 @@ local function eachCarried(main, visit, id)
     end
 end
 
-function Items.findCarried(player, id)
+function Watch.findCarried(player, id)
     return eachCarried(player:getInventory(), function(item) return item:getID() == id end, type(id) == "number" and id)
 end
 
 -- Calls visit(item, holder) for everything carried, outermost first, until it
 -- returns something true. Returns that item and its holder.
-function Items.eachCarried(player, visit)
+function Watch.eachCarried(player, visit)
     return eachCarried(player:getInventory(), visit)
 end
 
 local function eachOnSquare(square, visit)
-    local list = square and square:getWorldObjects()
+    local list = square and Safe.call(square, "getWorldObjects")
     for index = 0, (list and list:size() or 0) - 1 do
         local object = list:get(index)
-        local item = object and object:getItem()
+        local item = object and Safe.call(object, "getItem")
         if item and visit(item, square) then return item, square end
     end
 end
 
 -- Calls visit(item, square) for the items lying on and around the player's tile.
-function Items.eachNearby(player, visit)
-    local here, cell = player:getCurrentSquare(), getCell and getCell()
+function Watch.eachNearby(player, visit)
+    local here, cell = Safe.call(player, "getCurrentSquare") or Safe.call(player, "getSquare"), getCell and getCell()
     if not here or not cell then return nil end
     local x, y, z = here:getX(), here:getY(), here:getZ()
     for dx = -1, 1 do
@@ -76,45 +90,45 @@ end
 
 -- The item with this id, in whatever object now represents it, its holder, and
 -- "carried", "container" (one of those given) or "ground" (beside the player).
-function Items.find(player, id, containers)
-    local item, holder = Items.findCarried(player, id)
+function Watch.find(player, id, containers)
+    local item, holder = Watch.findCarried(player, id)
     if item then return item, holder, "carried" end
     for _, container in ipairs(containers or {}) do
         item = container:getItemWithID(id)
         if item then return item, container, "container" end
     end
-    item = Items.eachNearby(player, function(candidate) return candidate:getID() == id end)
+    item = Watch.eachNearby(player, function(candidate) return candidate:getID() == id end)
     if item then return item, item:getContainer(), "ground" end
 end
 
-function Items.holds(container, item)
+function Watch.holds(container, item)
     return container ~= nil and item ~= nil and item:getContainer() == container and container:contains(item) == true
 end
 
-function Items.equipped(player, item)
+function Watch.equipped(player, item)
     return item == player:getPrimaryHandItem() or item == player:getSecondaryHandItem()
         or (player.isEquipped and player:isEquipped(item) == true)
         or (player.isAttachedItem and player:isAttachedItem(item) == true)
         or (item.isWorn and item:isWorn() == true)
 end
 
-local Watch = {}
-Watch.__index = Watch
+local Result = {}
+Result.__index = Result
 
 -- Remembers everything in reach before an action, to tell its result apart
 -- from what was already there.
 --   item   what the action works on; it may survive under the same id
 --   ready  ready(item): the survivor is what we wanted
 --   makes  makes(item): false, or how well a new item fits (true or a number)
-function Items.watch(player, opts)
+function Watch.watch(player, opts)
     local watch = setmetatable({ player = player, ready = opts.ready, makes = opts.makes,
-        id = opts.item and opts.item:getID() }, Watch)
+        id = opts.item and opts.item:getID() }, Result)
     if watch.makes then
         local known = {}
         watch.known = known
         local function remember(item) known[item:getID()] = true end
-        Items.eachCarried(player, remember)
-        Items.eachNearby(player, remember)
+        Watch.eachCarried(player, remember)
+        Watch.eachNearby(player, remember)
     end
     return watch
 end
@@ -122,9 +136,9 @@ end
 -- The result: an item, its holder (nil on the ground), and whether it is the
 -- original. Two equally good new items are equally good answers: both are the
 -- player's, and neither existed when the action started.
-function Watch:find()
+function Result:find()
     if self.id and self.ready then
-        local item, holder = Items.find(self.player, self.id)
+        local item, holder = Watch.find(self.player, self.id)
         if item and self.ready(item) then return item, holder, true end
     end
     if not self.makes then return nil end
@@ -158,8 +172,47 @@ function Watch:find()
 end
 
 -- The original is gone: not carried, and not on the ground here.
-function Watch:retired()
-    return self.id == nil or Items.find(self.player, self.id) == nil
+function Result:retired()
+    return self.id == nil or Watch.find(self.player, self.id) == nil
 end
 
-return Items
+-- ----------------------------------------------------------- what is new since
+
+local function main(character, visit)
+    local list = character:getInventory():getItems()
+    for index = 0, list:size() - 1 do
+        local item = list:get(index)
+        if item and visit(item) then return end
+    end
+end
+
+function Watch.ids(character, where)
+    local ids = {}
+    local function remember(item) ids[item:getID()] = true end
+    if where == "main" then main(character, remember)
+    else
+        eachCarried(character:getInventory(), remember)
+        if where ~= "carried" then Watch.eachNearby(character, remember) end
+    end
+    return ids
+end
+
+function Watch.made(character, before, matches, where)
+    local found = {}
+    local function consider(item)
+        if not before[item:getID()] and matches(item) then found[#found + 1] = item end
+    end
+    if where == "main" then main(character, consider)
+    else
+        eachCarried(character:getInventory(), consider)
+        if where ~= "carried" then
+            -- The game drops what a full inventory cannot take on the character's own tile.
+            local here = Safe.call(character, "getCurrentSquare") or Safe.call(character, "getSquare")
+            local cell = here and getCell and getCell()
+            if cell and cell:getGridSquare(here:getX(), here:getY(), here:getZ()) == here then eachOnSquare(here, consider) end
+        end
+    end
+    return found
+end
+
+return Watch

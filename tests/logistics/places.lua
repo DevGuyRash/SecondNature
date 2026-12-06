@@ -19,7 +19,8 @@ ArrayList = {new = function()
         size = function() return #values end, get = function(_, index) return values[index + 1] end}
 end}
 
-local Places = require "SecondNature/Logistics/Places"
+local Places = require "SecondNature/Core/World/Places"
+local Around = require "SecondNature/Logistics/Around"
 local Work = require "SecondNature/Core/Runtime/Work"
 local passed = 0
 
@@ -241,7 +242,7 @@ test("a basement record under a house is one building with it, named for the hou
     equal(table.concat(here.building.floors, ","), "-1,0")
     equal(names(here.floor), "storage")
     equal(here.building.name, "Residence")
-    local rows = Places.rows(here)
+    local rows = Around.rows(here)
     equal(#rows, 2)
     equal(rows[1].title, "This room")
     equal(rows[2].title, "This building (Residence)")
@@ -379,14 +380,14 @@ test("named floors are one building only where stairs lead between them", functi
     m.keyName = function(square) local room = m.roomAt(square.x, square.y, square.z); return room and room.name end
     local apart = assert(Places.around(m.player(1, 1, 0)))
     equal(names(apart.building), "grocery", "An office upstairs with no way up is another place")
-    equal(#Places.rows(apart), 1)
+    equal(#Around.rows(apart), 1)
     Places.forget()
     m.flight(2, 2, 4, 0)
     local joined = assert(Places.around(m.player(1, 1, 0)))
     equal(names(joined.building), "grocery,office")
     equal(names(joined.floor), "grocery")
     equal(joined.building.name, "Grocery", "One grocery and one office: neither is most of it, so the game's name for a key found here")
-    local rows = Places.rows(joined)
+    local rows = Around.rows(joined)
     equal(#rows, 2)
     equal(rows[1].title, "This room (Grocery)")
     equal(rows[2].title, "This building (Grocery)")
@@ -449,7 +450,7 @@ test("a room is the rooms of its kind that are open to it, and a door makes anot
     equal(names(here.room), "hall,hall")
     equal(names(here.building), "hall,hall,hall,office")
     equal(here.building.name, "Office")
-    local rows = Places.rows(here)
+    local rows = Around.rows(here)
     equal(#rows, 2)
     equal(rows[1].title, "This room")
     equal(rows[1].tip, "2 rooms open to each other")
@@ -466,14 +467,14 @@ test("in the yard or on the roof the building is offered, but no room or floor",
     m.keyName = function(square) local room = m.roomAt(square.x, square.y, square.z); return room and room.record == house and "Residential" or nil end
     local yard = assert(Places.around(m.player(5, 1, 0)))
     equal(yard.where, "outside")
-    local rows = Places.rows(yard)
+    local rows = Around.rows(yard)
     equal(#rows, 1)
     equal(rows[1].scope, "building")
     equal(rows[1].title, "The building here (Residence)")
     Places.forget()
     local roof = assert(Places.around(m.player(1, 1, 1)))
     equal(roof.where, "above")
-    rows = Places.rows(roof)
+    rows = Around.rows(roof)
     equal(#rows, 1)
     equal(rows[1].title, "The building below (Residence)")
     equal(rows[1].tip, "1 floor, 2 rooms")
@@ -557,19 +558,19 @@ test("a 20-floor tower of 500 rooms is one building, read once however far one w
     equal(m.reads, reads, "The rooms were not read again")
     equal(there.z, 7)
     equal(there.floor.count, 25)
-    equal(Places.rows(there)[2].title, "This floor (Floor 8)")
+    equal(Around.rows(there)[2].title, "This floor (Floor 8)")
 end)
 
 test("floors and sizes read as a player would say them", function()
-    equal(Places.floorName(-1), "Basement")
-    equal(Places.floorName(-3), "Basement 3")
-    equal(Places.floorName(0), "Ground floor")
-    equal(Places.floorName(4), "Floor 5")
-    equal(Places.size({floors = {-2, -1, 0, 1, 2}, count = 212}), "3 floors and 2 basements, 212 rooms")
-    equal(Places.size({floors = {0}, count = 1}), "1 floor, 1 room")
+    equal(Around.floorName(-1), "Basement")
+    equal(Around.floorName(-3), "Basement 3")
+    equal(Around.floorName(0), "Ground floor")
+    equal(Around.floorName(4), "Floor 5")
+    equal(Around.size({floors = {-2, -1, 0, 1, 2}, count = 212}), "3 floors and 2 basements, 212 rooms")
+    equal(Around.size({floors = {0}, count = 1}), "1 floor, 1 room")
     local floor = {floors = {2}, count = 9, rooms = {}, buildings = {}}
     local building = {floors = {0, 1, 2}, count = 30, rooms = {}, buildings = {}, name = "Hotel"}
-    local rows = Places.rows({where = "inside", z = 2, room = {floors = {2}, count = 1}, floor = floor, building = building})
+    local rows = Around.rows({where = "inside", z = 2, room = {floors = {2}, count = 1}, floor = floor, building = building})
     equal(#rows, 3)
     equal(rows[2].title, "This floor (Floor 3)")
     equal(rows[3].title, "This building (Hotel)")

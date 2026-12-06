@@ -102,7 +102,7 @@ The four former mods each built something the others needed. In the merged desig
 | Safety ladder (`Core/Safety/Ladder`): pause, hide, defend, log off | Autopilot's shelter ladder | Every job. Defense registers "fight or flee" as a rung (200), so jobs hand the survivor to it instead of only stopping or logging off |
 | Control (`Core/Body/Control`): one owner of the survivor at a time | Defense's take and give back, Autopilot's queue ownership | All features: only the owner moves the survivor or sets its gait |
 | World memory (`Core/World/Memory`): what was seen in which container, labels, empty verdicts, each record marked seen, set by the player, or hinted | Map's container memory, Logistics' labels, Autopilot's scout memory | Item finding for Autopilot's supply trips and Logistics' jobs; Map's search and saved memory use only what was seen |
-| Places and buildings (`Core/World`): rooms, floors, buildings, ways in | Logistics' place graph (Autopilot had a copy), Map's building index, Defense's entries | Every feature |
+| Places and buildings (`Core/World`): rooms, floors, buildings, ways in | Logistics' place graph and Autopilot's copy of it (landed as `World/Places`); Map's building index and Defense's entries (not yet) | Every feature |
 | Loans and receipts (`Core/Items/Loans`): take something, use it, put it back | Autopilot's loans, Logistics' gear recovery | Every feature that borrows items |
 | Item tooltip (`Core/UI/Tooltip`): one item card with sections | Logistics' item card, Autopilot's food tooltip | Features add sections instead of each drawing a tooltip |
 | Store (`Core/Data/Store`): checked, two-copy files | Logistics' store, Map's store | All saved data |
@@ -129,8 +129,8 @@ The design above is being built in small slices, each landing on `main` with pas
 | Lua moved to `SecondNature/`, feature registry, switches, hooks | registry and hooks landed for Autopilot (`Core/Runtime/Boot`, `Autopilot/Feature.lua`); switches pending the settings slice |
 | Core Lang, Runtime, Data | not yet |
 | Core UI | not yet |
-| Logistics on the core | landed: `Logistics/` (its places and item finding stay in the module until the next slice), no migration from the former mod |
-| Core Items and World shared by Autopilot and Logistics | not yet |
+| Logistics on the core | landed: `Logistics/`, no migration from the former mod |
+| Core Items and World shared by Autopilot and Logistics: places, container keys, finding, capacity, transfers, result watching, loans, recipes | landed: the copies in both modules are deleted (see [core services](../core/index.md#world-places-buildings-and-memory)) |
 | Core Safety | landed |
 | Defense on the core: per-frame planning budget, relevant zombies only, core-only logging, the module contract | landed |
 | Fight or flee as a rung of the safety ladder | landed: `Defense/Rung.lua` registers `defense.fight` (order 200); Autopilot's "If zombies come while you are away" gains "Fight or flee first" (the default; Log off with Defense off) |

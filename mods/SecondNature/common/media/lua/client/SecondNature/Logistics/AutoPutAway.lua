@@ -9,7 +9,7 @@ local Danger = require "SecondNature/Core/Safety/Danger"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Options = require "SecondNature/Logistics/Options"
 local Presence = require "SecondNature/Core/Body/Presence"
-local Items = require "SecondNature/Logistics/Items"
+local Watch = require "SecondNature/Core/Items/Watch"
 local Tables = require "SecondNature/Core/Lang/Tables"
 
 local log = Log.module("logistics")
@@ -19,7 +19,7 @@ local ARRIVE, LEAVE, CALM_MS, LOOK_MS = 15, 25, 3000, 1000
 
 local function carriedIds(player, only)
     local ids = {}
-    Items.eachCarried(player, function(item)
+    Watch.eachCarried(player, function(item)
         local id = tostring(item:getID())
         if not only or only[id] then ids[id] = true end
     end)

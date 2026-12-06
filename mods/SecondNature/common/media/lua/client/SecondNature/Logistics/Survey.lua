@@ -1,12 +1,11 @@
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Places = require "SecondNature/Core/World/Places"
 
 -- The part of a building or marked area that still has to be searched, in small pieces, nearest first.
 local Survey = {}
 Survey.__index = Survey
-
-local SECTION_SIZE, FLOOR_TILES = 8, 12
 
 local function integer(value) return Num.integer(value, Num.INT_MIN, Num.INT_MAX) end
 
@@ -28,11 +27,11 @@ function Survey:failure(room, reason)
 end
 
 function Survey:rectangle(room, x1, y1, x2, y2)
-    for y = y1, y2 - 1, SECTION_SIZE do for x = x1, x2 - 1, SECTION_SIZE do
+    Places.slice(x1, y1, x2, y2, function(x, y, ex, ey)
         self.sections[#self.sections + 1] = {building = room.building, room = room.room, roomId = room.roomId, roomName = room.roomName,
-            z = room.z, x1 = x, y1 = y, x2 = math.min(x + SECTION_SIZE, x2), y2 = math.min(y + SECTION_SIZE, y2)}
+            z = room.z, x1 = x, y1 = y, x2 = ex, y2 = ey}
         self.left[room.roomId] = (self.left[room.roomId] or 0) + 1
-    end end
+    end)
 end
 
 function Survey:addRoom(native, index)
@@ -79,11 +78,7 @@ function Survey.ofArea(area, limit)
     return self
 end
 
-local function apart(section, point)
-    local dx = math.max(section.x1 - point.x, 0, point.x - section.x2 + 1)
-    local dy = math.max(section.y1 - point.y, 0, point.y - section.y2 + 1)
-    return math.sqrt(dx * dx + dy * dy) + math.abs(section.z - point.z) * FLOOR_TILES
-end
+local function apart(section, point) return Places.apart(section, point.x, point.y, point.z) end
 
 function Survey:nearest(point)
     local result = {}

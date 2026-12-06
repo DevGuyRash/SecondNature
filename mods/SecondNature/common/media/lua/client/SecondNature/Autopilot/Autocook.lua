@@ -8,6 +8,8 @@
 -- are the game's own knob values, read from its oven and microwave windows,
 -- so a mod that changes the knobs is followed.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Find = require "SecondNature/Core/Items/Find"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Danger = require "SecondNature/Core/Safety/Danger"
 local Body = require "SecondNature/Core/Body/Body"
 local Kitchen = require "SecondNature/Autopilot/Kitchen"
@@ -114,7 +116,7 @@ function Autocook.plan(player, stove)
     if not kind then return nil, "Not an oven or microwave." end
     local container = stove:getContainer()
     if not Safe.read(function() return container:isPowered() end, false) then return nil, "No power." end
-    if not Storage.permitted(player, stove:getSquare(), true) then return nil, "Not yours to use here." end
+    if not Find.permitted(player, stove:getSquare(), "interact") then return nil, "Not yours to use here." end
     if claimedByOther(player, stove) then return nil, "Someone else's Autocook is watching it." end
     if kind == "microwave" then
         local items = container:getItems()
@@ -382,7 +384,7 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
     end
     if #pending == 0 then return pending end
     -- Someone else's to take? (A safehouse may allow using it, not looting it.)
-    if not Storage.permitted(player, stove:getSquare()) then return pending end
+    if not Find.permitted(player, stove:getSquare()) then return pending end
     -- Not while the player's hands are needed.
     local danger = Safe.read(function() return Danger.read(Body.of(player)) end, "clear")
     if danger == "engaged" then return pending end
@@ -431,7 +433,7 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
                 job.resumeFor = job.resumeFor or {}
                 job.resumeFor[id] = true
             end
-            ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, item, container, inventory))
+            ISTimedActionQueue.add(Transfer.move(player, item, container, inventory))
             job.takenOut[id] = now
             log:event("autocook.takeout", {"item", job.names[id] or "food", "resume", job.resume == true}, player)
         else

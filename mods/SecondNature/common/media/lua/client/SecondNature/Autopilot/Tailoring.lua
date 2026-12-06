@@ -12,7 +12,7 @@
 -- The patch ledger: before a batch the receipt lists every patch the batch may sew ({garment id, part}); a restore unpicks
 -- those still on the garment and nothing else, after a stop, a quit or a load. The parts it picks had no patch when the batch
 -- began, so a patch on one of them now is its own.
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Chores = require "SecondNature/Autopilot/Chores"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Safe = require "SecondNature/Core/Lang/Safe"

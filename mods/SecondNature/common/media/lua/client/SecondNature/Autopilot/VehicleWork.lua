@@ -25,13 +25,14 @@
 --   itself awards the XP (single player and a server), so a client's own map stays empty: the survivor keeps a mirror of
 --   what it did (State), and a part counts as worked when either says so.
 local Carry = require "SecondNature/Autopilot/Carry"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Chores = require "SecondNature/Autopilot/Chores"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Exercise = require "SecondNature/Autopilot/Exercise"
 local Outdoors = require "SecondNature/Autopilot/Outdoors"
 local State = require "SecondNature/Core/Data/State"
 local Keys = require "SecondNature/Autopilot/Keys"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
@@ -383,7 +384,7 @@ local function surveyNow(player, level, vehicle)
             end
             -- Where a part goes when it is off: the main inventory (the game puts it on the ground when that is full), carried by a
             -- survivor who stays within what they can carry: the game hurts the hands and arms of one well past it (heavy load).
-            local roomy = Carry.fits(player, weight, true)
+            local roomy = Capacity.fits(player, weight, true)
             units[#units + 1] = {sig = signature, chain = chain, xp = xp, ms = ms, name = table.concat(names, " and "), soonest = soonest, items = items,
                 roomy = roomy, weight = weight, chance = chance, broken = broken}
         end

@@ -18,7 +18,7 @@ local Chores = require "SecondNature/Autopilot/Chores"
 local FirstAid = setmetatable({}, {__index = function(_, key) return require("SecondNature/Autopilot/FirstAid")[key] end})
 local Options = require "SecondNature/Autopilot/Options"
 local Receipt = require "SecondNature/Autopilot/Receipt"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"

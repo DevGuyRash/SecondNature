@@ -6,6 +6,7 @@
 -- copied here because the game does not expose that table to Lua.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Theme = require "SecondNature/Core/UI/Theme"
@@ -47,7 +48,7 @@ MoodleClock.kinds = {
     -- Carried weight against what the survivor can carry (Moodle.Update).
     {name = "HEAVY_LOAD", value = function(player)
         return player:getInventory():getCapacityWeight() / math.max(1, player:getMaxWeight())
-    end, lines = {1, 1.25, 1.5, 1.75}},
+    end, lines = Capacity.HEAVY_LINES},
     {name = "INJURED"}, {name = "BLEEDING"}, {name = "HYPOTHERMIA"}, {name = "HYPERTHERMIA"},
     {name = "WINDCHILL"}, {name = "UNCOMFORTABLE"}, {name = "NOXIOUS_SMELL"}, {name = "CANT_SPRINT"},
     {name = "FOOD_EATEN"}, {name = "ZOMBIE"},

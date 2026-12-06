@@ -1,6 +1,7 @@
 -- Squares and where things are: the one place that says what "next to",
 -- "nearby" and "the same spot" mean. Read-only.
 local Storage = require "SecondNature/Autopilot/Storage"
+local Find = require "SecondNature/Core/Items/Find"
 
 local Grid = {}
 
@@ -15,26 +16,15 @@ function Grid.adjacent(here, square)
         and math.abs(here:getX() - square:getX()) <= 1 and math.abs(here:getY() - square:getY()) <= 1
 end
 
--- Where a container is: its own square, or that of the bag lying on the floor.
--- Next to it with nothing in between: no wall, no closed window. What the
--- game needs before an item can be picked up or a stove used.
+-- Next to it with nothing in between: no wall, no closed window. What the game needs before an item can be picked up or a
+-- stove used.
 function Grid.reachable(here, square)
     if not Grid.adjacent(here, square) then return false end
     return here == square or not here.canReachTo or here:canReachTo(square)
 end
 
--- The action that picks one item up off the floor, as the stock world menu queues it (ISWorldObjectContextMenu
--- onGrabAllWItems): on a client an inventory transfer from the item's floor container (ISGrabItemAction merges the
--- grabs it is given and transacts only the first world object there); in single player ISGrabItemAction on the world
--- object, since a dropped item has no container to transfer from.
-function Grid.grabAction(player, item, world)
-    local source = item:getContainer()
-    if isClient() and source then
-        return ISInventoryTransferUtil.newInventoryTransferAction(player, item, source, player:getInventory())
-    end
-    return ISGrabItemAction:new(player, world, 50)
-end
-
+-- Where a container is: its own square, or that of the bag lying on the floor. Nothing for a car's storage or a carried bag:
+-- those have their own rules (Supplies.sourceSquare), and a vehicle part's own `getSquare` is the car's.
 function Grid.containerSquare(container)
     local square = container:getSourceGrid()
     if square then return square end
@@ -65,7 +55,7 @@ function Grid.around(player, radius, visit, openAir)
             local square = dx * dx + dy * dy <= reach and cell:getGridSquare(x, y, z)
             local squareBuilding = square and square.getBuilding and square:getBuilding()
             if square and (squareBuilding == building or (openAir and (building == nil or squareBuilding == nil)))
-                    and Storage.permitted(player, square) then
+                    and Find.permitted(player, square) then
                 visit(square, dx, dy)
             end
         end

@@ -139,26 +139,56 @@ The character is always an explicit argument: every Body service takes a body, n
 
 ## World: places, buildings and memory
 
-| Service | Job | Built from |
-|---|---|---|
-| `World/Places` | Rooms, floors and buildings around a character, the place graph through doors and stairs, the exploration frontier | Logistics' `Places` (Autopilot ran a port of it) |
-| `World/Buildings` | Every building and room in the map's metadata, loaded or not; regions | Map's `World` |
-| `World/Access` | Doors, windows and entries around a character, read live: open, locked, broken, climbable | Defense's entries and shut-in checks, Autopilot's door walking; Map keeps its own record of ways in it has seen |
-| `World/Vehicles` | Vehicles near a character, door and seat handling | Autopilot's `Outdoors` vehicles, Logistics' vehicle operation, Defense's car steps |
-| `World/Memory` | Records about containers: what was in them, labels on them, empty verdicts, bins. Every record carries its provenance: `seen` (the character looked inside), `user` (the player set it), `hint` (an inference for this session). Each consumer chooses which provenance it accepts: Map persists and searches only `seen` records; Autopilot's supply trips use hints too | Map's `Memory`, Logistics' labels and remembered bins, Autopilot's `ScoutMemory` (session hints) |
+| Service | State | Job | Built from |
+|---|---|---|---|
+| `World/Places` | built | Rooms, floors and buildings around a character, the place graph through doors and stairs, the exploration frontier and its warm-up as a `Runtime/Work` step. One graph, two views (below) | Logistics' `Places` and Autopilot's `Places` (a port of it that had drifted) |
+| `World/Buildings` | not yet | Every building and room in the map's metadata, loaded or not; regions | Map's `World` |
+| `World/Access` | not yet | Doors, windows and entries around a character, read live: open, locked, broken, climbable | Defense's entries and shut-in checks, Autopilot's door walking; Map keeps its own record of ways in it has seen |
+| `World/Vehicles` | not yet | Vehicles near a character, door and seat handling | Autopilot's `Outdoors` vehicles, Logistics' vehicle operation, Defense's car steps |
+| `World/Memory` | not yet | Records about containers: what was in them, labels on them, empty verdicts, bins. Every record carries its provenance: `seen` (the character looked inside), `user` (the player set it), `hint` (an inference for this session). Each consumer chooses which provenance it accepts: Map persists and searches only `seen` records; Autopilot's supply trips use hints too | Map's `Memory`, Logistics' labels and remembered bins, Autopilot's `ScoutMemory` (session hints) |
+
+### World/Places
+
+The game's building records do not always say what a place is: two shops can share one record, and a basement is usually a record of its own. A place is what can be walked through from where the character is: rooms joined by doors, openings and stairs, read from the game's own room metadata, walls, doors and stairs. Where the world is not loaded, rooms of one record count as joined, as the game groups them. The graph of a set of building records is read once (a room at a time, so a background reading, `Places.warm(character)`, gives the frame back between rooms; a caller that needs the answer now finishes it), kept 30 seconds (1.5 seconds where it guessed what lay out of sight near the character), and read two ways:
+
+- **The named view**: what a player calls this room, floor and building. `Places.around(character)` gives `{where, building, floor, room, z, provisional}`: each is a place `{rooms, records, buildings, floors, name, area, count}`, where `where` is `inside`, `outside` (a yard or porch) or `above` (a roof). Locked doors count as joins, small unnamed pieces settle into their surroundings, and the rooms of a motel are one place.
+- **The walking view**: what a survivor can walk through without breaking in. A locked, barricaded or sealed inside door is a wall, and so are windows, ladders and sheet ropes. `Places.at(square)` is the place (with `walled`: the rooms a sealed door keeps out, and why), `Places.scope(square, settings)` the rooms to search from it (settings: mode `building`, `floor` or `room`, and `up` and `down` floor limits), `Places.neighbours` and `Places.near` the other places within a distance of its doors, `Places.doors`, `Places.roomDoors`, `Places.nearestDoor`, `Places.openFromOutside`, `Places.eachTile`, `Places.holds`, `Places.together` and `Places.contains` what a search or a walk needs of it.
+
+Exploring ground that has not loaded yet is shared: `Places.slice` and `Places.sections` cut a place into 8x8 sections, `Places.apart` orders them (a floor counts as 12 tiles), and `Places.frontier(rooms, point, here, opts)` finds the loaded ground of the rooms nearer to a point, to walk to so that the rest streams in. What each module records about its own walk stays its own: Autopilot's `Explore` (which sections were looked at, why a room was not reached) and Logistics' `Survey` (the sections still to search, with failures).
+
+Where the two former copies differed, the kept behaviour and why:
+
+- **Out of sight below ground.** A square the game has not got is either not loaded or nothing is built there. At ground level it is not loaded. At any other level it is judged by the ground under it: with that square there the chunk is loaded, and a missing basement tile (or a missing tile above) is earth or open air, not out of sight; only with the ground missing too is it unseen. `IsoChunk.getGridSquare` answers null for an unbuilt tile as well as for an unloaded one, and a chunk holds every level between its `minLevel` and `maxLevel`, loaded at once. Logistics had this; Autopilot called every missing tile at or below ground level unseen, which guessed rooms beside a loaded basement wall joined. Logistics' reading is kept. (Autopilot's own question of whether a room's tile has loaded, `Explore`'s, stays as it was: a tile of a room's own rectangle at or below ground level is not loaded until it has a square.)
+- **Sealed doors.** Only Autopilot knew them (a locked, barricaded, padlocked or force-locked door between rooms is a wall); the graph now records them for both. The walking view keeps Autopilot's rule; the named view still joins through them, as Logistics did.
+- **Naming** (`settle`, `kindred`, the game's list of whole-building rooms) applies to the named view only: a survivor cannot walk through a wall that a player would call one room.
+- **How many rooms a graph holds**: 4000 (Logistics') where Autopilot's was 800; `truncated` says when the cap is reached.
+- **The room scope**: a room is the rooms open to it on its floor for a search (Autopilot); for naming it is those of the same kind (Logistics).
 
 ## Items: finding and moving things
 
-| Service | Job | Built from |
-|---|---|---|
-| `Items/Wants` | Named item predicates and families (`book:<skill>`, `rounds:<type>`) every search takes | Autopilot's `Wants` |
-| `Items/ContainerKey` | One identity for a container that survives unloading: bag, vehicle part, world fixture, floor, corpse. | Logistics' container keys, Autopilot's storage suffix, Map's container key |
-| `Items/Find` | Searches carried bags, the floor, containers, vehicles and corpses in a scope (reach, room, floor, building, area, from `World/Places`) with item and container budgets, nearest first; tells unknown containers from empty ones | Autopilot's `Supplies`/`Nearby`/`Fetch`, Logistics' `World` scans and `Items`, Defense's weapon sources |
-| `Items/Capacity` | Does it fit, carry factor of equipped and attached items, room in bags, heavy-load rules | Autopilot's `Carry`, Logistics' `World:carry*`/`Jobs:admits`, Defense's organize checks |
-| `Items/Transfer` | Inventory transfers and pick-ups the way the game wants them in single player and on a server (a client's grab moves only the first world object) | Autopilot's `Supplies.transfer`/`Fetch.queue`, Logistics' `Native` transfer, Defense's pickup |
-| `Items/Watch` | What did my action make: the item a transfer, craft, pour or open produced, by comparing what was there before and after | Logistics' `Items.watch`, Autopilot's craft result detection |
-| `Items/Loans` | Take something, use it, put it back: loan records saved per character, rebuilt after a load and returned even after an interruption. An item that keeps its identity (staged personal gear) is matched by its exact id and type; an item the game replaces or an action consumes and remakes is matched by what it is | Autopilot's `Receipt` and loans, Logistics' gear `Recovery` and vessel borrowing |
-| `Items/Recipes` | Reads the game's recipes: inputs, outputs, tools, skills | Autopilot's `CraftKit` recipe reader, Map's `Recipes` |
+| Service | State | Job | Built from |
+|---|---|---|---|
+| `Items/Wants` | built | Named item predicates and families (`book:<skill>`, `rounds:<type>`) every search takes. The registry is the core's; each feature defines the wants it needs (only Autopilot defines any today) | Autopilot's `Wants` |
+| `Items/ContainerKey` | built | One identity for a container that survives unloading: bag, vehicle part, world fixture, floor (none), corpse | Logistics' container keys and anchors, Autopilot's `ScoutMemory` storage suffix |
+| `Items/Find` | built | What the safehouse rules allow, a body that is safe to open, the containers on a square and their contents, and whether a container is unknown, empty or stocked | The scans of Autopilot's `Nearby`/`Supplies`/`Fetch` and Logistics' `World` |
+| `Items/Capacity` | built | Does it fit, the hard limit and the heavy-load tiers, the carry factor of worn and attached bags, what a container takes | Autopilot's `Carry`, Logistics' `World` carry methods and `Jobs:admits` |
+| `Items/Transfer` | built | The stock actions that move things, made the way the game's own menu makes them in single player and on a server | Autopilot's `Supplies`, `Fetch`, `Grid` and the actions of a dozen features, Logistics' `Native` and `Vessels` |
+| `Items/Watch` | built | Where an item is now, and what an action made, by comparing what was there before and after | Logistics' `Items`, Autopilot's result detection |
+| `Items/Loans` | built | Take something, use it, put it back: exact identity for an item that keeps it, by kind for what the game replaces; saved loans and the return of them | Autopilot's `Receipt` and loans, Logistics' gear `Recovery` |
+| `Items/Recipes` | built | Reads the game's recipes into plain data: inputs, outputs, mapped outputs, tools, skills, and what a craft in progress makes | Autopilot's `CraftKit` recipe reader and `Carry`'s output readers (Map's `Recipes` index follows later) |
+
+### Items/ContainerKey
+
+A key names a container by what it is and where, so a label, a receipt or a remembered shelf finds it again once its square is loaded: `player:<n>`, `bag:<item id>`, `vehicle:<key id>:<model>:<part id>`, `world:<x>:<y>:<z>:#<rank>:<sprite>:<slot>:<type>` and `corpse:...` (the rank tells identical objects on a tile apart by their order). This is the grammar Logistics saved its labels under, kept exactly, so every saved label still resolves and no Schema step was needed for it. `ContainerKey.of(character, container, {unique = true})` is the stricter form a loan or a remembered shelf needs (no twin of its sprite on the square, a real fixed object, its slot found once: a guess between twins would put things in the wrong place); `resolve` finds the container for a key or an anchor (the table form Logistics' recovery receipts keep) and says `unloaded` or `missing`. Autopilot used to save a shelf as `{x, y, z, suffix}`; its saved receipts are brought up to date to the key when the survivor's file is read (`Receipt` is version 2 of its `State` key) and an older record that reaches the code unconverted still resolves. `ContainerKey.parse` gives the parts, so that Map's container memory can use the same identity when it moves into `World/Memory`.
+
+### The rest of Items
+
+- **Find** keeps the walk (the scope, the budgets, nearest first by each feature's own measure) with the features, because what is searched for differs: Autopilot sorts food, water, pain relief and reading by what a survivor needs, Logistics matches by labels and categories. What every search shares is here. `Find.permitted(character, square, mode)`: `take` (interact and loot: what taking or using needs), `interact`, or `loot` (the loot window's own rule); everything is allowed outside multiplayer. Logistics now reads only the safe bodies Autopilot already did (a body about to get up is no container).
+- **Capacity** has two limits that are not the same: the hard limit (`hasRoomFor` against the inventory's effective capacity) and what the character can carry (`getMaxWeight`, where Heavy Load starts, with its damaging third tier at 1.5 times it). `Capacity.fits` and `strains` are Autopilot's room and Heavy-Load checks, which its #259 verdict (`Carry.verdict`: whether a craft's heavy products are carried, set down on the floor or refused) is built on; the verdict itself stays in Autopilot, because the rest of it is about crafting (the recipe's set-down rule, the floor's 50). `Capacity.delta`, `factor` and `accepts` are Logistics' carry arithmetic and the server's own question; `takes` is the first half of its `Jobs:admits`, the rest of which (what a plan has already promised a container) is the planner's.
+- **Transfer** only makes the actions; the caller owns the queue. `Transfer.grab` is the game's world-menu pick-up (a client's stock grab transacts only the first world object, so a client transfers from the item's floor container).
+- **Watch** is the result of one action: `Watch.watch` (Logistics' original or new item, scored) and `Watch.ids`/`Watch.made` (what is new since a snapshot, from the main inventory, every bag, or beside the character).
+- **Loans** has the loan lifecycle (`exact`, `stock`, `watch`, `finish`, `poll`, `give`) and the saved record (`origin`, `record`, `live`, `resolve`, `inflight`). The feature gives `give` a policy of what it may reach; the loans are written before the action they cover is queued, by the feature's receipt (Autopilot's `Receipt` through `Data/State` with `now`, Logistics' recovery through `Data/Schema`). Vessel borrowing in Logistics (`Vessels.fetch` and `giveBack`) stays a step of its pour flow: it lives within one flow and is never saved, so it has nothing of a loan's ledger to share.
+- **Recipes** is the reader only; the catalogue, the loop search and the plan around it are Autopilot's (`CraftKit`).
 
 ## Safety: zombies and the ladder
 

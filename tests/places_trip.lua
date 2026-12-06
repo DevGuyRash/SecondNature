@@ -16,7 +16,8 @@ for key,value in pairs(real) do stub[key]=value end
 package.loaded["SecondNature/Autopilot/Nearby"]=stub
 local Options=require "SecondNature/Autopilot/Options"
 local Recovery=require "SecondNature/Autopilot/Recovery"
-local Places=require "SecondNature/Autopilot/Places"
+local Places=require "SecondNature/Core/World/Places"
+local Explore=require "SecondNature/Autopilot/Explore"
 local ScoutMemory=require "SecondNature/Autopilot/ScoutMemory"
 Options.searchNearby=function() return true end
 Options.searchRadius=function() return 10 end
@@ -392,9 +393,9 @@ do
     end
     local state=C.stateFor(p)
     local scope=Places.scope(origin,{mode="building"})
-    local progress=Places.progress(state.scoutMemory,scope)
+    local progress=Explore.progress(state.scoutMemory,scope)
     assert(progress.legs>=1,"the survivor walked toward the unloaded storeroom")
-    local summary=Places.summary(scope,progress)
+    local summary=Explore.summary(scope,progress)
     assert(summary.visited==summary.sections,"every section was looked at ("..summary.visited.."/"..summary.sections..")")
     assert(walkCount(p)>=2 and walkCount(p)<=6,"out, then home: not a round trip per section ("..walkCount(p)..")")
     assert(p:getSquare()==origin and origin:getZ()==1,"home, a floor up, before anything else")
@@ -498,9 +499,9 @@ do
     end
     assert(loadedA and loadedB and not wentHome,"one walk, two waypoints, no trip home between them")
     local scope=Places.scope(World.square(1,1,0),{mode="building"})
-    local progress=Places.progress(state.scoutMemory,scope)
+    local progress=Explore.progress(state.scoutMemory,scope)
     assert(progress.legs>=2,"the walk went on to a second waypoint on a client: legs="..progress.legs)
-    local summary=Places.summary(scope,progress)
+    local summary=Explore.summary(scope,progress)
     assert(summary.visited==summary.sections,"both storerooms were looked at: "..summary.visited.."/"..summary.sections)
     C.stop(p)
     T.client=false

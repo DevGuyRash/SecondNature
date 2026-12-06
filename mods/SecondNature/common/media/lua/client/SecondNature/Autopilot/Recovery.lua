@@ -5,7 +5,7 @@
 local Alerts = require "SecondNature/Autopilot/Alerts"
 local Body = require "SecondNature/Core/Body/Body"
 local Kitchen = require "SecondNature/Autopilot/Kitchen"
-local Places = require "SecondNature/Autopilot/Places"
+local Places = require "SecondNature/Core/World/Places"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Store = require "SecondNature/Core/Data/Store"
 local State = require "SecondNature/Core/Data/State"

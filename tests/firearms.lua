@@ -13,7 +13,7 @@ function instanceof() return false end
 local Firearms = require "SecondNature/Autopilot/Firearms"
 local Runner = require "SecondNature/Autopilot/Runner"
 local Receipt = require "SecondNature/Autopilot/Receipt"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local passes = 0
 local function test(name, fn) fn(); passes = passes + 1; print("PASS " .. name) end
 local function near(a, b) return math.abs(a - b) < 1e-9 end

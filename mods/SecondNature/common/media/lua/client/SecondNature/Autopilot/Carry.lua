@@ -14,42 +14,19 @@
 --     kept with the survivor), marked as Carry's: the activity that set them down picks them up again in its own restore (after the
 --     part is back, after a Stop, after a load); Controller.restoreBags does it once nothing is owed and the work did not begin.
 local BagPark = require "SecondNature/Autopilot/BagPark"
+local Transfer = require "SecondNature/Core/Items/Transfer"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Carry = {}
 
--- Whether `weight` more fits on the survivor once `freed` of what is carried has gone: room in the main inventory as the game's
--- check counts it, and (heavy) within what the survivor can carry. Unlimited carry always fits. False and why ("room", "load").
-function Carry.fits(player, weight, heavy, freed)
-    if Safe.read(function() return player:isUnlimitedCarry() end, false) == true then return true end
-    local inventory = Safe.read(function() return player:getInventory() end, nil)
-    if not inventory then return false, "room" end
-    freed = freed or 0
-    -- The game's own check (carried weight plus this within the effective capacity); with bags set down, that much less.
-    if Safe.read(function() return inventory:hasRoomFor(player, weight - freed) end, false) ~= true then return false, "room" end
-    if heavy then
-        local max = tonumber(Safe.read(function() return player:getMaxWeight() end, 0)) or 0
-        local carried = tonumber(Safe.read(function() return player:getInventoryWeight() end, 0)) or 0
-        if max > 0 and carried - freed + weight > max + 0.001 then return false, "load" end
-    end
-    return true
-end
-
--- Heavy Load's third tier (MoodleClock: 1.5 x what the survivor can carry), where the body is strained and loses health. A bag
--- coming off or going back on weighs its full weight in the main inventory for a moment, so neither is done past it.
-function Carry.strains(player, load)
-    if Safe.read(function() return player:isUnlimitedCarry() end, false) == true then return false end
-    local max = tonumber(Safe.read(function() return player:getMaxWeight() end, 0)) or 0
-    return max > 0 and load >= max * 1.5
-end
-
 -- The worn bags to set down so that `weight` fits: {bags = {{item, slot}}, keep = {}}, with bags empty when it fits already; nil
 -- when none does it or one has nowhere to go, and "strain" when taking one off would reach the damaging tier. The bag that frees
 -- the most first.
 function Carry.plan(player, weight, heavy)
-    if Carry.fits(player, weight, heavy) then return {bags = {}, keep = {}} end
+    if Capacity.fits(player, weight, heavy) then return {bags = {}, keep = {}} end
     local bags = BagPark.wornBags(player)
     local function equipped(bag) return tonumber(Safe.read(function() return bag.item:getEquippedWeight() end, 0)) or 0 end
     Sort.sort(bags, function(a, b) return equipped(a) > equipped(b) end)
@@ -57,10 +34,10 @@ function Carry.plan(player, weight, heavy)
     local chosen, freed = {}, 0
     for _, bag in ipairs(bags) do
         local full = tonumber(Safe.read(function() return bag.item:getUnequippedWeight() end, 0)) or 0
-        if Carry.strains(player, carried - freed - equipped(bag) + full) then return nil, "strain" end
+        if Capacity.strains(player, carried - freed - equipped(bag) + full) then return nil, "strain" end
         chosen[#chosen + 1] = bag
         freed = freed + equipped(bag)
-        if Carry.fits(player, weight, heavy, freed) then
+        if Capacity.fits(player, weight, heavy, freed) then
             local plan = {bags = chosen, keep = {}}
             if not BagPark.canPlace(player, plan) then return nil end
             return plan
@@ -105,30 +82,6 @@ function Carry.restore(ctx, phase)
     state.bagPark = nil
     BagPark.close(player, receipt)
     return nil
-end
-
--- What a craft makes, by weight: each output's item for the inputs the logic chose (OutputScript.getItem, which follows the
--- recipe's mapping: a box of .45 makes .45 rounds, not the first kind the recipe lists), else its first possible item, times the
--- most it can make.
-function Carry.outputWeight(logic)
-    local data = Safe.read(function() return logic:getRecipeData() end, nil)
-    local recipe = data and Safe.read(function() return data:getRecipe() end, nil)
-    local outputs = recipe and Safe.read(function() return recipe:getOutputs() end, nil)
-    local total = 0
-    for index = 0, outputs and outputs:size() - 1 or -1 do
-        local output = outputs:get(index)
-        local item = Safe.read(function() return output:getItem(data) end, nil)
-        if not item then
-            local items = Safe.read(function() return output:getPossibleResultItems() end, nil)
-            item = items and items:size() > 0 and items:get(0) or nil
-        end
-        if item then
-            local amount = math.max(1, tonumber(Safe.read(function() return output:getIntAmount() end, 1)) or 1,
-                tonumber(Safe.read(function() return output:getIntMaxAmount() end, 1)) or 1)
-            total = total + (tonumber(Safe.read(function() return item:getActualWeight() end, 0)) or 0) * amount
-        end
-    end
-    return total
 end
 
 -- ------------------------------------------------------------------ heavy products
@@ -241,54 +194,19 @@ Carry.words = {room = "no room in the inventory for what it makes (the game woul
 -- game would drop them), "load" (they would reach the hurting tier), "floor" (they would hurt and there is nowhere to set them).
 function Carry.verdict(player, weight, held, placed, rec, freed, allowed)
     freed = freed or 0
-    if not Carry.fits(player, held + weight, nil, freed) then return nil, "room" end
+    if not Capacity.fits(player, held + weight, nil, freed) then return nil, "room" end
     if Safe.read(function() return player:isUnlimitedCarry() end, false) == true then return "carry" end
     local max = tonumber(Safe.read(function() return player:getMaxWeight() end, 0)) or 0
     local floorCredit, carriedCredit = Carry.credit(player, rec)
     local after = (tonumber(Safe.read(function() return player:getInventoryWeight() end, 0)) or 0) - freed - carriedCredit + held + weight
     local noRoom
-    if allowed and rec and rec.setDown and max > 0 and after > max + 0.001 and (weight > max * Carry.heavyShare or Carry.strains(player, after)) then
+    if allowed and rec and rec.setDown and max > 0 and after > max + 0.001 and (weight > max * Carry.heavyShare or Capacity.strains(player, after)) then
         local square = Safe.read(function() return player:getCurrentSquare() end, nil)
         if Carry.floorWeight(square) - floorCredit + placed + weight <= Carry.floorLimit then return "place" end
         noRoom = true
     end
-    if Carry.strains(player, after) then return nil, noRoom and "floor" or "load" end
+    if Capacity.strains(player, after) then return nil, noRoom and "floor" or "load" end
     return "carry"
-end
-
--- The full types a recipe makes, as a set: each output's possible items, and (with the craft's data) the item it picked.
-function Carry.recipeKinds(recipe, data)
-    local outputs = recipe and Safe.read(function() return recipe:getOutputs() end, nil)
-    local kinds = {}
-    for index = 0, outputs and outputs:size() - 1 or -1 do
-        local output = outputs:get(index)
-        local picked = data and Safe.read(function() return output:getItem(data) end, nil)
-        local list = {picked}
-        local items = Safe.read(function() return output:getPossibleResultItems() end, nil)
-        for i = 0, items and items:size() - 1 or -1 do list[#list + 1] = items:get(i) end
-        for _, item in ipairs(list) do
-            local kind = Safe.read(function() return item:getFullName() end, nil)
-            if kind then kinds[kind] = true end
-        end
-    end
-    return kinds
-end
-
-function Carry.outputKinds(logic)
-    local data = Safe.read(function() return logic:getRecipeData() end, nil)
-    return Carry.recipeKinds(data and Safe.read(function() return data:getRecipe() end, nil), data)
-end
-
--- How many items a craft makes (each output's amount).
-function Carry.outputCount(logic)
-    local data = Safe.read(function() return logic:getRecipeData() end, nil)
-    local recipe = data and Safe.read(function() return data:getRecipe() end, nil)
-    local outputs = recipe and Safe.read(function() return recipe:getOutputs() end, nil)
-    local total = 0
-    for index = 0, outputs and outputs:size() - 1 or -1 do
-        total = total + math.max(1, tonumber(Safe.read(function() return outputs:get(index):getIntAmount() end, 1)) or 1)
-    end
-    return total
 end
 
 -- The ids of the main inventory's items, as a set.
@@ -337,7 +255,7 @@ local function placeAction(player, item, square)
         x, y = player:getX(), player:getY()
         x, y = x - math.floor(x), y - math.floor(y)
     end
-    return ISDropWorldItemAction:new(player, item, square, x, y, z, 0, false)
+    return Transfer.place(player, item, square, x, y, z)
 end
 
 -- Sets products down on the first square around the survivor that can take each (the game refuses an item once the square would hold
@@ -495,23 +413,6 @@ function Carry.noteSetDown(ctx)
     for _, text in ipairs(texts) do ctx.plan.notes[#ctx.plan.notes + 1] = text end
     record.placed = nil
     require("SecondNature/Autopilot/Receipt").save(ctx.player, ctx.entry.id, record)
-end
-
--- What a recipe's outputs weigh with no craft under way: each output's first possible item times the most it can make.
-function Carry.recipeWeight(recipe)
-    local outputs = Safe.read(function() return recipe:getOutputs() end, nil)
-    local total = 0
-    for index = 0, outputs and outputs:size() - 1 or -1 do
-        local output = outputs:get(index)
-        local items = Safe.read(function() return output:getPossibleResultItems() end, nil)
-        local item = items and items:size() > 0 and items:get(0) or nil
-        if item then
-            local amount = math.max(1, tonumber(Safe.read(function() return output:getIntAmount() end, 1)) or 1,
-                tonumber(Safe.read(function() return output:getIntMaxAmount() end, 1)) or 1)
-            total = total + (tonumber(Safe.read(function() return item:getActualWeight() end, 0)) or 0) * amount
-        end
-    end
-    return total
 end
 
 return Carry

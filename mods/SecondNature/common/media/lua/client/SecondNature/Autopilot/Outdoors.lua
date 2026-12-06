@@ -10,7 +10,7 @@
 -- key (ISUnlockVehicleDoor). Everything reads the game through pcall: a missing value is "not known".
 local Danger = require "SecondNature/Core/Safety/Danger"
 local Body = require "SecondNature/Core/Body/Body"
-local Places = require "SecondNature/Autopilot/Places"
+local Places = require "SecondNature/Core/World/Places"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Geom = require "SecondNature/Core/Lang/Geom"
@@ -42,6 +42,12 @@ local function option(name, default)
         if ok and type(loaded) == "table" then optionsModule = loaded end
     end
     return Safe.read(optionsModule and optionsModule[name], default)
+end
+
+-- Which rooms and floors of a place an indoor search covers (Options "Indoors, search" and the floors up and down), as the
+-- settings Core/World/Places.scope takes.
+function Outdoors.placeSettings()
+    return {mode = option("searchScope", "building"), up = option("searchFloorsUp", nil), down = option("searchFloorsDown", nil)}
 end
 
 function Outdoors.settings()
@@ -188,11 +194,11 @@ end
 
 -- Whether the building a remembered stop is in is one of those near the survivor's doors at the distance set now.
 function Outdoors.buildingQualifies(player, here, source)
-    local scope = Places.scope(here)
+    local scope = Places.scope(here, Outdoors.placeSettings())
     local room = Safe.call(source, "getRoom")
     local def = room and Safe.call(room, "getRoomDef")
     if not scope or not def then return false end
-    for _, near in ipairs(Places.neighbours(scope, Outdoors.settings().buildingDistance, nil, nil, Outdoors.keyCheck(player))) do
+    for _, near in ipairs(Places.neighbours(scope, Outdoors.settings().buildingDistance, Outdoors.placeSettings(), nil, Outdoors.keyCheck(player))) do
         if near.scope.byDef[def] then return true end
     end
     return false

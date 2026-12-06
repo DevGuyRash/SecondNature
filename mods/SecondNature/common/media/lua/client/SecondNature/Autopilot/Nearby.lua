@@ -5,16 +5,19 @@
 -- place (every room joined by doors, openings and stairs, on every stair-connected
 -- floor within the settings); outdoors it is the radius around the survivor's floor.
 local Consumables = require "SecondNature/Autopilot/Consumables"
+local Find = require "SecondNature/Core/Items/Find"
 local Supplies = require "SecondNature/Autopilot/Supplies"
 local Fluids = require "SecondNature/Autopilot/Fluids"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Grid = require "SecondNature/Autopilot/Grid"
 local PainCare = require "SecondNature/Autopilot/PainCare"
 local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
+local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local SurvivalRoute = require "SecondNature/Autopilot/SurvivalRoute"
-local Places = require "SecondNature/Autopilot/Places"
+local Places = require "SecondNature/Core/World/Places"
+local Explore = require "SecondNature/Autopilot/Explore"
 local Outdoors = require "SecondNature/Autopilot/Outdoors"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Nearby = {}
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
 local Geom = require "SecondNature/Core/Lang/Geom"
@@ -22,7 +25,7 @@ local snapshots, offFloor, neighbourCache = {}, {}, {}
 
 local key = Grid.key
 
-local function permitted(player, square, loot) return Storage.permitted(player, square, not loot) end
+local function permitted(player, square, loot) return Find.permitted(player, square, not loot and "interact" or nil) end
 
 local function normalizedRadius(radius)
     radius = tonumber(radius) or 10
@@ -139,20 +142,22 @@ local function collector(player, result, wants)
         if not container or seenContainers[container] then return end
         seenContainers[container] = true
         result.containerCount = result.containerCount + 1
-        local suffix=not part and ScoutMemory.storageSuffix(container,square) or nil
-        local scopedKey=key(square)..(suffix or (part and ":vehicle:"..tostring(part:getVehicle():getId())..":"..tostring(part:getIndex()) or ""))
+        -- A fixed container is told by its container key; a car's storage by the car's id this session and its part's index.
+        local fixture=not part and ContainerKey.fixture(container) or nil
+        local scopedKey=fixture or (key(square)..(part and ":vehicle:"..tostring(part:getVehicle():getId())..":"..tostring(part:getIndex()) or ""))
         local items = container:getItems()
-        if not container:isExplored() then
+        local state = Find.state(container)
+        if state == "unknown" then
             -- Not yet opened through the game's loot path: its contents are unknown.
             result.unknownTargets[#result.unknownTargets + 1] = stamp({
-                square=square,key=scopedKey,container=container,unknown=true,part=part,storageScoped=suffix~=nil,shut=shut})
-        elseif items:size() == 0 then
+                square=square,key=scopedKey,container=container,unknown=true,part=part,storageScoped=fixture~=nil,shut=shut})
+        elseif state == "empty" then
             -- Explored with nothing in it is empty, on a client too. A looked-empty verdict
             -- (ScoutMemory) may still schedule one later look.
             result.emptyTargets[#result.emptyTargets + 1] = stamp({
-                square=square,key=scopedKey,container=container,part=part,storageScoped=suffix~=nil,shut=shut})
+                square=square,key=scopedKey,container=container,part=part,storageScoped=fixture~=nil,shut=shut})
         end
-        for index=0,items:size()-1 do visitItem(items:get(index),square,container,part,scopedKey,suffix~=nil,shut) end
+        for index=0,items:size()-1 do visitItem(items:get(index),square,container,part,scopedKey,fixture~=nil,shut) end
     end
     local function visitObjects(objects, square, ground)
         local edges=""
@@ -196,8 +201,8 @@ local function collector(player, result, wants)
             local part = vehicle:getPartByIndex(index)
             -- Behind a closed door still counts: it is opened from beside the car, if it may be.
             local eligible, area, shut = Storage.vehiclePart(part, true)
-            if eligible and area:getZ() == square:getZ() and Storage.permitted(player, area)
-                    and Storage.permitted(player, vehicle:getSquare()) and (not within or within(area)) then
+            if eligible and area:getZ() == square:getZ() and Find.permitted(player, area)
+                    and Find.permitted(player, vehicle:getSquare()) and (not within or within(area)) then
                 visitContainer(part:getItemContainer(), area, part, shut)
             end
         end
@@ -210,7 +215,7 @@ local function collector(player, result, wants)
             local bodies = square:getStaticMovingObjects()
             for index = 0, bodies:size() - 1 do
                 local body = bodies:get(index)
-                if Storage.safeCorpse(body) then visitContainer(body:getContainer(), square) end
+                if Find.safeCorpse(body) then visitContainer(body:getContainer(), square) end
             end
         end
         -- The open ground around a building leaves its cars to their own pass (by the doors, under the vehicle distance
@@ -278,8 +283,8 @@ local function neighbourPart(player, scope, origin, force, wants, wantKey)
     end
     -- Nearest first, none left out: the scan runs until its tile budget is spent, not up to a fixed number of buildings.
     local canEnter = Outdoors.keyCheck(player)
-    local list = scope and Places.neighbours(scope, settings.buildingDistance, nil, nil, canEnter)
-        or Places.around({{ox = origin:getX(), oy = origin:getY()}}, nil, settings.buildingDistance, nil, nil, canEnter)
+    local list = scope and Places.neighbours(scope, settings.buildingDistance, Outdoors.placeSettings(), nil, canEnter)
+        or Places.near({{ox = origin:getX(), oy = origin:getY()}}, nil, settings.buildingDistance, Outdoors.placeSettings(), nil, canEnter)
     -- Exact tiles: only what is within the distance of the doors (of the survivor, outdoors).
     local exact = settings.area == "tiles"
     local reach = settings.buildingDistance
@@ -344,7 +349,7 @@ local function scanNearby(player, originSquare, radius, force, wanted)
     local result = emptyResult(wants)
     local here = player:getSquare()
     if not here or not originSquare then return result end
-    local scope = Places.scope(originSquare)
+    local scope = Places.scope(originSquare, Outdoors.placeSettings())
     -- Off the origin's floor only inside the place the origin is in (a trip down the stairs
     -- and back); anywhere else the origin's floor is the pin it always was.
     if here:getZ() ~= originSquare:getZ() and not (scope and Places.contains(scope, here)) then return result end
@@ -506,7 +511,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
             local reject=Needs.supplyRejected(rejectedItems,entry.object)
             return not reject and Nearby.waterObject(player,entry)~=nil
         end
-        if not Storage.permitted(player,entry.square) then return false end
+        if not Find.permitted(player, entry.square) then return false end
         probe=probe or Supplies.scoutProbe(player,kind,rejectedItems)
         return probe(entry)
     end
@@ -603,11 +608,11 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     if recheck then return recheck end
     local out = stock(outside) or blindOut(snapshot.unknownTargets) or blindOut(due)
     if out then return out end
-    -- Nothing in the loaded place has what is needed: walk its rooms (Places.nextExplore), then, if the
+    -- Nothing in the loaded place has what is needed: walk its rooms (Explore.next), then, if the
     -- option is on and going out is allowed, the other buildings near its doors.
     local function found() return known(listed()) or blind(snapshot.unknownTargets) end
     local function explore(scope, outsideTag)
-        local progress = Places.progress(memory, scope)
+        local progress = Explore.progress(memory, scope)
         local scanned = (outsideTag and snapshot.neighbourRooms or snapshot.scannedRooms) or {}
         snapshot.sectionVisits = snapshot.sectionVisits or {}
         snapshot.stockedRead = snapshot.stockedRead or {}
@@ -616,7 +621,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
         local options = {
             -- With exact tiles the tile chosen to walk to is itself within the distance (not only its section).
             permitted = function(square)
-                if not Storage.permitted(player, square) then return false end
+                if not Find.permitted(player, square) then return false end
                 if not snapshot.exact then return true end
                 local x, y = square:getX(), square:getY()
                 if outsideTag then return not snapshot.neighbourInside or snapshot.neighbourInside(x, y) end
@@ -670,7 +675,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
         local target, left, more
         for _ = 1, 4 do
             local before = snapshot.containerCount
-            target, left, more = Places.nextExplore(scope, here, progress, options)
+            target, left, more = Explore.next(scope, here, progress, options)
             if target or not more then break end
             -- Sections read just now may hold what is needed.
             if snapshot.containerCount ~= before then

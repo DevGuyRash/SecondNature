@@ -17,10 +17,12 @@
 -- comes off anyway is picked straight back up and placed. Once the job ends
 -- the bags go back on, the kept ones too (Lifestyle leaves them off).
 local Facts = require "SecondNature/Autopilot/WellnessFacts"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Grid = require "SecondNature/Autopilot/Grid"
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 
 local BagPark = {}
 -- Steps each bag may take (pick up, place or walk, wear, each with a retry)
@@ -223,8 +225,7 @@ local function placeAction(player, item, used)
     for _, square in ipairs(candidates) do
         if not used[square] then
             local x, y, z = ISTransferAction.GetDropItemOffset(player, square, item)
-            local action = ISDropWorldItemAction:new(player, item, square, x, y, z, 0, false)
-            action.isPlaceItem = true
+            local action = Transfer.place(player, item, square, x, y, z)
             if action:isValid() then
                 used[square] = true
                 return action, square
@@ -519,9 +520,7 @@ local function step(player, entry, strict)
         return "left", "Your bag is still on the floor at " .. where(square) .. ", out of reach."
     end
     -- Picked up, a bag weighs its full weight until it is worn: never into Heavy Load's damaging tier (1.5 x what the survivor can carry).
-    local max = Safe.read(function() return player:getMaxWeight() end, 0)
-    local strains = strict and max > 0 and not Safe.read(function() return player:isUnlimitedCarry() end, false)
-        and Safe.read(function() return player:getInventoryWeight() end, 0) + item:getUnequippedWeight() >= max * 1.5
+    local strains = strict and Capacity.strains(player, Capacity.carried(player) + item:getUnequippedWeight())
     if not inventory:hasRoomFor(player, item) or strains then
         return "left", "Your bag is still on the floor at " .. where(square) .. ": too heavy to pick up with what you carry."
     end

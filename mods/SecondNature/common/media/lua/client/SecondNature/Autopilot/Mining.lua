@@ -14,6 +14,7 @@
 -- or a broken one), the walk and the game's action, and the hands put back as they were when the plan ends or stops (a receipt).
 -- What a deposit drops stays on its square.
 local Chores = require "SecondNature/Autopilot/Chores"
+local Find = require "SecondNature/Core/Items/Find"
 local Roam = require "SecondNature/Autopilot/Roam"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Safe = require "SecondNature/Core/Lang/Safe"
@@ -68,7 +69,7 @@ function Mining.deposits(player, state)
         Roam.squares(origin, function(square, x, y, z, inside)
             if not inside then return end
             local ore, name = Mining.deposit(square)
-            if ore and Storage.permitted(player, square, true) then
+            if ore and Find.permitted(player, square, "interact") then
                 found[#found + 1] = {object = ore, name = name, square = square, x = x, y = y, z = z}
             end
         end)

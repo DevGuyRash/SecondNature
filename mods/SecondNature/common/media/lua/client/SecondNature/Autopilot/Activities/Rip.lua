@@ -1,7 +1,7 @@
 -- Rip: tears the clothes the survivor carries into rags, denim strips and leather strips with the game's own rip recipes,
 -- matched by their exact names. A favourite, something worn, held or on the belt is never torn up.
 local Chores = require "SecondNature/Autopilot/Chores"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 
 -- What the recipes are for, by the tags of what they take (the game's own: "base:ripclothingcotton" and the two for denim).
 local rules = {

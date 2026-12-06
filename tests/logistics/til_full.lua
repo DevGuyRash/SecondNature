@@ -3,7 +3,7 @@ if package and package.path and package.path ~= "" then package.path = "mods/Sec
 -- and server replies. Expected amounts are worked out by hand.
 local Game = loadTest and loadTest('logistics/support/game.lua') or require 'logistics/support/game'
 local Full = require 'SecondNature/Logistics/TillFull'
-local Items = require 'SecondNature/Logistics/Items'
+local Items = require 'SecondNature/Core/Items/Watch'
 
 Game.liquid('Cola', 0.5)
 Game.liquid('Beer', 0.5, { alcohol = true })

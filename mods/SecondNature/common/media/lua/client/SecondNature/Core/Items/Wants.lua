@@ -1,5 +1,6 @@
--- Things an activity may ask the scans to find, each one a registered predicate over
--- items. A leaf module (nothing here requires another of ours), so every scan can ask it.
+-- Things a feature may ask the item scans to find (`Items/Find`), each one a registered predicate over
+-- items: the registry and the families live here, the definitions in the features that need them. A leaf of the core
+-- (it needs only the log), so every scan can ask it.
 --
 --   Wants.define{id="gun", label="a firearm", match=function(player, item) ... end}
 --   (bulk=true: many items of one type are fetched together, as rounds are; stock=true: the
@@ -9,6 +10,7 @@
 -- A family makes the wants whose id is "<base>:<param>", such as "rounds:Base.Bullets9mm"
 -- or "magazine:Base.9mmClip", the first time one is asked for. The id is also the kind
 -- the supply and scout machinery passes around, next to "food", "water" and the rest.
+local Log = require "SecondNature/Core/Runtime/Log"
 local Wants = {}
 -- Every refusal, newest last: {id, problem}. Nothing here throws.
 Wants.rejected = {}
@@ -18,7 +20,7 @@ local boundLimit = 64
 local function refuse(id, problem)
     local name = type(id) == "string" and id or "?"
     Wants.rejected[#Wants.rejected + 1] = {id=name, problem=problem}
-    print("[SecondNature] wants: refused " .. name .. ": " .. problem)
+    Log.module("core"):warn("wants.refused", {id = name, problem = problem})
     return false
 end
 

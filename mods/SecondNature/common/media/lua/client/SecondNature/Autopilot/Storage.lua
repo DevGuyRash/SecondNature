@@ -1,17 +1,7 @@
 -- Shared storage access checks. Never enters vehicles or wakes bodies; a trunk or seat door is opened only by
 -- Outdoors, from beside the car, under its own rules.
+local Find = require "SecondNature/Core/Items/Find"
 local Storage = {}
-
--- Safehouse rules allow this survivor here; interactOnly: no taking things.
-function Storage.permitted(player, square, interactOnly)
-    return square and (not isClient() or (SafeHouse.isSafehouseAllowInteract(square, player)
-        and (interactOnly or SafeHouse.isSafehouseAllowLoot(square, player))))
-end
-
-function Storage.safeCorpse(body)
-    return instanceof(body, "IsoDeadBody") and not body:isAnimal()
-        and not body:isFakeDead() and body:getReanimateTime() < 0
-end
 
 local function outerContainer(container)
     return container.getOutermostContainer and container:getOutermostContainer() or container
@@ -76,7 +66,7 @@ end
 
 function Storage.vehicleAccessible(player, part)
     local vehicle, square = Storage.vehiclePart(part)
-    return vehicle and Storage.permitted(player, square) and Storage.permitted(player, vehicle:getSquare())
+    return vehicle and Find.permitted(player, square) and Find.permitted(player, vehicle:getSquare())
         and player:getSquare() and player:getSquare():getZ() == square:getZ()
         and vehicle:canAccessContainer(part:getIndex(), player) or false
 end
@@ -85,7 +75,7 @@ function Storage.containerReachable(player, container, squareReachable)
     local part = Storage.partFor(container)
     if part then return Storage.vehicleAccessible(player, part) end
     local body = Storage.corpseFor(container)
-    if body and (not Storage.safeCorpse(body) or not Storage.permitted(player, body:getSquare())) then return false end
+    if body and (not Find.safeCorpse(body) or not Find.permitted(player, body:getSquare())) then return false end
     return squareReachable
 end
 

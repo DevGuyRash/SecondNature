@@ -77,7 +77,7 @@ package.loaded["SecondNature/Logistics/Spotted"] = {standIn = function() return 
 local App = require "SecondNature/Logistics/App"
 local placesForgotten = 0
 do
-    local Places = require "SecondNature/Logistics/Places"
+    local Places = require "SecondNature/Core/World/Places"
     local forget = Places.forget
     Places.forget = function(...) placesForgotten = placesForgotten + 1 return forget(...) end
 end

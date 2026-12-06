@@ -22,7 +22,7 @@ Each module's own files and keys are listed on its module page, under "Saved dat
 
 Settings: page `SecondNature`, ids `autopilot.<id>`, the keybinds `autopilot.openWindow` and `autopilot.hudKey`. A combo's value is the name of its choice (the rejoin delay in seconds, `quiet`/`never`/`always`, the tier number `0` to `4`, ...); Mod Options stores the position, so a choice list is only added to at its end.
 
-Per-survivor values (`Core/Data/State`, mod data key `SecondNature<Name>`, filed per world in `<world key>/state` unless marked mirror-only): `Receipt`, `Kitchen`, `Leftovers`, `SetAside`, `Recovery`, `Loops`, `Mechanics`, `Roam`, `Traps`, `Glass`, `GlassRound`; mirror-only (mod data only): `Resume`, `ResumeAt`, `Preferences`, `PainCare`, `ReadHistory`, `LastCompleted`, `Bags`.
+Per-survivor values (`Core/Data/State`, mod data key `SecondNature<Name>`, filed per world in `<world key>/state` unless marked mirror-only): `Receipt` (version 2: a loan's shelf is named by its container key, `{key = "world:x:y:z:#0:sprite:slot:type"}`; version 1 kept `{x, y, z, suffix}`, brought up to date when the file is read), `Kitchen`, `Leftovers`, `SetAside`, `Recovery`, `Loops`, `Mechanics`, `Roam`, `Traps`, `Glass`, `GlassRound`; mirror-only (mod data only): `Resume`, `ResumeAt`, `Preferences`, `PainCare`, `ReadHistory`, `LastCompleted`, `Bags`.
 
 Files under `Zomboid/Lua/SecondNature/autopilot/` (each `Store` file is two copies, `<name>.a.txt` and `<name>.b.txt`): `rejoin`, `resume`, `shelter` (each a table of text values), `idle-training` (skill id to level), `window-<player number>` (`x`, `y`, `width`, `height`, `mini`), `hud-<player number>` (the HUD setting to its value) and, per survivor, `<world key>/<character key>/opened` (the doors and cars the survivor opened: `doors`, `cars`). Autopilot's own log is in `Zomboid/Lua/SecondNature/autopilot/log-N.txt` until it moves onto the core log.
 
@@ -41,7 +41,7 @@ Files under `Zomboid/Lua/SecondNature/logistics/` (each `Store` file is two copi
 | `window-<player number>` | where the Logistics window was left (`x`, `y`, `width`, `height`) | the player number |
 | `../log/logistics/` | the module's log (the core log: `log-1.txt` to `log-5.txt`, `index.txt`) | none |
 
-Logistics keeps nothing in a character's mod data and sends nothing to a server. Its files are created at version 1; a later release that changes a shape adds a `steps` entry to the file's spec (`App.lua`, `Recovery.lua`, `MainWindow.lua`).
+The keys of `containerLabels`, `storage` and the other maps of the `state` file name a container in the grammar of `Core/Items/ContainerKey` (`world:<x>:<y>:<z>:#<rank>:<sprite>:<slot>:<type>`, `corpse:...`, `bag:<item id>`, `vehicle:<key id>:<model>:<part id>`); moving the code into the core changed no key, so no step was needed and every saved label still resolves. The `recovery` file's receipts keep the same identity as an anchor (point, sprite, index, slot, type), which `ContainerKey.resolve` still reads. Logistics keeps nothing in a character's mod data and sends nothing to a server. Its files are created at version 1; a later release that changes a shape adds a `steps` entry to the file's spec (`App.lua`, `Recovery.lua`, `MainWindow.lua`).
 
 ### Map
 

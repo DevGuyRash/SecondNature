@@ -5,10 +5,11 @@
 -- an item whose fluid is either (ISFarmingMenu.getWaterUsesInteger: 0.2 litres a use, 10 points of a plant's water). Water is
 -- taken from a world object that has water with ISTakeWaterAction(character, item, object), as the stock fill menu does.
 local Chores = require "SecondNature/Autopilot/Chores"
+local Find = require "SecondNature/Core/Items/Find"
 local Roam = require "SecondNature/Autopilot/Roam"
 local Storage = require "SecondNature/Autopilot/Storage"
 local VehicleWork = require "SecondNature/Autopilot/VehicleWork"
-local Wants = require "SecondNature/Autopilot/Wants"
+local Wants = require "SecondNature/Core/Items/Wants"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Geom = require "SecondNature/Core/Lang/Geom"
@@ -24,7 +25,7 @@ Wants.define{id = "watering-can", label = "a watering can", match = function(_, 
 -- Whether the survivor may work on this square: the safehouse rules let it take things there, and (on a server) no other player is
 -- within 12 tiles of it, which keeps it off another player's plot or pen while they are about.
 function Tending.mine(player, square, x, y)
-    if not square or not Storage.permitted(player, square) then return false end
+    if not square or not Find.permitted(player, square) then return false end
     return not VehicleWork.near(player, x + 0.5, y + 0.5)
 end
 

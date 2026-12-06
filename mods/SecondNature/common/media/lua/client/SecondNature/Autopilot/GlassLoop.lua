@@ -30,6 +30,8 @@
 -- (Controller.treat). Refused steps are tried again; the shoes and the ask are never given up. While a round exists Autopilot's first
 -- aid and the bleeding guard leave the feet to it, and its care breaks wait for anything short of critical.
 local Chores = require "SecondNature/Autopilot/Chores"
+local Find = require "SecondNature/Core/Items/Find"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Danger = require "SecondNature/Core/Safety/Danger"
 local Body = require "SecondNature/Core/Body/Body"
 -- Read when first used: the Registry loads the activity with every other, and FirstAid brings the game's doctor actions with it.
@@ -134,7 +136,7 @@ local function near(player, square)
     if not (here and square) or here:getZ() ~= square:getZ() then return false end
     local reach = Options.searchRadius()
     return math.abs(square:getX() - here:getX()) <= reach and math.abs(square:getY() - here:getY()) <= reach
-        and Storage.permitted(player, square, true)
+        and Find.permitted(player, square, "interact")
 end
 
 -- A square beside the glass to stand on with shoes off and to step off to: one a survivor can stand on, with no glass, reachable
@@ -176,7 +178,7 @@ function GlassLoop.spot(player)
     else
         local away
         Grid.around(player, reach, function(candidate, dx, dy)
-            if GlassLoop.hasGlass(candidate) and not blocked(candidate) and (not away or dx * dx + dy * dy < away) and Storage.permitted(player, candidate, true)
+            if GlassLoop.hasGlass(candidate) and not blocked(candidate) and (not away or dx * dx + dy * dy < away) and Find.permitted(player, candidate, "interact")
                     and GlassLoop.offSquare(candidate) then
                 square, away = candidate, dx * dx + dy * dy
             end
@@ -349,7 +351,7 @@ local function exitStep(player, state, queue, at, round)
             if item then
                 if not attempt(player, at, "wear:" .. worn.slot) then return true end
                 if item:getContainer() ~= inventory then
-                    ISTimedActionQueue.add(exiting(ISInventoryTransferUtil.newInventoryTransferAction(player, item, item:getContainer(), inventory)))
+                    ISTimedActionQueue.add(exiting(Transfer.move(player, item, item:getContainer(), inventory)))
                 end
                 ISTimedActionQueue.add(exiting(ISWearClothing:new(player, item)))
                 log:event("glass.exit", {"step", "wear", "slot", worn.slot}, player)

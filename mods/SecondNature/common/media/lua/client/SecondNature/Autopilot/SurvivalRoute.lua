@@ -1,6 +1,7 @@
 -- Admission and negative evidence for care supply routes. The engine
 -- still owns every movement, collision, stop and actual interaction.
 local Grid = require "SecondNature/Autopilot/Grid"
+local Find = require "SecondNature/Core/Items/Find"
 local Route = {}
 local scopeKey,roomsKey={},{}
 
@@ -170,7 +171,7 @@ function Route.walk(player,square,world)
         for i=0,objects:size()-1 do
             local part=objects:get(i)
             local s=part:getSquare()
-            if s and s~=square and (not isClient() or SafeHouse.isSafehouseAllowInteract(s,player)) then squares[#squares+1]=s end
+            if s and s~=square and Find.permitted(player,s,"interact") then squares[#squares+1]=s end
         end
         a=paths:pathAdjacentToMultiTileObject(player,world,true)
     else
@@ -181,7 +182,7 @@ function Route.walk(player,square,world)
     local cell=getCell()
     local function admit(x,y,z)
         local s=cell:getGridSquare(math.floor(x),math.floor(y),z)
-        if not s or (isClient() and not SafeHouse.isSafehouseAllowInteract(s,player)) then return end
+        if not s or not Find.permitted(player,s,"interact") then return end
         point.x,point.y=x,y
         for _,part in ipairs(squares) do
             if world and Route.waterInReach(point,s,part)

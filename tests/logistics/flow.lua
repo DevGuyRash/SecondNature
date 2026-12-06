@@ -8,7 +8,7 @@ local D = (loadTest and loadTest("core/body/double.lua")) or assert(loadfile("te
 local eq, check = S.eq, S.check
 
 package.preload["TimedActions/ISTimedActionQueue"] = function() return true end
-package.preload["SecondNature/Logistics/Items"] = function() return {} end
+package.preload["SecondNature/Core/Items/Watch"] = function() return {} end
 package.preload["SecondNature/Logistics/Feedback"] = function() return { show = function() end } end
 S.game()
 local clock = S.clock(1000)

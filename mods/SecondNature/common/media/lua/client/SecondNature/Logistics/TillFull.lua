@@ -2,7 +2,7 @@
 -- first where needed. Every portion comes from the live item and need.
 local Flow = require "SecondNature/Logistics/Flow"
 local Safe = require "SecondNature/Core/Lang/Safe"
-local Items = require "SecondNature/Logistics/Items"
+local Watch = require "SecondNature/Core/Items/Watch"
 local Opening = require "SecondNature/Logistics/Opening"
 local Vessels = require "SecondNature/Logistics/Vessels"
 local Log = require "SecondNature/Core/Runtime/Log"
@@ -178,7 +178,7 @@ end
 
 -- The item as it is now, if it can still be reached.
 function TillFull:locate(record)
-    local item, holder, place = Items.find(self.player, record.id, { record.source })
+    local item, holder, place = Watch.find(self.player, record.id, { record.source })
     if not item or item:getFullType() ~= record.fullType then return nil, GONE end
     if place == "ground" and not holder then
         -- The loot window adopts what the game has just dropped.
@@ -316,7 +316,7 @@ function TillFull:consume(record, portion, effects, hunger, thirst)
     end
     log:detail("til.full.plan", { n = self.count + 1, item = Log.describe.item(item, player), portion = portion, share = share,
         hunger = hunger, hungerRelief = effects.hunger, thirst = thirst, thirstRelief = effects.thirst }, player)
-    self:act({ op = "consume", keepAfter = true, lasting = not food and function() return Items.find(player, record.id) ~= nil end or nil,
+    self:act({ op = "consume", keepAfter = true, lasting = not food and function() return Watch.find(player, record.id) ~= nil end or nil,
 
         main = function(action) return action.Type == (food and "ISEatFoodAction" or "ISDrinkFluidAction") end,
         allow = function(phase)

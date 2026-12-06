@@ -1,7 +1,7 @@
 -- Hauling logs (plan 4.9 and 5.1): the logs lying inside the roaming circle are brought to its origin, a load at a time, and
 -- put in the origin's nearest permitted container with room, else on the origin's floor. A load never takes the survivor
 -- past what it can carry (getMaxWeight): the game hurts the hands and arms of one carrying well past it (0.27.0's carry check).
--- Each pick-up is a walk beside the logs and the game's own pick-up (Grid.grabAction); the logs of several squares make one
+-- Each pick-up is a walk beside the logs and the game's own pick-up (Core/Items/Transfer.grab); the logs of several squares make one
 -- load until the next would not fit, then one walk to the origin puts them all down.
 --
 -- The game, in short: a log (Base.Log) weighs 9; tied stacks of 2, 3 and 4 weigh 6, 9 and 12 (scripts/generated/items). A
@@ -9,6 +9,8 @@
 --
 -- The receipt holds the ids of the logs being carried: a stop, danger or a load puts them down at the survivor's feet.
 local Chores = require "SecondNature/Autopilot/Chores"
+local Find = require "SecondNature/Core/Items/Find"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Roam = require "SecondNature/Autopilot/Roam"
 local Receipt = require "SecondNature/Autopilot/Receipt"
 local Grid = require "SecondNature/Autopilot/Grid"
@@ -36,7 +38,7 @@ function Hauling.scan(player, origin)
         local logs = {}
         Roam.squares(origin, function(square, x, y, z)
             if z == origin.z and math.abs(x - origin.x) <= Hauling.home and math.abs(y - origin.y) <= Hauling.home then return end
-            if not Storage.permitted(player, square) then return end
+            if not Find.permitted(player, square) then return end
             for _, world in ipairs(Tables.list(Safe.call(square, "getWorldObjects"))) do
                 local item = Safe.call(world, "getItem")
                 if isLog(item) then logs[#logs + 1] = {item = item, world = world, square = square, x = x, y = y, z = z, weight = weightOf(item), key = x .. ":" .. y .. ":" .. z} end
@@ -121,7 +123,7 @@ function Hauling.dropPlace(player, origin, items, floorOnly)
     for x = origin.x - reach, origin.x + reach do
         for y = origin.y - reach, origin.y + reach do
             local square = cell:getGridSquare(x, y, origin.z)
-            if square and Storage.permitted(player, square) then
+            if square and Find.permitted(player, square) then
                 for _, object in ipairs(Tables.list(Safe.call(square, "getObjects"))) do
                     local container = Safe.call(object, "getContainer")
                     if container and not instanceof(object, "IsoWorldInventoryObject") and not cooks(object, container)
@@ -135,13 +137,13 @@ function Hauling.dropPlace(player, origin, items, floorOnly)
     end
     if best then return best end
     local here = cell:getGridSquare(origin.x, origin.y, origin.z)
-    if not here or not Storage.permitted(player, here) then return nil end
+    if not here or not Find.permitted(player, here) then return nil end
     local spots, room = {}, {}
     local candidates = {here}
     for dx = -1, 1 do
         for dy = -1, 1 do
             local square = (dx ~= 0 or dy ~= 0) and cell:getGridSquare(origin.x + dx, origin.y + dy, origin.z)
-            if square and Storage.permitted(player, square) and not Safe.call(here, "isBlockedTo", square) then candidates[#candidates + 1] = square end
+            if square and Find.permitted(player, square) and not Safe.call(here, "isBlockedTo", square) then candidates[#candidates + 1] = square end
         end
     end
     for _, square in ipairs(candidates) do room[square] = Hauling.floorLimit - Num.of(Safe.call(square, "getTotalWeightOfItemsOnFloor"), 0) end
@@ -203,7 +205,7 @@ local function putDown(player, spots)
     for _, spot in ipairs(spots) do
         local x, y, z = 0.5, 0.5, 0
         if ISTransferAction and ISTransferAction.GetDropItemOffset then x, y, z = ISTransferAction.GetDropItemOffset(player, spot.square, spot.item) end
-        ISTimedActionQueue.add(ISDropWorldItemAction:new(player, spot.item, spot.square, x, y, z, 0, false))
+        ISTimedActionQueue.add(Transfer.place(player, spot.item, spot.square, x, y, z))
     end
 end
 
@@ -245,7 +247,7 @@ function Hauling.step(ctx, setup)
         return {phase = "haul", message = setup.label .. ".", unitMs = 20000,
             queue = function()
                 if not luautils.walkAdj(player, setup.square, true) then return end
-                for _, row in ipairs(setup.logs) do ISTimedActionQueue.add(Grid.grabAction(player, row.item, row.world)) end
+                for _, row in ipairs(setup.logs) do ISTimedActionQueue.add(Transfer.grab(player, row.item, row.world, 50)) end
             end,
             progress = function() return Roam.motion(player) + picked() * 1e11 end,
             -- What it picked up is not hauled until it is put down at the origin: the card counts deliveries.
@@ -272,7 +274,7 @@ function Hauling.step(ctx, setup)
             if place.container then
                 if not luautils.walkAdj(player, place.square, true) then return end
                 for _, item in ipairs(setup.items) do
-                    ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, item, inventory, place.container))
+                    ISTimedActionQueue.add(Transfer.move(player, item, inventory, place.container))
                 end
             else
                 if player:getSquare() ~= place.floor then ISTimedActionQueue.add(ISWalkToTimedAction:new(player, place.floor)) end

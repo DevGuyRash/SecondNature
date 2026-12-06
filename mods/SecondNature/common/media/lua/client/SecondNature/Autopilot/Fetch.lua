@@ -2,6 +2,7 @@
 -- the floor. Where each is, whether it is still there, and the game's own
 -- action that brings it into the survivor's inventory.
 local Grid = require "SecondNature/Autopilot/Grid"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Transfer = require "SecondNature/Core/Items/Transfer"
@@ -48,7 +49,7 @@ function Fetch.queue(player, entry, beforeQueue)
     if entry.world and not isClient() then
         if beforeQueue then
             local square = onSquare(entry.world)
-            if not square or square:isBlockedTo(player:getSquare()) or not inventory:hasRoomFor(player, entry.item) then return false end
+            if not square or square:isBlockedTo(player:getSquare()) or not Capacity.room(player, inventory, entry.item) then return false end
             -- The stock constructor merges into the last pickup as soon as it runs.
             beforeQueue()
         end

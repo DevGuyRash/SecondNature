@@ -206,7 +206,7 @@ function Consumables.prepare(player, item, description)
     local inventory = player:getInventory()
     if not recipe:isCanBeDoneFromFloor() then
         for _, input in ipairs(description.inputItems) do
-            if input:getContainer() ~= inventory and not inventory:hasRoomFor(player, input) then
+            if input:getContainer() ~= inventory and not Capacity.room(player, inventory, input) then
                 return false, "Make room in your inventory for the opening recipe's tools."
             end
         end

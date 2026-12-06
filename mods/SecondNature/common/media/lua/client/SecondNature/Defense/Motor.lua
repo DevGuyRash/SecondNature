@@ -16,6 +16,7 @@
 -- stick. Every timed action Defense queues is a vanilla action stamped by Core/Body/Actions as the module's own.
 
 local Rules = require "SecondNature/Core/Safety/Rules"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Route = require "SecondNature/Defense/Route"
 local Body = require "SecondNature/Core/Body/Body"
 local Control = require "SecondNature/Core/Body/Control"
@@ -381,8 +382,7 @@ local function armTransferSeconds(action, ping)
     if not source or action.destContainer ~= player:getInventory() or not source:isInCharacterInventory(player)
         or action.item:getWorldItem() then return math.huge end
     if ping == nil then return math.huge end
-    local ok, localAction = Actions.preview({ ISInventoryTransferAction, "new" }, { isClient = function() return false end },
-        ISInventoryTransferAction, player, action.item, source, action.destContainer)
+    local ok, localAction = Transfer.single(player, action.item, source, action.destContainer)
     if not ok or not localAction or localAction.maxTime < 0 then return math.huge end
     -- A game tick at the planner's clock is slightly longer than the
     -- transaction server's 20 ms tick. Include the observed round trip.

@@ -8,6 +8,7 @@
 -- are the game's own knob values, read from its oven and microwave windows,
 -- so a mod that changes the knobs is followed.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local Danger = require "SecondNature/Core/Safety/Danger"
@@ -411,7 +412,7 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
         -- rest wait for it, except what could not be carried anyway.
         if underWay then
             local blocked = {}
-            for _, item in ipairs(pending) do if not inventory:hasRoomFor(player, item) then blocked[#blocked + 1] = item end end
+            for _, item in ipairs(pending) do if not Capacity.room(player, inventory, item) then blocked[#blocked + 1] = item end end
             return blocked
         end
         -- Walked to only when it is clear, on this floor, close, and nothing else is queued.
@@ -420,7 +421,7 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
     local blocked, walked = {}, beside
     for _, item in ipairs(pending) do
         local id = item:getID()
-        if inventory:hasRoomFor(player, item) then
+        if Capacity.room(player, inventory, item) then
             if not walked then
                 walked = Autocook.walkBeside(player, square, job)
                 if not walked then return pending end

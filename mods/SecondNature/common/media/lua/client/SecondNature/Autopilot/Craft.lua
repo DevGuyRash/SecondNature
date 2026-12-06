@@ -8,6 +8,7 @@
 -- planner is asked what it would make if the craft's results existed, one or
 -- two crafts ahead (pie dough, then the crust, then the pie).
 local Dish = require "SecondNature/Autopilot/Dish"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
 local Diet = require "SecondNature/Autopilot/Diet"
 local Fetch = require "SecondNature/Autopilot/Fetch"
@@ -443,7 +444,7 @@ function Craft.start(player, state, now, best)
     local option, inventory = best.option, player:getInventory()
     if option.fill then
         local vessel, tapSquare = option.fill.vessel, option.fill.tap.square
-        if not vessel.carried and not inventory:hasRoomFor(player, vessel.item) then return false, "room", vessel.item:getActualWeight() end
+        if not vessel.carried and not Capacity.room(player, inventory, vessel.item) then return false, "room", vessel.item:getActualWeight() end
         local entry = {stage = "craft-fill", craft = option.def.name, vessel = vessel.item:getID(), amount = option.def.fill.amount,
             tap = {x = tapSquare:getX(), y = tapSquare:getY(), z = tapSquare:getZ()}, tries = 0, forDish = true,
             name = "Filling " .. vessel.item:getDisplayName() .. " with water"}

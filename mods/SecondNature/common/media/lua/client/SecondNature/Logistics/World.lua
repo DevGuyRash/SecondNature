@@ -894,7 +894,7 @@ end
 -- Remembers the can on a loaded tile, or forgets the one that is no longer there.
 function World:noteBin(square, key)
     local bin = call(call(square, "getTrashReceptacle"), "getContainer")
-    local before, now = self.state.trash[key], bin and call(bin, "getEffectiveCapacity", self.player) or nil
+    local before, now = self.state.trash[key], bin and Capacity.limit(self.player, bin) or nil
     if before ~= now then
         self.state.trash[key], self.dirty, self.binRevision = now, true, self.binRevision + 1
         log:detail("trash.can", { at = key, holds = now or "gone", before = before or "unknown" }, self.player)
@@ -920,7 +920,7 @@ function World:resolveBin(bin)
     if not permitted(self.player, square) then return nil, "This trash can is in a safehouse you may not use" end
     local container = self:noteBin(square, bin.key)
     if not container then return nil, "The trash can is gone" end
-    bin.capacity = call(container, "getEffectiveCapacity", self.player)
+    bin.capacity = Capacity.limit(self.player, container)
     return container
 end
 
@@ -1395,7 +1395,7 @@ function World:alreadySorted(request, item, graph, pass)
     local placed = self:placement(item, request.destination, graph)
     if not placed or placed == 0 then return placed == 0 end
     for _, container in ipairs(self:destinations(request, item, pass or self:glance()) or {}) do
-        if call(container, "hasRoomFor", self.player, item) ~= false then return false end
+        if Capacity.room(self.player, container, item) ~= false then return false end
     end
     return true
 end

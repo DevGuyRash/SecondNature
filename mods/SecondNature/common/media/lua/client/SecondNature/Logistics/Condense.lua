@@ -1,4 +1,5 @@
 local Log = require "SecondNature/Core/Runtime/Log"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Tables = require "SecondNature/Core/Lang/Tables"
@@ -39,7 +40,7 @@ local function capture(self)
             factor = bag.factor, worn = bag.worn, held = call(bag.item, "getEquipParent") ~= nil,
             maxItem = call(bag.item, "getMaxItemSize") or 0,
             -- Rounded as the game rounds it when it checks for room.
-            room = units(bag.container:getEffectiveCapacity(player) - math.floor(bag.container:getCapacityWeight() * 100 + 0.5) / 100)}
+            room = units(Capacity.space(player, bag.container, true))}
         byContainer[bag.container], byKey[key] = #nodes, #nodes
     end
     local blocked = not Tables.isEmpty(self.blocked) and self.blocked
@@ -222,7 +223,7 @@ function Condense:validate(op)
     node = op.condenseStep.destination
     while node and node ~= 1 and not inside[node] do
         local container = self.nodes[node].ref
-        if container:getCapacityWeight() + weight > container:getEffectiveCapacity(world.player) + EPS then
+        if Capacity.used(container) + weight > (Capacity.limit(world.player, container) or 0) + EPS then
             return nil, world:name(container) .. " has no room for this", "capacity"
         end
         node = self.nodes[node].parent
@@ -230,7 +231,7 @@ function Condense:validate(op)
     local current, maximum = world:carrying()
     local delta = world:carryDelta(item, destination)
     if delta > EPS and current + delta > maximum + EPS then return nil, "You cannot carry that much, even for a moment", "capacity" end
-    if not destination:hasRoomFor(world.player, item) or not world:serverAccepts(item, source, destination) then
+    if not Capacity.room(world.player, destination, item) or not world:serverAccepts(item, source, destination) then
         return nil, world:name(destination) .. " has no room for this", "capacity"
     end
     op.condenseDelta = delta

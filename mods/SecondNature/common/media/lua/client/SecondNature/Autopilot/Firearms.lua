@@ -1100,14 +1100,14 @@ local function transferRounds(player, entries, destination, count, from)
     return sent
 end
 
--- Set down on the floor beside the survivor, one item at a time (the game's own drop).
+-- Set down on the floor beside the survivor, one item at a time (the game's own placement, Core/Items/Transfer).
 local function dropRounds(player, entries, count, from)
     local square = player:getSquare()
     local moved, sent = 0, {}
     for _, entry in ipairs(entries) do
         if moved >= count then break end
         if entry.holder == from then
-            local action = ISDropWorldItemAction:new(player, entry.ref, square, 0.5, 0.5, 0, 0, false)
+            local action = Transfer.place(player, entry.ref, square, 0.5, 0.5, 0, 0)
             if not action.ignoreAction then
                 ISTimedActionQueue.add(action)
                 sent[#sent + 1] = Chores.idOf(entry.ref)

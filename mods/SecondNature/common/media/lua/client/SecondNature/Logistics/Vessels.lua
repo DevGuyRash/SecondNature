@@ -2,7 +2,9 @@
 -- another, put it back. Each finds the vessel again by id afterwards, because a
 -- multiplayer move or sync may have replaced the object.
 local Watch = require "SecondNature/Core/Items/Watch"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Transfer = require "SecondNature/Core/Items/Transfer"
+local Loans = require "SecondNature/Core/Items/Loans"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("logistics")
 local Num = require "SecondNature/Core/Lang/Num"
@@ -91,19 +93,38 @@ function Vessels.spot(player, item)
     if not square or object:getItem() ~= item or object:isExtendedPlacement() or Watch.equipped(player, item) then return nil end
     local x, y, z = object:getOffX(), object:getOffY(), object:getOffZ()
     if not finite(x) or not finite(y) or x <= 0 or x >= 1 or y <= 0 or y >= 1 or not finite(z) or math.abs(z) > 0.00002
-        or square:getTotalWeightOfItemsOnFloor() >= 50 then return nil end
+        or Capacity.onFloor(square) >= Capacity.FLOOR then return nil end
     return { square = square, x = x, y = y, z = z, rotation = item:getWorldZRotation() }
 end
+
+-- The loan (Core/Items/Loans) of a vessel that is about to be fetched: it goes back where it came from, a vessel that stood on
+-- the ground as it stood (its place and its turn, when the game can reproduce them). The caller's own table becomes the loan,
+-- keeping its id and what it knows of itself. False when the vessel is carried already.
+local function borrow(player, loan)
+    local made = Loans.exact(player, loan.item)
+    if not made then return false end
+    if made.floor then
+        local spot = Vessels.spot(player, loan.item)
+        if spot then made.floor.rotation = spot.rotation else made.floor = nil end
+    end
+    for key, value in pairs(made) do loan[key] = value end
+    return true
+end
+
+-- What may go back: the flow keeps the survivor where the work is, so every place is in reach and nothing guards the move.
+local giving = {floor = function() return true end, origin = function() return true end, guard = function() return true end,
+    allowed = function() return true end}
 
 -- Brings loan.item to the main inventory. done(item) with the object it now is.
 function Vessels.fetch(flow, loan, done, failed)
     local main = flow.player:getInventory()
+    borrow(flow.player, loan)
     flow:act({ op = "fetch", begin = function()
-        ISTimedActionQueue.add(Transfer.move(flow.player, loan.item, loan.from, main))
+        ISTimedActionQueue.add(Transfer.move(flow.player, loan.item, loan.origin, main))
     end }, function()
         flow:await(function() return main:getItemWithID(loan.id) end, function(item)
             loan.item = item
-            log:detail("pour.fetched", { item = Log.describe.item(item, flow.player), from = Log.describe.container(loan.from, flow.player) }, flow.player)
+            log:detail("pour.fetched", { item = Log.describe.item(item, flow.player), from = Log.describe.container(loan.origin, flow.player) }, flow.player)
             return done(item)
         end, function() return failed("The vessel did not arrive in your inventory") end)
     end, failed)
@@ -114,21 +135,17 @@ function Vessels.giveBack(flow, loan, done, failed)
     local player = flow.player
     local item = Watch.find(player, loan.id)
     if not item or item:getContainer() ~= player:getInventory() then return failed("The vessel is no longer in your inventory") end
-    flow:act({ op = "return", begin = function()
-        if loan.spot then
-            local spot = loan.spot
-            ISTimedActionQueue.add(Transfer.place(player, item, spot.square, spot.x, spot.y, spot.z, spot.rotation))
-        else
-            ISTimedActionQueue.add(Transfer.move(player, item, player:getInventory(), loan.from))
-        end
-    end }, function()
+    loan.items = {item}
+    local action, notice = Loans.give(player, loan, giving)
+    if not action then return failed(notice or "The vessel could not be put back") end
+    flow:act({ op = "return", begin = function() ISTimedActionQueue.add(action) end }, function()
         local function sameVessel(candidate) return candidate:getID() == loan.id end
         flow:await(function()
-            if loan.spot then return (Watch.eachNearby(player, sameVessel)) end
-            return loan.from:getItemWithID(loan.id)
+            if loan.floor then return (Watch.eachNearby(player, sameVessel)) end
+            return loan.origin:getItemWithID(loan.id)
         end, function(back)
             loan.item = back
-            log:detail("pour.returned", { item = Log.describe.item(back, player), to = Log.describe.container(loan.from, player) }, player)
+            log:detail("pour.returned", { item = Log.describe.item(back, player), to = Log.describe.container(loan.origin, player) }, player)
             return done(back)
         end, function()
             if Vessels.held(flow, loan) then return failed("The vessel could not be put back") end

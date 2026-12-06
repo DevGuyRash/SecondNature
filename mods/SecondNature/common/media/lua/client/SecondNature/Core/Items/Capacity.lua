@@ -8,6 +8,14 @@
 -- A bag changes what its contents weigh: a worn or attached bag counts less (its weight reduction, or the hotbar's reduced
 -- weight), which is the carry factor of a container.
 --
+--   Capacity.room(character, container, what)        -> the game's own hasRoomFor (an item or a weight) for any container: true,
+--                                                       false, or nil when it could not be asked
+--   Capacity.limit(character, container)             -> what a container may hold (its effective capacity for this character),
+--                                                       nil when unknown
+--   Capacity.used(container)                         -> what it holds now, 0 when unknown
+--   Capacity.space(character, container, rounded)    -> what is left (never below 0); `rounded` reads the weight as the game does
+--                                                       when it checks for room (to hundredths)
+--   Capacity.FLOOR, Capacity.onFloor(square)         -> what a square's floor holds (50), and the weight lying there now
 --   Capacity.unlimited(character)                    -> whether carry is unlimited (a cheat)
 --   Capacity.maxWeight(character)                    -> what the character can carry, 0 when unknown
 --   Capacity.carried(character)                      -> the weight the moodle counts (getInventoryWeight)
@@ -34,7 +42,33 @@ local call = Safe.call
 local Capacity = {}
 
 Capacity.HEAVY_LINES = {1, 1.25, 1.5, 1.75}
+-- A square's floor holds this much weight (ISDropWorldItemAction:isValid).
+Capacity.FLOOR = 50
+
+-- What lies on a square's floor, by weight (the game's own total).
+function Capacity.onFloor(square)
+    return square and Num.of(call(square, "getTotalWeightOfItemsOnFloor"), 0) or 0
+end
 Capacity.STRAIN = 1.5
+
+function Capacity.room(character, container, what)
+    return call(container, "hasRoomFor", character, what)
+end
+
+function Capacity.limit(character, container)
+    local limit = call(container, "getEffectiveCapacity", character)
+    return limit ~= nil and Num.of(limit, 0) or nil
+end
+
+function Capacity.used(container)
+    return Num.of(call(container, "getCapacityWeight"), 0)
+end
+
+function Capacity.space(character, container, rounded)
+    local used = Capacity.used(container)
+    if rounded then used = math.floor(used * 100 + 0.5) / 100 end
+    return math.max(0, (Capacity.limit(character, container) or 0) - used)
+end
 
 function Capacity.unlimited(character)
     return Safe.read(function() return character:isUnlimitedCarry() end, false) == true
@@ -56,7 +90,7 @@ end
 function Capacity.load(character)
     local inventory = character:getInventory()
     local maximum = Capacity.unlimited(character) and math.huge or inventory:getEffectiveCapacity(character)
-    return inventory:getCapacityWeight(), maximum
+    return Capacity.used(inventory), maximum
 end
 
 function Capacity.strains(character, load)

@@ -35,6 +35,7 @@
 local Watch = require "SecondNature/Core/Items/Watch"
 local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local Transfer = require "SecondNature/Core/Items/Transfer"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Loans = {}
@@ -246,7 +247,7 @@ local function returnStock(character, loan, policy)
     if not owned and not policy.origin(origin) then
         return nil, "Borrowed supplies stay with you because their original container is no longer reachable."
     end
-    if not origin:hasRoomFor(character, loose[1]) then
+    if not Capacity.room(character, origin, loose[1]) then
         return nil, "Borrowed supplies stay with you because their original container is full."
     end
     local actions, sent = {}, {}
@@ -310,7 +311,7 @@ function Loans.give(character, loan, policy)
             return nil, "Borrowed supplies stay with you because their original floor square is out of reach."
         end
         local floor = loan.floor
-        local action = Transfer.place(character, item, floor.square, floor.x, floor.y, floor.z)
+        local action = Transfer.place(character, item, floor.square, floor.x, floor.y, floor.z, floor.rotation)
         if loan.pain and not Transfer.guard(action, painReturnAllowed) then
             return nil, "Borrowed supplies stay with you because their original floor square cannot be accessed."
         end
@@ -322,7 +323,7 @@ function Loans.give(character, loan, policy)
     if not owned and not policy.origin(origin) then
         return nil, "Borrowed supplies stay with you because their original container is no longer reachable."
     end
-    if not origin:hasRoomFor(character, item) then
+    if not Capacity.room(character, origin, item) then
         return nil, "Borrowed supplies stay with you because their original container is full."
     end
     local action = Transfer.move(character, item, item:getContainer(), origin, true)

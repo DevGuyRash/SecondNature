@@ -4,6 +4,7 @@
 -- of that list becomes the forage action: walk there, pick it up. Nothing can
 -- be put into the list, crafted from it or used from it.
 local Watch = require "SecondNature/Core/Items/Watch"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Find = require "SecondNature/Core/Items/Find"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local ItemMenu = require "SecondNature/Logistics/ItemMenu"
@@ -475,7 +476,7 @@ function takeAll(playerIndex, items)
     if not character then return end
     local s = state(playerIndex)
     for _, item in ipairs(items) do
-        ISTimedActionQueue.add(ISInventoryTransferAction:new(character, item, s.container, character:getInventory()))
+        ISTimedActionQueue.add(Transfer.move(character, item, s.container, character:getInventory()))
     end
 end
 

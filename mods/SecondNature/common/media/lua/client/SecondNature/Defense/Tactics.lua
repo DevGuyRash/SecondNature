@@ -11,6 +11,8 @@
 -- Tactics.decide is called from the controller's think step.
 
 local Journal = require "SecondNature/Defense/Journal"
+local Capacity = require "SecondNature/Core/Items/Capacity"
+local Transfer = require "SecondNature/Core/Items/Transfer"
 local Rules = require "SecondNature/Core/Safety/Rules"
 local Model = require "SecondNature/Core/Safety/Model"
 local Assess = require "SecondNature/Core/Safety/Assess"
@@ -768,7 +770,7 @@ local function tieOffers(ctl, player, snap, s, t, out)
     local cell = getCell()
     local function moving(item)
         if not item or item:getContainer() == inv then return 0 end
-        return Motor.seconds(ISInventoryTransferAction:new(player, item, item:getContainer(), inv)) + Tactics.STEP_GAP
+        return Motor.seconds(Transfer.move(player, item, item:getContainer(), inv)) + Tactics.STEP_GAP
     end
     for _, e in ipairs(Tactics.upperWindows(player, me, 6)) do
         local w = e.obj
@@ -849,7 +851,7 @@ function Tactics.tieStep(ctl, player, snap, s, t)
         end
         for _, item in pairs(carried) do
             if item and item:getContainer() ~= inv then
-                local move = ISInventoryTransferAction:new(player, item, item:getContainer(), inv)
+                local move = Transfer.move(player, item, item:getContainer(), inv)
                 Motor.add(player, move)
             end
         end
@@ -1286,13 +1288,9 @@ local function pickup(player, wi)
     local item, time = wi:getItem(), ISWorldObjectContextMenu.grabItemTime(player, wi)
     -- (Not made to be timed: a grab made merges into one already queued, ISGrabItemAction.checkQueueList.)
     local grab = Motor.seconds(setmetatable({ maxTime = time, character = player }, { __index = ISGrabItemAction }))
-    if isClient() then
-        local function make()
-            return ISInventoryTransferUtil.newInventoryTransferAction(player, item, item:getContainer(), player:getInventory())
-        end
-        return make, math.max(grab, Motor.seconds(make()))
-    end
-    return function() return ISGrabItemAction:new(player, wi, time) end, grab
+    local function make() return Transfer.grab(player, item, wi, time) end
+    if isClient() then return make, math.max(grab, Motor.seconds(make())) end
+    return make, grab
 end
 
 -- Is what lies on `sq` within the survivor's reach, as the game has it: on its square or the next, no wall between
@@ -1328,7 +1326,7 @@ function Tactics.salvage(ctl, player, snap, s, t, pause)
     local list = {}
     for _, part in ipairs(w.parts) do
         local sq = part.world:getSquare()
-        if sq and part.auto and not part.unreachable and inv:hasRoomFor(player, part.item) then
+        if sq and part.auto and not part.unreachable and Capacity.room(player, inv, part.item) then
             part.d = math.sqrt((sq:getX() + 0.5 - px) ^ 2 + (sq:getY() + 0.5 - py) ^ 2)
             if part.d / walk <= Rollout.HORIZON then list[#list + 1] = part end
         end
@@ -1409,7 +1407,7 @@ function Tactics.dropBroken(ctl, player, t)
     if player:getPrimaryHandItem() == handle or player:getSecondaryHandItem() == handle then
         Motor.queue(ctl.motor, player, ISUnequipAction:new(player, handle, 1, "drop"), "drop")
     end
-    Motor.queue(ctl.motor, player, ISInventoryTransferUtil.newInventoryTransferAction(player, handle, handle:getContainer(),
+    Motor.queue(ctl.motor, player, Transfer.move(player, handle, handle:getContainer(),
         ISInventoryPage.GetFloorContainer(player:getPlayerNum())), "drop")
     ctl.tactic = "drop"
     log("dropping " .. tostring(handle:getFullType()) .. ", left by a break")
@@ -1443,8 +1441,8 @@ function Tactics.organize(ctl, player, t, budget, pause)
         pause()
         for _, bag in ipairs(bags) do
             pause()
-            if bag:hasRoomFor(player, item) then
-                local action = ISInventoryTransferAction:new(player, item, inv, bag)
+            if Capacity.room(player, bag, item) then
+                local action = Transfer.move(player, item, inv, bag)
                 local takes = Motor.seconds(action) + Tactics.STEP_GAP
                 if takes <= left then
                     Motor.add(player, action)

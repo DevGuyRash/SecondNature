@@ -1,7 +1,7 @@
 require "ISUI/ISInventoryPaneContextMenu"
 require "TimedActions/ISInventoryTransferUtil"
-require "TimedActions/ISDropWorldItemAction"
 local State = require "SecondNature/Core/Data/State"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
 require "SecondNature/Autopilot/Keys"
 local Consumables = require "SecondNature/Autopilot/Consumables"
@@ -79,7 +79,7 @@ Supplies.sourceSquare = sourceSquare
 
 local function canCollect(player, entry)
     return entry.worldSource ~= nil or entry.owned or entry.item:getContainer() == player:getInventory()
-        or player:getInventory():hasRoomFor(player, entry.item)
+        or Capacity.room(player, player:getInventory(), entry.item)
 end
 
 -- The rule for which volume of a skill book is worth reading, kept once, by the game's own rules
@@ -156,7 +156,7 @@ function Supplies.skillBook(player, filter)
         if not entry then counts[why] = (counts[why] or 0) + 1; return end
         if filter and filter.only and not priority[entry.perk] then counts.unwanted = (counts.unwanted or 0) + 1; return end
         local inHand = item:getContainer() == inventory
-        if not inHand and (Grid.favorite(item) or not (owned or inventory:hasRoomFor(player, item))) then
+        if not inHand and (Grid.favorite(item) or not (owned or Capacity.room(player, inventory, item))) then
             counts.blocked = (counts.blocked or 0) + 1
             return
         end
@@ -348,7 +348,7 @@ function Supplies.findCareItem(player, eligible, includeNearby)
                 local legal=not floor or (world and Find.reach(player,world:getSquare())
                     and Find.permitted(player, world:getSquare()))
                 if legal and not Grid.favorite(item) and eligible(item)
-                        and (container==main or main:hasRoomFor(player,item)) then return item end
+                        and (container==main or Capacity.room(player, main, item)) then return item end
             end
         end
         if depth < 8 then
@@ -825,7 +825,7 @@ Supplies.painLoanAllowed = Supplies.careLoanAllowed
 function Supplies.transfer(player, item, careLoan, beforeQueue)
     local source = item:getContainer()
     if source == player:getInventory() then return true end
-    if not player:getInventory():hasRoomFor(player, item) then return false end
+    if not Capacity.room(player, player:getInventory(), item) then return false end
     local action = Transfer.move(player, item, source, player:getInventory(), true)
     if Transfer.refused(action) then return false end
     if careLoan then
@@ -853,11 +853,11 @@ function Supplies.transferMany(player, items)
     for _, item in ipairs(items) do
         local source = item:getContainer()
         local world = item:getWorldItem()
-        if world and inventory:hasRoomFor(player, item) then
+        if world and Capacity.room(player, inventory, item) then
             -- Lying on the ground: the game's own pick-up (the item's container is not set once it is dropped).
             ISTimedActionQueue.add(Transfer.grab(player, item, world, 50))
             queued = queued + 1
-        elseif source and source ~= inventory and inventory:hasRoomFor(player, item) then
+        elseif source and source ~= inventory and Capacity.room(player, inventory, item) then
             local action = Transfer.move(player, item, source, inventory)
             if not Transfer.refused(action) and guardStorageAction(player, action, source) then
                 ISTimedActionQueue.add(action)

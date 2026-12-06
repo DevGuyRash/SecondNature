@@ -14,6 +14,8 @@
 --   Transfer.move(character, item, source, destination, exact)  -> the stock transfer action. `exact`: it never merges into a
 --                                         neighbouring transfer (the stock head replaces its item with the merged one, which an
 --                                         exact loan guard and an ownership receipt cannot allow)
+--   Transfer.single(character, item, source, destination) -> ok, action: the transfer as a single-player game makes it (for its
+--                                         time, when a server runs it on its own clock); the same as pcall gives
 --   Transfer.grab(character, item, world[, time]) -> the action that picks up a dropped item (`world` is its world object), for
 --                                         the time the world menu says unless the caller gives one
 --   Transfer.place(character, item, square, x, y, z, rotation) -> the action that puts a carried item on the ground at that
@@ -25,6 +27,7 @@
 --                                         each time, so a source that became unreachable (a car driven off, a body that rose)
 --                                         stops the transfer
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Actions = require "SecondNature/Core/Body/Actions"
 
 local Transfer = {}
 
@@ -39,6 +42,13 @@ function Transfer.move(character, item, source, destination, exact)
         if action.setOnComplete and not action.onCompleteFunc then action:setOnComplete(onExactComplete) end
     end
     return action
+end
+
+-- The transfer as a single-player game makes it (pcall's results: true and the action, or false and why), whatever this game is: to
+-- know how long it would take, when a server runs it on its own clock.
+function Transfer.single(character, item, source, destination)
+    return Actions.preview({ ISInventoryTransferAction, "new" }, { isClient = function() return false end },
+        ISInventoryTransferAction, character, item, source, destination)
 end
 
 function Transfer.grab(character, item, world, time)

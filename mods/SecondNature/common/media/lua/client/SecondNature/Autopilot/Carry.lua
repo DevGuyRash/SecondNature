@@ -30,7 +30,7 @@ function Carry.plan(player, weight, heavy)
     local bags = BagPark.wornBags(player)
     local function equipped(bag) return tonumber(Safe.read(function() return bag.item:getEquippedWeight() end, 0)) or 0 end
     Sort.sort(bags, function(a, b) return equipped(a) > equipped(b) end)
-    local carried = tonumber(Safe.read(function() return player:getInventoryWeight() end, 0)) or 0
+    local carried = Capacity.carried(player)
     local chosen, freed = {}, 0
     for _, bag in ipairs(bags) do
         local full = tonumber(Safe.read(function() return bag.item:getUnequippedWeight() end, 0)) or 0
@@ -96,7 +96,6 @@ end
 -- pending (products promised by queued crafts that have not been seen), placed (kind -> how many were set down)}. A product is a
 -- carried item of those kinds whose id is not in `before`: exact, so the survivor's own items of the same kinds are left alone. It is
 -- cleared only when nothing is pending and nothing owed is carried.
-Carry.floorLimit = 50
 -- A product is heavy when it alone is more than this share of what the survivor can carry.
 Carry.heavyShare = 0.5
 -- How long a placing action waits for products to arrive (a server sends them after the craft ends): frames, and for a restore, ms.
@@ -132,9 +131,6 @@ function Carry.hereItems(player, floor)
 end
 
 -- What lies on a square, by weight.
-function Carry.floorWeight(square)
-    return square and tonumber(Safe.read(function() return square:getTotalWeightOfItemsOnFloor() end, 0)) or 0
-end
 
 -- The survivor's own square, then the open squares around it: where a product may be set down.
 function Carry.squares(player)
@@ -195,14 +191,14 @@ Carry.words = {room = "no room in the inventory for what it makes (the game woul
 function Carry.verdict(player, weight, held, placed, rec, freed, allowed)
     freed = freed or 0
     if not Capacity.fits(player, held + weight, nil, freed) then return nil, "room" end
-    if Safe.read(function() return player:isUnlimitedCarry() end, false) == true then return "carry" end
-    local max = tonumber(Safe.read(function() return player:getMaxWeight() end, 0)) or 0
+    if Capacity.unlimited(player) then return "carry" end
+    local max = Capacity.maxWeight(player)
     local floorCredit, carriedCredit = Carry.credit(player, rec)
-    local after = (tonumber(Safe.read(function() return player:getInventoryWeight() end, 0)) or 0) - freed - carriedCredit + held + weight
+    local after = Capacity.carried(player) - freed - carriedCredit + held + weight
     local noRoom
     if allowed and rec and rec.setDown and max > 0 and after > max + 0.001 and (weight > max * Carry.heavyShare or Capacity.strains(player, after)) then
         local square = Safe.read(function() return player:getCurrentSquare() end, nil)
-        if Carry.floorWeight(square) - floorCredit + placed + weight <= Carry.floorLimit then return "place" end
+        if Capacity.onFloor(square) - floorCredit + placed + weight <= Capacity.FLOOR then return "place" end
         noRoom = true
     end
     if Capacity.strains(player, after) then return nil, noRoom and "floor" or "load" end
@@ -244,7 +240,7 @@ function Carry.canSetDown(player, items)
     local total = 0
     for _, item in ipairs(items) do total = total + weightOf(item) end
     for _, square in ipairs(Carry.squares(player)) do
-        if Carry.floorWeight(square) + total <= Carry.floorLimit then return total end
+        if Capacity.onFloor(square) + total <= Capacity.FLOOR then return total end
     end
     return nil
 end
@@ -266,7 +262,7 @@ function Carry.setDownItems(player, id, items, queue)
     for _, item in ipairs(items) do
         local weight = weightOf(item)
         for _, square in ipairs(squares) do
-            if Carry.floorWeight(square) + (added[square] or 0) + weight <= Carry.floorLimit then
+            if Capacity.onFloor(square) + (added[square] or 0) + weight <= Capacity.FLOOR then
                 added[square] = (added[square] or 0) + weight
                 queue(placeAction(player, item, square))
                 queued = queued + 1

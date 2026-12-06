@@ -8,6 +8,7 @@
 -- the world, not how the actions ended, says what happened: a base usually
 -- becomes a new item when the first ingredient goes in.
 local Diet = require "SecondNature/Autopilot/Diet"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Grid = require "SecondNature/Autopilot/Grid"
@@ -447,7 +448,7 @@ function Dish.start(player, state, now, plan, reason)
         fetched[tostring(chosen.item:getID())] = not chosen.carried or nil
     end
     -- Too much to carry: the kitchen may set some carried things aside first.
-    if not inventory:hasRoomFor(player, weight) then return false, "room", weight end
+    if not Capacity.room(player, inventory, weight) then return false, "room", weight end
     local heat = plan.heat and plan.heat.object
     local square = heat and heat:getSquare()
     local tapSquare = plan.tap and plan.tap.square

@@ -25,6 +25,8 @@
 --   itself awards the XP (single player and a server), so a client's own map stays empty: the survivor keeps a mirror of
 --   what it did (State), and a part counts as worked when either says so.
 local Carry = require "SecondNature/Autopilot/Carry"
+local Transfer = require "SecondNature/Core/Items/Transfer"
+local Find = require "SecondNature/Core/Items/Find"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Chores = require "SecondNature/Autopilot/Chores"
 local Grid = require "SecondNature/Autopilot/Grid"
@@ -723,19 +725,17 @@ local function itemFor(player, row)
     for _, entry in ipairs(Chores.carried(player).items) do
         if Chores.idOf(entry.item) == row.item then return entry.item end
     end
+    -- On the squares round the survivor, lying on the floor itself.
     local square = Safe.call(player, "getSquare")
-    local cell = getCell and getCell()
-    for dx = -1, 1 do
-        for dy = -1, 1 do
-            local near = square and cell and Safe.call(cell, "getGridSquare", Num.of(Safe.call(square, "getX"), 0) + dx, Num.of(Safe.call(square, "getY"), 0) + dy, Num.of(Safe.call(square, "getZ"), 0))
-            local list = near and Safe.call(near, "getWorldObjects")
-            for index = 0, list and Num.of(Safe.call(list, "size"), 0) - 1 or -1 do
-                local object = Safe.call(list, "get", index)
-                local item = object and Safe.call(object, "getItem")
-                if item and Chores.idOf(item) == row.item then return item, object end
-            end
-        end
-    end
+    local x, y, z = Num.of(Safe.call(square, "getX"), 0), Num.of(Safe.call(square, "getY"), 0), Num.of(Safe.call(square, "getZ"), 0)
+    local found, lying
+    Find.sweep(player, {tiles = Find.rect(x - 1, y - 1, x + 2, y + 2, z), visit = function(near)
+        if found then return end
+        Find.lying(player, near, function(item, container, world)
+            if not found and world and not container and Chores.idOf(item) == row.item then found, lying = item, world end
+        end)
+    end})
+    if found then return found, lying end
 end
 
 -- The last part taken off that is still off, {row, part}, and the car (nil while it is not loaded).
@@ -767,7 +767,7 @@ function VehicleWork.restore(ctx, record, options)
     return {phase = "mechanics-restore", key = "install:" .. row.part, kind = "install", message = "Putting the " .. name .. " back on the car.",
         row = row, part = part, vehicle = vehicle, limit = limit,
         queue = function()
-            if lying then ISTimedActionQueue.add(ISGrabItemAction:new(player, lying, 50)) end
+            if lying then ISTimedActionQueue.add(Transfer.grab(player, item, lying, 50)) end
             ISVehiclePartMenu.onInstallPart(player, part, item)
         end}
 end

@@ -109,6 +109,12 @@ function Container:getItems() return self.items end
 function Container:getType() return self.kind end
 function Container:contains(item) return self.items:contains(item) end
 function Container:getItemWithID(id) for _, i in ipairs(self.items.values) do if i.id == id then return i end end end
+function Container:getOutermostContainer()
+    local at = self
+    while at.bag and at.bag.container do at = at.bag.container end
+    return at
+end
+function Container:getItemById(id) return self:getItemWithID(id) end
 function Container:containsID(id) return self:getItemWithID(id) ~= nil end
 function Container:getContainingItem() return self.bag end
 function Container:getParent() return self.parent end

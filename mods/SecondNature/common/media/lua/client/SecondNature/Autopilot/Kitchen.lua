@@ -3,6 +3,7 @@
 -- never leaves a burner it lit unattended: the stove and the dish are written
 -- down in the survivor's modData until both are dealt with.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
@@ -759,7 +760,7 @@ function Kitchen.makeRoom(player, state, weight, found, keep)
     local chosen, freed = {}, 0
     for _, item in ipairs(candidates) do
         if freed >= weight then break end
-        if target:hasRoomFor(player, freed + item:getActualWeight()) then
+        if Capacity.room(player, target, freed + item:getActualWeight()) then
             chosen[#chosen + 1] = item
             freed = freed + item:getActualWeight()
         end
@@ -804,7 +805,7 @@ function Kitchen.reclaim(player, state, now)
                     if item then found = {item = item, container = container} end
                 end
             end
-            if found and (not square or sq == square) and inventory:hasRoomFor(player, weight + found.item:getActualWeight()) then
+            if found and (not square or sq == square) and Capacity.room(player, inventory, weight + found.item:getActualWeight()) then
                 square = sq
                 weight = weight + found.item:getActualWeight()
                 take[#take + 1] = found
@@ -913,7 +914,7 @@ end
 -- Whether any powered fridge found has room for this item or weight (not only the nearest).
 local function coldRoom(found, player, what)
     for _, fridge in ipairs(found.fridges) do
-        if fridge.container:hasRoomFor(player, what) then return true end
+        if Capacity.room(player, fridge.container, what) then return true end
     end
     return false
 end
@@ -975,7 +976,7 @@ end
 function Kitchen.cook(player, state, now, entry, stove, pool, reason, found)
     local item, object = entry.item, stove.object
     local inventory = player:getInventory()
-    if not entry.carried and not inventory:hasRoomFor(player, item) then
+    if not entry.carried and not Capacity.room(player, inventory, item) then
         skip(state)[item:getID()] = now + Kitchen.policy.retryMs
         return false
     end
@@ -983,8 +984,8 @@ function Kitchen.cook(player, state, now, entry, stove, pool, reason, found)
     local batch, weight = {entry}, item:getActualWeight()
     for _, extra in ipairs(Kitchen.companions(entry, pool, Kitchen.policy.batch - 1)) do
         local extraWeight = extra.item:getActualWeight()
-        if Kitchen.accepts(object, extra.item) and object:getContainer():hasRoomFor(player, weight + extraWeight)
-                and (extra.carried or inventory:hasRoomFor(player, weight + extraWeight)) then
+        if Kitchen.accepts(object, extra.item) and Capacity.room(player, object:getContainer(), weight + extraWeight)
+                and (extra.carried or Capacity.room(player, inventory, weight + extraWeight)) then
             batch[#batch + 1], weight = extra, weight + extraWeight
         end
     end
@@ -1022,7 +1023,7 @@ function Kitchen.cook(player, state, now, entry, stove, pool, reason, found)
     end
     local load = 0
     for _, found in ipairs(fetch) do load = load + found.item:getActualWeight() end
-    if load > 0 and not inventory:hasRoomFor(player, load) then
+    if load > 0 and not Capacity.room(player, inventory, load) then
         skip(state)[item:getID()] = now + Kitchen.policy.retryMs
         return false
     end
@@ -1242,7 +1243,7 @@ function Kitchen.thaw(player, state, now)
         if #take >= Kitchen.policy.thawCount then break end
         if entry.container == first.container then
             weight = weight + entry.item:getActualWeight()
-            if player:getInventory():hasRoomFor(player, weight) then take[#take + 1] = entry end
+            if Capacity.room(player, player:getInventory(), weight) then take[#take + 1] = entry end
         end
     end
     if #take == 0 then return false end
@@ -1281,7 +1282,7 @@ function Kitchen.store(player, state, now)
     local cold = Kitchen.scan(player, nil, now, true)
     for _, list in ipairs({cold.fridges, cold.freezers}) do
         for _, candidate in ipairs(list) do
-            if not fridge and candidate.container:hasRoomFor(player, weight) then fridge = candidate end
+            if not fridge and Capacity.room(player, candidate.container, weight) then fridge = candidate end
         end
     end
     if not fridge then return false end
@@ -1294,7 +1295,7 @@ function Kitchen.store(player, state, now)
             local into = transfer(player, item, item:getContainer(), fridge.container)
             local valid = into.isValid
             function into:isValid()
-                return (not valid or valid(self)) and fridge.container:isPowered() and fridge.container:hasRoomFor(player, item)
+                return (not valid or valid(self)) and fridge.container:isPowered() and Capacity.room(player, fridge.container, item)
             end
         end
     end)

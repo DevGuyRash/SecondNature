@@ -18,9 +18,11 @@ local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Receipt = {}
 Receipt.key = Keys.Receipt
-Receipt.version = 1
+-- The shape of the table itself (`v` inside it: receipts and loans, as above). It is not the version of the saved value, which is
+-- Data/State's (version 2 of this key: what its origins are written as) and is kept beside the value, not in it.
+Receipt.layout = 1
 
-local function empty() return {v = Receipt.version, receipts = {}, loans = {}} end
+local function empty() return {v = Receipt.layout, receipts = {}, loans = {}} end
 
 -- A copy holding only what can be saved (numbers, strings, booleans, and tables of those).
 local function plain(value, depth)
@@ -46,7 +48,7 @@ Receipt.plain = plain
 -- Everything saved, or a fresh table. Never nil, never another version's layout.
 function Receipt.read(player)
     local data = State.get(player, "Receipt")
-    if type(data) ~= "table" or data.v ~= Receipt.version then return empty() end
+    if type(data) ~= "table" or data.v ~= Receipt.layout then return empty() end
     if type(data.receipts) ~= "table" then data.receipts = {} end
     if type(data.loans) ~= "table" then data.loans = {} end
     return data
@@ -90,7 +92,7 @@ end
 -- Whether anything is owed: a receipt of an activity (or this one), or a loan.
 function Receipt.owed(player, activity)
     local data = State.get(player, "Receipt")
-    if type(data) ~= "table" or data.v ~= Receipt.version then return false end
+    if type(data) ~= "table" or data.v ~= Receipt.layout then return false end
     if activity then return type(data.receipts) == "table" and data.receipts[activity] ~= nil end
     if type(data.receipts) == "table" and not Tables.isEmpty(data.receipts) then return true end
     return type(data.loans) == "table" and #data.loans > 0

@@ -65,7 +65,7 @@ BagPark.wornBags = wornBags
 -- bag leaves altogether. Returns that weight and what the survivor can carry.
 function BagPark.weightAfter(player, kind, bags, kept)
     local inventory = player:getInventory()
-    local weight = inventory:getCapacityWeight()
+    local weight = Capacity.used(inventory)
     local leaving = {}
     for index, bag in ipairs(bags) do
         if kept == nil or kept[index] then leaving[#leaving + 1] = bag.item
@@ -113,10 +113,10 @@ function BagPark.plan(player, kind)
         return {bags = {}, keep = bags, kept = everyone, after = BagPark.weightAfter(player, kind, bags), limit = nil}
     end
     local inventory = player:getInventory()
-    local room = Safe.read(function() return inventory:getEffectiveCapacity(player) end, nil)
+    local room = Capacity.limit(player, inventory)
     local lines = loadLines()
     local standing = not BagPark.seated[kind]
-    local carried = inventory:getCapacityWeight()
+    local carried = Capacity.used(inventory)
     -- Whether keeping these bags (the rest placed first, so gone) costs
     -- nothing, and if not why. Lifestyle takes the kept ones off in the order
     -- they are worn; as each leaves its slot it already weighs its full weight
@@ -459,7 +459,7 @@ function BagPark.settle(player, receipt)
             elseif world then
                 -- Dropped, not placed: back into the inventory, then placed.
                 entry.at = {x = square:getX(), y = square:getY(), z = square:getZ()}
-                if not inventory:hasRoomFor(player, item) then
+                if not Capacity.room(player, inventory, item) then
                     entry.settling = nil
                     receipt.notice = receipt.notice or ("The game dropped your bag at " .. where(square)
                         .. " and it is too heavy to pick back up with what you carry.")
@@ -521,7 +521,7 @@ local function step(player, entry, strict)
     end
     -- Picked up, a bag weighs its full weight until it is worn: never into Heavy Load's damaging tier (1.5 x what the survivor can carry).
     local strains = strict and Capacity.strains(player, Capacity.carried(player) + item:getUnequippedWeight())
-    if not inventory:hasRoomFor(player, item) or strains then
+    if not Capacity.room(player, inventory, item) or strains then
         return "left", "Your bag is still on the floor at " .. where(square) .. ": too heavy to pick up with what you carry."
     end
     return "pick", Fetch.entry(item, nil, world)

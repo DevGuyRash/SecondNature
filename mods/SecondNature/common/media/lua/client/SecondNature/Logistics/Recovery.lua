@@ -2,6 +2,7 @@
 -- Kept per player (Core/Data/Owner's player key, the path App gives) so a receipt outlives a survivor's death, through
 -- Data/Schema at version 1.
 local Log = require "SecondNature/Core/Runtime/Log"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Tables = require "SecondNature/Core/Lang/Tables"
@@ -276,8 +277,8 @@ function Recovery:prepare(blockedItem, candidates)
             local selected, selectedIds, freed, reserved = {}, {}, 0, 0
             local function add(root)
                 if selectedIds[root.entry.id] then return end
-                if container:isItemAllowed(root.item) and container:hasRoomFor(self.player, root.item)
-                    and container:getCapacityWeight() + reserved + root.raw <= container:getEffectiveCapacity(self.player) then
+                if container:isItemAllowed(root.item) and Capacity.room(self.player, container, root.item)
+                    and Capacity.used(container) + reserved + root.raw <= (Capacity.limit(self.player, container) or 0) then
                     selected[#selected + 1], selectedIds[root.entry.id] = root, true
                     freed, reserved = freed + root.freed, reserved + root.raw
                 end

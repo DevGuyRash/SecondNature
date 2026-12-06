@@ -3,6 +3,7 @@
 -- is, what may be done about which need, and when to ask for help. The survival
 -- parts (danger, first aid, last resort) also stand behind every training job.
 local Alerts = require "SecondNature/Autopilot/Alerts"
+local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
 local Body = require "SecondNature/Core/Body/Body"
 local Kitchen = require "SecondNature/Autopilot/Kitchen"
@@ -476,7 +477,7 @@ local function takeAll(player, state, now, entries, message, list, interrupt)
                 if not known then state[list][#state[list] + 1] = loan end
             end
             local taken
-            if entry.entry.world and player:getInventory():hasRoomFor(player, entry.item) then
+            if entry.entry.world and Capacity.room(player, player:getInventory(), entry.item) then
                 -- Several grabs merge into one action: whether each was
                 -- taken is read afterwards, from the inventory.
                 taken = Fetch.queue(player, entry.entry, interrupt) ~= false
@@ -977,14 +978,15 @@ end
 -- if it is missing or not positive; what hangs on a belt uses a factor of 0.7.
 local function light(player, kilograms, item)
     local inventory = player:getInventory()
-    if not inventory.getCapacityWeight or not player.getMaxWeight then return true end
+    local limit = Capacity.maxWeight(player)
+    if limit <= 0 then return true end
     if item and ((item.isWorn and item:isWorn()) or (item.isEquipped and item:isEquipped())) then
         local factor = ZomboidGlobals and tonumber(ZomboidGlobals.EquippedOrWornEncumbranceMultiplier)
         kilograms = kilograms * (factor and factor > 0 and factor or 1)
     elseif item and wornOrAttached(item) then
         kilograms = kilograms * 0.7
     end
-    return inventory:getCapacityWeight() + kilograms <= player:getMaxWeight()
+    return Capacity.used(inventory) + kilograms <= limit
 end
 
 local function fitsFor(player) return function(item, room) return light(player, room, item) end end

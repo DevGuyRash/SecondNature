@@ -62,10 +62,12 @@ local function food(name, cook, burn, fields)
 end
 local spot = 0
 local beside = true
+local lastX = 10
 local function appliance(kind, items, shared)
     -- Each in its own place, unless it shares a square with another.
     spot = spot + 1
     local x = shared and shared.x or 10 + spot
+    lastX = x
     local square = shared or {x = x, y = 10, objects = {}}
     function square:getObjects() return list(self.objects) end
     function square:isAdjacentTo() return true end
@@ -101,7 +103,9 @@ function player:getInventory() return self.inventory end
 function player.inventory:hasRoomFor() return self.room end
 function player:isLocalPlayer() return true end
 function player:getPlayerNum() return 0 end
-local near = {isAdjacentTo = function() return beside end, canReachTo = function() return beside end}
+-- Where the survivor stands: on the square of the appliance made last while "beside", five tiles off when not.
+local near = {isAdjacentTo = function() return beside end, canReachTo = function() return beside end,
+    getX = function() return beside and lastX or lastX + 5 end, getY = function() return 10 end, getZ = function() return 0 end}
 -- Tiles around an appliance, free and reaching it unless walls say otherwise.
 local walls = false
 function getCell() return {getGridSquare = function(_, x, y, z)

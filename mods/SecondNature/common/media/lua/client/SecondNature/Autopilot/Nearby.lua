@@ -546,7 +546,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
             if not rejection and (allowAdjacent or dz>0 or math.abs(dx)>1 or math.abs(dy)>1
                     or (entry.object and not SurvivalRoute.waterInReach(player,here,square))
                     or (entry.part and not Storage.vehicleAccessible(player, entry.part))
-                    or (not entry.object and not entry.part and square~=here and not here:canReachTo(square))) then
+                    or (not entry.object and not entry.part and not Find.reach(player, square))) then
                 local distance = dx * dx + dy * dy
                 -- Another floor is farther by 12 tiles a floor, as the walk's sections are ranked.
                 if dz > 0 then distance = (math.sqrt(distance) + 12 * dz) ^ 2 end

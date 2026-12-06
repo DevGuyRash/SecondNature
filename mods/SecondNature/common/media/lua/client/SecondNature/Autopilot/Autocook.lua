@@ -395,8 +395,7 @@ function Autocook.tryTakeOut(player, stove, items, job, now)
     -- In reach as the game's loot window counts it: its square, or one beside the
     -- survivor's that can be reached from there, not through a wall
     -- (ISInventoryPage: "stop grabbing thru walls").
-    local beside = level and here ~= nil and (here == square
-        or (Safe.read(function() return square:DistToProper(here) end, 99) < 2 and Safe.read(function() return here:canReachTo(square) end, false)))
+    local beside = level and here ~= nil and Find.reach(player, square)
     local inventory = player:getInventory()
     -- Our transfers already queued: the survivor is busy with ours, not something else.
     -- Only what is in the queue now: a transfer that already finished is not.

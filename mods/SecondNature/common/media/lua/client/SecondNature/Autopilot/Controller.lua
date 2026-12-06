@@ -2578,7 +2578,7 @@ local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target
     if outing.outdoor then Outdoors.sneak(player,true) end
     state.travelScan = nil
     if target.unknown and not target.explore and ((target.part and Storage.vehicleAccessible(player, target.part))
-            or (not target.part and here and here:getZ()==target.square:getZ() and here:canReachTo(target.square))) then
+            or (not target.part and here and Find.reach(player, target.square, {from = here}))) then
         state.excursion.stage, state.excursion.inspectUntil = "inspect", getTimestampMs() + 3000
         Controller.scoutTrace(player,state,state.excursion,"inspect","already-within-reach")
         setPhase(state, "scouting", "Inspecting a nearby container through the normal loot interface.")
@@ -6223,7 +6223,7 @@ function Controller.update(player)
             local here, target = player:getSquare(), trip.target.square
             local arrived = here and here:getZ() == target:getZ()
                 and math.abs(here:getX()-target:getX()) <= 1 and math.abs(here:getY()-target:getY()) <= 1
-                and (sameSquare(here, target) or here:canReachTo(target))
+                and Find.reach(player, target, {from = here})
             if trip.careTarget then
                 arrived = LifestyleCare.accessible(player,trip.careTarget)
             elseif trip.waterObject then

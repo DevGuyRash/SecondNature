@@ -160,7 +160,7 @@ local function anchorReachable(player, anchor)
     if not anchor then return false end
     if anchor.carried then return true end
     local part = anchor.container:getVehiclePart()
-    if part then return part:getVehicle():canAccessContainer(part:getIndex(), player) end
+    if part then return Find.accessPart(player, part) end
     return nearSquare(player, anchor.square)
 end
 

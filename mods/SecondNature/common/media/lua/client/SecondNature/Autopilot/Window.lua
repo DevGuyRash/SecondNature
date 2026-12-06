@@ -324,7 +324,9 @@ end
 -- One menu for every setting with a list of choices.
 function Host:openChoiceMenu(id)
     local current, entries = Options.choiceIndex(id), {}
-    for index, entry in ipairs(Options.choiceEntries(id)) do entries[#entries + 1] = valueEntry(self, id, index, entry.label, index == current) end
+    for index, entry in ipairs(Options.choiceEntries(id)) do
+        if Options.choiceShown(entry) then entries[#entries + 1] = valueEntry(self, id, index, entry.label, index == current) end
+    end
     self:choose(entries)
 end
 

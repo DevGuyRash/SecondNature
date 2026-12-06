@@ -25,10 +25,17 @@
 --                rung holds and releases it when it lets the rung go (only a claim the ladder made: a module that held the
 --                body already keeps it). A refused claim (the player's own input, another automation mod) is "cannot"
 --   Ladder.unrung(id)
+--   Ladder.available(order)    true when a rung of that order is registered by a module that is on (Ladder.FIGHT: is there
+--                              a fight-or-flee rung, for a setting that offers it only then)
 --   Ladder.tick(body[, now[, given]]) -> took, rung id: runs the ladder once (the module whose work is running calls it
 --                every update). took is true when the rung holding the survivor takes the update. now is wall-clock ms.
 --                given (optional): `presence`, `pinned` and `here` from a module that keeps its own record of who is at
 --                the controls; without them it is Core/Body/Presence (level, pinned, and a key observed)
+--                `defend` (false: the module does not want a fight-or-flee rung to act before it leaves)
+--   Ladder.hold(body, id)      a rung that took the survivor on its own, outside the ladder's tick (Defense on its own
+--                              trigger), says so: the ladder counts it as the rung holding the survivor, so that it is
+--                              given back (release "clear") when the danger is over. A rung that holds no claim (the pause)
+--                              gives way to it; false (nothing changed) while a rung that holds a claim has the survivor
 --   Ladder.current(body)       the id of the rung holding the survivor, or nil
 --   Ladder.counting(body)      the countdown { at, rung, left (ms) } while one is on show, or nil
 --   Ladder.here(body)          somebody is there (a key, the banner's "I am here"): presence is told, the countdown ends
@@ -38,18 +45,20 @@
 --
 -- The reading r: { body, now, level, reason (Safety/Danger.read), presence ("present", "unsure" or "away"), pinned,
 -- engagedMs (how long it has read engaged without a gap of GAP_MS: a chase reads engaged on one tick and clear on the
--- next), countdown (true when the countdown ran out and the rung acts for it) }. A countdown on show runs its
+-- next), defend (false when the module whose work is running does not want the survivor defended before it leaves: its
+-- own setting, passed as given.defend; a fight-or-flee rung does not apply then. Absent: wanted), countdown (true when
+-- the countdown ran out and the rung acts for it) }. A countdown on show runs its
 -- COUNTDOWN_MS even if the away time passes meanwhile; only an AFK pin skips it. The rungs of a module switched off
 -- (Hooks.isOff) are passed over.
 --
--- Registration point for Defense's fight-or-flee rung (wired by the next slice; Defense never requires Autopilot, and
--- Autopilot never names Defense). From Defense's own install:
+-- Defense's fight-or-flee rung (Defense/Rung.lua, registered from its install; Defense never requires Autopilot, and
+-- Autopilot never names Defense):
 --
---   Ladder.rung({ id = "defense.fight", owner = "defense", order = 200, control = "defense",
---       applies = function(r) return r.level ~= "clear" and r.presence ~= "present" and <Defense can fight or flee> end,
---       act = function(r) <plan a fight or a way out for r.body>; return true end,  -- false when it cannot
+--   Ladder.rung({ id = "defense.fight", owner = "defense", order = Ladder.FIGHT, control = "defense",
+--       applies = function(r) return r.defend ~= false and r.presence ~= "present" and <Defense may take over> end,
+--       act = function(r) <engage; return false when every option is unsafe> return true end,
 --       holding = function(r) return <a fight is still under way> end,
---       release = function(r, why) <stop planning> end })
+--       release = function(r, why) <give the survivor back> end })
 --
 -- With it the ladder hands the survivor to Defense before hiding or logging off: Autopilot's work stops (the tick says the
 -- update is taken), Defense holds the body at the `defense` priority, and when Defense's rung stops holding and no longer
@@ -67,6 +76,7 @@ local Ladder = {}
 
 Ladder.GAP_MS = 1500        -- a chase that clears for less than this is the same chase
 Ladder.COUNTDOWN_MS = 15000 -- unsure whether anyone is there: this long to press a key
+Ladder.FIGHT = 200          -- the order of the fight-or-flee rung: after the pause, before hiding and logging off
 
 local rungs = {} -- in order
 
@@ -91,6 +101,13 @@ function Ladder.unrung(id)
     for i = #rungs, 1, -1 do
         if rungs[i].id == id then table.remove(rungs, i) end
     end
+end
+
+function Ladder.available(order)
+    for _, rung in ipairs(rungs) do
+        if rung.order == order and not Hooks.isOff(rung.owner) then return true end
+    end
+    return false
 end
 
 local function find(id)
@@ -135,8 +152,9 @@ local function letGo(r, l, why)
     if rung then call(rung, "release", r, why) end
 end
 
-local function reading(body, l, now, given)
-    local level, reason = Danger.read(body)
+-- How long the danger has read engaged without a gap: kept up while a rung holds the survivor too (the ladder reads nothing
+-- else then), so that the moment it lets go the count is what the whole chase made it.
+local function track(l, now, level)
     -- Time nobody read it says nothing: the next chase starts its own count.
     if l.readAt and (now < l.readAt or now - l.readAt > Ladder.GAP_MS) then l.engagedAt, l.lastEngaged = nil, nil end
     l.readAt = now
@@ -146,11 +164,16 @@ local function reading(body, l, now, given)
     elseif l.lastEngaged and (now < l.lastEngaged or now - l.lastEngaged > Ladder.GAP_MS) then
         l.engagedAt, l.lastEngaged = nil, nil
     end
+end
+
+local function reading(body, l, now, given)
+    local level, reason = Danger.read(body)
+    track(l, now, level)
     local presence, pinned = given.presence, given.pinned
     if presence == nil then presence, pinned = Presence.level(body), Presence.pinned(body) end
     if l.countdown and presence == "away" and not pinned then presence = "unsure" end
     return { body = body, now = now, level = level, reason = reason, presence = presence, pinned = pinned == true,
-        engagedMs = l.engagedAt and now - l.engagedAt or 0 }
+        engagedMs = l.engagedAt and now - l.engagedAt or 0, defend = given.defend }
 end
 
 local function wanted(r)
@@ -204,6 +227,7 @@ function Ladder.tick(body, now, given)
     local holder = l.current and find(l.current)
     if holder and call(holder, "holding", { body = body, now = now }) then
         if holder.control then Control.renew(body, holder.owner) end
+        track(l, now, (Danger.read(body)))
         return true, holder.id
     end
     local r = reading(body, l, now, given)
@@ -248,6 +272,20 @@ function Ladder.tick(body, now, given)
         stopCountdown(body, l, r.presence == "present" and "present" or "danger eased")
     end
     return climb(r, l, list)
+end
+
+function Ladder.hold(body, id)
+    if not body or not find(id) then return false end
+    local l = state(body)
+    local held = l.current and find(l.current)
+    if held and held.id ~= id then
+        -- A rung that holds no claim (a pause that only keeps still) gives way; one that holds the survivor does not.
+        if held.control then return false end
+        letGo({ body = body, now = Clock.wallMs() }, l, "changed")
+    end
+    l.current, l.claimed = id, false
+    l.used[id] = true
+    return true
 end
 
 function Ladder.current(body)

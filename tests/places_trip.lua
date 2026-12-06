@@ -18,7 +18,7 @@ local Options=require "SecondNature/Autopilot/Options"
 local Recovery=require "SecondNature/Autopilot/Recovery"
 local Places=require "SecondNature/Core/World/Places"
 local Explore=require "SecondNature/Autopilot/Explore"
-local ScoutMemory=require "SecondNature/Autopilot/ScoutMemory"
+local Hints=require "SecondNature/Core/World/Memory/Hints"
 Options.searchNearby=function() return true end
 Options.searchRadius=function() return 10 end
 SafeHouse={isSafehouseAllowInteract=function() return true end,isSafehouseAllowLoot=function() return true end}
@@ -364,7 +364,7 @@ do
     assert(record and record.count==3,"the back-off counted the three distinct containers tried, once each")
     -- Looked empty, remembered, and none picked again as unknown.
     local verdicts=0
-    for _ in pairs(state.scoutMemory.verdicts or {}) do verdicts=verdicts+1 end
+    for _ in pairs(state.hints.verdicts or {}) do verdicts=verdicts+1 end
     assert(verdicts==3,"each empty cupboard is remembered as looked empty: "..verdicts)
     local seen=real.scan(p,origin,10)
     assert(#seen.unknownTargets==0,"none of them is unknown any more")
@@ -393,7 +393,7 @@ do
     end
     local state=C.stateFor(p)
     local scope=Places.scope(origin,{mode="building"})
-    local progress=Explore.progress(state.scoutMemory,scope)
+    local progress=Explore.progress(state.hints,scope)
     assert(progress.legs>=1,"the survivor walked toward the unloaded storeroom")
     local summary=Explore.summary(scope,progress)
     assert(summary.visited==summary.sections,"every section was looked at ("..summary.visited.."/"..summary.sections..")")
@@ -499,7 +499,7 @@ do
     end
     assert(loadedA and loadedB and not wentHome,"one walk, two waypoints, no trip home between them")
     local scope=Places.scope(World.square(1,1,0),{mode="building"})
-    local progress=Explore.progress(state.scoutMemory,scope)
+    local progress=Explore.progress(state.hints,scope)
     assert(progress.legs>=2,"the walk went on to a second waypoint on a client: legs="..progress.legs)
     local summary=Explore.summary(scope,progress)
     assert(summary.visited==summary.sections,"both storerooms were looked at: "..summary.visited.."/"..summary.sections)
@@ -559,7 +559,7 @@ do
     local state=C.stateFor(p)
     for _=1,60 do T.tick(p) end
     local key,record
-    for k,v in pairs(state.scoutMemory.verdicts or {}) do key,record=k,v end
+    for k,v in pairs(state.hints.verdicts or {}) do key,record=k,v end
     assert(record and record.looks==1,"looked empty once")
     assert(asked==0,"the first look asks nothing of the server by itself")
     assert(not (state.travelRejected and state.travelRejected["unknown:"..key]),"a decided container is not also rejected until navigation changes")
@@ -569,7 +569,7 @@ do
     p.available={cup}
     assert(C.start(p,"meditation",false))
     for _=1,80 do T.tick(p) end
-    local again=C.stateFor(p).scoutMemory.verdicts[key]
+    local again=C.stateFor(p).hints.verdicts[key]
     assert(again and again.looks==2,"the due recheck was visited: looks="..tostring(again and again.looks))
     assert(asked==0,"and sent no request the server would ignore: "..asked)
     C.stop(p)

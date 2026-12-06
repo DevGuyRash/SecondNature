@@ -77,7 +77,7 @@ CORE_SUITES += tuple(("core-ui-" + name.replace("_", "-"), "core/ui/" + name + "
     "tooltip_sections", "tooltip_hook", "tooltip_game", "hud", "marker"))
 
 # World and Items: the services Autopilot and Logistics share (tests/core/world, tests/core/items), in both lanes.
-CORE_SUITES += tuple(("core-world-" + name.replace("_", "-"), "core/world/" + name + ".lua") for name in ("places",)) + tuple(
+CORE_SUITES += tuple(("core-world-" + name.replace("_", "-"), "core/world/" + name + ".lua") for name in ("places", "hints", "user", "memory")) + tuple(
     ("core-items-" + name.replace("_", "-"), "core/items/" + name + ".lua") for name in ("wants", "container_key", "capacity", "watch", "recipes", "transfer", "find", "find_scan", "loans"))
 
 # Logistics: the module's suites under tests/logistics/, in both lanes (stock_pour_stacks reads the game's own Lua and runs with it below).
@@ -413,8 +413,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
         checks.append(check(evidence, "lifestyle-wellness-source", [sys.executable, "tools/extract_wellness_facts.py",
             str(lifestyle.expanduser().resolve()), "--check",
             "mods/SecondNature/common/media/lua/client/SecondNature/Autopilot/WellnessFacts.lua"]))
-    for name, script in (("scout-memory", "scout_memory.lua"),
-                         ("lifestyle-care-journey", "lifestyle_care_journey.lua"),
+    for name, script in (("lifestyle-care-journey", "lifestyle_care_journey.lua"),
                          ("lifestyle-restroom", "restroom_care.lua"), ("lifestyle-hygiene", "hygiene_care.lua"),
                          ("ui-contracts", "ui.lua"), ("log-contracts", "log.lua"), ("regressions", "regressions.lua"), ("recovery-steward", "recovery_steward.lua"), ("first-aid", "first_aid.lua"), ("nutrition", "nutrition.lua"), ("food-hover", "food_hover.lua"), ("bag-park", "bag_park.lua"), ("spans", "spans.lua"), ("autocook", "autocook.lua"), ("rejoin", "rejoin.lua"), ("moodle-clock", "moodle_clock.lua"), ("care-menu", "care_menu.lua"), ("hud-regions", "hud_regions.lua"), ("hud", "hud.lua"), ("hud-studio", "hud_studio.lua"), ("skill-decay", "skill_decay.lua"), ("health-panel", "health_panel.lua"), ("countdowns", "countdowns.lua"), ("dressings", "dressings.lua"), ("boil", "boil.lua"), ("fire-fuel", "fire_fuel.lua"), ("no-lifestyle", "no_lifestyle.lua"), ("coexist", "coexist.lua"), ("kitchen", "kitchen.lua"), ("diet", "diet.lua"), ("diet-need", "diet_need.lua"), ("relief-end", "relief_end.lua"), ("decision-status", "decision_status.lua"), ("registry", "registry.lua"), ("reloading", "reloading.lua"), ("books", "books.lua"), ("firearms", "firearms.lua"), ("training-cycle", "training_cycle.lua"), ("plan-cycle", "plan_cycle.lua"), ("plans", "plans.lua"), ("exercise", "exercise.lua"), ("movement", "movement.lua"), ("chores", "chores.lua"), ("craft-kit", "craft_kit.lua"), ("craft", "craft.lua"), ("mechanics", "mechanics.lua"), ("roaming", "roaming.lua"), ("stations-chores", "stations_chores.lua"), ("first-aid-practice", "first_aid_practice.lua"), ("stations-craft", "stations_craft.lua"),
                          ("training-scheduler-integration", "training_scheduler_integration.lua"),
@@ -508,8 +507,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
             if checks[-1]["passed"]:
                 env = {key: value for key, value in os.environ.items() if key not in {
                     "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "JAVA_OPTS", "CLASSPATH", "LD_PRELOAD"}}
-                for name, script in (("native-scout-memory", "scout_memory.lua"),
-                                     ("native-stock-scout-route-outcome", "stock_route_outcome.lua"),
+                for name, script in (("native-stock-scout-route-outcome", "stock_route_outcome.lua"),
                                      ("native-lifestyle-care-journey", "lifestyle_care_journey.lua"),
                                      ("native-lifestyle-restroom", "restroom_care.lua"),
                                      ("native-lifestyle-stock-wash", "stock_hygiene.lua"),

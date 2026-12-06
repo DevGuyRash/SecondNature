@@ -338,7 +338,7 @@ do
     local p=survivor(); local home=p.square
     fixture(p,"restroom",4,1,true)
     p.urge=.2
-    local memory=require "SecondNature/Autopilot/ScoutMemory"
+    local memory=require "SecondNature/Core/World/Memory/Hints"
     local remember=memory.remember
     local observed={}
     memory.remember=function(m,target,now,sample)
@@ -366,7 +366,7 @@ do
     scout=true
     local p=survivor();local home=p.square
     local nearby=require "SecondNature/Autopilot/Nearby"
-    local memory=require "SecondNature/Autopilot/ScoutMemory"
+    local memory=require "SecondNature/Core/World/Memory/Hints"
     local originalFind,originalWalk,originalRemember=nearby.find,luautils.walkAdj,memory.remember
     local a,b=fixture(p,"first-shelf",4,0,true),fixture(p,"other-shelf",4,1,true)
     local function bind(o)

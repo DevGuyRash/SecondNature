@@ -34,7 +34,7 @@ BagPark.reach = function() return Options.searchRadius() end
 local Endurance = require "SecondNature/Autopilot/Endurance"
 local PainCare = require "SecondNature/Autopilot/PainCare"
 local LifestyleCare = require "SecondNature/Autopilot/LifestyleCare"
-local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
+local Hints = require "SecondNature/Core/World/Memory/Hints"
 local RouteOutcome = require "SecondNature/Autopilot/RouteOutcome"
 local SurvivalRoute = require "SecondNature/Autopilot/SurvivalRoute"
 local ScoutEgress = require "SecondNature/Autopilot/ScoutEgress"
@@ -1890,7 +1890,7 @@ function Controller.restoreSpeed(trip)
 end
 
 function Controller.scoutedStorageAllowed(player,target)
-    return ScoutMemory.liveStorage(target) and Find.permitted(player, target.square)
+    return Hints.liveStorage(target) and Find.permitted(player, target.square)
         and (not instanceof(target.object,"IsoThumpable") or not target.object:isLockedToCharacter(player))
 end
 
@@ -1915,7 +1915,7 @@ function Controller.rejectScoutInspection(state,trip,now)
 end
 
 function Controller.forgetScoutStop(state,target)
-    ScoutMemory.forget(state.scoutMemory,target)
+    Hints.forget(state.hints,target)
 end
 
 function Controller.abandonVehicle(player,state,now)
@@ -2257,8 +2257,8 @@ function Controller.abandonStalledSupply(player,state,now)
 end
 
 local function learnedStop(player,state,kind,square,radius,now,onlyWorldWater)
-    if not state.scoutMemory then return end
-    return ScoutMemory.choose(state.scoutMemory,kind,square,radius,now,function(_,object,sourceSquare,container,fixture)
+    if not state.hints then return end
+    return Hints.choose(state.hints,kind,square,radius,now,function(_,object,sourceSquare,container,fixture)
         local key=kind..":"..(fixture or Grid.key(sourceSquare))
         local target={kind=kind,object=object,square=sourceSquare,key=key,container=container,remembered=true,storageScoped=fixture~=nil}
         -- What is remembered outside the building still waits on the outdoor rules, as what is found by looking does.
@@ -2304,7 +2304,7 @@ local function learnFacility(state,target,now)
             trip.verifiedFixture=target
         end
         if trip.verifiedFixture==target or trip.localErrand then trip.outing.learned[target.kind]=target end
-    else ScoutMemory.remember(state.scoutMemory,target,now) end
+    else Hints.remember(state.hints,target,now) end
 end
 
 -- A walk or a queued action is not success. Open the next stop only after
@@ -2338,7 +2338,7 @@ local function arrivedHome(player,state,trip,now)
             sample={x=origin.x,y=origin.y,z=origin.z,ms=t.outbound.ms+t.homebound.ms}
         end
         for _,target in pairs(trip.outing.learned) do
-            ScoutMemory.remember(state.scoutMemory,target,now,not trip.indirect and target==trip.verifiedFixture and sample or nil)
+            Hints.remember(state.hints,target,now,not trip.indirect and target==trip.verifiedFixture and sample or nil)
         end
     end
     state.excursion=nil
@@ -2395,11 +2395,11 @@ local function nearbyTarget(player, state, kind, onlyWorldWater, skipRemembered)
         -- Indoors first: a remembered stop outside does not jump what the building has to offer (unless the need is critical).
         -- At critical need only what is known to be there beats it.
         if target and target.outdoor then
-            local indoor=Nearby.find(player, kind, square, radius, state.travelRejected, onlyWorldWater,state.rejected,state.scoutMemory)
+            local indoor=Nearby.find(player, kind, square, radius, state.travelRejected, onlyWorldWater,state.rejected,state.hints)
             if indoor and not indoor.outdoor and (not critical or not indoor.unknown) then target=indoor end
         end
         target = target
-            or Nearby.find(player, kind, square, radius, state.travelRejected, onlyWorldWater,state.rejected,state.scoutMemory)
+            or Nearby.find(player, kind, square, radius, state.travelRejected, onlyWorldWater,state.rejected,state.hints)
         if target and target.remembered and SurvivalRoute.known(target,kind) and Nearby.routeEvidence then
             target.routeLayout,target.routeScope=Nearby.routeEvidence(player,square,radius)
         end
@@ -2524,11 +2524,11 @@ local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target
     local worldWater = kind == "water" and target.object ~= nil and not target.container
     local waterObject = worldWater and Nearby.waterObject(player, target) or nil
     local exact=target.container and (target.remembered and target
-        or (not target.unknown and not target.part and ScoutMemory.storageTarget(kind,target.container)))
+        or (not target.unknown and not target.part and Hints.storageTarget(kind,target.container)))
     if (worldWater and not waterObject) or not vehicleTargetAvailable(player, target)
             or (exact and not Controller.scoutedStorageAllowed(player,exact)) then
         state.travelScan=nil
-        if target.remembered then ScoutMemory.forget(state.scoutMemory,target) end
+        if target.remembered then Hints.forget(state.hints,target) end
         SurvivalRoute.reject(state.travelRejected,target,kind,getTimestampMs())
         return false
     end
@@ -2656,7 +2656,7 @@ local function tryExcursion(player,state,kind,onlyWorldWater,selectedCare,target
         Controller.rejectScoutPath(state,state.excursion,getTimestampMs(),
             route and "no-native-action-queued" or "no-legal-approach")
         state.pending,state.excursion,state.travelScan=nil,prior,nil
-        if target.remembered then ScoutMemory.forget(state.scoutMemory,target) end
+        if target.remembered then Hints.forget(state.hints,target) end
         if state.releasePending or #queueFor(player)>0 or Actions.nativeBusy(Body.of(player)) then return true end
     end
     return queued
@@ -2922,7 +2922,7 @@ local function supply(player, state, kind, onlyWorldWater, waterObject, exactCon
     if entry and entry.transfer then
         if entry.transfer.source.description.needsOpening then entry = entry.transfer.source
         else
-            state.supplyStop=not entry.transfer.source.worldSource and ScoutMemory.supplyTarget(kind,entry.transfer.source.item) or nil
+            state.supplyStop=not entry.transfer.source.worldSource and Hints.supplyTarget(kind,entry.transfer.source.item) or nil
             return beginFluidSupply(player,state,entry.transfer)
         end
     end
@@ -2937,7 +2937,7 @@ local function supply(player, state, kind, onlyWorldWater, waterObject, exactCon
         return false
     end
     local item = entry.item
-    state.supplyStop=ScoutMemory.supplyTarget(kind,item)
+    state.supplyStop=Hints.supplyTarget(kind,item)
     local loan = loanFor(player, state, item)
     if kind == "pain" and loan then loan.pain = true end
     state.supplyItem, state.supplyKind, state.supplyLoan = item, kind, loan
@@ -3950,7 +3950,7 @@ end
 
 -- Looked into a container that was not explored, waited the bounded time, and it is explored
 -- with nothing in it. The game never says a multiplayer container is empty, so this is a
--- decision with a time to look once more (ScoutMemory), not a proof; it never makes the
+-- decision with a time to look once more (Hints), not a proof; it never makes the
 -- container unknown again in between.
 function Controller.noteLookedEmpty(player,state,trip,now)
     local target=trip.target
@@ -3968,8 +3968,8 @@ function Controller.noteLookedEmpty(player,state,trip,now)
         if ok2 and (tonumber(tostring(index)) or 0)<0 then return end
     end
     local key=target.key:gsub("^unknown:","")
-    if ScoutMemory.lookedEmpty(state.scoutMemory,key,container,now) then
-        local _,record=ScoutMemory.verdict(state.scoutMemory,key,container,now)
+    if Hints.lookedEmpty(state.hints,key,container,now) then
+        local _,record=Hints.verdict(state.hints,key,container,now)
         log:event("trip.looked-empty", {"need", trip.kind, "key", key, "looks", record and record.looks, "recheckInS", record and record.recheckAt and math.floor((record.recheckAt-now)/1000) or nil}, player)
         return true
     end
@@ -3986,7 +3986,7 @@ function Controller.exploreSettle(player,state,trip,now)
     -- The walk's progress belongs to the building the stop is in: another building's own, when it is next door.
     local Explore=require "SecondNature/Autopilot/Explore"
     local scope=trip.target.exploreScope or Places.scope(origin or player:getSquare(),Outdoors.placeSettings())
-    local progress=scope and Explore.progress(state.scoutMemory,scope)
+    local progress=scope and Explore.progress(state.hints,scope)
     if progress then Explore.arrived(progress,trip.target.explore) end
     Nearby.invalidate(player)
     Supplies.refreshNearby(player)
@@ -5081,7 +5081,7 @@ local function finishPending(player, state, now)
     if state.supplyLoan then state.supplyLoan.defer = nil end
     state.pending, state.collectingItem = nil, nil
     if failed then
-        if state.supplyStop and state.excursion then ScoutMemory.forget(state.scoutMemory,state.excursion.target) end
+        if state.supplyStop and state.excursion then Hints.forget(state.hints,state.excursion.target) end
         -- Rejection belongs to the exact source, not the survivor. Three
         -- refused meals/sips do not make the next distinct option unsafe.
         local intake=(state.supplyKind=="food" or state.supplyKind=="water") and (state.supplyItem or state.supplySource)
@@ -6295,7 +6295,7 @@ function Controller.update(player)
             end
         end
         -- A container that looked empty is decided by its verdict (a recheck is scheduled in
-        -- ScoutMemory), so it is not also rejected until the navigation changes.
+        -- Hints), so it is not also rejected until the navigation changes.
         local decided=trip.target.unknown and not inspectReason and Controller.noteLookedEmpty(player,state,trip,now)
         Controller.forgetScoutStop(state,trip.target)
         local reject=not decided and (not exact or not trip.target.remembered or trip.target.storageScoped)
@@ -6512,7 +6512,7 @@ local function begin(player, mode, collectNearby, tier, switching, options)
     state.bagPark = old.bagPark
     -- A restore the new job interrupts starts counting afresh when it resumes.
     if state.bagPark then state.bagPark.restoring = nil end
-    state.scoutMemory = old.scoutMemory or {}
+    state.hints = old.hints or {}
     state.decisionLog,state.scoutTraceSerial=old.decisionLog,old.scoutTraceSerial
     Decisions.transition(state,"starting")
     states[player] = state
@@ -6919,7 +6919,7 @@ function Controller.install()
         -- What was borrowed or changed cannot be put back for the dead.
         Receipt.forget(player)
         if states[player] then
-            states[player].scoutMemory=nil
+            states[player].hints=nil
             states[player].maskRestore=nil
             BagPark.forget(player, states[player].bagPark)
             states[player].bagPark=nil

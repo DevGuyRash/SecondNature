@@ -1,4 +1,12 @@
--- What the player has actually seen inside containers.
+-- World/Memory: what is known about containers, and where that came from.
+--
+-- Every record carries its provenance, and each consumer takes the ones it trusts:
+--   seen  the character looked inside (this file: the records below, with what the container held)
+--   user  the player set it: labels, names, remembered bins (Memory/User, saved per person)
+--   hint  a module's inference for this session: reusable fixtures and shelves, empty verdicts (Memory/Hints, never saved)
+-- A seen record has no `prov` field (the cost of one more string in 6,000 records is real: docs/developing.md, Memory
+-- budget); `Memory.provenance(record)` gives it for any record. Map saves and searches seen records only; Autopilot's
+-- supply trips also take hints; Logistics' labels are user records.
 --
 -- A container counts as seen while its contents are on screen in the loot
 -- window, or when the player moves something in or out of it. The last contents
@@ -23,6 +31,15 @@ local Memory = { cells = {}, buildings = {}, buildingList = {}, vehicles = {}, d
 Memory.epoch = 0
 
 local CELL = 300
+
+Memory.SEEN, Memory.USER, Memory.HINT = "seen", "user", "hint"
+local SEEN_ONLY = { seen = true }
+
+-- Where a record came from: "seen" unless it says otherwise.
+function Memory.provenance(record) return record.prov or Memory.SEEN end
+
+-- Whether a consumer that takes the provenances of `accept` ({ seen = true, hint = true }; nil takes seen only) takes this record.
+function Memory.accepts(record, accept) return (accept or SEEN_ONLY)[record.prov or Memory.SEEN] == true end
 
 -- The most vehicles remembered that are not the player's.
 Memory.OTHERS = 150
@@ -513,8 +530,12 @@ end
 -- one step (Kahlua has no `next`), which is looked at `Memory.HOLDING_STEP` records a step (a distance each, no string work); what each of the
 -- nearest holds is counted at the end, for those rows only. If a record comes or goes meanwhile (Memory.version) it starts again.
 Memory.HOLDING_STEP = 100
-function Memory.holdingJob(types, x, y, limit)
+-- `opts.accept` is the provenances taken (seen only, when it is not given), `opts.radius` the farthest a record may be and `opts.z` the
+-- one floor it may be on.
+function Memory.holdingJob(types, x, y, limit, opts)
     limit = limit or 60
+    opts = opts or {}
+    local accept, radius, floor = opts.accept, opts.radius, opts.z
     local job = { rows = nil, total = 0 }
     local ti, pool, at, seen, total, best, version
     local function restart() ti, pool, at, seen, total, best, version = 1, nil, 1, {}, 0, {}, Memory.version end
@@ -551,10 +572,10 @@ function Memory.holdingJob(types, x, y, limit)
         for i = at, last do
             local record = pool[i]
             local key = record.key
-            if #types == 1 or not seen[key] then
+            local d = Geom.dist(x, y, record.x, record.y)
+            if (#types == 1 or not seen[key]) and Memory.accepts(record, accept) and (not radius or d <= radius) and (not floor or record.z == floor) then
                 if #types > 1 then seen[key] = true end
                 total = total + 1
-                local d = Geom.dist(x, y, record.x, record.y)
                 local n = #best
                 if n < limit or d < best[n].d then
                     -- Its place among the nearest so far, found by halving (a record at a time, the first sixty or so go in at once).
@@ -576,8 +597,8 @@ function Memory.holdingJob(types, x, y, limit)
 end
 
 -- The same at once, for a caller that is not in a job (a test).
-function Memory.holding(types, x, y, limit)
-    local job = Memory.holdingJob(types, x, y, limit)
+function Memory.holding(types, x, y, limit, opts)
+    local job = Memory.holdingJob(types, x, y, limit, opts)
     while not job.step() do end
     return job.rows, job.total
 end
@@ -821,6 +842,8 @@ local function restored(row, cargo)
     end
     if type(row.at) ~= "number" then row.at = 0 end
     if row.playerMade ~= nil and row.playerMade ~= true then row.playerMade = nil end
+    -- What the file holds was seen: a row that says otherwise (a hint is never saved, a user record has a file of its own) is not.
+    row.prov = nil
     if row.epoch ~= nil and not Num.integer(row.epoch, 0, 1e6) then row.epoch = nil end
     if row.rs ~= nil and not Num.integer(row.rs, 0, 1e6) then row.rs = nil end
     -- Only a table of type names to type names; anything else is not what the game declared.

@@ -27,4 +27,4 @@ for _, bad in ipairs({ "", "{", '{"a":1', "[1,]", '{"a" 1}', '"open', "nope", "{
     S.eq(value, nil, "damaged text is refused: " .. bad)
     S.check(why, "and says why: " .. bad)
 end
-print("PASS core lang json")
+S.pass("core lang json")

@@ -639,7 +639,7 @@ end
 print("PASS a walk more than twice the search radius long puts the target out of reach")
 
 -- ======================================================================= after the reviews
-local ScoutMemory=require "SecondNature/Autopilot/ScoutMemory"
+local Hints=require "SecondNature/Core/World/Memory/Hints"
 local function doorBetween(x1,y1,x2,y2,z) return World.square(x1,y1,z or 0):getDoorTo(World.square(x2,y2,z or 0)) end
 
 -- A remembered yard crate is still outside: the setting, and the shutting of the door, apply to it as to one just found.
@@ -653,11 +653,11 @@ for _,mode in ipairs({"never","always"}) do
     setting.trips=mode
     begin(p,true)
     local state=C.stateFor(p)
-    state.scoutMemory=state.scoutMemory or {}
+    state.hints=state.hints or {}
     local object=crate.square.objects[#crate.square.objects]
     local instance=instanceof
     function instanceof(item,kind) if kind=="IsoObject" then return item~=nil and item.kind=="IsoObject" end return instance(item,kind) end
-    local seeded=ScoutMemory.remember(state.scoutMemory,{kind="food",object=object,square=crate.square,container=crate},T.now)
+    local seeded=Hints.remember(state.hints,{kind="food",object=object,square=crate.square,container=crate},T.now)
     assert(seeded,"seeded")
     Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local went=false
@@ -1002,11 +1002,11 @@ do
     Outdoors.forget(p,true); doorLog={}
     begin(p,true)
     local state=C.stateFor(p)
-    state.scoutMemory=state.scoutMemory or {}
+    state.hints=state.hints or {}
     local instance=instanceof
     function instanceof(item,kind) if kind=="IsoObject" then return item~=nil and item.kind=="IsoObject" end return instance(item,kind) end
     local object=crate.square.objects[#crate.square.objects]
-    assert(ScoutMemory.remember(state.scoutMemory,{kind="food",object=object,square=crate.square,container=crate},T.now))
+    assert(Hints.remember(state.hints,{kind="food",object=object,square=crate.square,container=crate},T.now))
     Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local first
     for _=1,40 do
@@ -1235,10 +1235,10 @@ do
     Outdoors.forget(p,true)
     begin(p,true)
     local state=C.stateFor(p)
-    state.scoutMemory=state.scoutMemory or {}
+    state.hints=state.hints or {}
     local instance=instanceof
     function instanceof(item,kind) if kind=="IsoObject" then return item~=nil and item.kind=="IsoObject" end return instance(item,kind) end
-    assert(ScoutMemory.remember(state.scoutMemory,{kind="food",object=crate.square.objects[#crate.square.objects],square=crate.square,container=crate},T.now))
+    assert(Hints.remember(state.hints,{kind="food",object=crate.square.objects[#crate.square.objects],square=crate.square,container=crate},T.now))
     local first
     for _=1,40 do
         T.tick(p)
@@ -1431,10 +1431,10 @@ do
     Outdoors.forget(p,true)
     begin(p,true)
     local state=C.stateFor(p)
-    state.scoutMemory=state.scoutMemory or {}
+    state.hints=state.hints or {}
     local instance=instanceof
     function instanceof(item,kind) if kind=="IsoObject" then return item~=nil and item.kind=="IsoObject" end return instance(item,kind) end
-    assert(ScoutMemory.remember(state.scoutMemory,{kind="food",object=shopShelf.square.objects[#shopShelf.square.objects],square=shopShelf.square,container=shopShelf},T.now))
+    assert(Hints.remember(state.hints,{kind="food",object=shopShelf.square.objects[#shopShelf.square.objects],square=shopShelf.square,container=shopShelf},T.now))
     Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local trip
     for _=1,40 do T.tick(p); trip=state.excursion; if trip and trip.target then break end end
@@ -1624,10 +1624,10 @@ do
     Outdoors.forget(p,true)
     begin(p,true)
     local state=C.stateFor(p)
-    state.scoutMemory=state.scoutMemory or {}
+    state.hints=state.hints or {}
     local instance=instanceof
     function instanceof(item,kind) if kind=="IsoObject" then return item~=nil and item.kind=="IsoObject" end return instance(item,kind) end
-    assert(ScoutMemory.remember(state.scoutMemory,{kind="food",object=shopShelf.square.objects[#shopShelf.square.objects],square=shopShelf.square,container=shopShelf},T.now))
+    assert(Hints.remember(state.hints,{kind="food",object=shopShelf.square.objects[#shopShelf.square.objects],square=shopShelf.square,container=shopShelf},T.now))
     Danger.quietFor(Body.of(p),T.now); quiet(p,200)
     local farthest=0
     for _=1,40 do T.tick(p); farthest=math.max(farthest,p:getSquare():getX()) end

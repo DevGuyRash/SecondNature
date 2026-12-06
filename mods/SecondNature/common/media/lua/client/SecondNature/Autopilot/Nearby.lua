@@ -11,7 +11,7 @@ local Fluids = require "SecondNature/Autopilot/Fluids"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Grid = require "SecondNature/Autopilot/Grid"
 local PainCare = require "SecondNature/Autopilot/PainCare"
-local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
+local Hints = require "SecondNature/Core/World/Memory/Hints"
 local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local SurvivalRoute = require "SecondNature/Autopilot/SurvivalRoute"
 local Places = require "SecondNature/Core/World/Places"
@@ -153,7 +153,7 @@ local function collector(player, result, wants)
                 square=square,key=scopedKey,container=container,unknown=true,part=part,storageScoped=fixture~=nil,shut=shut})
         elseif state == "empty" then
             -- Explored with nothing in it is empty, on a client too. A looked-empty verdict
-            -- (ScoutMemory) may still schedule one later look.
+            -- (Hints) may still schedule one later look.
             result.emptyTargets[#result.emptyTargets + 1] = stamp({
                 square=square,key=scopedKey,container=container,part=part,storageScoped=fixture~=nil,shut=shut})
         end
@@ -472,7 +472,7 @@ function Nearby.routeEvidence(player,origin,radius,area)
     end
 end
 
--- memory: the survivor's ScoutMemory table, for looked-empty verdicts and the walk's progress.
+-- memory: the survivor's Hints table, for looked-empty verdicts and the walk's progress.
 function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWorldWater, rejectedItems, memory)
     local want = Wants.get(kind)
     if kind ~= "food" and kind ~= "water" and kind ~= "literature" and kind ~= "pain" and not want then return nil end
@@ -589,10 +589,10 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     if kind == "pain" or onlyWorldWater or (want and want.base == "book") then return stock(outside) end
     local unknown = blindIn(snapshot.unknownTargets)
     if unknown then return unknown end
-    -- A container that looked empty once is looked into once more, later (ScoutMemory).
+    -- A container that looked empty once is looked into once more, later (Hints).
     local due = {}
     for _, entry in ipairs(snapshot.emptyTargets) do
-        if ScoutMemory.verdict(memory, entry.key, entry.container, now) == "recheck" then
+        if Hints.verdict(memory, entry.key, entry.container, now) == "recheck" then
             due[#due + 1] = {square=entry.square,key=entry.key,container=entry.container,part=entry.part,
                 storageScoped=entry.storageScoped,unknown=true,recheck=true,outdoor=entry.outdoor,vehicle=entry.vehicle,
                 building=entry.building,radiusBound=entry.radiusBound,reachBound=entry.reachBound,shut=entry.shut}

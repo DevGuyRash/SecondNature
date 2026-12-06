@@ -34,7 +34,7 @@ SafeHouse = {isSafehouseAllowInteract = function() return true end, isSafehouseA
 Fluid = {Water = "water"}
 local W = loadTest and loadTest("place_world.lua") or assert(loadfile("tests/place_world.lua"))()
 local Nearby, Places, Outdoors = require "SecondNature/Autopilot/Nearby", require "SecondNature/Core/World/Places", require "SecondNature/Autopilot/Outdoors"
-local ScoutMemory = require "SecondNature/Autopilot/ScoutMemory"
+local Hints = require "SecondNature/Core/World/Memory/Hints"
 local Danger, Body = require "SecondNature/Core/Safety/Danger", require "SecondNature/Core/Body/Body"
 
 local zombies, daylight = {}, 0.9
@@ -371,7 +371,7 @@ do
     local t = find(p, "food", 10, memory)
     assert(t and t.unknown and t.container == unopened, "an unopened container next door is looked into")
     unopened.explored = true
-    assert(ScoutMemory.lookedEmpty(memory, t.key:gsub("^unknown:", ""), unopened, now))
+    assert(Hints.lookedEmpty(memory, t.key:gsub("^unknown:", ""), unopened, now))
     Nearby.invalidate(p)
     local again = find(p, "food", 10, memory)
     assert(not (again and again.container == unopened), "a container that looked empty is not asked again until its recheck")

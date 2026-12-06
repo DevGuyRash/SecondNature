@@ -475,44 +475,59 @@ function Nearby.routeEvidence(player,origin,radius,area)
 end
 
 -- memory: the survivor's Hints table, for looked-empty verdicts and the walk's progress.
--- Containers the character looked into before (World/Memory, provenance `seen`) that held what a registered want matches, as the
--- entries a trip is chosen from: found beyond the scan's reach, loaded again now. The want judges items, memory holds types: each
--- type is judged once by an item made of it (a few new types a call), and the records are read a few steps a call (a budget:
--- the answer waits for the next call when it is not done). Only a loaded container the game still lets the survivor use comes back.
+-- Containers the character looked into before (World/Memory, provenance `seen`) that held what a registered want matches. The want
+-- judges items, memory holds types: each type is judged once by an item made of it (a few new types a call). The records are read
+-- a few steps a call, and the answer is kept 30 s, read again after that. What comes back is checked live each time: the record
+-- not gone, a container of the world (a car's storage is read with its car), loaded, allowed by the safehouse rules, and
+-- `admit(square)` (the caller's: in a place the scan covers, within its distance) says a tag or nil for it; the nearest few
+-- that pass, as { square, tag }. The caller then reads them through the scan's own collector, so each goes through the same
+-- admission as any scanned container.
 local judged = {}
-local NEW_TYPES, HOLDING_STEPS = 30, 5
-local function remembered(player, want, kind, origin, radius, hints)
-    local types, fresh = {}, 0
-    for fullType in pairs(Memory.byItem) do
-        local key = kind .. "|" .. fullType
-        if judged[key] == nil and fresh < NEW_TYPES then
-            fresh = fresh + 1
-            local ok, item = pcall(function() return instanceItem(fullType) end)
-            judged[key] = ok and item ~= nil and Wants.matching(player, item, {want}) ~= nil
+local NEW_TYPES, HOLDING_STEPS, KEPT_MS, MOST = 30, 5, 30000, 5
+local function remembered(player, want, kind, origin, radius, hints, admit)
+    local now = getTimestampMs()
+    local z = origin:getZ()
+    local state = hints.remembered
+    if state and (state.kind ~= kind or state.z ~= z or Geom.dist2(state.x, state.y, origin:getX(), origin:getY()) > 100
+            or (state.rows and now - state.at > KEPT_MS)) then state = nil end
+    if not state then
+        local types, fresh = {}, 0
+        for fullType in pairs(Memory.byItem) do
+            local key = kind .. "|" .. fullType
+            if judged[key] == nil and fresh < NEW_TYPES then
+                fresh = fresh + 1
+                local ok, item = pcall(function() return instanceItem(fullType) end)
+                judged[key] = ok and item ~= nil and Wants.matching(player, item, {want}) ~= nil
+            end
+            if judged[key] then types[#types + 1] = fullType end
         end
-        if judged[key] then types[#types + 1] = fullType end
+        if #types == 0 then return {} end
+        state = {kind = kind, z = z, x = origin:getX(), y = origin:getY(),
+            job = Memory.holdingJob(types, origin:getX(), origin:getY(), 40, {radius = normalizedRadius(radius) + 40, z = z, resume = true})}
+        hints.remembered = state
     end
-    if #types == 0 then return {} end
-    local pending = hints.holding
-    if not pending or pending.kind ~= kind then
-        pending = {kind = kind, job = Memory.holdingJob(types, origin:getX(), origin:getY(), 5, {radius = normalizedRadius(radius) + 40, z = origin:getZ()})}
-        hints.holding = pending
+    if not state.rows then
+        for _ = 1, HOLDING_STEPS do
+            if state.job.step() then break end
+        end
+        if not state.job.rows then return {} end
+        state.rows, state.at, state.job = state.job.rows, now, nil
     end
-    for _ = 1, HOLDING_STEPS do
-        if pending.job.step() then break end
-    end
-    if not pending.job.rows then return {} end
-    hints.holding = nil
-    local entries = {}
-    for _, row in ipairs(pending.job.rows) do
-        local container = Memory.containerOf(row.record)
+    local found = {}
+    for _, row in ipairs(state.rows) do
+        local record = row.record
+        local parsed = not record.gone and ContainerKey.parse(record.key)
+        local container = parsed and parsed.kind == "world" and Memory.containerOf(record) or nil
         local square = container and Find.squareOf(container)
         if square and Find.permitted(player, square) then
-            entries[#entries + 1] = {square = square, key = row.record.key, container = container, unknown = true, outdoor = true,
-                building = row.record.building}
+            local tag = admit(square, record)
+            if tag ~= false then
+                found[#found + 1] = {square = square, tag = tag}
+                if #found >= MOST then break end
+            end
         end
     end
-    return entries
+    return found
 end
 
 Nearby.remembered = remembered
@@ -645,10 +660,35 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     if recheck then return recheck end
     local out = stock(outside) or blindOut(snapshot.unknownTargets) or blindOut(due)
     if out then return out end
-    -- Nothing near: a container seen before to hold it (a registered want only: the other needs read their own lists).
-    if want then
-        local hit = blind(remembered(player, want, kind, originSquare, radius, memory))
-        if hit then return hit end
+    -- Nothing near: a container seen before to hold it (a registered want only: the other needs read their own lists), read
+    -- through the scan's own collector, so it is admitted as any scanned container is: its place, its distance, its car or key.
+    if want and memory then
+        local ox, oy, reach = originSquare:getX(), originSquare:getY(), normalizedRadius(radius)
+        local function admit(square)
+            local x, y = square:getX(), square:getY()
+            if snapshot.scope and Places.contains(snapshot.scope, square) then
+                if snapshot.exact and Geom.dist2(ox, oy, x, y) > reach * reach then return false end
+                return nil
+            end
+            for _, other in ipairs(snapshot.neighbours or {}) do
+                if Places.contains(other, square) then
+                    if snapshot.exact and snapshot.neighbourInside and not snapshot.neighbourInside(x, y) then return false end
+                    return {outdoor = true, building = other.key, reachBound = "building", noCars = true}
+                end
+            end
+            return false
+        end
+        local candidates = remembered(player, want, kind, originSquare, radius, memory, admit)
+        if #candidates > 0 then
+            local scratch = emptyResult(Wants.resolve({kind}))
+            local visit, mark = collector(player, scratch, Wants.resolve({kind}))
+            for _, candidate in ipairs(candidates) do
+                mark(candidate.tag)
+                visit(candidate.square)
+            end
+            local hit = known(scratch.wanted[kind])
+            if hit then return hit end
+        end
     end
     -- Nothing in the loaded place has what is needed: walk its rooms (Explore.next), then, if the
     -- option is on and going out is allowed, the other buildings near its doors.

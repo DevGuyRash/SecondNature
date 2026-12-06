@@ -33,7 +33,7 @@ end
 local function crate(i, kinds, cellX)
     local items = {}
     for k = 1, kinds do items["Base.Thing" .. k] = k end
-    return { key = "k" .. i, x = (cellX or 0) * 300 + (i % 250), y = 5 + math.floor(i / 250), z = 0, type = "crate", building = "b" .. math.floor(i / 6), room = "kitchen", rid = "r" .. i,
+    return { key = "world:" .. i .. ":5:0:#0:furn_c:0:crate", x = (cellX or 0) * 300 + (i % 250), y = 5 + math.floor(i / 250), z = 0, type = "crate", building = "b" .. math.floor(i / 6), room = "kitchen", rid = "r" .. i,
         items = items, count = kinds, at = 10 + i / 100, looted = false }
 end
 

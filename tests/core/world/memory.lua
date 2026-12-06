@@ -23,15 +23,15 @@ local Work = require "SecondNature/Core/Runtime/Work"
 local function seen(items, at, extra)
     local n = 0
     for _, v in pairs(items) do n = n + v end
-    local r = { key = "10,10,0:crate:0", x = 10, y = 10, z = 0, type = "crate", building = "b1", items = items, count = n, at = at }
+    local r = { key = "world:10:10:0:#0:furn_c:0:crate", x = 10, y = 10, z = 0, type = "crate", building = "b1", items = items, count = n, at = at }
     for k, v in pairs(extra or {}) do r[k] = v end
     return r
 end
 
 Memory.reset()
 local a = Memory.observe(seen({ Axe = 1 }, 1))
-local b = Memory.observe(seen({ Axe = 3 }, 2, { key = "k2", x = 40, y = 10 }))
-local upstairs = Memory.observe(seen({ Axe = 2 }, 3, { key = "k3", x = 12, y = 10, z = 1 }))
+local b = Memory.observe(seen({ Axe = 3 }, 2, { key = "world:40:10:0:#0:furn_c:0:crate", x = 40, y = 10 }))
+local upstairs = Memory.observe(seen({ Axe = 2 }, 3, { key = "world:12:10:1:#0:furn_c:0:crate", x = 12, y = 10, z = 1 }))
 eq(Memory.provenance(a), "seen", "a record of what the character looked at is seen")
 eq(a.prov, nil, "and costs no field to say so")
 eq(Memory.provenance({ prov = "user" }), "user", "a record says otherwise when it is")
@@ -59,14 +59,26 @@ check(Memory.save(), "saved")
 Memory.reset()
 Memory.load()
 eq(Memory.total, 3, "three containers read back")
-eq(Memory.find("k2", 40, 10).count, 3, "with what they held")
+eq(Memory.find("world:40:10:0:#0:furn_c:0:crate", 40, 10).count, 3, "with what they held")
 local files = Rows.at("map")
-local step, out = files.saveJob("seen-0_0", { '{"key":"k9","x":9,"y":9,"z":0,"type":"crate","held":"Axe=1","count":1,"at":4,"prov":"hint"}' }, nil, true)
+local step, out = files.saveJob("seen-0_0", { '{"key":"world:9:9:0:#0:furn_c:0:crate","x":9,"y":9,"z":0,"type":"crate","held":"Axe=1","count":1,"at":4,"prov":"hint"}' }, nil, true)
 Work.finish(step)
 check(out.ok, "a file by hand with a row that says hint")
 Memory.reset()
 Memory.load()
-local odd = Memory.find("k9", 9, 9)
+-- A row of an older shape, a key the one grammar cannot read, is not read: it would crowd the nearest holders and be counted twice.
+local old = '{"key":"9,9,0:crate:0","x":9,"y":9,"z":0,"type":"crate","held":"Axe=1","count":1,"at":4}'
+local good = '{"key":"world:8:8:0:#0:furn_c:0:crate","x":8,"y":8,"z":0,"type":"crate","held":"Axe=1","count":1,"at":4}'
+local step2, out2 = files.saveJob("seen-0_0", { old, good }, nil, true)
+Work.finish(step2)
+Memory.reset()
+Memory.load()
+eq(Memory.total, 1, "only the row with a key it can read is a container")
+eq(Memory.find("9,9,0:crate:0", 9, 9), nil, "the old-shape row is not there")
+Work.finish(select(1, files.saveJob("seen-0_0", { '{"key":"world:9:9:0:#0:furn_c:0:crate","x":9,"y":9,"z":0,"type":"crate","held":"Axe=1","count":1,"at":4,"prov":"hint"}' }, nil, true)))
+Memory.reset()
+Memory.load()
+local odd = Memory.find("world:9:9:0:#0:furn_c:0:crate", 9, 9)
 check(odd ~= nil, "the row was read")
 eq(Memory.provenance(odd), "seen", "and it is seen: a file of seen records holds seen records")
 

@@ -654,7 +654,7 @@ function Install.run(core)
         log:event("vehicle", { what = "left", drove = last and last.driving, vehicle = Log.describe.vehicle(v), player = Log.describe.player(player) })
         -- A passenger's ride is not theirs; one already kept is kept up to date.
         if v and Game.loaded and Options.get("remember") and Options.get("vehicles") and (last.driving or Vehicles.find(v)) then
-            if last.driving then Vehicles.remember(v, "left it here") else Memory.rememberVehicle(Vehicles.describe(v)) end
+            if last.driving then Vehicles.remember(v, "left it here") else local described = Vehicles.describe(v) if described then Memory.rememberVehicle(described) end end
         end
         if Route.exists() and Route.plan.active and follows(player) then Route.calculate("left vehicle") end
     end, "exit")

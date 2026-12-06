@@ -338,7 +338,11 @@ function Instance:persist()
     local doc = {}
     for field, value in pairs(self.state) do if not USER_FIELDS[field] then doc[field] = value end end
     local ok, err = Schema.save(self.path .. "/state", doc, STATE_SPEC)
-    if ok and self.store then ok, err = self.store:save() end
+    -- (Each is saved whatever the other did: a state that cannot be written is no reason to lose the labels.)
+    if self.store then
+        local stored, why = self.store:save()
+        if not stored and ok then ok, err = stored, why end
+    end
     if not ok then
         self.warning = "Could not save Logistics data: " .. tostring(err)
         log:warn("save.failed", { path = self.path, error = err }, self.player)

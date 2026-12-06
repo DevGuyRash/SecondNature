@@ -19,7 +19,7 @@ local Kit = require "SecondNature/Core/UI/Kit"
 local Game = T.loadKeepingEnv("SecondNature/Map/Game")
 
 local function crate(n, x, y)
-    return { key = tostring(x) .. "," .. tostring(y) .. ",0:crate:" .. tostring(n), x = x, y = y, z = 0, type = "crate", items = {}, count = 0, at = 1 }
+    return { key = "world:" .. tostring(x) .. ":" .. tostring(y) .. ":0:#0:furn_c:" .. tostring(n) .. ":crate", x = x, y = y, z = 0, type = "crate", items = {}, count = 0, at = 1 }
 end
 
 -- Memory -------------------------------------------------------------------------------------------------------------

@@ -7,6 +7,7 @@ local Find = require "SecondNature/Core/Items/Find"
 local Survey = require "SecondNature/Logistics/Survey"
 local Facts = require "SecondNature/Logistics/Facts"
 local Watch = require "SecondNature/Core/Items/Watch"
+local User = require "SecondNature/Core/World/Memory/User"
 local Labels = require "SecondNature/Logistics/Labels"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Clock = require "SecondNature/Core/Runtime/Clock"
@@ -106,6 +107,9 @@ local function savedBins(saved)
     if dropped > 0 then log:warn("trash.unreadable", { count = dropped }) end
     return result
 end
+
+-- What the player set on a container travels together: its labels and its name and order (World/Memory's user fields).
+local function containerFields(state) return {labels = state.containerLabels, details = state.storage} end
 
 function World.new(player, state)
     state.containerLabels = state.containerLabels or {}
@@ -330,7 +334,7 @@ function World:replaceGear(oldId, oldType, item)
         if values[oldId] ~= nil then values[id], values[oldId] = values[oldId], nil; self.dirty = true end
     end
     if Labels.renameItem(self.state, oldId, id, tostring(call(item, "getFullType"))) then self.dirty = true end
-    if Labels.move(self.state, "bag:" .. oldId, "bag:" .. id) then self.dirty = true end
+    if User.move(containerFields(self.state), "bag:" .. oldId, "bag:" .. id) then self.dirty = true end
     if self.recovery then self.recovery:replaceIdentity(oldId, oldType, item) end
 end
 
@@ -367,7 +371,7 @@ function World:key(container)
         if holder and holder ~= container then self:key(holder); holder = self.endpoints[key] end
         -- A container that moved up takes its labels along, in place of the removed twin's.
         if previous:sub(1, 8) ~= "vehicle:" and (not holder or holder == container or not self:valid(holder)) then
-            if Labels.move(self.state, previous, key) then self.dirty = true end
+            if User.move(containerFields(self.state), previous, key) then self.dirty = true end
             self.anchors[key] = self.anchors[previous]
         end
         if self.endpoints[previous] == container then self.endpoints[previous], self.anchors[previous] = nil, nil end
@@ -497,7 +501,7 @@ function World:_observe(container, observedVehicle)
     local previous = self.anchors[key]
     if not previous or previous.square ~= square or previous.parent ~= parent then
         if previous and previous.square == square and key:sub(1, 8) ~= "vehicle:" then
-            if Labels.clear(self.state, key) then self.dirty = true end
+            if User.clear(containerFields(self.state), key) then self.dirty = true end
         end
         self.anchors[key] = {parent = parent, square = square}
     end

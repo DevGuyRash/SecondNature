@@ -555,7 +555,8 @@ end
 -- nearest holds is counted at the end, for those rows only. If a record comes or goes meanwhile (Memory.version) it starts again.
 Memory.HOLDING_STEP = 100
 -- `opts.accept` is the provenances taken (seen only, when it is not given), `opts.radius` the farthest a record may be and `opts.z` the
--- one floor it may be on.
+-- one floor it may be on. `opts.resume`: records written meanwhile do not start it again (the caller checks what it gets: a record
+-- may be gone, a container moved), so a busy memory cannot starve it.
 function Memory.holdingJob(types, x, y, limit, opts)
     limit = limit or 60
     opts = opts or {}
@@ -566,7 +567,7 @@ function Memory.holdingJob(types, x, y, limit, opts)
     restart()
     job.step = function()
         if job.rows then return true end
-        if version ~= Memory.version then restart() end
+        if version ~= Memory.version and not opts.resume then restart() end
         local item = types[ti]
         if item == nil then
             -- What each of the nearest holds, counted for them only.
@@ -848,6 +849,8 @@ local function heldOk(row) return row.held == nil or type(row.held) == "string" 
 local function restored(row, cargo)
     if not heldOk(row) then return nil end
     if type(row.key) ~= "string" or type(row.x) ~= "number" or type(row.y) ~= "number" or type(row.type) ~= "string" then return nil end
+    -- A key the one grammar cannot read (a row of an older shape) is not a container this memory can find again: the store keeps it aside.
+    if not ContainerKey.parse(row.key) then return nil end
     if type(row.held) == "string" then
         row.items = {}
         for item, n in string.gmatch(row.held, "([^=|]+)=(%d+)") do row.items[intern(item)] = tonumber(n) end

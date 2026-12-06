@@ -64,30 +64,6 @@ function Labels.join(selection, rest)
     return result
 end
 
--- A container's labels, name and order travel together. Returns whether anything changed.
-local fields = { "containerLabels", "storage" }
-
-function Labels.move(state, from, to)
-    local changed = false
-    for _, field in ipairs(fields) do
-        local values = state[field]
-        if values and (values[from] ~= nil or values[to] ~= nil) then
-            values[to], values[from] = values[from], nil
-            changed = true
-        end
-    end
-    return changed
-end
-
-function Labels.clear(state, key)
-    local changed = false
-    for _, field in ipairs(fields) do
-        local values = state[field]
-        if values and values[key] ~= nil then values[key], changed = nil, true end
-    end
-    return changed
-end
-
 -- A mark follows its item to a new ID and type. Returns whether anything changed.
 function Labels.renameItem(state, from, to, fullType)
     local changed = false

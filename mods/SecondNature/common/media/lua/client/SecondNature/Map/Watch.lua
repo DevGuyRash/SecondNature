@@ -259,7 +259,11 @@ local function seeCargo(container, why, fresh)
     local part = container:getVehiclePart()
     local vehicle = part and part:getVehicle()
     if not vehicle or container:getContainingItem() then return nil, "not cargo" end
-    local v = Memory.rememberVehicle(Vehicles.describe(vehicle))
+    -- (The identity first: a car that cannot be told from another is not remembered, with or without its cargo.)
+    local key, skip = Memory.keyOf(container)
+    local described = key and Vehicles.describe(vehicle)
+    if not described then return nil, skip or "no identity" end
+    local v = Memory.rememberVehicle(described)
     local counts, n = contents(container)
     local old = v.cargo and v.cargo[part:getId()]
     local change = nil
@@ -267,8 +271,6 @@ local function seeCargo(container, why, fresh)
         local added, removed = Memory.diff(Memory.itemsOf(old), counts)
         if not (Tables.isEmpty(added) and Tables.isEmpty(removed)) then change = { at = getGameTime():getWorldAgeHours(), since = old.at, added = added, removed = removed } end
     end
-    local key, skip = Memory.keyOf(container)
-    if not key then return nil, skip end
     local record = Memory.observeCargo(v, part:getId(), { key = key, x = v.x, y = v.y, z = 0, type = container:getType(), vehicle = v.key,
         items = counts, count = n, at = getGameTime():getWorldAgeHours(), change = change or (old and old.change) or nil })
     -- The container's contents as counted just now go to the line: its list is not read a second time for it, nor at all

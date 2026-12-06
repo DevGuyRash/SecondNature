@@ -15,6 +15,7 @@
 --   store:keys()                       -> every key with something set, in order
 --   store:move(from, to)               -> whether anything moved (a container whose key changed takes its fields along)
 --   store:clear(key)                   -> whether anything was cleared
+--   User.move(fields, from, to), User.clear(fields, key): the same on any table of fields by key
 --   store:save()                       -> true, or nil and why (a newer version's file is never written over)
 -- Saved at `memory/<world>/<seat>` through Data/Schema, version 1; nothing is read or written before the keys are settled.
 local Owner = require "SecondNature/Core/Data/Owner"
@@ -102,9 +103,10 @@ function Store:keys()
     return Sort.sort(keys, Sort.lower, nil)
 end
 
-function Store:move(from, to)
+-- The same on any table of fields by key (a module whose fields are tables of its own, as Logistics' state is, uses these).
+function User.move(fields, from, to)
     local changed = false
-    for _, entries in pairs(self.fields) do
+    for _, entries in pairs(fields) do
         if entries[from] ~= nil or entries[to] ~= nil then
             entries[to], entries[from] = entries[from], nil
             changed = true
@@ -113,13 +115,17 @@ function Store:move(from, to)
     return changed
 end
 
-function Store:clear(key)
+function User.clear(fields, key)
     local changed = false
-    for _, entries in pairs(self.fields) do
+    for _, entries in pairs(fields) do
         if entries[key] ~= nil then entries[key], changed = nil, true end
     end
     return changed
 end
+
+function Store:move(from, to) return User.move(self.fields, from, to) end
+
+function Store:clear(key) return User.clear(self.fields, key) end
 
 function Store:save()
     local ok, why = Schema.save(self.path, self.fields, User.SPEC)

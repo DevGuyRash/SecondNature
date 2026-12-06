@@ -319,6 +319,18 @@ test("labels set on containers live in the user store and not in the state file"
     same(app:labels({id = "crate:new"}), {"native:Tool"})
 end)
 
+test("the labels are saved though the state file cannot be written", function()
+    App.reset() User.reset()
+    local app = assert(App.get(0))
+    local save = Schema.save
+    Schema.save = function(path, ...) if path:find("/state$") then return nil, "disk full" end return save(path, ...) end
+    local ok, err = app:setLabels({id = "crate:kept"}, {"native:Food"})
+    Schema.save = save
+    assert(not ok and err == "disk full", "the failed state write is still reported")
+    App.reset() User.reset()
+    same(assert(App.get(0)):labels({id = "crate:kept"}), {"native:Food"})
+end)
+
 test("an unreadable categories file costs no custom label, on disk or in memory", function()
     App.reset()
     local app = assert(App.get(0))

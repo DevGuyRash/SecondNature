@@ -270,7 +270,8 @@ SSOT_FORBIDDEN = (
     (re.compile(r"pcall\(function\(\) return [\w.]+:\w+\([^()]*\) end\)"), "a game call that may throw is Safe.call",
      ("Map/Files.lua", "Core/Data/Store.lua", "Defense/Readers.lua")),
     (re.compile(r"(?<![\w.])(?:math\.)?sqrt\(\s*([\w.\[\]]+)\s*\*\s*\1\s*\+\s*([\w.\[\]]+)\s*\*\s*\2\s*\)|sqrt\(\([^()]*\) \^ 2 \+ \([^()]*\) \^ 2\)"),
-     "the length of an offset is Geom.hypot (Defense binds it once: local hypot = Geom.hypot)", ("Core/Lang/Geom.lua",)),
+     "the length of an offset is Geom.hypot (Defense binds it once: local hypot = Geom.hypot)",
+     ("Core/Lang/Geom.lua", "Map/Route.lua")),  # Map/Route.lua: one memoised distance inline, as measured by tests/map/scale.lua
     (re.compile(r"getNum(?:Chasing|VeryClose|Visible)Zombies"), "the engine's zombie counts are Danger.counts", ("Core/Safety/Danger.lua", "Core/Runtime/Log.lua")),
     (re.compile(r"getRoomDef"), "the room definition of a square is Places.roomDef", ("Core/World/Places.lua", "Map/Watch.lua")),
     (re.compile(r"local function roomOf\("), "the room of a square is Places.roomDef", ("Core/World/Places.lua", "Autopilot/SurvivalRoute.lua")),

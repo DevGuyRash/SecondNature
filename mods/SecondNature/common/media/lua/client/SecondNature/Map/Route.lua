@@ -1892,14 +1892,16 @@ function Route.orderJob(stops, here)
     local out = {}
     local done, rest = {}, {}
     for _, s in ipairs(stops) do if s.done then done[#done + 1] = s else rest[#rest + 1] = s end end
-    local memo = {}
+    -- The one hot distance left inline: tests/map/scale.lua counts this setup's instructions, and Geom.hypot's call adds 11% to it
+    -- (busiest step at 400 stops 20474 against 18474), which breaks its 1.35 bound. It is Geom.hypot's body, listed in verify's ssot-source.
+    local sqrt, memo = math.sqrt, {}
     local function between(a, b)
         local row = memo[a]
         if not row then row = {} memo[a] = row end
         local d = row[b]
         if not d then
             local dx, dy = a.x - b.x, a.y - b.y
-            d = Geom.hypot(dx, dy)
+            d = sqrt(dx * dx + dy * dy)
             row[b] = d
         end
         return d

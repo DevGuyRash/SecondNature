@@ -372,3 +372,17 @@ do
     C.stop(p)
 end
 print("PASS a mid-course level 6 unlock rechecks the native hunger utility immediately")
+
+-- Live report (2026-12-06 04:02): meditating toward Perfect Mindfulness with the second hunger
+-- moodle and no food flapped meditation <-> care every ~250 ms, never building any tier.
+do
+    local p=new(10,.3); p.hungerMoodle=2
+    local ok,why=C.start(p,"meditateTo",false,3); assert(ok,why)
+    for _=1,60 do
+        step(p)
+        local a=head(p); if a and a.Type~="Meditation" then a:perform() end
+        assert(C.status(p).phase~="care","Meditation must not break off for a hunger course it already is")
+    end
+    C.stop(p)
+end
+print("PASS meditating toward a tier is not broken off by hunger care every tick")

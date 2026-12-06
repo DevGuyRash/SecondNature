@@ -16,6 +16,7 @@ local Labels = require "SecondNature/Logistics/Labels"
 local Places = require "SecondNature/Core/World/Places"
 local Options = require "SecondNature/Logistics/Options"
 local Schema = require "SecondNature/Core/Data/Schema"
+local User = require "SecondNature/Core/World/Memory/User"
 local Owner = require "SecondNature/Core/Data/Owner"
 local Body = require "SecondNature/Core/Body/Body"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
@@ -34,7 +35,15 @@ local SIGHTINGS_MS = 30000
 
 -- The shapes of what is saved. Version 1 is the first; a later release adds a step for each change.
 local CATEGORIES = "logistics/categories"
-local STATE_SPEC = { version = 1, steps = {} }
+-- Version 2: what the player set on containers (labels, names and order, remembered bins) is World/Memory's `user` records now
+-- (Core/World/Memory/User, saved per person and world); the step sets the old fields aside as `legacy`, which a session takes into
+-- the store the first time it reads the state (App.of) and then lets go of. It gives the same answer when run again.
+local STATE_SPEC = { version = 2, steps = { [1] = function(value)
+    if type(value) ~= "table" or value.legacy ~= nil then return value end
+    value.legacy = { containerLabels = value.containerLabels, storage = value.storage, trash = value.trash }
+    value.containerLabels, value.storage, value.trash = nil, nil, nil
+    return value
+end } }
 local CATEGORIES_SPEC = { version = 1, steps = {} }
 local SETUPS_SPEC = { version = 1, steps = {} }
 
@@ -174,6 +183,16 @@ local function knownCategory(id)
     return id:match("^native:.+") ~= nil or category(id) ~= nil
 end
 
+-- A table made to hold `clean`, in place: the player's records are World/Memory's tables, which stay the ones the store saves.
+local function refill(target, clean)
+    if target == clean then return clean end
+    local keys = {}
+    for key in pairs(target) do keys[#keys + 1] = key end
+    for _, key in ipairs(keys) do target[key] = nil end
+    for key, value in pairs(clean) do target[key] = value end
+    return target
+end
+
 -- Keep every readable entry. One damaged value must not cost the player the rest.
 local function repairState(state)
     local notes = {}
@@ -192,14 +211,14 @@ local function repairState(state)
             end
             if type(key) == "string" and #list > 0 then clean[key] = list end
         end
-        state[name] = clean
+        state[name] = type(state[name]) == "table" and refill(state[name], clean) or clean
     end
     local storage = {}
     for key, value in pairs(type(state.storage) == "table" and state.storage or {}) do
         local details = type(key) == "string" and Labels.details(value) or nil
         if details then storage[key] = details else note("storage dropped " .. tostring(key)) end
     end
-    state.storage = storage
+    state.storage = type(state.storage) == "table" and refill(state.storage, storage) or storage
     for _, name in ipairs({ "keep", "keepTypes" }) do
         local clean = {}
         for key, flag in pairs(type(state[name]) == "table" and state[name] or {}) do
@@ -265,9 +284,22 @@ function App.of(player, passiveNeeds)
     end
     if existing then existing:cancel(true) end
     local loaded, info = Schema.load(path .. "/state", STATE_SPEC)
-    local state, notes = {}, {}
-    if loaded ~= nil then state, notes = repairState(loaded) else state = repairState({}) end
-    local instance = setmetatable({ player = player, state = state, path = path, needsOnly = passiveNeeds == true,
+    -- What the player set on containers is World/Memory's: its tables are the state's, and a state from before it kept them
+    -- itself hands them over once (the old fields are let go of only when the store has them on the disk).
+    local store, why = User.open(player)
+    if not store then return nil, why end
+    local migrated = false
+    if type(loaded) == "table" and type(loaded.legacy) == "table" then
+        local legacy = loaded.legacy
+        store:adopt("labels", legacy.containerLabels)
+        store:adopt("details", legacy.storage)
+        store:adopt("bins", legacy.trash)
+        if store:save() then loaded.legacy, migrated = nil, true end
+    end
+    local doc = type(loaded) == "table" and loaded or {}
+    doc.containerLabels, doc.storage, doc.trash = store:field("labels"), store:field("details"), store:field("bins")
+    local state, notes = repairState(doc)
+    local instance = setmetatable({ player = player, state = state, store = store, path = path, needsOnly = passiveNeeds == true,
         optionSignature = optionSignature() }, Instance)
     local unreadable = info.error or (loaded == nil and not info.missing and (info.damaged and "damaged" or "unreadable")) or nil
     if unreadable then
@@ -277,6 +309,7 @@ function App.of(player, passiveNeeds)
     for _, text in ipairs(notes) do log:warn("world.data.repaired", { note = text }, player) end
     -- What left home while this was on says nothing about what came back while it was off.
     if not Options.get("autoPutAway") then state.trip = nil end
+    if migrated then instance:persist() end
     instance.world = World.new(player, state)
     instance.world.graph = graph
     instance.recovery = Recovery.new(player, instance.world, path)
@@ -316,9 +349,14 @@ function Instance:labelCount()
 end
 
 -- A failed write is reported and retried with the next change. It never blocks work.
+-- (What the player set on containers is saved with World/Memory's records, not with this state.)
+local USER_FIELDS = { containerLabels = true, storage = true, trash = true }
 function Instance:persist()
     self.seenAt = nil
-    local ok, err = Schema.save(self.path .. "/state", self.state, STATE_SPEC)
+    local doc = {}
+    for field, value in pairs(self.state) do if not USER_FIELDS[field] then doc[field] = value end end
+    local ok, err = Schema.save(self.path .. "/state", doc, STATE_SPEC)
+    if ok and self.store then ok, err = self.store:save() end
     if not ok then
         self.warning = "Could not save Logistics data: " .. tostring(err)
         log:warn("save.failed", { path = self.path, error = err }, self.player)

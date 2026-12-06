@@ -83,10 +83,13 @@ do
 end
 local Options = require "SecondNature/Logistics/Options"
 local Schema = require "SecondNature/Core/Data/Schema"
+local User = require "SecondNature/Core/World/Memory/User"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Log = require "SecondNature/Core/Runtime/Log"
 Log.module("logistics"):setLevel("detailed")
-local STATE = {version = 1, steps = {}}
+local STATE = {version = 2, steps = {}}
+-- The state as Logistics 1.0 kept it (labels, names and bins in the file itself), for the tests of what is taken over from it.
+local LEGACY_STATE = {version = 1, steps = {}}
 local function same(actual, expected)
     assert(#actual == #expected, "List length differs")
     for index, value in ipairs(expected) do assert(actual[index] == value, "List value differs") end
@@ -293,11 +296,45 @@ test("one damaged saved value costs only itself", function()
     local data = assert(Schema.load(path .. "/state", STATE))
     data.containerLabels = {["crate:ok"] = {"native:Food", "custom:99999"}, ["crate:bad"] = "Food"}
     data.vehicle = {id = "broken"}
-    assert(Schema.save(path .. "/state", data, STATE))
+    assert(Schema.save(path .. "/state", data, LEGACY_STATE))
     App.reset()
     app = assert(App.get(0))
     assert(app.state.vehicle == nil)
     same(app:labels({id = "crate:ok"}), {"native:Food"}); same(app:labels({id = "crate:bad"}), {})
+end)
+
+test("labels, names and bins a state kept itself are taken into World/Memory once, and the state lets go of them", function()
+    App.reset()
+    local app = assert(App.get(0))
+    local path = app.path
+    local data = assert(Schema.load(path .. "/state", STATE))
+    data.containerLabels = {["crate:old"] = {"native:Food"}}
+    data.storage = {["crate:old"] = {name = "Pantry", order = "first"}}
+    data.trash = {["world:5:6:0:#0:bin:0:bin"] = 30}
+    assert(Schema.save(path .. "/state", data, LEGACY_STATE))
+    App.reset()
+    User.reset()
+    app = assert(App.get(0))
+    same(app:labels({id = "crate:old"}), {"native:Food"})
+    assert(app:storageDetails({id = "crate:old"}).name == "Pantry", "the name came over")
+    assert(app.state.trash["world:5:6:0:#0:bin:0:bin"] == 30, "the bin came over")
+    local record = app.store:get("crate:old")
+    assert(record.prov == "user" and record.labels[1] == "native:Food", "they are user records of the memory")
+    local saved = assert(Schema.load(path .. "/state", STATE))
+    assert(saved.legacy == nil, "the state no longer holds the old fields")
+    assert(saved.containerLabels == nil, "nor the labels")
+    -- A later session finds them in the store alone.
+    App.reset()
+    User.reset()
+    app = assert(App.get(0))
+    same(app:labels({id = "crate:old"}), {"native:Food"})
+    assert(app:setLabels({id = "crate:new"}, {"native:Tool"}))
+    local file = assert(Schema.load(path .. "/state", STATE))
+    assert(file.containerLabels == nil, "a label set now is not written into the state")
+    App.reset()
+    User.reset()
+    app = assert(App.get(0))
+    same(app:labels({id = "crate:new"}), {"native:Tool"})
 end)
 
 test("an unreadable categories file costs no custom label, on disk or in memory", function()
@@ -326,7 +363,7 @@ test("what is seen along the way is saved at most every half minute, and when th
     App.reset()
     local app = assert(App.get(0))
     local writes, persist = 0, app.persist
-    app.state.trash = {}
+    for key in pairs(app.state.trash) do app.state.trash[key] = nil end
     function app:persist() writes = writes + 1; return persist(self) end
     local function seeBin(name) app.state.trash[name] = 20; calls.seen = true; clock = clock + 1000; App.tick(); calls.seen = false end
     clock = 1000000
@@ -671,7 +708,8 @@ test("keeping a kind is saved, and damaged storage data costs only what is damag
     App.reset()
     local app = assert(App.get(0))
     assert(app:keepType("Base.Nails", true) and app:isTypeKept("Base.Nails"))
-    app.state.storage = {good = {name = "Pantry"}, bad = 7, worse = {name = {}, order = "sideways"}}
+    local details = app.store:field("details")
+    details.good, details.bad, details.worse = {name = "Pantry"}, 7, {name = {}, order = "sideways"}
     app.state.keepTypes[12] = true
     assert(app:persist())
     App.reset()

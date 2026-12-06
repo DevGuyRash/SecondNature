@@ -93,8 +93,14 @@ end
 -- A can is remembered as its place and its capacity. Anything else is not a can.
 local function savedBins(saved)
     local result, dropped = {}, 0
-    for key, entry in pairs(type(saved) == "table" and saved or {}) do
-        if Facts.binPoint(key) and type(entry) == "number" then result[key] = entry else dropped = dropped + 1 end
+    -- (In place: the table is World/Memory's, which saves it.)
+    if type(saved) == "table" then
+        local bad = {}
+        for key, entry in pairs(saved) do
+            if not (Facts.binPoint(key) and type(entry) == "number") then bad[#bad + 1] = key end
+        end
+        for _, key in ipairs(bad) do saved[key] = nil end
+        dropped, result = #bad, saved
     end
     if dropped > 0 then log:warn("trash.unreadable", { count = dropped }) end
     return result

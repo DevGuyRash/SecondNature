@@ -2,6 +2,7 @@
 -- actually see into Memory observations. Nothing here opens, requests or moves
 -- anything (it follows the game's own requests for contents: Watch.installAsking).
 local Memory = require "SecondNature/Core/World/Memory"
+local Doors = require "SecondNature/Core/World/Access"
 local World = require "SecondNature/Core/World/Buildings"
 local Kinds = require "SecondNature/Map/Kinds"
 local Names = require "SecondNature/Map/Names"
@@ -811,28 +812,29 @@ local function windowOn(sq, north)
 end
 local function wayCode(o)
     if instanceof(o, "IsoDoor") then
-        if o:isBarricaded() then return "B", "exterior" end
-        if o:isOpen() then return "O", "exterior" end
+        if Doors.barricaded(o) then return "B", "exterior" end
+        if Doors.open(o) then return "O", "exterior" end
         return "C", "exterior"
     end
     if instanceof(o, "IsoWindow") then
-        if o:isBarricaded() then return "b", "exterior" end
-        if o:isSmashed() then return o:isGlassRemoved() and "g" or "s", "exterior" end
-        if o:isOpen() then return "o", "exterior" end
+        if Doors.barricaded(o) then return "b", "exterior" end
+        local glass = Doors.glass(o)
+        if glass then return glass == "removed" and "g" or "s", "exterior" end
+        if Doors.open(o) then return "o", "exterior" end
         return "c", "exterior"
     end
     if instanceof(o, "IsoThumpable") and o:isDoor() then
-        if o:isBarricaded() then return "B", "building" end
-        if o:isOpen() then return "O", "building" end
+        if Doors.barricaded(o) then return "B", "building" end
+        if Doors.open(o) then return "O", "building" end
         return "C", "building"
     end
     if instanceof(o, "IsoThumpable") and o:isWindow() then
         if windowOn(o:getSquare(), o:isNorth()) then return nil, nil end
-        if o:isBarricaded() then return "b", "building" end
+        if Doors.barricaded(o) then return "b", "building" end
         return "o", "building"
     end
     if instanceof(o, "IsoWindowFrame") and not o:hasWindow() then
-        if o:isBarricaded() then return "b", "room" end
+        if Doors.barricaded(o) then return "b", "room" end
         return "o", "room"
     end
     return nil, nil
@@ -1244,7 +1246,7 @@ function Watch.wayRemoved(object)
     local Access = require "SecondNature/Map/Access"
     local before = Access.value(b.id)
     local frame = instanceof(object, "IsoWindow") and frameOn(sq, way.edge == "N") or nil
-    if frame then way.code = frame:isBarricaded() and "b" or "o"
+    if frame then way.code = Doors.barricaded(frame) and "b" or "o"
     else way.code = string.find("OCBX", way.code, 1, true) and "X" or "x" end
     Access.see(b.id, { way }, getGameTime():getWorldAgeHours())
     log:event("access", { what = frame and "window taken out of its frame" or "way in removed", id = b.id, title = Kinds.title(b), x = way.x, y = way.y, z = way.z,

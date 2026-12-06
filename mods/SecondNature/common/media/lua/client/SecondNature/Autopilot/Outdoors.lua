@@ -282,7 +282,7 @@ function Outdoors.vehicleOpening(player, vehicle, door)
         return nil, "its alarm would sound"
     end
     -- The game locks a trunk through its door part (ISVehicleMenu.onToggleTrunkLocked): the part's own state.
-    local locked = Safe.call(leaf, "isLocked") == true
+    local locked = Access.locked(leaf)
     if locked and not hasKey then return nil, "it is locked and the survivor has no key to it" end
     return {door = door, unlock = locked}
 end
@@ -360,7 +360,7 @@ function Outdoors.doorBeside(player, spec)
     if z ~= spec.z or not ((x == spec.ax and y == spec.ay) or (x == spec.bx and y == spec.by)) then return nil end
     local a, b = squareAt(spec.ax, spec.ay, spec.z), squareAt(spec.bx, spec.by, spec.z)
     local door = a and b and Safe.try(Access.door, a, b)
-    if door and Safe.call(door, "IsOpen") == true then return door end
+    if door and Access.open(door) then return door end
     return nil
 end
 
@@ -475,7 +475,7 @@ local function trim(ledger)
     local function owed(entry, isCar)
         if isCar then
             local part, _, loaded = Outdoors.carPart(entry)
-            return loaded and part ~= nil and Safe.call(Safe.call(part, "getDoor"), "isOpen") == true
+            return loaded and part ~= nil and Access.open(Safe.call(part, "getDoor"))
         end
         return Outdoors.doorStatus(entry) == "open"
     end
@@ -572,7 +572,7 @@ function Outdoors.watchDoors(player, trip)
         if other and Safe.call(sq, "isDoorTo", other) == true then
             local door = Safe.try(Access.door, sq, other)
             if door then
-                local key, open = doorKey(x, y, x + d[1], y + d[2], z), Safe.call(door, "IsOpen") == true
+                local key, open = doorKey(x, y, x + d[1], y + d[2], z), Access.open(door)
                 -- Seen shut, now open and not yet crossed: the pathfinder opened it a step ahead.
                 if open and trip.doorSeen[key] == false then
                     Outdoors.noteDoor(player, {x = x, y = y, z = z}, {x = x + d[1], y = y + d[2], z = z}, trip.origin, Outdoors.tagOf(trip))
@@ -595,7 +595,7 @@ function Outdoors.doorStatus(entry)
     local door, loaded = doorOf(entry)
     if not loaded then return "unknown" end
     if not door then return "gone" end
-    return Safe.call(door, "IsOpen") == true and "open" or "shut"
+    return Access.open(door) and "open" or "shut"
 end
 
 function Outdoors.doorSpec(entry) return {ax = entry.ax, ay = entry.ay, bx = entry.bx, by = entry.by, z = entry.z} end
@@ -643,13 +643,13 @@ function Outdoors.settle(player, carsOnly)
         local entry = ledger.doors[index]
         local door, loaded = doorOf(entry)
         local old = hours and entry.hours and hours - entry.hours > 12
-        if loaded and (not door or Safe.call(door, "IsOpen") ~= true) or (not loaded and old) then table.remove(ledger.doors, index); changed = true end
+        if loaded and (not door or not Access.open(door)) or (not loaded and old) then table.remove(ledger.doors, index); changed = true end
     end
     for index = #ledger.cars, 1, -1 do
         local entry = ledger.cars[index]
         local part, _, loaded = Outdoors.carPart(entry)
         local old = hours and entry.hours and hours - entry.hours > 12
-        if loaded and (not part or Safe.call(Safe.call(part, "getDoor"), "isOpen") ~= true) or (not loaded and old) then table.remove(ledger.cars, index); changed = true end
+        if loaded and (not part or not Access.open(Safe.call(part, "getDoor"))) or (not loaded and old) then table.remove(ledger.cars, index); changed = true end
     end
     if changed then commit(player) end
     return #ledger.doors + #ledger.cars
@@ -675,7 +675,7 @@ function Outdoors.nextDoor(player, done, trip)
         if not (done and done[entry.key]) and squareAt(entry.hx, entry.hy, entry.z) then
             local door = doorOf(entry)
             local mine = tag ~= nil and entry.tag == tag
-            if door and (mine or (Safe.call(door, "IsOpen") == true and nearPath(entry))) then
+            if door and (mine or (Access.open(door) and nearPath(entry))) then
                 local away = hx and Geom.dist2(hx, hy, entry.hx, entry.hy) or 0
                 if away <= 1600 and (not bestAway or away < bestAway) then best, bestAway = entry, away end
             end
@@ -693,7 +693,7 @@ function Outdoors.nextHomeDoor(player, tries)
     for _, entry in ipairs(ledger.doors) do
         local tile = squareAt(entry.hx, entry.hy, entry.z)
         local door = doorOf(entry)
-        if tile and door and Safe.call(door, "IsOpen") == true and here and Places.together(here, tile)
+        if tile and door and Access.open(door) and here and Places.together(here, tile)
                 and not (tries and (tries[entry.key] or 0) >= 3) then
             local away = Geom.dist2(here:getX(), here:getY(), entry.hx, entry.hy)
             if not bestAway or away < bestAway then best, bestAway = entry, away end
@@ -707,7 +707,7 @@ function Outdoors.closeActions(player, parts)
     local actions = {}
     for _, part in ipairs(parts or {}) do
         local vehicle, leaf = Safe.call(part, "getVehicle"), Safe.call(part, "getDoor")
-        if vehicle and leaf and Safe.call(leaf, "isOpen") == true and ISCloseVehicleDoor then
+        if vehicle and leaf and Access.open(leaf) and ISCloseVehicleDoor then
             actions[#actions + 1] = ISCloseVehicleDoor:new(player, vehicle, part)
         end
     end
@@ -721,7 +721,7 @@ function Outdoors.openCarsNear(player, tiles)
     local parts = {}
     for _, entry in ipairs(ledger.cars) do
         local part, vehicle = Outdoors.carPart(entry)
-        if part and here and Safe.call(Safe.call(part, "getDoor"), "isOpen") == true then
+        if part and here and Access.open(Safe.call(part, "getDoor")) then
             -- On the car's access tile itself: where the open was made from (the stock close does not look at distance).
             local area = Safe.call(part, "getArea")
             local access = area and Safe.call(vehicle, "getSquareForArea", area)

@@ -1,5 +1,6 @@
 -- Admission and negative evidence for care supply routes. The engine
 -- still owns every movement, collision, stop and actual interaction.
+local Access = require "SecondNature/Core/World/Access"
 local Find = require "SecondNature/Core/Items/Find"
 local Route = {}
 local scopeKey,roomsKey={},{}
@@ -123,9 +124,8 @@ function Route.edgeState(object)
     if not (instanceof(object,"IsoDoor") or instanceof(object,"IsoWindow")
             or (instanceof(object,"IsoThumpable") and
                 ((object.isDoor and object:isDoor()) or (object.isWindow and object:isWindow())))) then return "" end
-    local open=object.IsOpen and object:IsOpen() or object.isOpen and object:isOpen()
-    return "d"..(open and "1" or "0")..(object.isBarricaded and object:isBarricaded() and "1" or "0")
-        ..(object.isLocked and object:isLocked() and "1" or "0")
+    return "d"..(Access.open(object) and "1" or "0")..(Access.barricaded(object) and "1" or "0")
+        ..(Access.locked(object) and "1" or "0")
 end
 
 function Route.tileState(square,vehicle)

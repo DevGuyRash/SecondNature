@@ -106,17 +106,17 @@ local function edge(player, a, b)
     local hop = a:getHoppableTo(b)
     if hop then
         if not instanceof(hop, "IsoWindow") then return "hop" end
-        return hop:canClimbThrough(player) and Rules.facts.windows.climb or nil
+        return Access.climbable(hop, player) and Rules.facts.windows.climb or nil
     end
     if a:isBlockedTo(b) then
         local door = Access.door(a, b)
         if not door then return Sense.tallFence(a, b) and "wall" or nil end
-        if door:isBarricaded() or door:isLockedByKey() then return nil end
-        if door:isLocked() and not player:getCurrentSquare():getBuilding() then return nil end
+        if Access.barricaded(door) or Access.keyLocked(door) then return nil end
+        if Access.locked(door) and not player:getCurrentSquare():getBuilding() then return nil end
         return Sense.DOOR
     end
     local window = a:getWindowTo(b)
-    if window then return window:canClimbThrough(player) and Rules.facts.windows.climb or nil end
+    if window then return Access.climbable(window, player) and Rules.facts.windows.climb or nil end
     return 0
 end
 

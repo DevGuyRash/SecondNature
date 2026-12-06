@@ -43,7 +43,7 @@ function Sense.fence(cell, zed, zx, zy, px, py, pz)
                 local hop = sq:getHoppableTo(to)
                 if hop then
                     local window = instanceof(hop, "IsoWindow")
-                    if window and not hop:canClimbThrough(zed) then return nil end
+                    if window and not Access.climbable(hop, zed) then return nil end
                     local ex, ey = tx - cx, ty - cy
                     return { kind = (window or sq:isWindowTo(to)) and "window" or "fence", nx = -ex, ny = -ey,
                         x = math.max(cx, tx) - 0.5 * ex, y = math.max(cy, ty) - 0.5 * ey }
@@ -129,10 +129,10 @@ function Sense.vehicle(player)
         lore = Sense.lore() }
     local door = car:getPassengerDoor(seat)
     if door and door:getDoor() then
-        if not door:getInventoryItem() or door:getDoor():isOpen() then
+        if not door:getInventoryItem() or Access.open(door:getDoor()) then
             out.exposed = true
         else
-            out.locked = door:getDoor():isLocked()
+            out.locked = Access.locked(door:getDoor())
             local window = door:findWindow()
             if window then
                 if window:isHittable() then out.health = window:getHealth() else out.exposed = true end

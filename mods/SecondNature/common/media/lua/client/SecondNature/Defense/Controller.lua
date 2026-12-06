@@ -8,6 +8,7 @@
 -- the warnings, the ring), reads it, and at most makes a cheap estimate of the safest way (Advice), never a plan. Nothing
 -- here runs at load: Feature.lua installs `Controller.install()` through Hooks.
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
+local Access = require "SecondNature/Core/World/Access"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Body = require "SecondNature/Core/Body/Body"
@@ -214,7 +215,7 @@ local function doorsBehind(ctl, player, t)
     if not (ctl.opts.closeDoors and prev and sq and prev ~= sq and ctl.summary) then return end
     if #ctl.summary.engaged == 0 then return end
     local door = Readers.doorBetween(prev, sq)
-    if not door or not door:isOpen() then return end
+    if not door or not Access.open(door) then return end
     local dx, dy = door:getX() + 0.5, door:getY() + 0.5
     for _, z in ipairs(ctl.summary.engaged) do
         if Geom.dist(z.x, z.y, dx, dy) < 1.7 then return end

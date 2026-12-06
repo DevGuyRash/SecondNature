@@ -6,7 +6,8 @@
 --   Access.door(a, b)          -> the door on the edge between two squares, or nil
 --   Access.locked(object)      -> whether it is locked, by its own lock or by a key (a window has no key: only its own lock)
 --   Access.between(a, b)       -> object, kind: the door ("door") or the window ("window") on the edge between two squares, or nil
---   Access.read(object, kind) -> { kind, obj, open, locked, barricaded, broken }: `open` is a door that is open, or a window
+--   Access.open, keyLocked, permaLocked, barricaded, glass, climbable: the single facts, each false when the object cannot say
+--   Access.read(object, kind) -> { kind, obj, open, locked, barricaded, broken, permaLocked }: `open` is a door that is open, or a window
 --                                that is open or broken and not barricaded (a way through now); `locked` is a door locked, or
 --                                locked by a key, or a window locked
 --   Access.health(object)      -> what a shut door or window has left to take before it gives: its own health and, ahead of it,
@@ -46,6 +47,32 @@ function Access.between(a, b)
     return nil
 end
 
+-- One reading of each fact, tolerant of an object that lacks the method (a thumpable door, a window frame, a double): a fact
+-- the object cannot give is false.
+function Access.open(object)
+    if Safe.call(object, "IsOpen") == true then return true end
+    return Safe.call(object, "isOpen") == true
+end
+
+function Access.keyLocked(object) return Safe.call(object, "isLockedByKey") == true end
+
+function Access.permaLocked(object) return Safe.call(object, "isPermaLocked") == true end
+
+-- A barricade on either side, or the object saying it is barricaded.
+function Access.barricaded(object)
+    if Safe.call(object, "isBarricaded") == true then return true end
+    return (Safe.call(object, "getBarricadeOnSameSquare") or Safe.call(object, "getBarricadeOnOppositeSquare")) and true or false
+end
+
+-- A window's glass: nil whole, "smashed" with the glass in the frame, "removed" with it cleared.
+function Access.glass(window)
+    if Safe.call(window, "isSmashed") ~= true then return nil end
+    return Safe.call(window, "isGlassRemoved") == true and "removed" or "smashed"
+end
+
+-- Whether the character can climb through it (a window, a window frame, a low fence).
+function Access.climbable(object, character) return Safe.call(object, "canClimbThrough", character) == true end
+
 function Access.health(object)
     local health = math.max(0, object:getHealth())
     -- (Each side by itself: a barricade on the far side counts when there is none on the near one.)
@@ -57,12 +84,12 @@ end
 
 function Access.read(object, kind)
     local door = kind == "door"
-    local barricaded = (object:getBarricadeOnSameSquare() or object:getBarricadeOnOppositeSquare()) and true or false
-    local broken = not door and (object:isSmashed() or object:isGlassRemoved()) or false
+    local barricaded = Access.barricaded(object)
+    local broken = not door and Access.glass(object) ~= nil
     local open
-    if door then open = object:IsOpen() == true else open = not barricaded and (object:IsOpen() == true or broken) end
-    local locked = Access.locked(object)
-    return { kind = kind, obj = object, open = open, locked = locked, barricaded = barricaded, broken = broken }
+    if door then open = Access.open(object) else open = not barricaded and (Access.open(object) or broken) end
+    return { kind = kind, obj = object, open = open, locked = Access.locked(object), barricaded = barricaded, broken = broken,
+        permaLocked = Access.permaLocked(object) }
 end
 
 function Access.at(square, other, object, kind)

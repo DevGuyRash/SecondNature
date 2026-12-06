@@ -386,3 +386,20 @@ do
     C.stop(p)
 end
 print("PASS meditating toward a tier is not broken off by hunger care every tick")
+
+-- Characterization: a Yoga session with hunger care on offer does not flap either (0 breaks measured on the unchanged Controller).
+for _,mode in ipairs({"yoga","both"}) do
+    local p=new(10,.3); p.hungerMoodle=2; p.yoga={10,0,100}
+    local ok,why=C.start(p,mode,false); assert(ok,why)
+    local breaks,last=0,nil
+    for _=1,80 do
+        step(p)
+        local a=head(p); if a and a.Type~="Meditation" and a.Type~="Yoga" and a.Type~="stand" then a:perform() end
+        local ph=C.status(p).phase
+        if ph=="care" and last~="care" then breaks=breaks+1 end
+        last=ph
+    end
+    assert(breaks<=2,mode..": practice broke off for care "..breaks.." times in 80 ticks")
+    C.stop(p)
+end
+print("PASS a Yoga session is not broken off by hunger care every tick")

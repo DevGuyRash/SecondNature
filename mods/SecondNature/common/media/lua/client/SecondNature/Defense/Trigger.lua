@@ -15,6 +15,7 @@
 -- Activities are detected generically (any timed action, any seat), never by mod or action name.
 
 local Assess = require "SecondNature/Core/Safety/Assess"
+local Presence = require "SecondNature/Core/Body/Presence"
 
 local Trigger = {}
 
@@ -27,9 +28,6 @@ Trigger.LEAD = { asleep = 1e9, afk = 1e9, sitting = 14, busy = 11, idle = 7, mov
 Trigger.MIN_LEVEL = { asleep = 1, afk = 1, sitting = 2, busy = 2, idle = 2, moving = 3 }
 -- (Seated in a car at rest is sitting: how soon anything is at the survivor counts what its seat holds, Threat's carFor.)
 Trigger.LEAD.seated, Trigger.MIN_LEVEL.seated = Trigger.LEAD.sitting, Trigger.MIN_LEVEL.sitting
-
--- Nobody at the controls by Defense's own reading of the activity (what the takeover treats as away, and so as its own to give back).
-function Trigger.away(activity) return activity == "asleep" or activity == "afk" end
 
 function Trigger.evaluate(input, opts)
     local result = { engage = false, assist = false, reason = "calm" }
@@ -60,7 +58,7 @@ function Trigger.evaluate(input, opts)
         result.reason = "auto takeover not enabled for " .. tostring(activity)
         return result
     end
-    local away = Trigger.away(activity)
+    local away = Presence.awayActivity(activity)
     if input.sinceReclaim and input.sinceReclaim < (opts.reclaimCooldown or 20) and not away then
         result.reason = "player recently took control"
         return result

@@ -16,6 +16,9 @@
 --                                to wait. Ordinary windows never count (the user: "having open windows should NOT be
 --                                cause for pause")
 --   Presence.acting(body)        the first reason the player is doing something themselves, or nil
+--   Presence.away(body)          the one reading of "nobody is at the controls": the level is "away", or the activity is
+--                                asleep or afk (no key, click, step or aim for the afk time, a moving pointer alone does not count)
+--   Presence.awayActivity(act)   whether an activity name is asleep or afk
 --   Presence.activity(body)      asleep / afk / driving / seated / fighting / moving / sitting / busy / idle
 --   Presence.mapOpen(body), Presence.menuOpen(body), Presence.inspecting(body)   a map or dialog, a right-click menu,
 --                                either of them while attending. mapOpen keeps its scan of the windows for 250 ms
@@ -46,7 +49,6 @@ local ATTEND_MS = 15000  -- a map or menu counts while input is this recent
 -- Deliberate input ends an AFK pin; a click is activity (it counts for attending) but leaves the pin.
 local UNPINS = { key = true, step = true, aim = true, attack = true, pad = true, chat = true }
 local ACTIVE = { key = true, click = true, step = true, aim = true, attack = true, pad = true, chat = true }
-local DRIVES = { step = true, aim = true }
 
 local function now() return Clock.wallMs() end
 
@@ -65,7 +67,8 @@ function Presence.observe(body, kind)
     e.input = at
     if ACTIVE[kind] then e.act = at end
     if UNPINS[kind] then e.pinned = nil end
-    if DRIVES[kind] then e.moveAt = at end
+    -- (The afk clock: a key, a click, a step, an aim, an attack, the pad or the chat box. The pointer moving alone does not reset it.)
+    if ACTIVE[kind] then e.moveAt = at end
     if kind == "attack" then e.attackAt = at end
 end
 
@@ -367,6 +370,16 @@ function Presence.activity(body)
     if head and not head.secondNatureOwner and not WALKING[head.Type] then return "busy" end
     if flag(c, "isPlayerMoving") then return "moving" end
     return "idle"
+end
+
+-- Asleep or afk: the activities that read as nobody at the controls, however the pointer moves.
+function Presence.awayActivity(activity) return activity == "asleep" or activity == "afk" end
+
+-- The one question "is this player away?": every gate that decides between a present player and an absent one asks this
+-- (Defense's trigger and whose a takeover is, its rung, the safety ladder and so Autopilot's rungs).
+function Presence.away(body)
+    if not body then return true end
+    return Presence.level(body) == "away" or Presence.awayActivity(Presence.activity(body))
 end
 
 return Presence

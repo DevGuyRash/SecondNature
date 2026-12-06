@@ -170,7 +170,11 @@ local function reading(body, l, now, given)
     local level, reason = Danger.read(body)
     track(l, now, level)
     local presence, pinned = given.presence, given.pinned
-    if presence == nil then presence, pinned = Presence.level(body), Presence.pinned(body) end
+    if presence == nil then
+        presence, pinned = Presence.level(body), Presence.pinned(body)
+        -- (Nobody at the controls by the one reading, though the pointer moves: away, as Defense's trigger reads it.)
+        if presence ~= "away" and Presence.away(body) then presence = "away" end
+    end
     if l.countdown and presence == "away" and not pinned then presence = "unsure" end
     return { body = body, now = now, level = level, reason = reason, presence = presence, pinned = pinned == true,
         engagedMs = l.engagedAt and now - l.engagedAt or 0, defend = given.defend }

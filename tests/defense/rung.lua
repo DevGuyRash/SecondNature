@@ -40,6 +40,7 @@ local Controller = S.fresh "SecondNature/Defense/Controller"
 local Rung = S.fresh "SecondNature/Defense/Rung"
 require("SecondNature/Defense/Feature")
 Presence.config.afkMs = Options.afkMs
+local realActivity = Presence.activity
 
 package.loaded["SecondNature/Core/UI/Banner"] = { show = function() end, hide = function() end }
 
@@ -250,7 +251,7 @@ do
     ctl.plan = nil
     took, id = tick(body)
     eq(id, "defense.fight", "the next danger goes to Defense again")
-    Presence.activity = nil
+    Presence.activity = realActivity
     picture = nil
     Controller.all[body.num] = nil
     Ladder.forget(body)
@@ -396,7 +397,79 @@ do
     eq(Control.owner(body), nil, "no claim is left")
     eq(Control.claim(body, "autopilot", "care", "a job"), true, "Autopilot's job has the survivor")
     Control.release(body, "autopilot")
-    Presence.activity, picture = nil, nil
+    Presence.activity, picture = realActivity, nil
+    Controller.all[body.num] = nil
+    Ladder.forget(body)
+end
+
+-- One reading of "away" for the trigger, the ownership, the rung and the ladder (so Autopilot's rungs): with the real afk clock ---
+-- A player whose pointer moves but who has not pressed, clicked, stepped or aimed for 60 s is away for all of them. Autopilot's
+-- own pause rung (hands off a present player) stands in as a rung that applies only to a present player.
+do
+    Ladder.unrung("test.pause"); Ladder.unrung("test.logoff"); Ladder.unrung("test.present")
+    standIn()
+    Ladder.rung({ id = "test.present", owner = "test", order = 100, applies = function(r) return r.presence == "present" end,
+        act = function() calls[#calls + 1] = "hands-off" return true end })
+    local p, ctl, body = scene()
+    Presence.pin(body, false)
+    Presence.observe(body, "step")
+    clock.ms = clock.ms + 59000
+    Presence.observe(body, "pointer")
+    eq(Presence.away(body), false, "59 s after a step, the pointer moving: not away")
+    zombies(1, 1, 1)
+    sees(ctl, Assess.DANGER)
+    ctl.plan = hordePlan
+    local took, id = tick(body, 100)
+    eq(id, "test.present", "an active player: the ladder still hands off (Autopilot's present rung is unchanged)")
+    Ladder.forget(body)
+    calls = {}
+    clock.ms = clock.ms + 1000
+    Presence.observe(body, "pointer")
+    eq(Presence.level(body), "present", "the pointer moved just now: the level reads present")
+    eq(Presence.activity(body), "afk", "60 s without a key, click, step or aim: afk")
+    eq(Presence.away(body), true, "away by the one reading")
+    took, id = tick(body, 100)
+    eq(id, "defense.fight", "afk with the pointer moving: the ladder is Defense's, not the present player's hands-off")
+    eq(ctl.mode, "engaged", "Defense holds the survivor")
+    ctl.plan = hordePlan
+    -- No churn: unsafe for under a second stays Defense's, with the pointer moving all along.
+    for _ = 1, 4 do
+        Presence.observe(body, "pointer")
+        took, id = tick(body, 200)
+        eq(id, "defense.fight", "still Defense's while the plan is unsafe for under a second")
+    end
+    eq(table.concat(calls, " "), "", "the present player's rung was never asked")
+    -- A second of unsafe: it moves on to the log-off like an absent player's.
+    Presence.observe(body, "pointer")
+    took, id = tick(body, 500)
+    eq(id, "test.logoff", "unsafe for a second: the next rung, as for an absent player")
+    -- A key press ends it: the player is there.
+    Presence.observe(body, "key")
+    eq(Presence.away(body), false, "a key press: not away")
+    Ladder.unrung("test.present")
+    Controller.all[body.num] = nil
+    Ladder.forget(body)
+end
+
+-- A takeover the player's key ends is the player's own the next time: nothing of the old engagement is left for the ladder -------
+do
+    local p, ctl, body = scene()
+    Presence.pin(body, true)
+    zombies(1, 0, 0)
+    sees(ctl, Threat.THREAT)
+    eq(select(2, tick(body)), "defense.fight", "the ladder's takeover")
+    check(ctl.rung and ctl.rung.mine, "it is the ladder's")
+    Controller.toggle(ctl, p)
+    eq(ctl.mode, "armed", "the key gives it back")
+    eq(ctl.rung, nil, "and the ladder's memory of it goes")
+    Controller.toggle(ctl, p)
+    eq(ctl.mode, "engaged", "the key takes it again")
+    eq(ctl.playerOwned, true, "this one is the player's own")
+    zombies(0, 0, 0)
+    sees(ctl, Threat.CALM)
+    tick(body, 1000)
+    eq(ctl.mode, "engaged", "the zombies are gone: the player's own fight is not given back by the ladder")
+    eq(Control.owner(body).module, "defense", "and the claim is still Defense's")
     Controller.all[body.num] = nil
     Ladder.forget(body)
 end
@@ -439,7 +512,7 @@ do
     Controller.step(ctl, p)
     eq(ctl.mode, "engaged", "Defense took a busy player's survivor")
     eq(Ladder.current(body), nil, "the ladder does not hold that one")
-    Presence.activity = nil
+    Presence.activity = realActivity
     picture = nil
     Controller.all[body.num] = nil
     Ladder.forget(body)
@@ -516,7 +589,7 @@ do
     eq(Control.owner(body), nil, "claim gone")
     eq(Control.claim(body, "autopilot", "care", "a job"), true, "the job has it")
     Control.release(body, "autopilot")
-    Presence.activity, picture = nil, nil
+    Presence.activity, picture = realActivity, nil
     Controller.all[body.num] = nil
     Ladder.forget(body)
 

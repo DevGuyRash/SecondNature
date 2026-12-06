@@ -79,7 +79,7 @@ end
 -- Gave up, and another rung has the survivor: Defense does not take it back (until it is clear, or that rung lets go).
 function Rung.movedOn(ctl)
     local m = ctl.rung
-    return m ~= nil and m.gaveUp == true and Ladder.current(ctl.body) ~= nil and Presence.level(ctl.body) ~= "present"
+    return m ~= nil and m.gaveUp == true and Ladder.current(ctl.body) ~= nil and Presence.away(ctl.body)
 end
 
 local function burning(player) return Safe.call(player, "isOnFire") == true end
@@ -135,7 +135,7 @@ function Rung.release(r, why)
             end
         end
         Controller.release(ctl, player, why == "clear" and "danger over: the ladder takes the survivor back"
-            or why == "forget" and "the ladder let go" or "the ladder moved on")
+            or why == "forget" and "the ladder let go" or "the ladder moved on", true)
     end
     m.mine, m.unsafeSince, m.safeSince = false, nil, nil
     -- A rung that gave up stays given up until the danger is clear (or the survivor is forgotten).
@@ -147,7 +147,7 @@ end
 function Rung.settle(ctl, player)
     local m = ctl.rung
     if not (m and m.mine) or Rung.fighting(ctl) or Danger.read(ctl.body) ~= "clear" then return end
-    Controller.release(ctl, player, "danger over: the ladder takes the survivor back")
+    Controller.release(ctl, player, "danger over: the ladder takes the survivor back", true)
     Ladder.forget(ctl.body, "defense")
     ctl.rung = nil
 end
@@ -170,8 +170,14 @@ function Rung.off()
     end
 end
 
+-- An engagement that ends any other way (the key, movement, aim) leaves the ladder nothing to judge or give back later.
+function Rung.detach(ctl)
+    Ladder.forget(ctl.body, "defense")
+    ctl.rung = nil
+end
+
 function Rung.install()
-    Controller.adopt, Controller.settle, Controller.movedOn = Rung.adopt, Rung.settle, Rung.movedOn
+    Controller.adopt, Controller.settle, Controller.movedOn, Controller.detach = Rung.adopt, Rung.settle, Rung.movedOn, Rung.detach
     Hooks.lifecycle("defense", "rung", Rung.off)
     Ladder.rung({ id = Rung.ID, owner = "defense", order = Ladder.FIGHT, control = "defense",
         applies = Rung.applies, act = Rung.act, holding = Rung.holding, release = Rung.release })

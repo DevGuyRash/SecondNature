@@ -120,9 +120,8 @@ function Controller.engage(ctl, player, reason)
     end
     ctl.mode, ctl.engageReason = "engaged", reason
     -- Whose it is: the player's own (the key, or taken while the player is there) is never given back by the safety ladder.
-    -- A player whose pointer moves but who has not stepped or aimed for the "away" time is away for the trigger, so for this too.
-    ctl.playerOwned = reason == "key pressed"
-        or (Presence.level(ctl.body) == "present" and not Trigger.away(Presence.activity(ctl.body)))
+    -- (The same reading as the trigger's and the ladder's: Presence.away.)
+    ctl.playerOwned = reason == "key pressed" or not Presence.away(ctl.body)
     clearTransient(ctl)
     ctl.fight.killsAtEngage = ctl.fight.kills or 0
     ctl.tactic = "evade"
@@ -143,7 +142,9 @@ function Controller.engage(ctl, player, reason)
     return true
 end
 
-function Controller.release(ctl, player, reason)
+-- keepRung: the safety ladder's own give-back (it keeps its memory, a rung that gave up stays given up); any other end of an
+-- engagement (the key, movement, aim, a lost claim) leaves nothing of it for the next one.
+function Controller.release(ctl, player, reason, keepRung)
     if ctl.mode ~= "engaged" then return end
     Motor.stop(ctl.motor, player)
     Motor.cancelAction(ctl.motor, player)
@@ -156,6 +157,7 @@ function Controller.release(ctl, player, reason)
     Control.release(ctl.body, OWNER)
     ctl.reclaimT = Readers.now()
     ctl.reason = reason
+    if not keepRung and Controller.detach then Controller.detach(ctl) end
     Journal.event("released", { reason = reason }, player)
 end
 

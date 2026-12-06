@@ -72,7 +72,7 @@ tick("glassEmergency", "Climb through broken glass in emergencies", true,
 tick("organize", "Move loose items into my bags when over-encumbered", true,
     "When it is safe, move items you are not holding or wearing into worn bags to reduce encumbrance.")
 slider("afkSeconds", "Count me as away after (seconds without input)", 15, 600, 15, 60,
-    "After this long without keyboard or mouse input you count as away from the keyboard.")
+    "After this long without a key press, a mouse click, a step or an aim you count as away from the keyboard. A mouse that only moves does not count as input here.")
 
 local defaults = {}
 for _, entry in ipairs(schema) do defaults[entry.id] = entry.default end

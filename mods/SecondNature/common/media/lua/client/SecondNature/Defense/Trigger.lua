@@ -15,6 +15,7 @@
 -- Activities are detected generically (any timed action, any seat), never by mod or action name.
 
 local Assess = require "SecondNature/Core/Safety/Assess"
+local Presence = require "SecondNature/Core/Body/Presence"
 
 local Trigger = {}
 
@@ -57,7 +58,7 @@ function Trigger.evaluate(input, opts)
         result.reason = "auto takeover not enabled for " .. tostring(activity)
         return result
     end
-    local away = activity == "asleep" or activity == "afk"
+    local away = Presence.awayActivity(activity)
     if input.sinceReclaim and input.sinceReclaim < (opts.reclaimCooldown or 20) and not away then
         result.reason = "player recently took control"
         return result

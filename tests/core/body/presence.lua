@@ -414,10 +414,32 @@ do
     local kb = newBody()
     Presence.observe(kb, "step")
     clock.ms = clock.ms + 59000
-    Presence.observe(kb, "key")
     Presence.observe(kb, "pointer")
     clock.ms = clock.ms + 1000
-    eq(Presence.activity(kb), "afk", "keys and the pointer do not count: Defense's afk is movement and aim")
+    eq(Presence.activity(kb), "afk", "the pointer moving alone does not count: it is no key, click, step or aim")
+    Presence.observe(kb, "key")
+    eq(Presence.activity(kb), "idle", "a key press counts")
+    clock.ms = clock.ms + 60000
+    Presence.observe(kb, "click")
+    clock.ms = clock.ms + 59999
+    eq(Presence.activity(kb), "idle", "a mouse click counts, 59.999 s on it is not afk")
+    clock.ms = clock.ms + 60000
+    Presence.observe(kb, "chat")
+    clock.ms = clock.ms + 59999
+    eq(Presence.activity(kb), "idle", "typing in the chat box counts")
+    -- The one reading of away: the level, or asleep or afk (worked by hand from the 15 s and 60 s thresholds).
+    eq(Presence.away(nil), true, "no body: away")
+    Presence.observe(kb, "key")
+    eq(Presence.away(kb), false, "a key a moment ago: not away")
+    clock.ms = clock.ms + 61000
+    Presence.observe(kb, "pointer")
+    eq(Presence.level(kb), "present", "the pointer just moved: present")
+    eq(Presence.away(kb), true, "but 61 s without a key, click, step or aim: away")
+    Presence.observe(kb, "key")
+    clock.ms = clock.ms + 16000
+    eq(Presence.level(kb), "away", "16 s of nothing at all: the level is away")
+    eq(Presence.away(kb), true, "and so away")
+    eq(Presence.awayActivity("asleep") and Presence.awayActivity("afk") and not Presence.awayActivity("idle"), true, "asleep and afk only")
     Presence.config.afkMs = function() return 20000 end
     local sb = newBody()
     Presence.observe(sb, "step")

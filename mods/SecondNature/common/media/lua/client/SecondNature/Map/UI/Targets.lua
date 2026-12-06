@@ -3,6 +3,7 @@
 -- kind = point | building | saved | stop | vehicle | container
 -- `icon` is a name of the game's map glyphs (media/ui/LootableMaps/map_*.png), which `Targets.install` puts in the core's
 -- Theme as stock art, so `Theme.icon(name)` (a row's `icon`, a menu entry's `icon`) finds them.
+local Safe = require "SecondNature/Core/Lang/Safe"
 local World = require "SecondNature/Core/World/Buildings"
 local Kinds = require "SecondNature/Map/Kinds"
 local Roads = require "SecondNature/Map/Roads"
@@ -40,8 +41,8 @@ function Targets.pinColor() return Theme.accent("map_pin") or Theme.colors.warn 
 -- The picture of an item as the game draws it in a list: its script's normal texture, nil when it has none.
 function Targets.scriptIcon(script)
     if not script then return nil end
-    local ok, texture = pcall(function() return script:getNormalTexture() end)
-    if ok and Theme.usable(texture) then return texture end
+    local texture = Safe.call(script, "getNormalTexture")
+    if Theme.usable(texture) then return texture end
     return nil
 end
 

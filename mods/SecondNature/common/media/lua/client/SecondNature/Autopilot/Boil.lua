@@ -80,8 +80,8 @@ local function plain(player)
     for kind in pairs(Dressings.recipe("DisinfectBandage").items) do
         local found = inventory:getFirstTypeRecurse(kind)
         if found then
-            local ok, power = pcall(function() return found:getBandagePower() end)
-            power = ok and type(power) == "number" and power or 0
+            local power = Safe.call(found, "getBandagePower")
+            power = type(power) == "number" and power or 0
             if not best or power < bestPower or power == bestPower and kind > best:getType() then best, bestPower = found, power end
         end
     end

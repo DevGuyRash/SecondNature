@@ -12,6 +12,7 @@
 --                  module and world: a mod loaded into a running world runs them itself, right after installing; OnSave / OnDisconnect / OnMainMenuEnter flush it; EveryOneMinute writes what is due
 --   the clock's tick and the work scheduler's frame (OnTickEvenPaused, OnPostUIDraw) are subscribed by Features.boot
 -- Modules are declared by path; one whose Feature.lua is not in this build is skipped.
+local Num = require "SecondNature/Core/Lang/Num"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Features = require "SecondNature/Core/Runtime/Features"
 local Clock = require "SecondNature/Core/Runtime/Clock"
@@ -52,7 +53,7 @@ local function present(path)
     if type(getLoadedLuaCount) ~= "function" or type(getLoadedLua) ~= "function" then return nil end
     local ok, found = pcall(function()
         local want = "/" .. path .. ".lua"
-        for index = 0, tonumber(tostring(getLoadedLuaCount())) - 1 do
+        for index = 0, Num.of(getLoadedLuaCount(), 0) - 1 do
             local name = tostring(getLoadedLua(index)):gsub("\\", "/")
             if name:sub(-#want) == want then return true end
         end

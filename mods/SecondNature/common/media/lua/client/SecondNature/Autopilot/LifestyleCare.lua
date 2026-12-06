@@ -1,5 +1,6 @@
 -- Discover ready Lifestyle care only; actual work and success stay in the
 -- native adapters. Nothing here owns a queue or changes the player's needs.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Storage = require "SecondNature/Autopilot/Storage"
 local Find = require "SecondNature/Core/Items/Find"
 local Grid = require "SecondNature/Autopilot/Grid"
@@ -25,7 +26,7 @@ local function fixtureTarget(player, state, kind, object, square, index, distanc
     if not object or not square then return nil end
     local key = kind .. ":" .. Grid.key(square) .. ":" .. index
     if state.lifestyleRejected and state.lifestyleRejected[key] then return nil end
-    if SurvivalRoute.roomBlocked(state.travelRejected,square,player:getSquare(),nil,getTimestampMs()) then return nil end
+    if SurvivalRoute.roomBlocked(state.travelRejected,square,player:getSquare(),nil,Clock.wallMs()) then return nil end
     local a=adapters[kind]
     local data=Safe.try(a.inspect,player,object)
     if data then

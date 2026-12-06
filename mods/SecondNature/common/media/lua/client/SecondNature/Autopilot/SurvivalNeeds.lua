@@ -5,6 +5,7 @@
 -- of leftovers (half a percent is still finished), well over what the game's
 -- metabolism adds back in the second after a drink or meal (0.00003), which
 -- is not a reason to drink or eat again.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Needs={careThreshold=0.15,restoredThreshold=0.000001,residualThreshold=0.001}
 
 function Needs.level(player,kind)
@@ -21,7 +22,7 @@ end
 -- Read at most twice a second; callers ask many times while choosing food.
 local dietRead
 function Needs.diet(player)
-    local at=getTimestampMs and getTimestampMs() or 0
+    local at=Clock.wallMs()
     if dietRead and dietRead.player==player and at>=dietRead.at and at-dietRead.at<500 then return dietRead.want end
     local ok,want=pcall(function()
         if player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN)>=3 then return 0 end
@@ -65,12 +66,12 @@ end
 function Needs.supplyRejected(rejected,key,now)
     local entry=rejected[key]
     if type(entry)=="number" then
-        if (now or getTimestampMs())<entry then return true end
+        if (now or Clock.wallMs())<entry then return true end
         rejected[key]=nil
     elseif type(entry)=="table" and entry.noIntake then
         if (key.getSquare and key:getSquare())~=entry.square or key:getFluidAmount()~=entry.amount then
             rejected[key]=nil -- real refill/replacement/movement; admit only through ordinary safety checks
-        else return not entry.retryAt or (now or getTimestampMs())<entry.retryAt end
+        else return not entry.retryAt or (now or Clock.wallMs())<entry.retryAt end
     else return entry end
     return false
 end

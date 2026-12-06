@@ -1,6 +1,8 @@
 -- The threat ring: a world-space drawing (it lies on the ground about the survivor), not a HUD piece: Defense's own element,
 -- registered through Hooks (Feature.lua) so a switched-off Defense has none. `Ring.arrows` is the pure geometry.
 require "ISUI/ISUIElement"
+local Num = require "SecondNature/Core/Lang/Num"
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Assess = require "SecondNature/Core/Safety/Assess"
 
 local Ring = ISUIElement:derive("DefenseRing")
@@ -248,7 +250,7 @@ function Ring:paint()
     local num = self.playerNum
     local player = getSpecificPlayer(num)
     if not player or #self.arrows == 0 then return end
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     local px, py, pz = player:getX(), player:getY(), player:getZ()
     local ax, ay = self:getAbsoluteX(), self:getAbsoluteY()
     local function at(x, y) return isoToScreenX(num, x, y, pz) - ax, isoToScreenY(num, x, y, pz) - ay end
@@ -335,7 +337,7 @@ end
 
 -- Called with the status line: keep this player's ring's arrows current, and show it while there is anything to show.
 function Ring.refresh(ctl, player)
-    local num = tonumber(tostring(player:getPlayerNum()))
+    local num = Num.of(player:getPlayerNum())
     local ring = Ring.rings[num]
     local arrows = {}
     -- (Worked out once for each new look at the world, a think's, not every frame, whether there is a ring yet or not.)
@@ -372,7 +374,7 @@ function Ring.refresh(ctl, player)
     for _, w in ipairs(arrows) do
         local look = Ring.ACTIVITY[w.activity]
         if look.shape ~= "mark" and w.rank > (before[w.sector] or 0) and w.rank >= Ring.ACTIVITY.chase.rank then
-            ring.pings[#ring.pings + 1] = { angle = w.near or w.angle, start = getTimestampMs(), color = look.color }
+            ring.pings[#ring.pings + 1] = { angle = w.near or w.angle, start = Clock.wallMs(), color = look.color }
         end
     end
     ring.arrows, ring.snap, ring.shown = arrows, ctl.snap, ctl.opts and ctl.opts.hud

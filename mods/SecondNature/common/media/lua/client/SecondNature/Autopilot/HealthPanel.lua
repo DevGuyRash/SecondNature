@@ -32,7 +32,7 @@ end
 -- Drawn every frame: worked out once a second.
 local summaryMs, summaries = 1000, {}
 function Panel.summary(player)
-    local now = getTimestampMs and getTimestampMs() or 0
+    local now = Clock.wallMs()
     local kept = summaries[player]
     if kept and now >= kept.at and now - kept.at < summaryMs then return kept.texts, kept.tone, kept.candidates end
     local texts, tone, candidates = Panel.measureSummary(player)
@@ -70,7 +70,7 @@ end
 local treatMs = 1000
 function Panel.treatState(panel)
     local player = panel.character
-    local now = getTimestampMs and getTimestampMs() or 0
+    local now = Clock.wallMs()
     local kept = panel.treatKept
     if kept and kept.player == player and now >= kept.at and now - kept.at < treatMs then return kept end
     local count, tips = CareMenu.treatable(player)

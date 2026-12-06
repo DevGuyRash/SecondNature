@@ -101,7 +101,7 @@ local function say(id)
     return text
 end
 
-local function now() return getTimestampMs and getTimestampMs() or 0 end
+local now = require("SecondNature/Core/Runtime/Clock").wallMs
 local function mouseDown() return Safe.read(function() return isMouseButtonDown(0) end, true) == true end
 
 -- Settings ---------------------------------------------------------------------------------------------------------------------

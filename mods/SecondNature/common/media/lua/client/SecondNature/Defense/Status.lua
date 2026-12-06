@@ -1,6 +1,7 @@
 -- The status line's text (one strip at the top of the survivor's screen, drawn by a passive piece of Core/UI/Hud, see
 -- Feature.lua): what to say, in parts the strip drops from the end until it fits, and in what colour. Pure but for the
 -- facing it reads from the player. Directions are relative to the survivor's facing.
+local Num = require "SecondNature/Core/Lang/Num"
 local Assess = require "SecondNature/Core/Safety/Assess"
 local Model = require "SecondNature/Core/Safety/Model"
 local Options = require "SecondNature/Defense/Options"
@@ -67,7 +68,7 @@ function Status.parts(ctl, player)
         -- Kills since Defense last took control, not a running total.
         local kills = (ctl.fight.kills or 0) - (ctl.fight.killsAtEngage or 0)
         if kills > 0 then parts[#parts + 1] = kills .. " killed" end
-        local hint = Status.releaseHint(opts, tonumber(tostring(player:getPlayerNum())))
+        local hint = Status.releaseHint(opts, Num.of(player:getPlayerNum()))
         if hint then parts[#parts + 1] = hint end
         return parts, { 0.55, 0.9, 1 }, hint ~= nil
     end

@@ -12,6 +12,7 @@
 --     getMediaType says what it takes (0 discs, 1 tapes); ISDeviceMediaAction(character, remove, item, square) puts the item in
 --     or (remove) back into the inventory; ISRadioAction(mode, character, device, value) does ToggleOnOff, SetVolume, SetChannel and
 --     TogglePlayMedia; a device plays while isPlayingMedia, and stops by itself after the last line.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Chores = require "SecondNature/Autopilot/Chores"
 local Find = require "SecondNature/Core/Items/Find"
 local Transfer = require "SecondNature/Core/Items/Transfer"
@@ -91,7 +92,7 @@ end
 -- TVs and radios within reach on the survivor's floor, inside if it is inside, empty and with power: rows of object, data, square,
 -- x, y, z, takes (the media type) and tv, nearest first.
 function Media.devices(player)
-    local at = getTimestampMs()
+    local at = Clock.wallMs()
     local seen = Media.seen
     if seen and seen.player == player and at >= seen.at and at - seen.at < Media.lookMs then return seen.list end
     local list = {}

@@ -36,6 +36,7 @@ local Model = require "SecondNature/Core/Safety/Model"
 local Assess = require "SecondNature/Core/Safety/Assess"
 local Combat = require "SecondNature/Defense/Combat"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Geom = require "SecondNature/Core/Lang/Geom"
 local Route = require "SecondNature/Defense/Route"
 
 local Rollout = {}
@@ -48,10 +49,7 @@ Rollout.APPROACH = 60    -- s at most that a fight's horizon waits for its first
 
 local sqrt, acos, huge, max, min = math.sqrt, math.acos, math.huge, math.max, math.min
 
-local function dist(ax, ay, bx, by)
-    local dx, dy = ax - bx, ay - by
-    return sqrt(dx * dx + dy * dy)
-end
+local dist = Geom.dist
 
 local function rising(z)
     return (z.state or ""):find("GetUp", 1, true) ~= nil

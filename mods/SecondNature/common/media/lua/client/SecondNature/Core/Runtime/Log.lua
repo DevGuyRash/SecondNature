@@ -46,7 +46,9 @@ local Logger, Trace = {}, {}
 Logger.__index, Trace.__index = Logger, Trace
 local sessionText = ""
 
-local function now() return getTimestampMs and getTimestampMs() or 0 end
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local now = require("SecondNature/Core/Runtime/Clock").wallMs
 
 -- Redaction -----------------------------------------------------------------
 
@@ -427,8 +429,7 @@ local function keyOf(character)
     if character == nil then return "-" end
     local number = type(character) == "number" and character
     if not number then
-        local ok, result = pcall(function() return character:getPlayerNum() end)
-        number = ok and tonumber(tostring(result))
+        number = Num.of(Safe.call(character, "getPlayerNum"))
     end
     return number and string.format("%d", number) or "-"
 end

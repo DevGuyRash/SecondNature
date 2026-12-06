@@ -3,6 +3,7 @@
 -- toggle entry points, what the window looks at while a tab is open, and its menus. An open window pauses nothing.
 require "ISUI/ISButton"
 require "ISUI/ISContextMenu"
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Controller = require "SecondNature/Autopilot/Controller"
 local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
 local Jobs = require "SecondNature/Autopilot/Jobs"
@@ -440,7 +441,7 @@ end
 function Host:refresh()
     local player = self.player
     self.status = Controller.status(player)
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     -- The radius scan belongs to the views that show it, at a calm pace.
     local running = self.status.active or self.status.switching
     local mini = self.geometry.mini and self.status.active
@@ -485,7 +486,7 @@ function Host:refresh()
 end
 
 function Host:update()
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     if now < self.nextRefresh then return end
     self.nextRefresh = now + refreshMs
     self:refresh()

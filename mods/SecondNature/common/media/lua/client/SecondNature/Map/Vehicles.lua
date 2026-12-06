@@ -1,4 +1,5 @@
 -- Where the player left vehicles, and what driving teaches about pace and fuel.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Memory = require "SecondNature/Core/World/Memory"
 local Cars = require "SecondNature/Core/World/Vehicles"
 local Route = require "SecondNature/Map/Route"
@@ -87,7 +88,7 @@ local cached = {}
 -- Read at most every ten seconds per vehicle: walking its parts is not free. One entry for each vehicle looked at in the last
 -- ten seconds (two players may drive), the older ones let go as a new one is read.
 function Vehicles.state(v)
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     -- What it tows is checked every time (cheap): hitching a trailer is a new context at once.
     local trailer = v:getVehicleTowing()
     local towing = trailer and trailer:getScriptName() or nil

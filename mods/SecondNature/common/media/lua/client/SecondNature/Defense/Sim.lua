@@ -73,6 +73,7 @@
 local Rules = require "SecondNature/Core/Safety/Rules"
 local Model = require "SecondNature/Core/Safety/Model"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 local Sim = {}
 
@@ -83,10 +84,7 @@ Sim.HORIZON = 2.0
 Sim.AHEAD = math.cos(math.rad(45)) -- a move within this dot of the look needs no turning round
 Sim.BACK = math.cos(math.rad(120))  -- ... and one under this dot of where the survivor is going is back, or nearly
 
-local function dist(ax, ay, bx, by)
-    local dx, dy = ax - bx, ay - by
-    return sqrt(dx * dx + dy * dy)
-end
+local dist = Geom.dist
 Sim.dist = dist
 
 -- The gait survivor `me` goes `speed` at: 0 a walk, 1 a run, 2 a sprint.

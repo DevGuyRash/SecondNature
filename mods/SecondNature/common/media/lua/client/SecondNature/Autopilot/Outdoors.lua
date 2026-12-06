@@ -8,6 +8,7 @@
 -- an alarmed car that has never been entered is left alone unless the survivor holds its key (the
 -- game sounds the alarm on opening it, ISOpenVehicleDoor), and a locked one is opened only with its
 -- key (ISUnlockVehicleDoor). Everything reads the game through pcall: a missing value is "not known".
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Danger = require "SecondNature/Core/Safety/Danger"
 local Body = require "SecondNature/Core/Body/Body"
 local Places = require "SecondNature/Core/World/Places"
@@ -502,7 +503,7 @@ end
 
 -- The mark of a trip on what it opened: told apart from what an earlier trip left.
 function Outdoors.tagOf(trip)
-    if not trip.tag then trip.tag = tostring(getTimestampMs and getTimestampMs() or 0) .. ":" .. tostring(trip.origin and trip.origin.x or 0) end
+    if not trip.tag then trip.tag = tostring(Clock.wallMs()) .. ":" .. tostring(trip.origin and trip.origin.x or 0) end
     return trip.tag
 end
 

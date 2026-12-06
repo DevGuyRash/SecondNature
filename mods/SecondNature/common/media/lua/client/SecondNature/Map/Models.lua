@@ -24,7 +24,7 @@ function Models.reset()
     Models.ready, Models.failed, Models.list, Models.byFull = false, 0, {}, {}
 end
 
-local function lower(s) return string.lower(tostring(s)) end
+local lower = require("SecondNature/Core/Lang/Text").lower
 
 -- The text for a translation key, or nil when the game has none (getTextOrNull is the game's).
 local function translated(key)

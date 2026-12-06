@@ -10,7 +10,7 @@ local Explore = {}
 
 local EXPLORE_TTL_MS, MAX_HOPS = 30 * 60 * 1000, 6
 
-local function now() return getTimestampMs() end
+local now = require("SecondNature/Core/Runtime/Clock").wallMs
 
 -- A missing tile of a room's own rectangle is not loaded yet at ground level and below (the room is there: a basement room's
 -- tile has a square once its chunk is in), and above ground only where the ground is missing too: over loaded ground it is

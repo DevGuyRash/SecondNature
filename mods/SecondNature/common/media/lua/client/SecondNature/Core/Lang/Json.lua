@@ -1,3 +1,4 @@
+local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
 -- Minimal JSON for private save files and structured log lines.
 -- Arrays are tables whose keys are exactly 1..n; everything else is an object.
@@ -13,7 +14,7 @@ local function quote(s)
 end
 
 local function number(n)
-    if n ~= n or n == math.huge or n == -math.huge then return "null" end
+    if not Num.finite(n, -math.huge, math.huge) then return "null" end
     if n == math.floor(n) and n > -1e15 and n < 1e15 then
         return string.format("%d", n)
     end

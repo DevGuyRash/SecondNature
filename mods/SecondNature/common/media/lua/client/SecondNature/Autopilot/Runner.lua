@@ -33,7 +33,7 @@ function Runner.bind(parts) P = parts; Books.bind(parts) end
 local blockMs, strikeLimit, retryFetchMs = 600000, 3, 15000
 local minMeasureMs = 60000
 
-local function now() return getTimestampMs() end
+local now = require("SecondNature/Core/Runtime/Clock").wallMs
 
 -- Units in a row without XP that chance alone would produce less than once in a thousand:
 -- the XP watch's threshold. A method that always pays is set aside after one miss.

@@ -62,11 +62,7 @@ function Model.new()
     return setmetatable(m, { __index = Model })
 end
 
-local function clamp(v, lo, hi)
-    if v < lo then return lo end
-    if v > hi then return hi end
-    return v
-end
+local clamp = require("SecondNature/Core/Lang/Num").clamp
 Model.clamp = clamp
 
 -- How the survivor's pace at a gait goes as its legs are hurt (GameFacts.limps: the gait's movement node blends its

@@ -5,6 +5,7 @@
 --
 -- Whether the card is drawn at all, and whether it stands in for the game's tooltip, are the caller's
 -- (`Card.options`, set by UI/Tooltip): functions of the character, true when they fail.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Stats = require "SecondNature/Core/UI/Tooltip/Stats"
@@ -405,7 +406,7 @@ end
 function Card.model(item, playerIndex, stackWeight, standalone, lines)
     local chr = getSpecificPlayer(playerIndex)
     if not chr then return nil end
-    local all, now = shift(), getTimestampMs()
+    local all, now = shift(), Clock.wallMs()
     local primary, secondary = chr:getPrimaryHandItem(), chr:getSecondaryHandItem()
     if known.item == item and known.player == playerIndex and known.all == all and known.primary == primary
         and known.secondary == secondary and known.stack == stackWeight and known.standalone == standalone and known.lines == lines

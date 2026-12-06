@@ -98,6 +98,7 @@
 --                                            or nil without the window. opts.refresh: "stale" to rebuild the window's list when
 --                                            it is 30 s old or the character moved, "arriving" after 1 s: looking needs none, but
 --                                            arriving somewhere does (in multiplayer it is what requests the contents)
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Tables = require "SecondNature/Core/Lang/Tables"
@@ -524,7 +525,7 @@ function Find.pane(character, opts)
     local loot = getPlayerLoot and getPlayerLoot(index)
     if opts and opts.refresh then
         if not (getPlayerInventory and getPlayerInventory(index)) or not loot then return nil end
-        local now, square = getTimestampMs(), standing(character)
+        local now, square = Clock.wallMs(), standing(character)
         local previous = refreshed[index]
         if not previous or previous.square ~= square or now < previous.time
                 or now - previous.time >= (opts.refresh == "arriving" and ARRIVING_MS or STALE_MS) then

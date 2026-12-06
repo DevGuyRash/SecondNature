@@ -405,7 +405,7 @@ end
 -- again while the grip is dragged.
 function Vitals:refresh(ui)
     self.ui, self.line, self.font, self.skin = ui, ui.line, ui.font, HudSettings.look(self.playerNum)
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     local rate = tonumber(HudSettings.get(self.playerNum, "rate")) or 250
     if now < self.nextRefresh and self.revision == HudSettings.revision then
         -- Being resized: lay out again from the new size, the stats not read again.

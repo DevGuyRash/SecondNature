@@ -1,6 +1,7 @@
 -- Auto All's reload trainer, paused and resumed around Autopilot's care. Whether another automation mod drives the
 -- survivor at all is the core's (Core/Body/Control.external); what is here is only how a paused reload cycle is handed
 -- back to Auto All afterwards.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Coexist = {}
 
 local reloadTarget = {ISLoadBulletsInMagazine="magazine", ISUnloadBulletsFromMagazine="magazine",
@@ -37,7 +38,7 @@ function Coexist.pauseReload(player, state, queue)
     local paused = {kind="reload", player=player, think=function() end, allowMove=true,
         clearQueueOnStop=false, speedGaveUp=true}
     local receipt = {task=paused, itemId=task.item:getID(), itemType=task.item:getFullType(),
-        completed=completed, moved=task.moved, at=getTimestampMs(), firearm=not task.isMagazine,
+        completed=completed, moved=task.moved, at=Clock.wallMs(), firearm=not task.isMagazine,
         unloading=queue[1].Type=="ISUnloadBulletsFromMagazine" or queue[1].Type=="ISUnloadBulletsFromFirearm"}
     -- Replacing the trainer uses its own queue cancellation. Stop, Escape, safety
     -- checks and a new Auto All job can still retire the paused task normally.
@@ -78,7 +79,7 @@ function Coexist.finishReload(player, state, resume)
     receipt.task.clearQueueOnStop = false
     -- Magazine and loose rounds arrive in separate server updates.
     if receipt.unloadQueued and rounds > 0 or rounds == 0 and inventory:getItemCountRecurse(ammoKey) == 0 then
-        local now = getTimestampMs()
+        local now = Clock.wallMs()
         if not receipt.waitAmmoAt or now < receipt.waitAmmoAt then receipt.waitAmmoAt = now end
         if now - receipt.waitAmmoAt < 3000 then state.pausedReload = receipt; return true end
         AutoAll.stop(player)

@@ -30,20 +30,8 @@ local Links = require "SecondNature/Core/UI/Tooltip/Links"
 
 local Catalog = { stats = {} }
 
-local function has(object, method) return object ~= nil and type(object) ~= "string" and type(object) ~= "number" and object[method] ~= nil end
-Catalog.has = has
-
--- Calls a method the object has, or gives nil.
-local function call(object, method, ...)
-    if not has(object, method) then return nil end
-    return object[method](object, ...)
-end
-Catalog.call = call
-
-local function number(value)
-    if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then return nil end
-    return value
-end
+local has, call, number = F.has, F.call, F.number
+Catalog.has, Catalog.call = has, call
 
 -- Kinds -------------------------------------------------------------------
 

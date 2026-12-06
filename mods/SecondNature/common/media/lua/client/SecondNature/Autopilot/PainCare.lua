@@ -3,7 +3,8 @@ local PainCare = {}
 local THRESHOLD, SAMPLE_GAP, WORN_OFF_MS, CLEAN_EPISODE_MS, ACK_MS = 10, 2000, 1000, 30000, 8000
 local phases = {initial=true, submitted=true, active=true, wornOff=true, legacy=true, uncertain=true}
 
-local function finite(v) return type(v) == "number" and v == v and math.abs(v) < math.huge end
+local Safe = require "SecondNature/Core/Lang/Safe"
+local finite = require("SecondNature/Core/Lang/Num").finite
 local function number(v) return finite(v) and v >= 0 end
 local function read(player)
     local ok, pain, effect, delta, intox, sedative = pcall(function()
@@ -29,8 +30,8 @@ local function phase(g, value)
     g.attempted = value ~= "initial"
 end
 local function guard(player)
-    local ok, md = pcall(function() return player:getModData() end)
-    if not ok or type(md) ~= "table" then return nil end
+    local md = Safe.call(player, "getModData")
+    if type(md) ~= "table" then return nil end
     require "SecondNature/Autopilot/Keys"
     local State = require "SecondNature/Core/Data/State"
     if State.get(player, "PainCare") == nil then State.set(player, "PainCare", {attempted=false}) end

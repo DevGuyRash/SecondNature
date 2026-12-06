@@ -23,7 +23,7 @@ Studio.windows = {}
 Studio.holdMs = 220
 Studio.valuesMs = 500
 
-local function now() return getTimestampMs and getTimestampMs() or 0 end
+local now = require("SecondNature/Core/Runtime/Clock").wallMs
 
 local textures = {}
 local function texture(path)

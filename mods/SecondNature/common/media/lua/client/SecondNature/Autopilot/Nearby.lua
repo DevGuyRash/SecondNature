@@ -4,6 +4,7 @@
 -- explored, with its contents, as its chunk loads). Indoors the search is the whole
 -- place (every room joined by doors, openings and stairs, on every stair-connected
 -- floor within the settings); outdoors it is the radius around the survivor's floor.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Consumables = require "SecondNature/Autopilot/Consumables"
 local Find = require "SecondNature/Core/Items/Find"
@@ -241,7 +242,7 @@ local function offFloorPart(player, scope, z, force, from, filter, wants, wantKe
         if level ~= z then floors[level] = true; any = true end
     end
     if not any then return nil end
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     local id = scope.key .. "|" .. z .. (filter and "|tiles:" .. filter.x .. ":" .. filter.y .. ":" .. filter.reach or "") .. "|" .. wantKey
     local cached = offFloor[player]
     if not force and cached and cached.id == id and cached.client == isClient() and now >= cached.time
@@ -271,7 +272,7 @@ end
 local function neighbourPart(player, scope, origin, force, wants, wantKey)
     local settings = Outdoors.settings()
     if not settings.buildings then return nil end
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     local id = (scope and scope.key or key(origin)) .. "|" .. settings.buildingDistance .. "|" .. settings.area .. "|" .. wantKey
     local cached = neighbourCache[player]
     if not force and cached and cached.id == id and cached.client == isClient() and now >= cached.time
@@ -351,7 +352,7 @@ local function scanNearby(player, originSquare, radius, force, wanted)
     -- and back); anywhere else the origin's floor is the pin it always was.
     if here:getZ() ~= originSquare:getZ() and not (scope and Places.contains(scope, here)) then return result end
     radius = normalizedRadius(radius)
-    local now, originKey = getTimestampMs(), key(originSquare)
+    local now, originKey = Clock.wallMs(), key(originSquare)
     local scopeKey = scope and scope.key or nil
     result.radius, result.scannedAt, result.scope, result.scopeKey = radius, now, scope, scopeKey
     local cached = snapshots[player]
@@ -359,7 +360,7 @@ local function scanNearby(player, originSquare, radius, force, wanted)
             and cached.wantKey == wantKey and cached.client == isClient() and now >= cached.time and now - cached.time < snapshotMs then
         return cached.result
     end
-    local started = getTimestampMs()
+    local started = Clock.wallMs()
     local visit, mark, visitVehicle = collector(player, result, wants)
     local settings = Outdoors.settings()
     -- Whole rooms and vehicles that touch the radius, or only the exact tiles inside it.
@@ -458,7 +459,7 @@ local function scanNearby(player, originSquare, radius, force, wanted)
         result.tiles = (result.tiles or 0) + (part.tiles or 0)
     end
     -- What a scan of a tall building cost, for the Log (Nearby.onScan is set by the controller).
-    result.scanMs = getTimestampMs() - started
+    result.scanMs = Clock.wallMs() - started
     if scope and Nearby.onScan then pcall(Nearby.onScan, result, player) end
     snapshots[player] = {originKey = originKey, radius = radius, scopeKey = scopeKey, wantKey = wantKey, client = isClient(), time = now, result = result}
     return result
@@ -485,7 +486,7 @@ end
 local judged = {}
 local NEW_TYPES, HOLDING_STEPS, KEPT_MS, MOST = 30, 5, 30000, 5
 local function remembered(player, want, kind, origin, radius, hints, admit)
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     local z = origin:getZ()
     local state = hints.remembered
     if state and (state.kind ~= kind or state.z ~= z or Geom.dist2(state.x, state.y, origin:getX(), origin:getY()) > 100
@@ -543,7 +544,7 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     if here:getZ() ~= originSquare:getZ() and not (snapshot.scope and Places.contains(snapshot.scope, here)) then return nil end
     rejectedTargets = rejectedTargets or {}
     rejectedItems=rejectedItems or {}
-    local now=getTimestampMs()
+    local now=Clock.wallMs()
     local routeLayout,routeScope=Nearby.routeEvidence(player,originSquare,radius,snapshot)
     SurvivalRoute.scope(rejectedTargets,routeScope)
     local probe
@@ -794,7 +795,7 @@ end
 -- (rejected: the controller's travelRejected).
 function Nearby.fetchable(player, area, rejected)
     if not area then return area end
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     local outside
     local function outsideOk()
         if outside == nil then outside = Outdoors.static(player) and true or false end

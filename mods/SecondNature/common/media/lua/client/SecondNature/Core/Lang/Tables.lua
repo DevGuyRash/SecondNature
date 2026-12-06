@@ -1,4 +1,6 @@
 -- Table helpers. Kahlua has no next(), so emptiness is a pairs() walk.
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
 
 local Tables = {}
@@ -78,7 +80,7 @@ function Tables.list(source)
         return out
     end
     local ok, size = pcall(source.size, source)
-    size = ok and tonumber(tostring(size)) or 0
+    size = ok and Num.of(size, 0) or 0
     for i = 0, size - 1 do
         local got, v = pcall(source.get, source, i)
         if got and v ~= nil then out[#out + 1] = v end
@@ -90,8 +92,7 @@ end
 function Tables.size(list)
     if list == nil then return 0 end
     if type(list) == "table" and list.size == nil then return #list end
-    local ok, n = pcall(function() return list:size() end)
-    n = ok and tonumber(tostring(n)) or 0
+    local n = Num.of(Safe.call(list, "size"), 0)
     return n == n and n >= 0 and n or 0
 end
 

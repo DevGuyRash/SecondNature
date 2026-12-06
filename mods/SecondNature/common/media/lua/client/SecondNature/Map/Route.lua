@@ -214,7 +214,7 @@ end
 local function startHeading()
     if not (Route.env.heading and Route.env.driving()) then return nil end
     local dx, dy = Route.env.heading()
-    if type(dx) ~= "number" or type(dy) ~= "number" or not (math.abs(dx) < math.huge and math.abs(dy) < math.huge) or (dx == 0 and dy == 0) then return nil end
+    if not Num.finite(dx, -math.huge, math.huge) or not Num.finite(dy, -math.huge, math.huge) or (dx == 0 and dy == 0) then return nil end
     -- 0 to 359 written out: Kahlua's % keeps the sign of the left side, so -90 % 360 would stay -90.
     local deg = math.floor(math.atan2(dy, dx) * 180 / math.pi + 0.5)
     deg = deg - 360 * math.floor(deg / 360)

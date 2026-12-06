@@ -11,6 +11,7 @@
 -- Only numbers, strings and booleans are kept: containers as {key = ...} (the container key Core/Items/ContainerKey gives a
 -- fixed shelf; an older save has {x, y, z, suffix}, which Keys brings up to date and resolve still reads), carried bags as {bag = itemId},
 -- an item lying on the ground as {floor = {x, y, z, offX, offY, offZ}}.
+local Num = require "SecondNature/Core/Lang/Num"
 local State = require "SecondNature/Core/Data/State"
 local Keys = require "SecondNature/Autopilot/Keys"
 local Loans = require "SecondNature/Core/Items/Loans"
@@ -28,7 +29,7 @@ local function empty() return {v = Receipt.layout, receipts = {}, loans = {}} en
 local function plain(value, depth)
     local kind = type(value)
     if kind == "number" then
-        if value ~= value or value == math.huge or value == -math.huge then return nil end
+        if not Num.finite(value, -math.huge, math.huge) then return nil end
         return value
     end
     if kind == "string" or kind == "boolean" then return value end

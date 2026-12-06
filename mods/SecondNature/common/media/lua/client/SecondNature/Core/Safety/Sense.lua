@@ -8,6 +8,7 @@
 -- throwables, the survivor's character table, recoil and strike timing, building entries) are not here: they are in
 -- Defense/Readers.lua (building entries move to World/Access when that lands).
 
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Num = require "SecondNature/Core/Lang/Num"
@@ -404,8 +405,7 @@ function Sense.who(target)
     if instanceof(target, "IsoAnimal") then return "an animal" end
     if instanceof(target, "IsoZombie") then return "a zombie" end
     if instanceof(target, "IsoPlayer") then
-        local ok, name = pcall(function() return target:getUsername() end)
-        return "player " .. tostring(ok and name or "?")
+        return "player " .. tostring(Safe.call(target, "getUsername") or "?")
     end
     return "something else"
 end

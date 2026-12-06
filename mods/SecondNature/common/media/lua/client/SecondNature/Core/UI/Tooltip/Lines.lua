@@ -6,6 +6,7 @@
 -- is swallowed, and the panel is kept where it is), each drawing call is noted
 -- as it was made, and the card draws them again in a section of its own, so a
 -- mod's bars, swatches, colours and layout come through as the mod drew them.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
@@ -16,7 +17,7 @@ local Lines = { CACHE_MS = 500, FAR = -100000 }
 local state = { native = nil, measuring = false, calls = nil, rows = nil }
 local wrapped, setMeasure, isMeasure = false, nil, nil
 
-local function trim(text) return (text:gsub("^%s+", ""):gsub("%s+$", "")) end
+local trim = require("SecondNature/Core/Lang/Text").trim
 local function reading(object) return state.native ~= nil and object == state.native end
 
 local GOOD, BAD = { r = 0.4, g = 0.9, b = 0.4 }, { r = 0.9, g = 0.4, b = 0.4 }
@@ -364,7 +365,7 @@ end
 function Lines.read(tip, inner, playerIndex, ...)
     local mine = tip.secondNature
     if not mine then mine = {}; tip.secondNature = mine end
-    local now, known, all = getTimestampMs(), mine.linesRead, shift()
+    local now, known, all = Clock.wallMs(), mine.linesRead, shift()
     if known and known.item == tip.item and known.player == playerIndex and known.all == all
         and now >= known.stamp and now - known.stamp < Lines.CACHE_MS then
         return known.found

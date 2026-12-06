@@ -23,12 +23,6 @@ local Log = require "SecondNature/Core/Runtime/Log"
 
 local Schema = { readOnly = {} }
 
-local log
-local function logger()
-    if not log then log = Log.module("core") end
-    return log
-end
-
 function Schema.upgrade(value, from, spec)
     for version = from, spec.version - 1 do
         local step = spec.steps and spec.steps[version]
@@ -64,15 +58,15 @@ function Schema.load(path, spec)
     local upgraded, why = Schema.upgrade(value, version, spec)
     if upgraded == nil then
         out.error = why
-        logger():warn("schema.upgrade.failed", { path = path, why = why })
+        Log.module("core"):warn("schema.upgrade.failed", { path = path, why = why })
         return nil, out
     end
     out.upgraded = true
     out.saved = Store.save(path, { v = spec.version, value = upgraded }) == true
     if out.saved then
-        logger():event("schema.upgraded", { path = path, from = version, to = spec.version })
+        Log.module("core"):event("schema.upgraded", { path = path, from = version, to = spec.version })
     else
-        logger():warn("schema.upgrade.unsaved", { path = path })
+        Log.module("core"):warn("schema.upgrade.unsaved", { path = path })
     end
     return upgraded, out
 end

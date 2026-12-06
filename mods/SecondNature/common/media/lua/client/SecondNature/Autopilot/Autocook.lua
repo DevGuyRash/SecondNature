@@ -7,6 +7,7 @@
 -- with food inside (the "guard"), as long as the setting allows. Settings
 -- are the game's own knob values, read from its oven and microwave windows,
 -- so a mod that changes the knobs is followed.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
@@ -274,7 +275,7 @@ function Autocook.start(player, stove)
         return false
     end
     jobs[key] = {stove = stove, kind = plan.kind, player = player, mode = "auto", rates = {}, names = names,
-        cookedAtStart = Autocook.cookedNow(plan.foods), startedAt = getTimestampMs()}
+        cookedAtStart = Autocook.cookedNow(plan.foods), startedAt = Clock.wallMs()}
     claim(player, stove, true)
     log:event("autocook.start", {"kind", plan.kind, "items", #plan.foods, "temperature", plan.temperature, "timer", plan.timer, "ready", plan.ready, "burns", plan.burns}, player)
     say(player, "Autocook: " .. #plan.foods .. (#plan.foods == 1 and " item" or " items") .. ", off when done.", true)
@@ -311,7 +312,7 @@ function Autocook.guard(player, stove)
     -- Only warming leftovers: nothing to guard.
     if not raw then return end
     jobs[keyOf(stove)] = {stove = stove, kind = Autocook.kindOf(stove), player = player, mode = "guard", rates = {}, names = names,
-        cookedAtStart = Autocook.cookedNow(foods), startedAt = getTimestampMs()}
+        cookedAtStart = Autocook.cookedNow(foods), startedAt = Clock.wallMs()}
     claim(player, stove, true)
     log:event("autocook.guard", {"kind", Autocook.kindOf(stove), "items", #Autocook.foods(stove)}, player)
 end
@@ -657,7 +658,7 @@ end
 
 function Autocook.update(player)
     if not player or not player:isLocalPlayer() then return end
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     if lastCheck[player] and now >= lastCheck[player] and now - lastCheck[player] < checkMs then return end
     lastCheck[player] = now
     for key, job in pairs(jobs) do
@@ -710,7 +711,7 @@ function Autocook.hookManual()
             if self.object and not wasOn and self.character and self.character:isLocalPlayer() then
                 -- The switch may land a moment later on a server: look again then.
                 Autocook.pending = Autocook.pending or {}
-                Autocook.pending[#Autocook.pending + 1] = {player = self.character, stove = self.object, at = getTimestampMs()}
+                Autocook.pending[#Autocook.pending + 1] = {player = self.character, stove = self.object, at = Clock.wallMs()}
             end
             return result
         end, {id = "autocook.toggle"})
@@ -721,7 +722,7 @@ function Autocook.hookManual()
             local result = onClick(self, button, ...)
             if button and button.internal == "OK" and self.oven and not self.oven:Activated() then
                 Autocook.pending = Autocook.pending or {}
-                Autocook.pending[#Autocook.pending + 1] = {player = self.character, stove = self.oven, at = getTimestampMs()}
+                Autocook.pending[#Autocook.pending + 1] = {player = self.character, stove = self.oven, at = Clock.wallMs()}
             end
             return result
         end, {id = id})
@@ -734,7 +735,7 @@ end
 function Autocook.settlePending(player)
     local list = Autocook.pending
     if not list or #list == 0 then return end
-    local now, keep = getTimestampMs(), {}
+    local now, keep = Clock.wallMs(), {}
     for _, entry in ipairs(list) do
         if entry.player == player then
             if entry.stove:Activated() then Autocook.guard(player, entry.stove)

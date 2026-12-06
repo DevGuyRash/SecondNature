@@ -344,7 +344,7 @@ function Others.rowsJob()
     end, out
 end
 
-local function finite(v) return type(v) == "number" and v == v and v > -1e12 and v < 1e12 end
+local finite = require("SecondNature/Core/Lang/Num").finite
 
 -- Pairs of numbers, each from <= to, no more than the most kept.
 local function spansOk(s)

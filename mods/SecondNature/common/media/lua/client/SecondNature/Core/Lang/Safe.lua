@@ -33,6 +33,12 @@ function Safe.invoke(object, method, ...)
     return pcall(fn, object, ...)
 end
 
+-- Whether `object` is a game object (not nil, text or a number) that has `method`: indexing text or a number would reach
+-- the string library or fail.
+function Safe.has(object, method)
+    return object ~= nil and type(object) ~= "string" and type(object) ~= "number" and object[method] ~= nil
+end
+
 -- object:method(...) for a game object that may be nil, may lack the method or may throw; one nil then.
 function Safe.call(object, method, ...)
     return results(Safe.invoke(object, method, ...))

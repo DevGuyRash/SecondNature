@@ -3,6 +3,7 @@
 -- tab's wording, the progress snapshot) reads an entry from here instead of
 -- keeping its own table of jobs. A declaration is plain data plus a few
 -- functions, in Activities/<Name>.lua; see the field list below.
+local Num = require "SecondNature/Core/Lang/Num"
 local Progress = require "SecondNature/Autopilot/Progress"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Look = require "SecondNature/Autopilot/Look"
@@ -31,7 +32,7 @@ local exposures = {still=true, moving=true, outdoor=true}
 local function text(value) return type(value) == "string" and value ~= "" end
 local function flag(value) return type(value) == "boolean" end
 local function func(value) return type(value) == "function" end
-local function number(value) return type(value) == "number" and value > 0 and value == value and value < math.huge end
+local function number(value) return Num.finite(value, 0, math.huge) and value > 0 end
 -- A proper list: keys 1..n with nothing missing, every element passing check.
 local function list(check)
     return function(value)
@@ -55,7 +56,7 @@ local function colour(value)
     if type(value) ~= "table" then return false end
     for _, part in ipairs({"r", "g", "b", "a"}) do
         local v = rawget(value, part)
-        if type(v) ~= "number" or v ~= v or v < 0 or v > 1 then return false end
+        if not Num.finite(v, 0, 1) then return false end
     end
     return true
 end

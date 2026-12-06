@@ -26,9 +26,11 @@
 --   `Sections.MAX_ROWS` rows. A section that fails is logged once and left out (and rests after repeated failures).
 -- The rows are what a food tooltip draws (words in colours, a line, a bar of shares, a progress bar, cells, a gap) and what a
 -- "goes to" line needs.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Num = require "SecondNature/Core/Lang/Num"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 
 local Sections = { MAX_ROWS = 60, ORDER = 100 }
@@ -41,7 +43,7 @@ local MODES = { card = true, below = true, replace = true }
 
 local function number(value, low, high)
     if type(value) ~= "number" or value ~= value then return nil end
-    return math.max(low, math.min(high, value))
+    return Num.clamp(value, low, high)
 end
 
 -- A tone as the colour it is now (palette colours change in place with the contrast setting).
@@ -209,7 +211,7 @@ local kept = {}
 -- The groups by mode, { card, below, replace }, kept for half a second for the same item, character and card state (the card and the
 -- tooltip both ask every frame).
 function Sections.read(item, character, ctx)
-    local now = getTimestampMs and getTimestampMs() or 0
+    local now = Clock.wallMs()
     local signature = Sections.signature()
     if kept.item == item and kept.character == character and kept.all == ctx.all and kept.stack == ctx.stackWeight
         and kept.standalone == ctx.standalone and kept.signature == signature and now >= kept.at and now - kept.at < KEPT_MS then

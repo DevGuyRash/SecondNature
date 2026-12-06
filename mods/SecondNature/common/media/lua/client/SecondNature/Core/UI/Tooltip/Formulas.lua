@@ -4,17 +4,16 @@
 -- card says what to expect on average.
 local Links = require "SecondNature/Core/UI/Tooltip/Links"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 local F = {}
 
-local function has(object, method) return object ~= nil and type(object) ~= "string" and type(object) ~= "number" and object[method] ~= nil end
+local has = Safe.has
 local function call(object, method, ...)
     if not has(object, method) then return nil end
     return object[method](object, ...)
 end
-local function number(value)
-    if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then return nil end
-    return value
-end
+local number = Num.real
 -- Every percentage the card writes: whole from 10%, up to two places under it, never a signed zero.
 function F.percentText(value)
     local size = math.abs(value)
@@ -27,8 +26,8 @@ function F.percentText(value)
     if value < 0 and text ~= "0" then text = "-" .. text end
     return text .. "%"
 end
-local function clamp(value, low, high) return math.max(low, math.min(high, value)) end
-F.call, F.number, F.clamp = call, number, clamp
+local clamp = Num.clamp
+F.has, F.call, F.number, F.clamp = has, call, number, clamp
 
 local function fullType(item) return call(item, "getFullType") end
 -- The game's lookup throws, and logs the error even when caught, for a type

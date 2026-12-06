@@ -14,6 +14,7 @@
 --   * A recipe takes its inputs from the player's own containers (the main inventory and the bags in it) and puts what it
 --     makes in the main inventory, or at the survivor's feet when that is full.
 --   * A recipe starts from one of its inputs (setRecipeFromContextClick), which is how a chore says which item goes in.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Recipes = require "SecondNature/Core/Items/Recipes"
@@ -437,7 +438,7 @@ function Chores.entry(spec)
     -- (a start itself, fresh, looks again).
     local seen
     local function peek(player, fresh)
-        local at = getTimestampMs()
+        local at = Clock.wallMs()
         if fresh or not (seen and seen.player == player and at >= seen.at and at - seen.at < 2000) then
             seen = {player = player, at = at, count = count({player = player, level = 0, cache = {}})}
         end

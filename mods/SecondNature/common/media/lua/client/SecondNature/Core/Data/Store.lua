@@ -44,6 +44,7 @@
 -- not accepted); `error` (a copy could not be read: no value is given then).
 --
 -- A half written copy is never whole, and the other one is the newest, so nothing more is needed to survive a torn write.
+local Num = require "SecondNature/Core/Lang/Num"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Work = require "SecondNature/Core/Runtime/Work"
 local Sort = require "SecondNature/Core/Lang/Sort"
@@ -59,12 +60,6 @@ local END = "#end"
 local MAX_REVISION = 9007199254740990
 local wide, character = pcall(string.char, 256)
 local UNIT_WIDTH = wide and #character == 1 and character:byte() == 256 and 4 or 2
-
-local log
-local function logger()
-    if not log then log = Log.module("core") end
-    return log
-end
 
 local hex = {}
 
@@ -117,7 +112,7 @@ local function encodeValue(value, output, visiting, depth, budget)
     elseif kind == "boolean" then
         append(output, budget, value and "y" or "n")
     elseif kind == "number" then
-        if value ~= value or value == math.huge or value == -math.huge then error("Saved numbers must be finite") end
+        if not Num.finite(value, -math.huge, math.huge) then error("Saved numbers must be finite") end
         append(output, budget, "d" .. string.format("%.17g", value) .. ";")
     elseif kind == "table" then
         if depth >= Store.limits.depth then error("Saved data is nested too deeply") end
@@ -195,7 +190,7 @@ local function decodeBody(body, sum)
             local text = body:sub(position, ending - 1)
             if #text > 32 or text:find("[^0-9%.%+%-eE]") then error("Invalid saved number") end
             local number = tonumber(text)
-            if not number or number ~= number or number == math.huge or number == -math.huge then error("Invalid saved number") end
+            if not Num.finite(number, -math.huge, math.huge) then error("Invalid saved number") end
             position = ending + 1
             return number
         elseif tag == "m" then
@@ -606,7 +601,7 @@ local function setAside(state)
             state.error = "Damaged data in " .. path .. " could not be kept: " .. tostring(sub.error)
             return true
         end
-        logger():warn("store.damaged", { file = path, lines = #lines, keptIn = asideName(path, n) })
+        Log.module("core"):warn("store.damaged", { file = path, lines = #lines, keptIn = asideName(path, n) })
         return true
     end
 end
@@ -630,7 +625,7 @@ local function loadResult(state)
     if state.newer then
         Store.readOnly[path] = state.newer
         info.readOnly, info.format = true, state.newer
-        logger():warn("store.readonly", { file = path, format = state.newer, mine = Store.FORMAT })
+        Log.module("core"):warn("store.readonly", { file = path, format = state.newer, mine = Store.FORMAT })
     end
     for _, slot in ipairs({ a, b }) do
         if slot.damaged then
@@ -648,10 +643,10 @@ local function loadResult(state)
             info.salvaged, info.corrupt = true, true
         end
         if info.recovered then
-            logger():warn("store.recovered", { file = path, revision = current.revision, salvaged = info.salvaged })
+            Log.module("core"):warn("store.recovered", { file = path, revision = current.revision, salvaged = info.salvaged })
         end
     elseif info.damaged then
-        logger():warn("store.damaged", { file = path, a = a.damaged, b = b.damaged })
+        Log.module("core"):warn("store.damaged", { file = path, a = a.damaged, b = b.damaged })
     elseif not state.newer then
         info.missing = true
     end
@@ -723,7 +718,7 @@ local function guard(state)
     if state.newer then
         Store.readOnly[state.path] = state.newer
         state.error = "Saved by a newer version (format " .. state.newer .. "); nothing will be written"
-        logger():warn("store.readonly", { file = state.path, format = state.newer, mine = Store.FORMAT })
+        Log.module("core"):warn("store.readonly", { file = state.path, format = state.newer, mine = Store.FORMAT })
     elseif state.unreadable then
         state.error = state.unreadable
     end
@@ -787,9 +782,9 @@ local function saveResult(state)
     out.ok = state.ok == true
     if state.error then
         out.ok, out.error = false, state.error
-        logger():warn("store.failed", { file = state.path, error = state.error })
+        Log.module("core"):warn("store.failed", { file = state.path, error = state.error })
     elseif out.ok and not state.skipped then
-        logger():detail("store.saved", { file = state.path, revision = state.revision, lines = state.lines and #state.lines })
+        Log.module("core"):detail("store.saved", { file = state.path, revision = state.revision, lines = state.lines and #state.lines })
     end
 end
 

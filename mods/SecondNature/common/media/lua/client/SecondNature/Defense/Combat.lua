@@ -17,6 +17,7 @@
 local Model = require "SecondNature/Core/Safety/Model"
 local Rules = require "SecondNature/Core/Safety/Rules"
 local Assess = require "SecondNature/Core/Safety/Assess"
+local Geom = require "SecondNature/Core/Lang/Geom"
 
 local Combat = {}
 
@@ -46,10 +47,7 @@ end
 -- Melee damage multiplier from the endurance moodle (Rules.enduranceDamage).
 Combat.damageFactor = Rules.enduranceDamage
 
-local function dist(ax, ay, bx, by)
-    local dx, dy = ax - bx, ay - by
-    return math.sqrt(dx * dx + dy * dy)
-end
+local dist = Geom.dist
 Combat.dist = dist
 
 -- Is zombie z coming for us right now? The engine's own evidence: lunging or biting,

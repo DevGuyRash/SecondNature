@@ -3,6 +3,7 @@
 -- strike timing, building entries). Built from the former Sense; the threat picture's own readers are Core/Safety/Sense.
 -- It turns live objects into the plain tables the pure modules (Planner, Rollout, Brain, Combat) consume. Nothing runs at
 -- load: `Readers.install()` subscribes the weapon-search revision events through Hooks.
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Model = require "SecondNature/Core/Safety/Model"
@@ -735,9 +736,7 @@ end
 -- leg) and WalkSpeed (what calculateWalkSpeed leaves of the gait), the animation variables its walk, jog and sprint
 -- blend by (Model.limpShare). In multiplayer the client has them from the server.
 function Sense.walkInjury(player)
-    local ok, injury = pcall(function() return player:getVariableFloat("WalkInjury", 0) end)
-    local okS, speed = pcall(function() return player:getVariableFloat("WalkSpeed", 1) end)
-    return ok and injury or 0, okS and speed or nil
+    return Safe.call(player, "getVariableFloat", "WalkInjury", 0) or 0, Safe.call(player, "getVariableFloat", "WalkSpeed", 1)
 end
 
 -- InventoryItem.damageCheck rolls once per ordinary weapon contact. Handle and head

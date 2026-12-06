@@ -25,6 +25,7 @@ local Combat = require "SecondNature/Defense/Combat"
 local Assess = require "SecondNature/Core/Safety/Assess"
 local Rollout = require "SecondNature/Defense/Rollout"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Geom = require "SecondNature/Core/Lang/Geom"
 local Sim = require "SecondNature/Defense/Sim"
 
 local Planner = {}
@@ -42,10 +43,7 @@ Planner.SLICE = 1                    -- plays between two offers to pause a plan
 
 local sqrt, huge = math.sqrt, math.huge
 
-local function dist(ax, ay, bx, by)
-    local dx, dy = ax - bx, ay - by
-    return sqrt(dx * dx + dy * dy)
-end
+local dist = Geom.dist
 Planner.dist = dist
 
 -- Candidate destinations: rings around the player, points of interest, and the current goal.

@@ -28,6 +28,7 @@
 --     lights a fire (the furnace melt) runs only while the player is at the controls. A recipe a station makes that pays no XP
 --     but fills the charge another recipe draws on (glass melted into a crucible for the glass-blowing recipes) is made when that
 --     charge is all that recipe lacks.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Chores = require "SecondNature/Autopilot/Chores"
 local Watch = require "SecondNature/Core/Items/Watch"
 local Recipes = require "SecondNature/Core/Items/Recipes"
@@ -543,7 +544,7 @@ end
 
 -- Whether the game lets this survivor make the recipe (learned, skilled), for a short while after it was asked.
 local function available(ctx, rec)
-    local player, at = ctx.player, getTimestampMs()
+    local player, at = ctx.player, Clock.wallMs()
     local row = CraftKit.available[rec.name]
     if row and row.level == ctx.level and row.player == player and at >= row.at and at - row.at < 20000 then return row.ok end
     local logic = Safe.read(function() return HandcraftLogic.new(player, nil, nil) end)
@@ -1199,7 +1200,7 @@ function CraftKit.choose(ctx, perk, options)
     -- Asked about every second while a plan waits: the answer stands for a moment, until something is carried or crafted.
     local s = survey(ctx)
     local key = perk .. (options.loopsOnly and ":loops" or "") .. (ctx.rider and ":rider" or "")
-    local at, row = getTimestampMs(), recent[key]
+    local at, row = Clock.wallMs(), recent[key]
     -- What is carried, the level, and where the survivor stands (a walk to a station ends somewhere else).
     local stamp = #s.carried.items .. "|" .. ctx.level .. "|" .. math.floor(Num.of(Safe.call(ctx.player, "getX"), 0)) .. ","
         .. math.floor(Num.of(Safe.call(ctx.player, "getY"), 0))
@@ -1416,7 +1417,7 @@ function CraftKit.admit(perk, options, player)
     -- Only station recipes pay it: a station that makes one must stand in the circle. The answer stands five seconds for the survivor,
     -- wherever it walks meanwhile (the Start list asks often, and the circle around a walking survivor moves every tile).
     if player then
-        local at = getTimestampMs()
+        local at = Clock.wallMs()
         if row.seen and row.seen.player == player and at >= row.seen.at and at - row.seen.at < 5000 then
             if row.seen.ok then return true end
         else

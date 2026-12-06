@@ -2,6 +2,8 @@
 -- on a powered stove, takes it out once cooked, and turns the stove off. It
 -- never leaves a burner it lit unattended: the stove and the dish are written
 -- down in the survivor's modData until both are dealt with.
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
@@ -665,7 +667,7 @@ function Kitchen.urgent(player)
     local stove = stoveAt(entry)
     if not stove then return false end
     local present = dishesIn(stove, entry)
-    local waiting = entry.grace ~= nil and getTimestampMs() < entry.grace
+    local waiting = entry.grace ~= nil and Clock.wallMs() < entry.grace
     if #present == 0 or not canHeat(stove) or not (isOn(stove) or waiting) then return true end
     for _, dish in ipairs(present) do
         if dish:isCooked() or nearBurning(dish) then return true end
@@ -709,10 +711,9 @@ end
 -- ------------------------------------------------------------- making room
 
 local function heldInPlace(item)
-    local ok, equipped = pcall(function() return item:isEquipped() end)
-    if ok and equipped then return true end
-    local okSlot, slot = pcall(function() return item:getAttachedSlot() end)
-    return okSlot and type(slot) == "number" and slot >= 0
+    if Safe.call(item, "isEquipped") then return true end
+    local slot = Safe.call(item, "getAttachedSlot")
+    return type(slot) == "number" and slot >= 0
 end
 
 -- Too much to carry for a dish: set some carried things aside in the nearest
@@ -777,7 +778,7 @@ function Kitchen.makeRoom(player, state, weight, found, keep)
         for _, item in ipairs(chosen) do transfer(player, item, inventory, target) end
     end)
     -- Not picked up again before the dish has had its chance to start.
-    if queued then State.set(player, "SetAside", list); state.reclaimNext = getTimestampMs() + 120000 else state.pending = nil end
+    if queued then State.set(player, "SetAside", list); state.reclaimNext = Clock.wallMs() + 120000 else state.pending = nil end
     return queued
 end
 
@@ -1341,7 +1342,7 @@ end
 
 function Kitchen.install()
     Hooks.on("autopilot", "EveryOneMinute", function()
-        local now = getTimestampMs()
+        local now = Clock.wallMs()
         for index = 0, getNumActivePlayers() - 1 do
             local player = getSpecificPlayer(index)
             if player then pcall(Kitchen.watchdog, player, now) end

@@ -1,5 +1,6 @@
 -- Display-only advice from the dependent Lifestyle mod. Never construct a
 -- timed action, read another survivor, initialize moodles, or grant any XP.
+local Num = require "SecondNature/Core/Lang/Num"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Facts = require "SecondNature/Autopilot/WellnessFacts"
 local Safe = require "SecondNature/Core/Lang/Safe"
@@ -131,7 +132,7 @@ local function moodle(data, name)
 end
 
 local function real(number)
-    return type(number) == "number" and number == number and math.abs(number) < math.huge
+    return Num.finite(number, -math.huge, math.huge)
 end
 
 local function settings(skill)

@@ -262,7 +262,7 @@ function Travel.rows()
     return rows
 end
 
-local function finite(v) return require("SecondNature/Core/Lang/Num").finite(v) end
+local finite = require("SecondNature/Core/Lang/Num").finite
 local function ok(row) return type(row.n) == "number" and row.n == math.floor(row.n) and row.n >= 0 and row.n <= Travel.CAP and finite(row.mean) and finite(row.m2) and row.m2 >= 0 end
 -- For Files.load: a row that makes no sense is set aside, not dropped.
 function Travel.accept(row)

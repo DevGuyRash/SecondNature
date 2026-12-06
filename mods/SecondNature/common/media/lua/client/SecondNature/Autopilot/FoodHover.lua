@@ -6,6 +6,7 @@
 -- diet goal. Or the game's tooltip (or the item card) with that last part under it. A bait or lure also lists the fish it
 -- brings in. The settings are the section's modes: "Food tooltip" full is "replace", below is "below"; "Nutrition on food"
 -- (always, label only, off) is whether the nutrition rows are there. The card lays the rows out and draws them.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Diet = require "SecondNature/Autopilot/Diet"
 local Nutrition = require "SecondNature/Autopilot/Nutrition"
@@ -148,7 +149,7 @@ function Hover.foodLines(player, item, mode)
                 word(math.floor(food.calories / (food.hunger * 100) + 0.5) .. " kcal", "text"), word(" for each point.", "dim"))
         end
     end
-    Hover.last = {player = player, food = food, at = getTimestampMs()}
+    Hover.last = {player = player, food = food, at = Clock.wallMs()}
     return lines
 end
 
@@ -252,7 +253,7 @@ end
 -- The food under the pointer a moment ago, for the Body tab's "after" markers.
 function Hover.recent(player)
     local last = Hover.last
-    if last and last.player == player and getTimestampMs() - last.at < 1500 then return last end
+    if last and last.player == player and Clock.wallMs() - last.at < 1500 then return last end
 end
 
 -- ------------------------------------------------------------ full tooltip

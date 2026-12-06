@@ -1,9 +1,13 @@
 -- Game time in the player's own time. The sandbox day length makes an
 -- in-game hour a real minute or several; this is the one place that knows.
 -- Reads only. Real times are at normal speed: fast-forward and sleep shorten them.
+local Num = require "SecondNature/Core/Lang/Num"
 local Clock = {}
 
-local function real(value) return type(value) == "number" and value == value and math.abs(value) < math.huge end
+-- The wall clock, in whole milliseconds, is the core's one (Core/Runtime/Clock); the game-time functions below are this module's.
+Clock.wallMs = require("SecondNature/Core/Runtime/Clock").wallMs
+
+local function real(value) return Num.finite(value, -math.huge, math.huge) end
 
 local function clock() return getGameTime and getGameTime() or nil end
 

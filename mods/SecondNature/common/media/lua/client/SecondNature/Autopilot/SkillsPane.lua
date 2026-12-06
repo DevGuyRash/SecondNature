@@ -1,4 +1,5 @@
 -- Let the stock Skills pane lay out one extra read-only row. Lifestyle owns Yoga's XP.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Progress = require "SecondNature/Autopilot/Progress"
 local Handles = require "SecondNature/Autopilot/Handles"
@@ -46,7 +47,7 @@ local function current(pane, state)
         state.cache = nil
         return nil
     end
-    local t, c = getTimestampMs(), state.cache
+    local t, c = Clock.wallMs(), state.cache
     if c and not pane.reloadSkillBar and pane.progressBarLoaded and c.char == pane.char and c.perks == pane.perks
         and c.sorted == pane.sorted and c.native == Perks.Yoga and c.source == HiddenSkills
         and c.txtLen == pane.txtLen and t >= c.at and t-c.at < REFRESH_MS then return c.slot end

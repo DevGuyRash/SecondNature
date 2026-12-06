@@ -2,6 +2,7 @@
 -- receipts; this file owns judgement: who is at the controls, how dangerous it
 -- is, what may be done about which need, and when to ask for help. The survival
 -- parts (danger, first aid, last resort) also stand behind every training job.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Alerts = require "SecondNature/Autopilot/Alerts"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
@@ -142,7 +143,7 @@ function Recovery.optionalWork(player, state)
         -- The way out is optional, whatever the need, unless it is the dying survivor's yard trip and that still passes its
         -- gate this moment (a zombie in view or close makes it wait, or turn back).
         if trip.outdoor and trip.stage == "outbound" then
-            return not (trip.urgent and Outdoors.admitted(state.player or player, getTimestampMs(), trip))
+            return not (trip.urgent and Outdoors.admitted(state.player or player, Clock.wallMs(), trip))
         end
         local speculative = trip.target and (trip.target.unknown or trip.target.explore)
         return speculative or not ((trip.kind == "food" or trip.kind == "water") and trip.stage == "outbound" and Needs.critical(player, trip.kind))
@@ -294,7 +295,7 @@ function Recovery.parkTrip(state)
     -- it comes in.
     local here = state.player and state.player:getSquare()
     if trip.outdoor and trip.wasOut and here and trip.origin and Places.holds(here, trip.origin) then
-        Recovery.followed(state.player, state, getTimestampMs(), trip)
+        Recovery.followed(state.player, state, Clock.wallMs(), trip)
     end
     -- A trip outside keeps what it knows: that it went out, and what it opened (the way home shuts it again).
     if trip.origin and not trip.egressPlan and not state.parkedTrip then
@@ -334,7 +335,7 @@ function Recovery.readGuard(player, state)
     local level, reason = Danger.read(Body.of(player))
     state.guard = nil
     -- Zombies or fire, whichever path handles them: optional work waits a while after the last of it.
-    if level ~= "clear" then state.dangerSeenAt = getTimestampMs() end
+    if level ~= "clear" then state.dangerSeenAt = Clock.wallMs() end
     if level == "engaged" then return level, reason end
     if state.recovery and player:getVehicle() then
         state.guard = {level="vehicle", reason="the survivor is in a vehicle"}
@@ -1023,7 +1024,7 @@ end
 -- An internal failure used to end the job. For someone who left the survivor in
 -- Recovery's hands overnight that is the same as giving up on them.
 function Recovery.setback(player, state, reason, cause)
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     local record = state.setbacks
     if not record or now < record.at or now - record.at > setbackForgetMs then record = {count=0} end
     record.count, record.at, record.reason = record.count + 1, now, reason

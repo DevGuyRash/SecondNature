@@ -18,6 +18,7 @@ require "TimedActions/ISCleanBurn"
 require "TimedActions/ISComfreyCataplasm"
 require "TimedActions/ISGarlicCataplasm"
 require "TimedActions/ISPlantainCataplasm"
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Find = require "SecondNature/Core/Items/Find"
 local Grid = require "SecondNature/Autopilot/Grid"
@@ -190,7 +191,7 @@ local looks = {}
 
 local function collect(player, radius)
     local here = player:getSquare()
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     local found, seen, inventory = {}, {}, player:getInventory()
     local function add(list, item, container, world, holder, body, square)
         if seen[item] or Grid.favorite(item) or not anyRole(item) then return end

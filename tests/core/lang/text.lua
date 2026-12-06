@@ -30,4 +30,7 @@ S.eq(select("#", Text.escapeRich("x")), 1, "escapeRich returns one value")
 S.eq(Text.capital("west point"), "West point", "capital")
 S.eq(Text.capital(""), "", "capital of nothing")
 
+S.eq(Text.lower("Mixed Case"), "mixed case", "lower")
+S.eq(Text.lower(nil), "nil", "lower of nil is text")
+S.eq(Text.lower(12), "12", "lower of a number")
 print("PASS core/lang/text")

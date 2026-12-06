@@ -1,6 +1,9 @@
 -- String helpers.
 local Text = {}
 
+-- Lower case text of anything (nil and numbers included).
+function Text.lower(s) return string.lower(tostring(s)) end
+
 function Text.trim(s)
     return (string.gsub(string.gsub(s, "^%s+", ""), "%s+$", ""))
 end

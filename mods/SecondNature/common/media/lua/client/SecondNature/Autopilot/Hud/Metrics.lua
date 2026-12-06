@@ -767,7 +767,6 @@ function Metrics.problem(metric, value, warn, player)
     return false
 end
 
-local function clamp01(x) return math.max(0, math.min(1, x)) end
 -- (A saved warning line may come back a hair off.)
 local function same(a, b) return a ~= nil and b ~= nil and math.abs(a - b) <= 1e-6 * math.max(1, math.abs(a)) end
 
@@ -794,7 +793,7 @@ function Metrics.severity(metric, value, warn, player)
         -- (A line of 0 counts any step off as past it.)
         local off, line = math.abs(value - metric.ideal), math.max(warn or 1, 1e-6)
         if off <= line then return 0.25 * off / line end
-        return 0.25 + 0.75 * clamp01((off - line) / (3 * line))
+        return 0.25 + 0.75 * Num.clamp((off - line) / (3 * line), 0, 1)
     end
     local lines = metric.lines
     if lines and (not warn or same(warn, metric.warn)) then
@@ -802,16 +801,16 @@ function Metrics.severity(metric, value, warn, player)
         if tier >= #lines then return 1 end
         local from = tier == 0 and (metric.falling and metric.max or metric.min) or lines[tier]
         local to = lines[tier + 1]
-        local t = to ~= from and clamp01((value - from) / (to - from)) or 0
+        local t = to ~= from and Num.clamp((value - from) / (to - from), 0, 1) or 0
         return (tier + t) / #lines
     end
     if not warn then return 0 end
     local best = metric.good == "high" and metric.max or metric.min
     local worst = metric.good == "high" and metric.min or metric.max
     if not Metrics.problem(metric, value, warn, player) then
-        return warn ~= best and 0.25 * clamp01((value - best) / (warn - best)) or 0
+        return warn ~= best and 0.25 * Num.clamp((value - best) / (warn - best), 0, 1) or 0
     end
-    return worst ~= warn and (0.25 + 0.75 * clamp01((value - warn) / (worst - warn))) or 1
+    return worst ~= warn and (0.25 + 0.75 * Num.clamp((value - warn) / (worst - warn), 0, 1)) or 1
 end
 
 -- good, warn or bad as a word, from the severity (tooltips, the summary).
@@ -836,7 +835,7 @@ function Metrics.fraction(metric, value, flipped)
     if not value or metric.max <= metric.min then return 0 end
     -- A skill's bar is the way to its next level (the fraction of its value), full at the top level.
     if metric.skill then return value >= metric.max and 1 or value - math.floor(value) end
-    local f = clamp01((value - metric.min) / (metric.max - metric.min))
+    local f = Num.clamp((value - metric.min) / (metric.max - metric.min), 0, 1)
     return flipped and 1 - f or f
 end
 

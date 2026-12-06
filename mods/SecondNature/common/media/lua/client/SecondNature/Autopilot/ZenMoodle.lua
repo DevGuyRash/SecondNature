@@ -7,9 +7,7 @@ local Registry = require "SecondNature/Autopilot/Registry"
 local Zen = {}
 local numerals = {"I", "II", "III", "IV"}
 
-local function number(value)
-    return type(value) == "number" and value == value and math.abs(value) < math.huge
-end
+local number = require("SecondNature/Core/Lang/Num").finite
 
 local function workoutBonus(player)
     local data = player:getModData()
@@ -57,7 +55,7 @@ local function steady(player, name, timer)
     local seen = shown[player] or {}
     shown[player] = seen
     if not timer then seen[name] = nil return nil end
-    local now = getTimestampMs and getTimestampMs() or 0
+    local now = Clock.wallMs()
     local last, window = seen[name], 2 * Clock.syncMs
     if last and last.key == timer.key and now - last.at <= window and timer.left > last.left
         and timer.left - last.left <= window / 1000 / math.max(1e-6, Clock.realSeconds(1)) then
@@ -237,7 +235,7 @@ local function look()
     -- (after a death) pass through the hook, so there is nothing to look for.
     local manager = LSMoodleManager
     if attached >= 2 and type(manager) == "table" and shared.factory and manager.newType == shared.factory then return end
-    local now = getTimestampMs and getTimestampMs() or 0
+    local now = Clock.wallMs()
     if lookedAt and now >= lookedAt and now - lookedAt < lookMs then return end
     lookedAt = now
     Zen.install()

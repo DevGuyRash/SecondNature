@@ -28,12 +28,6 @@ local Store = {}
 Store.__index = Store
 local stores = {}
 
-local log
-local function logger()
-    if not log then log = Log.module("core") end
-    return log
-end
-
 -- The tables of a file's fields, read back: only tables by text keys are kept, so one damaged value costs nothing else.
 local function clean(value)
     local fields = {}
@@ -64,7 +58,7 @@ function User.open(player)
     store = setmetatable({ path = path, fields = clean(value), readOnly = info.readOnly }, Store)
     if info.error then
         store.warning = info.error
-        logger():warn("memory.user.unreadable", { path = path, error = info.error })
+        Log.module("core"):warn("memory.user.unreadable", { path = path, error = info.error })
     end
     stores[path] = store
     return store
@@ -129,7 +123,7 @@ function Store:clear(key) return User.clear(self.fields, key) end
 
 function Store:save()
     local ok, why = Schema.save(self.path, self.fields, User.SPEC)
-    if not ok then logger():warn("memory.user.save.failed", { path = self.path, error = why }) end
+    if not ok then Log.module("core"):warn("memory.user.save.failed", { path = self.path, error = why }) end
     return ok, why
 end
 

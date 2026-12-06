@@ -1,6 +1,7 @@
 -- Says so, out loud, when Recovery cannot keep the survivor safe by itself.
 -- One problem is announced once, again after a while if it is still there, and
 -- never again once it is over. Its cards, and the end-of-job card, are Core/UI/Toast's in Autopilot's colour and mark.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Toast = require "SecondNature/Core/UI/Toast"
 local CoreTheme = require "SecondNature/Core/UI/Theme"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
@@ -54,7 +55,7 @@ end
 function Alerts.clear(player, id)
     local mine = active[player]
     if mine and mine[id] and not mine[id].over then
-        mine[id].over = getTimestampMs()
+        mine[id].over = Clock.wallMs()
         log:event("alert.over", {"id", id, "lastedS", math.floor((mine[id].over - mine[id].since) / 1000)}, player)
     end
 end

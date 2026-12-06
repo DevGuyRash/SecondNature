@@ -13,6 +13,7 @@
 --     heaviest first, never when coming off would reach Heavy Load's damaging tier. They go in Yoga's bag receipt (state.bagPark,
 --     kept with the survivor), marked as Carry's: the activity that set them down picks them up again in its own restore (after the
 --     part is back, after a Stop, after a load); Controller.restoreBags does it once nothing is owed and the work did not begin.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local BagPark = require "SecondNature/Autopilot/BagPark"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local Capacity = require "SecondNature/Core/Items/Capacity"
@@ -51,7 +52,7 @@ function Carry.park(player, state, plan)
     if not state or #plan.bags == 0 then return #plan.bags == 0 end
     local receipt = BagPark.queuePlace(player, plan, state.bagPark)
     if not receipt then return false end
-    receipt.carry, receipt.parkedAt = true, getTimestampMs()
+    receipt.carry, receipt.parkedAt = true, Clock.wallMs()
     BagPark.save(player, receipt)
     state.bagPark = receipt
     return true
@@ -283,7 +284,7 @@ end
 -- and `expect` products are to come. A Stop between the craft and the setting down is put right by the entry's restore.
 function Carry.owe(player, id, kinds, expect)
     local Receipt = require "SecondNature/Autopilot/Receipt"
-    local record = Receipt.get(player, id) or {v = 1, startedAt = getTimestampMs()}
+    local record = Receipt.get(player, id) or {v = 1, startedAt = Clock.wallMs()}
     local old = record.kinds or {}
     record.kinds, record.before, record.pending = old, record.before or {}, record.pending or 0
     local items = Safe.read(function() return player:getInventory():getItems() end, nil)
@@ -377,7 +378,7 @@ function Carry.restoreMade(ctx, record, options)
         return step
     end
     if (record.pending or 0) > 0 then
-        local now = getTimestampMs()
+        local now = Clock.wallMs()
         record.since = record.since or now
         if now - record.since < Carry.arrivalMs then
             step.wait, step.message = true, "Waiting for what it made to arrive"

@@ -122,7 +122,7 @@ local function stock(player, range, boxedIn, skip, rejected)
     -- Not while boxed in, in danger or in a car: the stove is out of reach then.
     if near and not boxedIn and Options.cookMeals and Options.cookMeals() then
         local ok, Kitchen = pcall(require, "SecondNature/Autopilot/Kitchen")
-        local found = ok and type(Kitchen) == "table" and Kitchen.scan(player, skip, getTimestampMs()) or nil
+        local found = ok and type(Kitchen) == "table" and Kitchen.scan(player, skip, Clock.wallMs()) or nil
         if found and found.heats > 0 then
             result.cookFood = 0
             -- Raw food to cook, and frozen food once it has thawed.

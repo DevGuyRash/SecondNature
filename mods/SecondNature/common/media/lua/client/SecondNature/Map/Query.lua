@@ -16,6 +16,7 @@
 -- unknown, NOT of unknown is unknown, and only a definite yes is a match; the search
 -- counts how many were left out for not having a value. A field that does not apply
 -- (a street has no weight) behaves the same way, but is not counted as missing.
+local Num = require "SecondNature/Core/Lang/Num"
 local Regex = require "SecondNature/Map/Regex"
 local Query = {}
 
@@ -131,12 +132,12 @@ local function number(field, text)
     if exp then
         -- 1e999 is not a number anyone can compare with (it prints as inf).
         local v = tonumber(exp)
-        if not v or v ~= v or v == math.huge or v == -math.huge then return nil end
+        if not Num.finite(v, -math.huge, math.huge) then return nil end
         return v
     end
     local value, unit = string.match(text, "^(%-?%d+%.?%d*)(%a*)$")
     value = tonumber(value)
-    if not value or value ~= value or value == math.huge or value == -math.huge then return nil end
+    if not Num.finite(value, -math.huge, math.huge) then return nil end
     unit = string.lower(unit)
     if unit == "" then return value end
     if field == "age" then

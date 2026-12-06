@@ -365,8 +365,8 @@ end
 
 -- Keeps for years (a coffee tin, salt, a box of pasta): not for the fridge.
 local function lasting(item)
-    local ok, limit = pcall(function() return item:getOffAgeMax() end)
-    return ok and type(limit) == "number" and limit >= 10000
+    local limit = Safe.call(item, "getOffAgeMax")
+    return type(limit) == "number" and limit >= 10000
 end
 
 -- Lasting ingredients borrowed from a cupboard go back there, remainders and

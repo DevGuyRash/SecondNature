@@ -27,10 +27,11 @@
 -- `list:text`, `list:textRight` and the element's own draw calls; `zones(row, x, y, width, height)` lists hit boxes
 -- {x, y, w, h, target} whose target's `onClick(target)` runs on a click; `click = true` makes the row itself clickable.
 --
--- Built from Autopilot's Rows (declarative kinds, measure and draw), KnoxAtlas's Rows (keyboard, controller, per-row
--- menus, reorder) and the former Logistics' K.list (check, icon, heading, empty text).
+-- Built from Autopilot's Rows (declarative kinds, measure and draw), the Map module's Rows (keyboard, controller, per-row
+-- menus, reorder) and the Logistics module's K.list (check, icon, heading, empty text).
 require "ISUI/ISPanelJoypad"
 require "ISUI/ISToolTip"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Text = require "SecondNature/Core/Lang/Text"
@@ -550,8 +551,7 @@ playerOf = function(self)
     while node do
         if node.player ~= nil then
             if type(node.player) == "number" then return node.player end
-            local ok, index = pcall(function() return node.player:getPlayerNum() end)
-            return ok and index or nil
+            return Safe.call(node.player, "getPlayerNum")
         end
         node = node.parent
     end

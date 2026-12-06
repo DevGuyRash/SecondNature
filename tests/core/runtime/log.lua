@@ -241,7 +241,7 @@ do
     S.pass("an unwritable folder is reported once, evidence is capped to the newest lines, and writing resumes")
 end
 
--- Home folders and Steam account folders are cut from every value, the way KnoxAtlas cut them.
+-- Home folders and Steam account folders are cut from every value, the way the Map module cut them.
 do
     local game, Log = setup()
     local cases = {
@@ -671,7 +671,7 @@ do
     S.pass("table keys are redacted and cleaned; sparse, zero-based and mixed tables print correctly")
 end
 
--- Describers that Autopilot's Snapshot and LootBox's Log provided.
+-- Describers that Autopilot's Snapshot and Logistics' Log provided.
 do
     local game, Log = setup()
     local D = Log.describe

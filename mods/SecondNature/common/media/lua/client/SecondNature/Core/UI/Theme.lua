@@ -9,8 +9,8 @@
 --
 -- Text: `Theme.width`, `Theme.fit` and `Theme.wrap` keep their answers in bounded caches (when one is full it is let
 -- go and fills again, which costs only measures); the lists `wrap` returns are shared, read them, never change them.
--- Built from Autopilot's Theme (the look, rich text and span layout), KnoxAtlas's Theme (size and contrast applied in
--- place, bounded caches, `t`), the former Logistics' UIKit colours and Defense's activity palette.
+-- Built from Autopilot's Theme (the look, rich text and span layout), the Map module's Theme (size and contrast applied in
+-- place, bounded caches, `t`), the Logistics module's UIKit colours and Defense's activity palette.
 local Theme = {}
 
 Theme.brand = "Second Nature"

@@ -37,7 +37,7 @@ class CardChecks(unittest.TestCase):
 
     def test_the_card_names_no_other_mod_and_no_former_name(self):
         self.assertTrue(self.run_names('local Theme = require "SecondNature/Core/UI/Theme"\nreturn {}\n'))
-        for name in ("AutoMindful", "NeatUI", "ShelfAware", "LootBox", "ZedWatch", "KnoxAtlas", "SecondNature/Autopilot/Options"):
+        for name in verify.FORMER_NAMES + ("NeatUI", "ShelfAware", "SecondNature/Autopilot/Options"):
             with self.subTest(name=name):
                 self.assertFalse(self.run_names("-- " + name + "\nreturn {}\n"))
 

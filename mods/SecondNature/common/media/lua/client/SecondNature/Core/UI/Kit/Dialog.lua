@@ -15,7 +15,7 @@
 -- opts, for every dialog: text, player (the local player index: the dialog is centred on that player's screen), intent
 -- (a name for the log). ask: default, ok(value), cancel(), empty (an empty answer is allowed), longest (characters).
 -- confirm: yes(), no(), yesLabel, noLabel. choose: first = {label, run}, second = {label, run}. tell: ok().
--- Built from KnoxAtlas's Ask (the keys, the text entry's Return and Escape, wrapping to the screen).
+-- Built from the Map module's Ask (the keys, the text entry's Return and Escape, wrapping to the screen).
 local Kit = require "SecondNature/Core/UI/Kit"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Log = require "SecondNature/Core/Runtime/Log"

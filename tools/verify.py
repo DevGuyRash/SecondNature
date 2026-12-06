@@ -139,36 +139,81 @@ DEFENSE_SUITES = tuple(("defense-" + name.replace("_", "-"), "defense/" + name +
 CARD_DIR = ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Core/UI"
 CARD_FILES = tuple(CARD_DIR / ("Tooltip/" + name + ".lua") for name in (
     "Catalog", "Formulas", "Links", "Slots", "Stats", "Card", "Lines", "Sections")) + (CARD_DIR / "Tooltip.lua",)
+# The four former mods' names. This list is the only place they are written (the checks below, and the tests of those checks,
+# take them from here).
+FORMER_NAMES = ("AutoMindful", "LootBox", "ZedWatch", "KnoxAtlas")
+FORMER_NAME = re.compile(r"auto\s?-?mindful|loot\s?-?box|zed\s?-?watch|knox\s?-?atlas", re.IGNORECASE)
 MOD_NAMES = [re.compile(pattern) for pattern in (
-    r"getActivatedMods", r"AllInfo", r"AutoMindful", r"ShelfAware", r"\bNH_", r"NutritionHelper", r"LootSense", r"SecondNature",
+    r"getActivatedMods", r"AllInfo", r"ShelfAware", r"\bNH_", r"NutritionHelper", r"LootSense", r"SecondNature",
     r"Second Nature", r"Shelf Aware", r"NeatInventory", r"NeatUI", r"NInv|Ninv", r"(?<![a-z])ninv",
-    r"LootBox", r"ZedWatch", r"KnoxAtlas")]
+    ) + tuple(re.escape(name) for name in FORMER_NAMES)]
 OWN_PATHS = re.compile(r"SecondNature/Core/[A-Za-z/]*")
 
 
-# The former mod's name appears nowhere in the module that replaced it: not in its code, its tests or its page.
-FORMER_NAME = re.compile(r"loot\s?box|auto\s?-?mindful", re.IGNORECASE)
-FORMER_NAME_PATHS = (ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Logistics", ROOT / "tests/logistics",
-                     ROOT / "docs/modules/logistics", ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Core/UI",
-                     ROOT / "tests/core/ui", ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Autopilot",
-                     ROOT / "docs/modules/autopilot", ROOT / "art", ROOT / "mods/SecondNature/common/media/ui",
-                     ROOT / "mods/SecondNature/common/media/textures") + tuple(sorted((ROOT / "tests").glob("*.lua")))
+# No former mod's name appears anywhere in the repository (code, tests, tools, docs, the Workshop page, art, licence, CI),
+# except in what is history: the release notes, the research, this file's own list of names and git.
+FORMER_NAME_ROOTS = ("mods", "tests", "tools", "docs", "workshop", "art", ".github", "README.md", "LICENSE", "AGENTS.md",
+                     "workshop-publisher.json", ".gitignore")
+FORMER_NAME_SKIP = ("docs/releases", "docs/research", "tools/verify.py", "tools/lab/target", "__pycache__")
 
 
 def former_names(evidence: Path) -> dict:
     started = time.monotonic()
     found, scanned = [], 0
-    for base in FORMER_NAME_PATHS:
-        for path in sorted([base] if base.is_file() else base.rglob("*")):
-            if path.is_file():
-                scanned += 1
-                for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                    if FORMER_NAME.search(line):
-                        found.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
+    for root in FORMER_NAME_ROOTS:
+        base = ROOT / root
+        for path in sorted([base] if base.is_file() else base.rglob("*")) if base.exists() else ():
+            relative = path.relative_to(ROOT).as_posix()
+            if not path.is_file() or any(relative == skip or relative.startswith(skip + "/") or skip in path.parts for skip in FORMER_NAME_SKIP):
+                continue
+            data = path.read_bytes()
+            if b"\0" in data[:4096]:
+                continue
+            scanned += 1
+            for number, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
+                if FORMER_NAME.search(line) or FORMER_NAME.search(relative):
+                    found.append(f"{relative}:{number}: {line.strip()}")
     log = evidence / "former-names.log"
-    log.write_text("\n".join(found or [f"The former name is in none of the {scanned} files of the Logistics and Autopilot modules, the core UI, their tests, pages and art."]) + "\n", encoding="utf-8")
+    log.write_text("\n".join(found or [f"No former mod's name is in any of the {scanned} files outside docs/releases, docs/research and this checker."]) + "\n", encoding="utf-8")
     print(f"former-names: {'PASS' if not found else 'FAIL'}", flush=True)
     return {"name": "former-names", "passed": not found, "exitCode": 1 if found else 0,
+            "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
+
+
+# Every document under docs/ is reachable from docs/index.md through relative links, every relative link in docs/, the README and
+# AGENTS.md points at a file or folder that exists, and every folder of documents has an index.md.
+DOC_LINK = re.compile(r"\]\(([^)\s]+)\)")
+DOC_CODE = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
+
+
+def docs_links(evidence: Path) -> dict:
+    started = time.monotonic()
+    docs = ROOT / "docs"
+    pages = sorted(docs.rglob("*.md"))
+    found, reached, todo = [], set(), [docs / "index.md"]
+    while todo:
+        page = todo.pop()
+        if page in reached:
+            continue
+        reached.add(page)
+        for target in DOC_LINK.findall(DOC_CODE.sub("", page.read_text(encoding="utf-8"))):
+            if re.match(r"[a-z][a-z0-9+.-]*:", target) or target.startswith("#"):
+                continue
+            path = (page.parent / target.split("#", 1)[0]).resolve()
+            if not path.exists():
+                found.append(f"{page.relative_to(ROOT)}: broken link {target}")
+            elif path.suffix == ".md" and path not in reached:
+                todo.append(path)
+    for extra in (ROOT / "README.md", ROOT / "AGENTS.md"):
+        for target in DOC_LINK.findall(DOC_CODE.sub("", extra.read_text(encoding="utf-8"))):
+            if not (re.match(r"[a-z][a-z0-9+.-]*:", target) or target.startswith("#")) and not (extra.parent / target.split("#", 1)[0]).exists():
+                found.append(f"{extra.name}: broken link {target}")
+    found += [f"{page.relative_to(ROOT)}: not reachable from docs/index.md" for page in pages if page not in reached]
+    found += [f"{folder.relative_to(ROOT)}: no index.md" for folder in sorted({page.parent for page in pages}) if not (folder / "index.md").exists()]
+    log = evidence / "docs-links.log"
+    log.write_text("\n".join(found or [f"All {len(pages)} documents are reachable from docs/index.md, every link resolves and every folder has an index.md."]) + "\n", encoding="utf-8")
+    print(f"docs-links: {'PASS' if not found else 'FAIL'}", flush=True)
+    return {"name": "docs-links", "passed": not found, "exitCode": 1 if found else 0,
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
 
 
@@ -195,7 +240,7 @@ DEFENSE_FORBIDDEN = [(re.compile(pattern), why) for pattern, why in (
     (r"getFileWriter|getFileReader", "a file of its own: Core/Data/Store and Core/Runtime/Log own files"),
     (r"SecondNature/(Autopilot|Logistics|Map)/", "another module's files"),
     (r"\bEvents\.", "an event subscription outside Core/Runtime/Hooks"),
-    (r"ZedWatch|zedwatch|zw-lab", "a former mod's name"))]
+    (r"zw-lab", "a former mod's name"))]
 
 
 def defense_source(evidence: Path) -> dict:
@@ -207,20 +252,40 @@ def defense_source(evidence: Path) -> dict:
             for pattern, why in DEFENSE_FORBIDDEN:
                 if pattern.search(code):
                     found.append(f"{path.relative_to(ROOT)}:{number}: {why}: {line.strip()}")
-    # The old names are in no tool or test of Defense either (this file and the card check list them to look for them).
-    names = re.compile(DEFENSE_FORBIDDEN[-1][0].pattern)
-    for base in (ROOT / "tools", ROOT / "tests/defense"):
-        for path in sorted(base.rglob("*")):
-            if (not path.is_file() or "target" in path.parts or path.name in ("verify.py", "test_card_checks.py")
-                    or path.suffix not in (".py", ".java", ".rs", ".toml", ".lua", ".txt", ".md", ".json")):
-                continue
-            for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                if names.search(line):
-                    found.append(f"{path.relative_to(ROOT)}:{number}: a former mod's name: {line.strip()}")
     log = evidence / "defense-source.log"
     log.write_text("\n".join(found or [f"The {len(files)} Defense files log, store and subscribe through the core only."]) + "\n", encoding="utf-8")
     print(f"defense-source: {'PASS' if not found else 'FAIL'}", flush=True)
     return {"name": "defense-source", "passed": not found, "exitCode": 1 if found else 0,
+            "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
+
+
+# Logic the core owns is written once: no module spells a core helper again. A line that does is a failure; a file that must
+# (the helper itself, or a site that needs the failure and not only the value) is listed with the reason.
+SSOT_DIR = ROOT / "mods/SecondNature/common/media/lua/client/SecondNature"
+SSOT_FORBIDDEN = (
+    (re.compile(r"tonumber\(tostring\("), "a Java number is read with Num.of", ("Core/Lang/Num.lua",)),
+    (re.compile(r"getTimestampMs"), "the wall clock is Clock.wallMs", ("Core/Runtime/Clock.lua",)),
+    (re.compile(r"(\w[\w.]*) == math\.huge or \1 == -math\.huge|math\.abs\(\w[\w.]*\) < math\.huge"), "a finite number is tested with Num.finite", ("Core/Lang/Num.lua",)),
+    (re.compile(r"local function (?:dist|clamp|clamp01|lower|trimSpace)\("), "distance is Geom.dist, clamping Num.clamp, lower case Text.lower", ("Core/UI/Kit/Window.lua", "Core/UI/Tooltip/Card.lua", "Core/Lang/Sort.lua")),
+    (re.compile(r"pcall\(function\(\) return [\w.]+:\w+\([^()]*\) end\)"), "a game call that may throw is Safe.call",
+     ("Map/Files.lua", "Core/Data/Store.lua", "Defense/Readers.lua")),
+)
+
+
+def ssot_source(evidence: Path) -> dict:
+    started = time.monotonic()
+    found, files = [], sorted(SSOT_DIR.rglob("*.lua"))
+    for path in files:
+        relative = path.relative_to(SSOT_DIR).as_posix()
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            code = line.split("--", 1)[0]
+            for pattern, why, allowed in SSOT_FORBIDDEN:
+                if relative not in allowed and pattern.search(code):
+                    found.append(f"{relative}:{number}: {why}: {line.strip()}")
+    log = evidence / "ssot-source.log"
+    log.write_text("\n".join(found or [f"None of the {len(files)} Lua files spells a core helper again."]) + "\n", encoding="utf-8")
+    print(f"ssot-source: {'PASS' if not found else 'FAIL'}", flush=True)
+    return {"name": "ssot-source", "passed": not found, "exitCode": 1 if found else 0,
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
 
 
@@ -407,8 +472,10 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
     checks = [check(evidence, "portable-contracts", command)]
     checks.append(card_names_no_mod(evidence))
     checks.append(former_names(evidence))
+    checks.append(docs_links(evidence))
     checks += run_source_checks(evidence, game.expanduser().resolve() if game else None)
     checks.append(defense_source(evidence))
+    checks.append(ssot_source(evidence))
     if lifestyle:
         checks.append(check(evidence, "lifestyle-wellness-source", [sys.executable, "tools/extract_wellness_facts.py",
             str(lifestyle.expanduser().resolve()), "--check",

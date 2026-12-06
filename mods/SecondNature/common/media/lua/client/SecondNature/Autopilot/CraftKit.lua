@@ -154,7 +154,7 @@ function CraftKit.all(built)
 end
 
 local keepsakes = {}
-function CraftKit.reset() catalog, CraftKit.loopCache, CraftKit.available, keepsakes = nil, nil, {}, {}; if CraftKit.forgetAdmit then CraftKit.forgetAdmit() end; if CraftKit.forgetChoice then CraftKit.forgetChoice() end end
+function CraftKit.reset() catalog, CraftKit.loopCache, CraftKit.available, keepsakes = nil, nil, {}, {}; CraftKit.dropLoopJob(); if CraftKit.forgetAdmit then CraftKit.forgetAdmit() end; if CraftKit.forgetChoice then CraftKit.forgetChoice() end end
 CraftKit.available = {}
 
 -- ------------------------------------------------------------------ loops
@@ -227,36 +227,52 @@ end
 function CraftKit.cycles(recs, options)
     options = options or {}
     local maxLen, maxRepeat, budget = options.maxLen or 3, options.maxRepeat or CraftKit.maxRepeat, options.budget or CraftKit.budget
-    local takers = {}
-    for index, rec in ipairs(recs) do
-        local seen = {}
-        for _, slot in ipairs(rec.slots) do
-            if not slot.keep and not slot.uses and not slot.fuel then
-                for _, kind in ipairs(slot.types) do
-                    if not seen[kind] then
-                        seen[kind] = true
-                        takers[kind] = takers[kind] or {}
-                        takers[kind][#takers[kind] + 1] = index
+    local st = options.state or {}
+    local succ, pred = st.succ, st.pred
+    if not succ then
+        local takers = {}
+        for index, rec in ipairs(recs) do
+            local seen = {}
+            for _, slot in ipairs(rec.slots) do
+                if not slot.keep and not slot.uses and not slot.fuel then
+                    for _, kind in ipairs(slot.types) do
+                        if not seen[kind] then
+                            seen[kind] = true
+                            takers[kind] = takers[kind] or {}
+                            takers[kind][#takers[kind] + 1] = index
+                        end
                     end
                 end
             end
         end
-    end
-    -- succ[i][j]: recipe i makes something recipe j takes.
-    local succ = {}
-    for index, rec in ipairs(recs) do
-        for _, output in ipairs(rec.outputs) do
-            if output.chance >= 1 then
-                for _, other in ipairs(takers[output.type] or {}) do
-                    if other ~= index then
-                        succ[index] = succ[index] or {}
-                        succ[index][other] = true
+        -- succ[i][j]: recipe i makes something recipe j takes.
+        succ = {}
+        for index, rec in ipairs(recs) do
+            for _, output in ipairs(rec.outputs) do
+                if output.chance >= 1 then
+                    for _, other in ipairs(takers[output.type] or {}) do
+                        if other ~= index then
+                            succ[index] = succ[index] or {}
+                            succ[index][other] = true
+                        end
                     end
                 end
             end
         end
+        pred = {}
+        for index, out in pairs(succ) do
+            for other in pairs(out) do
+                pred[other] = pred[other] or {}
+                pred[other][index] = true
+            end
+        end
+        st.succ, st.pred = succ, pred
     end
-    local found, byKey, steps = {}, {}, 0
+    -- options.state: kept between calls, with options.pause (true when the call has had its share of time), so that a long search is
+    -- done in slices: the call returns nil, and the next one carries on where this stopped. options.found is what is found so far.
+    st.found, st.byKey = st.found or options.found or {}, st.byKey or {}
+    st.steps, st.phase, st.first = st.steps or 0, st.phase or 1, st.first or 1
+    local found, byKey, pause = st.found, st.byKey, options.pause
     local function evaluate(indexes)
         local set = {}
         for n, index in ipairs(indexes) do set[n] = recs[index] end
@@ -314,41 +330,41 @@ function CraftKit.cycles(recs, options)
         return false
     end
     -- Two recipes that feed each other first, then rings of three (one that holds a loop already is skipped).
-    local pred = {}
-    for index, out in pairs(succ) do
-        for other in pairs(out) do
-            pred[other] = pred[other] or {}
-            pred[other][index] = true
+    if st.phase == 1 then
+        while st.first <= #recs do
+            local first = st.first
+            for second in pairs(succ[first] or {}) do
+                st.steps = st.steps + 1
+                if second > first and succ[second] and succ[second][first] then evaluate({first, second}) end
+            end
+            st.first = first + 1
+            if pause and pause() then return nil end
         end
+        st.phase, st.first = 2, 1
     end
-    for first = 1, #recs do
-        for second in pairs(succ[first] or {}) do
-            steps = steps + 1
-            if second > first and succ[second] and succ[second][first] then evaluate({first, second}) end
-        end
-    end
-    if maxLen >= 3 then
-        for first = 1, #recs do
-            local out, back = succ[first], pred[first]
-            if out and back then
-                for second in pairs(out) do
-                    local onward = succ[second]
-                    if second > first and onward then
-                        -- Walk the smaller side: what the second makes something of, or what feeds the first.
-                        for third in pairs(back) do
-                            steps = steps + 1
-                            if steps > budget then break end
-                            if third > first and third ~= second and onward[third] then
-                                local indexes = {first, second, third}
-                                if not inside(indexes) then evaluate(indexes) end
-                            end
+    while maxLen >= 3 and st.first <= #recs do
+        local first = st.first
+        local out, back = succ[first], pred[first]
+        if out and back then
+            for second in pairs(out) do
+                local onward = succ[second]
+                if second > first and onward then
+                    -- Walk the smaller side: what the second makes something of, or what feeds the first.
+                    for third in pairs(back) do
+                        st.steps = st.steps + 1
+                        if st.steps > budget then break end
+                        if third > first and third ~= second and onward[third] then
+                            local indexes = {first, second, third}
+                            if not inside(indexes) then evaluate(indexes) end
                         end
                     end
                 end
             end
         end
+        st.first = first + 1
+        if pause and pause() then return nil end
     end
-    found.truncated = steps > budget
+    found.truncated = st.steps > budget
     table.sort(found, function(a, b) return a.key < b.key end)
     return found
 end
@@ -356,14 +372,29 @@ end
 -- The loops of the loaded recipes, in the hands, on a surface or at a station (found once; a station loop runs only where a
 -- station stands). A recipe that takes fluid or energy never takes part; one that makes one of many items by a mapper takes part once
 -- for each result it can make (CraftKit.variants); a recipe whose many items cannot be told apart does not.
+-- The search for them runs a few milliseconds a frame (CraftKit.loopMs) and not in one go: on a game with many recipes one go is
+-- a freeze (#264's rule). Until it is done CraftKit.loopsPending() is true and the loops found so far are returned.
+CraftKit.loopMs = 25
+local loopState, loopResumed
+function CraftKit.loopsPending() return CraftKit.loopCache == nil and loopState ~= nil end
+function CraftKit.dropLoopJob() loopState = nil end
+
 function CraftKit.loops()
     if CraftKit.loopCache then return CraftKit.loopCache end
-    local usable = {}
-    for _, rec in ipairs(CraftKit.all(CraftKit.catalog())) do
-        if (rec.free or rec.station) and not rec.skip and not rec.vague and #rec.outputs > 0 then usable[#usable + 1] = rec end
+    if not loopState then
+        local usable = {}
+        for _, rec in ipairs(CraftKit.all(CraftKit.catalog())) do
+            if (rec.free or rec.station) and not rec.skip and not rec.vague and #rec.outputs > 0 then usable[#usable + 1] = rec end
+        end
+        loopState = {usable = usable, found = {}}
     end
-    CraftKit.loopCache = CraftKit.cycles(usable)
-    return CraftKit.loopCache
+    loopResumed = Clock.wallMs()
+    local done = CraftKit.cycles(loopState.usable, {state = loopState, pause = function() return Clock.wallMs() - loopResumed >= CraftKit.loopMs end})
+    if done then
+        CraftKit.loopCache, loopState = done, nil
+        return CraftKit.loopCache
+    end
+    return loopState.found
 end
 
 -- The loops that award a perk (its id: "MetalWelding").
@@ -1395,6 +1426,8 @@ function CraftKit.admit(perk, options, player)
         local ok, reason, at, stationed = false, nil, {}, false
         if options and options.loopsOnly then
             ok = #CraftKit.loopsFor(perk) > 0
+            -- Not remembered: the search for loops is still going, and loops found later would be refused until a reset.
+            if not ok and CraftKit.loopsPending() then return false, "Still looking for loops in the game's recipes." end
         else
             for _, rec in ipairs(CraftKit.catalog().list) do
                 if (rec.perks[perk] or 0) > 0 and not rec.skip then

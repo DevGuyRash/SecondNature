@@ -136,6 +136,43 @@ test("two recipes that give each other's inputs back are a loop, one cycle each"
     assert(loops[1].xp.Carving == 10 and loops[1].ms == (100 + 100) * CraftKit.msPerTime, "XP of a cycle and its time")
 end)
 
+-- #264: finding the loops of a big recipe list may not take one frame. 150 pairs "A<n> x<n> -> y<n>, B<n> y<n> -> x<n>" are 150 loops;
+-- with the clock moving 25 ms a look (the slice is 25 ms) each call does a share of the search, never all of it.
+test("the search for loops is spread over calls, each pausing after its slice, and ends with the same loops as one go", function()
+    local recs = {}
+    for n = 1, 150 do
+        recs[#recs + 1] = rec("A" .. n, {Carving = 10}, {{"x" .. n}}, {{"y" .. n}})
+        recs[#recs + 1] = rec("B" .. n, {}, {{"y" .. n}}, {{"x" .. n}})
+    end
+    local whole = CraftKit.cycles(recs)
+    assert(#whole == 150, #whole)
+    local clock = 0
+    getTimestampMs = function() clock = clock + CraftKit.loopMs; return clock end
+    local catalog = CraftKit.catalog
+    CraftKit.catalog = function() return {list = recs, variants = {}} end
+    CraftKit.reset()
+    local calls = 0
+    local partial = CraftKit.loops()
+    calls = 1
+    assert(CraftKit.loopsPending() and #partial < 150, "the first call stops after its slice with " .. #partial .. " found")
+    local sizes = {#partial}
+    while CraftKit.loopsPending() do
+        local seen = CraftKit.loops()
+        calls = calls + 1
+        assert(#seen >= sizes[#sizes], "loops found are kept")
+        sizes[#sizes + 1] = #seen
+        assert(calls < 1000, "never ends")
+    end
+    local done = CraftKit.loops()
+    assert(done == CraftKit.loopCache and #done == 150 and not CraftKit.loopsPending() and calls > 2, calls)
+    local keysDone, keysWhole = {}, {}
+    for n, loop in ipairs(done) do keysDone[n], keysWhole[n] = loop.key, whole[n].key end
+    assert(table.concat(keysDone, ",") == table.concat(keysWhole, ","), "sorted as the one go is")
+    CraftKit.catalog = catalog
+    getTimestampMs = function() return 0 end
+    CraftKit.reset()
+end)
+
 test("a loop needs some recipe that pays XP; one that pays none is not worth running", function()
     local a = rec("A", {}, {{"x"}}, {{"y"}})
     local b = rec("B", {}, {{"y"}}, {{"x"}})

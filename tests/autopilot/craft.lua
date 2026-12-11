@@ -15,6 +15,20 @@ local Receipt = require "SecondNature/Autopilot/Receipt"
 local Registry = require "SecondNature/Autopilot/Registry"
 local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
 local CraftKit = require "SecondNature/Autopilot/CraftKit"
+local Work = require "SecondNature/Core/Runtime/Work"
+-- The game's frames: the search for loops is a job of the work service, which the game ticks once a frame. Frames pass before the plan
+-- is started or asks; the search ends in the first tick (the clock stands still here).
+local function frames()
+    CraftKit.loops()
+    for _ = 1, 1000 do
+        if not CraftKit.loopsPending() then return end
+        Work.tick(10, 4)
+    end
+    error("the search for loops never ended")
+end
+local asking = {choose = CraftKit.choose, need = CraftKit.need}
+function CraftKit.choose(...) frames(); return asking.choose(...) end
+function CraftKit.need(...) frames(); return asking.need(...) end
 
 Options.practiceCare = function() return false end
 Options.strictRecoveryTier = function() return false end
@@ -122,6 +136,7 @@ local function survivor(levels)
 end
 
 local function start(p, spec, nearby)
+    frames()
     local ok, why = C.start(p, "plan", nearby == true, spec)
     assert(ok, why)
 end

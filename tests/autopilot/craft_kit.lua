@@ -13,6 +13,15 @@ local T = {item = function(kind, properties) local i = properties or {}; i.kind 
 local Chores = require "SecondNature/Autopilot/Chores"
 local CraftKit = require "SecondNature/Autopilot/CraftKit"
 local Chain = require "SecondNature/Autopilot/Chain"
+local Work = require "SecondNature/Core/Runtime/Work"
+-- The game's frames: the search for loops is a job of the work service, which the game ticks once a frame.
+local function settle()
+    for _ = 1, 10000 do
+        if not CraftKit.loopsPending() then return end
+        Work.tick(10, 4)
+    end
+    error("the search for loops never ended")
+end
 getTimestampMs = function() return 0 end
 
 -- A plain recipe record, as CraftKit.read makes them: slots are {types, count, keep, uses}, outputs {type, count}.
@@ -116,6 +125,7 @@ test("loops are made of variants, and a loop's first cycle is judged by what it 
     }
     W.install(T, defs)
     CraftKit.reset()
+    CraftKit.loops(); settle()
     local loops = CraftKit.loops()
     assert(#loops == 1 and loops[1].key == "Mint@Base.Coin+Smelt", keys(loops))
     local loop = loops[1]
@@ -136,39 +146,73 @@ test("two recipes that give each other's inputs back are a loop, one cycle each"
     assert(loops[1].xp.Carving == 10 and loops[1].ms == (100 + 100) * CraftKit.msPerTime, "XP of a cycle and its time")
 end)
 
--- #264: finding the loops of a big recipe list may not take one frame. 150 pairs "A<n> x<n> -> y<n>, B<n> y<n> -> x<n>" are 150 loops;
--- with the clock moving 25 ms a look (the slice is 25 ms) each call does a share of the search, never all of it.
-test("the search for loops is spread over calls, each pausing after its slice, and ends with the same loops as one go", function()
+-- #264: finding the loops of a big recipe list may not take a frame, nor stop when nobody asks. 750 pairs "A<n> x<n> -> y<n>, B<n> y<n> -> x<n>"
+-- are 750 loops among 1500 recipes. The search is a background job of the work service (Core/Runtime/Work), 4 ms a tick of its own clock;
+-- here every read of the clock takes 1 ms, so a frame costs the 4 ms of the slice and the reads the service makes around it (measured: 8,
+-- and 10 in the frame that ends the job and logs it): 10 at most, against the 78 the three callers of the old search spent between them.
+-- A caller that asks takes only its own look at the clock: the search was started and nothing ran.
+local function pairsOf(count)
     local recs = {}
-    for n = 1, 150 do
+    for n = 1, count do
         recs[#recs + 1] = rec("A" .. n, {Carving = 10}, {{"x" .. n}}, {{"y" .. n}})
         recs[#recs + 1] = rec("B" .. n, {}, {{"y" .. n}}, {{"x" .. n}})
     end
+    return recs
+end
+test("the search for loops takes one small slice a frame however many ask in it, goes on by itself every frame, and ends with the same loops as one go", function()
+    local recs = pairsOf(750)
     local whole = CraftKit.cycles(recs)
-    assert(#whole == 150, #whole)
+    assert(#whole == 750, #whole)
     local clock = 0
-    getTimestampMs = function() clock = clock + CraftKit.loopMs; return clock end
-    local catalog = CraftKit.catalog
+    getTimestampMs = function() clock = clock + 1; return clock end
+    local catalog, cycles = CraftKit.catalog, CraftKit.cycles
     CraftKit.catalog = function() return {list = recs, variants = {}} end
-    CraftKit.reset()
     local calls = 0
-    local partial = CraftKit.loops()
-    calls = 1
-    assert(CraftKit.loopsPending() and #partial < 150, "the first call stops after its slice with " .. #partial .. " found")
-    local sizes = {#partial}
-    while CraftKit.loopsPending() do
-        local seen = CraftKit.loops()
-        calls = calls + 1
-        assert(#seen >= sizes[#sizes], "loops found are kept")
-        sizes[#sizes + 1] = #seen
-        assert(calls < 1000, "never ends")
+    CraftKit.cycles = function(...) calls = calls + 1; return cycles(...) end
+    CraftKit.reset()
+    local frames, quiet = 0, 0
+    while true do
+        -- Three plans ask for the loops of the perk in the frame; none of them may spend more than the look at the clock it takes.
+        local began, before = clock, calls
+        for _ = 1, 3 do CraftKit.loopsFor("Carving") end
+        assert(clock - began <= 3 and calls == before, "asking spent " .. (clock - began) .. " ms and ran " .. (calls - before) .. " steps of the search")
+        began = clock
+        Work.endFrame()
+        Work.tick(10, 4)
+        frames = frames + 1
+        assert(clock - began <= 10, "frame " .. frames .. " spent " .. (clock - began) .. " ms on the search")
+        if not CraftKit.loopsPending() then break end
+        if calls == before then quiet = quiet + 1 end
+        assert(frames < 2000, "the search never ends")
     end
+    -- 2 x 23 unit checks of the graph (64 recipes each) and 2 x 1500 recipes of the walk, 16 units a step: over 190 steps, a few a frame.
+    assert(frames > 20 and quiet <= 1, "the search took " .. frames .. " frames, " .. quiet .. " of them with no step")
     local done = CraftKit.loops()
-    assert(done == CraftKit.loopCache and #done == 150 and not CraftKit.loopsPending() and calls > 2, calls)
-    local keysDone, keysWhole = {}, {}
-    for n, loop in ipairs(done) do keysDone[n], keysWhole[n] = loop.key, whole[n].key end
-    assert(table.concat(keysDone, ",") == table.concat(keysWhole, ","), "sorted as the one go is")
-    CraftKit.catalog = catalog
+    assert(done == CraftKit.loopCache and #done == 750 and not CraftKit.loopsPending(), #done)
+    for n, loop in ipairs(done) do assert(loop.key == whole[n].key, "sorted as the one go is: " .. loop.key .. " " .. whole[n].key) end
+    CraftKit.catalog, CraftKit.cycles = catalog, cycles
+    getTimestampMs = function() return 0 end
+    CraftKit.reset()
+end)
+
+test("the graph of recipes is built in the search's slices, not whole before the first look at the clock", function()
+    local recs = pairsOf(750)
+    local clock = 0
+    getTimestampMs = function() clock = clock + 1; return clock end
+    local catalog, cycles = CraftKit.catalog, CraftKit.cycles
+    CraftKit.catalog = function() return {list = recs, variants = {}} end
+    local built
+    CraftKit.cycles = function(list, options)
+        local result = cycles(list, options)
+        if built == nil then built = options.state.succ ~= nil end
+        return result
+    end
+    CraftKit.reset()
+    CraftKit.loops()
+    for _ = 1, 3 do Work.endFrame(); Work.tick(10, 4) end
+    -- The first step of the search is 16 checks of 64 recipes: 1024 of the 1500 recipes of the first of the graph's two walks.
+    assert(built == false, "the first step built the whole graph")
+    CraftKit.catalog, CraftKit.cycles = catalog, cycles
     getTimestampMs = function() return 0 end
     CraftKit.reset()
 end)
@@ -255,6 +299,7 @@ test("loops are found among the loaded recipes, for any perk they award, and set
     }
     W.install(T, defs)
     CraftKit.reset()
+    CraftKit.loops(); settle()
     local loops = CraftKit.loopsFor("MetalWelding")
     assert(#loops == 1 and loops[1].key == "Join+Split" and loops[1].uses == 4 and loops[1].xp.MetalWelding == 50, keys(loops))
     assert(#CraftKit.loopsFor("Smithing") == 0, "a recipe that needs a furnace takes no part")

@@ -6091,9 +6091,11 @@ function Controller.update(player)
             local pain = not state.contextVisible and painAvailable(player, state, now)
             local lifestyle = not state.contextVisible and lifestyleReady(player,state,now)
             local reason=urgent and "critical-food-or-water" or drinking and "water" or eating and "food"
-                -- A meditation tier goal at or above the hunger effect's tier is already the relief: breaking off
-                -- for a hunger course here flapped care and practice every tick and never built a tier.
-                or not (state.tierGoal and state.tierGoal.kind=="meditation" and state.tierGoal.target>=2)
+                -- A meditation tier goal is the practice a hunger course would be, whatever its target: care inside a goal
+                -- does not start that course (the goal's own practice resumes), so breaking off for it flapped care and
+                -- practice every tick and never built a tier. Food at hand and critical hunger still break it off (above);
+                -- once the goal ends, the ordinary flow offers the course.
+                or not (state.tierGoal and state.tierGoal.kind=="meditation")
                     and Needs.pressing(player,"food") and Controller.firstHungerCourse(player,state) and "hunger-care"
                 or pain and "painkillers-available" or reading and "boredom-reading" or lifestyle and "lifestyle-care"
                 or (sleepAdmitted(bedtime) and (not state.recovery or Recovery.permit(player,state,"sleep",now))) and "sleep" or (meditation >= 10 and not state.backgroundPractice

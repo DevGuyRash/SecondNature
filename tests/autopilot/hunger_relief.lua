@@ -403,3 +403,42 @@ for _,mode in ipairs({"yoga","both"}) do
     C.stop(p)
 end
 print("PASS a Yoga session is not broken off by hunger care every tick")
+
+-- Review of that fix: the guard covered only a goal of the second tier or more. "Meditate to" the first tier (Mindfulness), rank 6 or
+-- more, the second hunger moodle and no food broke the goal off for a hunger course 40 times in 80 ticks (a tick is 250 ms, so one in
+-- two): care inside a goal does not start that course, so each break only handed the next tick back to the goal. Counted by hand: with
+-- no food nothing can end the goal's meditation but the goal, so 0 breaks.
+for _,rank in ipairs({6,10}) do
+    local p=new(rank,.3); p.hungerMoodle=2
+    local ok,why=C.start(p,"meditateTo",false,1); assert(ok,why)
+    local breaks,last=0,nil
+    for _=1,80 do
+        step(p)
+        local a=head(p); if a and a.Type~="Meditation" then a:perform() end
+        local ph=C.status(p).phase
+        if ph=="care" and last~="care" then breaks=breaks+1 end
+        last=ph
+    end
+    assert(breaks==0,"rank "..rank..": a first-tier goal broke off for hunger care "..breaks.." times in 80 ticks")
+    assert(C.status(p).phase=="meditation" and count(p,"eat")==0)
+    C.stop(p)
+end
+print("PASS meditating toward the first tier is not broken off by hunger care every tick")
+
+-- The same goal still gives way to food: with a meal at hand and the second moodle, or at the critical moodle with a meal at hand,
+-- the goal breaks off once and the character eats (hunger .3 less the meal's .8 reaches 0).
+for _,critical in ipairs({false,true}) do
+    local p=new(6,.3,critical); if not critical then p.hungerMoodle=2 end
+    meal(p)
+    local ok,why=C.start(p,"meditateTo",false,1); assert(ok,why)
+    local ate=false
+    for _=1,40 do
+        step(p)
+        local a=head(p)
+        if a and a.Type=="eat" then ate=true; break end
+        if a and a.Type~="Meditation" then a:perform() end
+    end
+    assert(ate,(critical and "critical" or "second moodle")..": a goal of the first tier did not give way to food in reach: "..C.status(p).message)
+    C.stop(p)
+end
+print("PASS a first-tier goal still gives way to food in reach, at the second moodle and the critical one")

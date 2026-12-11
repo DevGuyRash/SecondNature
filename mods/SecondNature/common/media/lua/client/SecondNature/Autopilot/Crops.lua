@@ -130,10 +130,10 @@ function Crops.scan(player, origin)
         local floors = {}
         for _, z in ipairs(Roam.floors(origin)) do floors[z] = true end
         for index = 1, Num.of(Safe.call(sys, "getLuaObjectCount"), 0) do
-            local ok, listed = pcall(function() return sys:getLuaObjectByIndex(index) end)
-            local x = ok and listed and Num.of(listed.x)
-            local y = ok and listed and Num.of(listed.y)
-            local z = ok and listed and Num.of(listed.z)
+            local listed = Safe.call(sys, "getLuaObjectByIndex", index)
+            local x = listed and Num.of(listed.x)
+            local y = listed and Num.of(listed.y)
+            local z = listed and Num.of(listed.z)
             if x and y and z and floors[z] then
                 local inside, tiles = Roam.reach(origin, x, y)
                 local square = inside and cell:getGridSquare(x, y, z)

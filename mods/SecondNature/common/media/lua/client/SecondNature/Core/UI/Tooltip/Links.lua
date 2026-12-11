@@ -4,11 +4,12 @@
 -- mounts on (MountOn, the list WeaponPart.canAttach checks). Modded items are
 -- in the same scripts, so they are linked the same way.
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Links = {}
 
 local index = nil
 
-local function has(object, method) return object ~= nil and type(object) ~= "string" and object[method] ~= nil end
+local has = Safe.has
 
 local function ammoKey(source)
     local ammo = has(source, "getAmmoType") and source:getAmmoType() or nil

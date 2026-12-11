@@ -6,7 +6,7 @@ Routing.__index = Routing
 
 local WALK_SPEED, FLOOR_SECONDS, CELL_SIZE, MAX_ROUTES = 1.4, 8, 4, 256
 
-local function finite(value) return Num.finite(value, -math.huge, math.huge) end
+local function finite(value) return Num.number(value) end
 
 local function point(value)
     return type(value) == "table" and finite(value.x) and finite(value.y) and finite(value.z)
@@ -33,7 +33,7 @@ function Routing:estimate(from, to)
     local first, last = cell(from), cell(to)
     local previous = first ~= last and self.routes[first .. ">" .. last]
     if previous then
-        return previous.seconds * math.max(0.5, math.min(2, estimate / previous.direct)), "observed"
+        return previous.seconds * Num.clamp(estimate / previous.direct, 0.5, 2), "observed"
     end
     return estimate, "estimated"
 end

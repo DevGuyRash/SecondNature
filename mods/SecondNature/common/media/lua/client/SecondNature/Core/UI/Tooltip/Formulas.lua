@@ -4,17 +4,17 @@
 -- card says what to expect on average.
 local Links = require "SecondNature/Core/UI/Tooltip/Links"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local Text = require "SecondNature/Core/Lang/Text"
 local F = {}
 
-local function has(object, method) return object ~= nil and type(object) ~= "string" and type(object) ~= "number" and object[method] ~= nil end
+local has = Safe.has
 local function call(object, method, ...)
     if not has(object, method) then return nil end
     return object[method](object, ...)
 end
-local function number(value)
-    if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then return nil end
-    return value
-end
+local function number(value) return Num.number(value) and value or nil end -- any size: an item may report a weight past the save-data bound
 -- Every percentage the card writes: whole from 10%, up to two places under it, never a signed zero.
 function F.percentText(value)
     local size = math.abs(value)
@@ -22,13 +22,13 @@ function F.percentText(value)
     if size >= 10 then
         text = tostring(math.floor(size + 0.5))
     else
-        text = (string.format("%.2f", size):gsub("(%.%d-)0+$", "%1"):gsub("%.$", ""))
+        text = Text.decimal(size)
     end
     if value < 0 and text ~= "0" then text = "-" .. text end
     return text .. "%"
 end
-local function clamp(value, low, high) return math.max(low, math.min(high, value)) end
-F.call, F.number, F.clamp = call, number, clamp
+local clamp = Num.clamp
+F.has, F.call, F.number, F.clamp = has, call, number, clamp
 
 local function fullType(item) return call(item, "getFullType") end
 -- The game's lookup throws, and logs the error even when caught, for a type
@@ -850,7 +850,7 @@ function F.damage(item)
 end
 function F.damageText(value, item)
     local low, high = get(item, "getMinDamage"), get(item, "getMaxDamage")
-    local function short(v) return (string.format("%.2f", v):gsub("%.?0+$", "")) end
+    local function short(v) return Text.decimal(v) end
     if low and high and math.abs(high - low) > 0.005 then return short(low) .. "-" .. short(high) end
     return short(value)
 end

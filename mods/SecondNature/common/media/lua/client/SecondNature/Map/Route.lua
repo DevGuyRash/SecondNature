@@ -214,7 +214,7 @@ end
 local function startHeading()
     if not (Route.env.heading and Route.env.driving()) then return nil end
     local dx, dy = Route.env.heading()
-    if type(dx) ~= "number" or type(dy) ~= "number" or not (math.abs(dx) < math.huge and math.abs(dy) < math.huge) or (dx == 0 and dy == 0) then return nil end
+    if not Num.number(dx) or not Num.number(dy) or (dx == 0 and dy == 0) then return nil end
     -- 0 to 359 written out: Kahlua's % keeps the sign of the left side, so -90 % 360 would stay -90.
     local deg = math.floor(math.atan2(dy, dx) * 180 / math.pi + 0.5)
     deg = deg - 360 * math.floor(deg / 360)
@@ -227,7 +227,7 @@ end
 local function searchOptions(opts, incoming, keptEnd)
     if not opts.turnActive then return opts end
     local out = {}
-    for k, v in pairs(opts) do out[k] = v end
+    Tables.assign(out, opts)
     out.incoming, out.keptEnd = incoming, keptEnd or nil
     return out
 end
@@ -1000,7 +1000,7 @@ function Route.preview(change, done, serial, how)
         local reuse = same[input.sig]
         if reuse then
             local l = {}
-            for k, v in pairs(reuse) do l[k] = v end
+            Tables.assign(l, reuse)
             -- The copy's own stop and road choices, so ticking a road off marks the plan's.
             l.stop, l.vias, l.missing = input.stop, input.choices, input.missing
             p.legs[i], i = l, i + 1
@@ -1211,7 +1211,7 @@ rawApproachJob = function(input, opts, old, j, joinLength)
             return false
         end
         local leg = {}
-        for k, v in pairs(old) do leg[k] = v end
+        Tables.assign(leg, old)
         local pts, length = {}, 0
         for i = 1, j * 2 do pts[i] = old.pts[i] end
         for i = 2, j do length = length + Geom.dist(pts[i * 2 - 3], pts[i * 2 - 2], pts[i * 2 - 1], pts[i * 2]) end
@@ -1352,7 +1352,7 @@ rawEntryJob = function(input, opts, old, span)
         local spans = {}
         for i, v in ipairs(old.viaSpans) do spans[i] = i < span.k and v or { v[1] + delta, v[2] + delta } end
         local leg = {}
-        for k, v in pairs(old) do leg[k] = v end
+        Tables.assign(leg, old)
         leg.pts, leg.roads, leg.edges, leg.firstDriven, leg.driven, leg.viaSpans, leg.length = pts, roads, edges, first, driven, spans, length
         leg.uturn = (old.uturn or found.uturn) or nil
         if span.k == 1 then leg.startGap = found.startGap end
@@ -1470,7 +1470,7 @@ function Route.previewBestVia(edge, how, done)
     end
     local real = Route.plan
     local rules = {}
-    for k2, v in pairs(real) do rules[k2] = v end
+    Tables.assign(rules, real)
     rules.avoid, rules.prefer = notThis(real.avoid), notThis(real.prefer)
     Route.plan = rules
     local okOpts, opts, bad = pcall(options)
@@ -1582,7 +1582,7 @@ function Route.previewBestVia(edge, how, done)
             end
             item.at = item.at + 1
             local again = {}
-            for k, v in pairs(nextItem.base) do again[k] = v end
+            Tables.assign(again, nextItem.base)
             arriving(again, arrival)
             item.phase = "next"
             step, out = legJob(again, opts)
@@ -1892,6 +1892,8 @@ function Route.orderJob(stops, here)
     local out = {}
     local done, rest = {}, {}
     for _, s in ipairs(stops) do if s.done then done[#done + 1] = s else rest[#rest + 1] = s end end
+    -- The one hot distance left inline: tests/map/scale.lua counts this setup's instructions, and Geom.hypot's call adds 11% to it
+    -- (busiest step at 400 stops 20474 against 18474), which breaks its 1.35 bound. It is Geom.hypot's body, listed in verify's ssot-source.
     local sqrt, memo = math.sqrt, {}
     local function between(a, b)
         local row = memo[a]
@@ -2626,7 +2628,7 @@ function Route.along(x, y)
     local function boxDist(list, b)
         local dx = math.max(list[b + 2] - x, 0, x - list[b + 4])
         local dy = math.max(list[b + 3] - y, 0, y - list[b + 5])
-        return math.sqrt(dx * dx + dy * dy)
+        return Geom.hypot(dx, dy)
     end
     local function measure(pts, first)
         local last = math.min(first + CHUNK - 1, #pts / 2 - 1)

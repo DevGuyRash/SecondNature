@@ -4,6 +4,7 @@
 -- bars, chevrons, arrows, handles; the frames themselves are the core HUD's). Rounded shapes are cut from two textures, a disc
 -- and a ring (tools/hud_textures.py), so any size stays smooth.
 local Theme = require "SecondNature/Core/UI/Theme"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Style = {}
 
@@ -58,7 +59,7 @@ Style.ramps = {
 -- rather than a smooth blend.
 function Style.rampInto(out, ramp, s, steps)
     ramp = Style.ramps[ramp] or ramp or Style.ramps.standard
-    s = math.max(0, math.min(1, s or 0))
+    s = Num.clamp(s or 0, 0, 1)
     if steps then s = math.min(1, math.floor(s * 4 + 1e-6) / 4) end
     local low, high = ramp[1], ramp[#ramp]
     for index = 2, #ramp do

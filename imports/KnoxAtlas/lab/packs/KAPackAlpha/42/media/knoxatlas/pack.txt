@@ -1,5 +1,0 @@
-{"pack":1,"providerId":"alpha","name":"Alpha Atlas","lineageId":"alpha-survey","version":2,"license":"CC-BY-4.0","attribution":"Surveyed by the Alpha test team","domains":["places","loot"],"builds":["42"],"maps":["Muldraugh, KY"],"updated":"2026-11-20","schema":1,"access":"test fixture written for KnoxAtlas, not real data","retention":30}
-{"id":"a1","name":"Lookout Tree","x":10850,"y":10150,"z":0,"cat":"landmark","key":"demo-lookout"}
-{"id":"a2","name":"Quiet Pond","x":10880,"y":10120,"cat":"water"}
-{"id":"a3","name":"Old Shed","x":10810,"y":10170,"z":0,"cat":"shelter"}
-{"end":3}

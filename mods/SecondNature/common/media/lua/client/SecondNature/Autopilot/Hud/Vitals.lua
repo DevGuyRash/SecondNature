@@ -17,6 +17,7 @@ local Safe = require "SecondNature/Core/Lang/Safe"
 local Clock = require "SecondNature/Autopilot/Clock"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Look = require "SecondNature/Autopilot/Look"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Vitals = {}
 Vitals.__index = Vitals
@@ -405,7 +406,7 @@ end
 -- again while the grip is dragged.
 function Vitals:refresh(ui)
     self.ui, self.line, self.font, self.skin = ui, ui.line, ui.font, HudSettings.look(self.playerNum)
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     local rate = tonumber(HudSettings.get(self.playerNum, "rate")) or 250
     if now < self.nextRefresh and self.revision == HudSettings.revision then
         -- Being resized: lay out again from the new size, the stats not read again.
@@ -435,7 +436,7 @@ function Vitals:drawBar(row, color, alpha)
             local sx = x + math.floor(w * seg[1] + 0.5) + (seg[1] > 0 and 1 or 0)
             local sw = math.floor(w * seg[2] + 0.5) - math.floor(w * seg[1] + 0.5) - (seg[1] > 0 and 1 or 0) - (seg[2] < 1 and 1 or 0)
             Style.box(ui, sx, y, sw, h, 2, track.a, track)
-            local filled = math.max(0, math.min(1, (row.fraction - seg[1]) / (seg[2] - seg[1])))
+            local filled = Num.clamp((row.fraction - seg[1]) / (seg[2] - seg[1]), 0, 1)
             if filled > 0 then Style.box(ui, sx, y, sw * filled, h, 2, alpha, color) end
         end
         return

@@ -17,6 +17,7 @@
 -- comes off anyway is picked straight back up and placed. Once the job ends
 -- the bags go back on, the kept ones too (Lifestyle leaves them off).
 local Facts = require "SecondNature/Autopilot/WellnessFacts"
+local Name = require "SecondNature/Core/Items/Name"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local MoodleClock = require "SecondNature/Autopilot/MoodleClock"
@@ -454,7 +455,7 @@ function BagPark.settle(player, receipt)
                 entry.at = {x = square:getX(), y = square:getY(), z = square:getZ()}
                 -- Said once for each bag, so the player knows it is down and where.
                 receipt.placed = receipt.placed or {}
-                receipt.placed[#receipt.placed + 1] = {name = item and item.getDisplayName and item:getDisplayName() or "bag", at = where(square), z = square:getZ()}
+                receipt.placed[#receipt.placed + 1] = {name = Name.of(item, "bag"), at = where(square), z = square:getZ()}
                 BagPark.save(player, receipt)
             elseif world then
                 -- Dropped, not placed: back into the inventory, then placed.

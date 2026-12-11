@@ -191,7 +191,7 @@ local function packChange(change)
     for _, f in ipairs(CHANGE_MAPS) do if type(change[f]) == "table" then any = true end end
     if not any then return change end
     local out = {}
-    for k, v in pairs(change) do out[k] = v end
+    Tables.assign(out, change)
     for _, f in ipairs(CHANGE_MAPS) do
         if type(change[f]) == "table" then out[f] = Counts.packCounts(change[f]) or change[f] end
     end
@@ -205,7 +205,7 @@ function Memory.changeOf(record)
     for _, f in ipairs(CHANGE_MAPS) do if type(change[f]) == "string" then any = true end end
     if not any then return change end
     local out = {}
-    for k, v in pairs(change) do out[k] = v end
+    Tables.assign(out, change)
     for _, f in ipairs(CHANGE_MAPS) do
         if type(change[f]) == "string" then out[f] = Counts.unpackCounts(change[f]) end
     end
@@ -829,7 +829,7 @@ stored = function(record)
         return row
     end
     local row = {}
-    for k, v in pairs(record) do row[k] = v end
+    Tables.assign(row, record)
     if held then
         if held == "" then row.held, row.items = nil, {} else row.held = string.sub(held, 2, -2) end
     else
@@ -1388,7 +1388,7 @@ function Memory.tidyJob()
                 for _, record in pairs(Memory.cells[key] or {}) do
                     -- (An hour that is not a number, or not a finite one, cannot be put on a day: that container is not let go.)
                     local at = record.at
-                    if loose(record) and type(at) == "number" and at == at and at > -math.huge and at < math.huge then
+                    if loose(record) and Num.number(at) then
                         local day = math.floor(record.at / 24)
                         local list = byDay[day]
                         if not list then list = {} byDay[day] = list end

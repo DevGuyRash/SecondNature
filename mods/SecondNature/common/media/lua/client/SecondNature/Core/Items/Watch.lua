@@ -20,6 +20,7 @@
 --                                                  full inventory cannot take
 local Log = require "SecondNature/Core/Runtime/Log"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Places = require "SecondNature/Core/World/Places"
 
 local log = Log.module("core")
 
@@ -76,7 +77,7 @@ end
 
 -- Calls visit(item, square) for the items lying on and around the player's tile.
 function Watch.eachNearby(player, visit)
-    local here, cell = Safe.call(player, "getCurrentSquare") or Safe.call(player, "getSquare"), getCell and getCell()
+    local here, cell = Places.standing(player), getCell and getCell()
     if not here or not cell then return nil end
     local x, y, z = here:getX(), here:getY(), here:getZ()
     for dx = -1, 1 do
@@ -207,7 +208,7 @@ function Watch.made(character, before, matches, where)
         eachCarried(character:getInventory(), consider)
         if where ~= "carried" then
             -- The game drops what a full inventory cannot take on the character's own tile.
-            local here = Safe.call(character, "getCurrentSquare") or Safe.call(character, "getSquare")
+            local here = Places.standing(character)
             local cell = here and getCell and getCell()
             if cell and cell:getGridSquare(here:getX(), here:getY(), here:getZ()) == here then eachOnSquare(here, consider) end
         end

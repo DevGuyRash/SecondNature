@@ -184,3 +184,10 @@ while not step() do calls = calls + 1 check(calls < 5000, "ends") end
 getTimestampMs = realNow
 check(out.ok, "sliced comparison ok: " .. tostring(out.error))
 eq(#lines(file("native/yield", "a")), 202, "nothing appended twice")
+
+-- A path over 256 characters: the game's writer makes every parent folder, and a new session reads the value back.
+local longPath = "native/world/" .. string.rep("a", 96) .. "/" .. string.rep("b", 96) .. "/" .. string.rep("c", 96)
+check(#file(longPath, "a") > 256, "the fixture exceeds a 256-character total path")
+check(Store.save(longPath, { labels = { "native:Food", "native:Tool" } }), "a long path saves")
+Store = fresh()
+eq(Store.load(longPath).labels[2], "native:Tool", "and reopens in a new session")

@@ -22,6 +22,7 @@ local Clock = require "SecondNature/Autopilot/Clock"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Style = require "SecondNature/Autopilot/Hud/Style"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 local colors = Theme.colors
 
 local Body = {}
@@ -159,7 +160,7 @@ end
 -- dragged, or when a setting changed.
 function Body:refresh(ui)
     self.ui, self.line, self.font, self.skin = ui, ui.line, ui.font, HudSettings.look(self.playerNum)
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     if now < self.nextRefresh and self.revision == HudSettings.revision and self.titleH == ui.titleH then
         if self.sizeDirty then
             self.sizeDirty = nil
@@ -299,7 +300,7 @@ function Body:render()
     local muted = theme.muted
     if base and ds.fill > 0 then ui:drawTextureScaled(base, fx, fy, fw, fh, ds.fill, muted.r, muted.g, muted.b) end
     local hovered = (ui:isMouseOver() and not ui.press and not ui.passing) and self:partAt(ui:getMouseX(), ui:getMouseY()) or nil
-    local pulse = 0.5 + 0.5 * math.sin(getTimestampMs() / Body.pulseMs * 2 * math.pi)
+    local pulse = 0.5 + 0.5 * math.sin(Clock.wallMs() / Body.pulseMs * 2 * math.pi)
     for _, item in ipairs(self.tinted) do
         local tex, wound, c = texture(figure, item.name), item.wound, item.color
         if tex then
@@ -322,7 +323,7 @@ function Body:render()
     if bar then
         local track, c = theme.track, self.healthColor
         Style.pill(ui, bar.x, bar.y, bar.w, bar.h, track.a, track)
-        Style.pill(ui, bar.x, bar.y, bar.w * math.max(0, math.min(1, self.health / 100)), bar.h, 1, c)
+        Style.pill(ui, bar.x, bar.y, bar.w * Num.clamp(self.health / 100, 0, 1), bar.h, 1, c)
         Style.text(ui, self.healthText, bar.textX, bar.textY, self.healthFine and theme.text or c, 0.95, font, "right", look.shadow)
     end
     local y = self.othersY
@@ -452,7 +453,7 @@ local function stateOf(character) return Body.stateOf(character) end
 function Body.piece()
     return {
         title = "BODY", home = {70, 120}, dock = "autopilot.vitals|right",
-        wanted = function(character, frame) return stateOf(character):wanted(getTimestampMs(), frame) end,
+        wanted = function(character, frame) return stateOf(character):wanted(Clock.wallMs(), frame) end,
         look = function(character) return hud().look(character:getPlayerNum()) end,
         size = function(frame, character)
             local state = stateOf(character)

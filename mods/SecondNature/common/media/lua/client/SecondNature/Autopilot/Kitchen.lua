@@ -2,6 +2,9 @@
 -- on a powered stove, takes it out once cooked, and turns the stove off. It
 -- never leaves a burner it lit unattended: the stove and the dish are written
 -- down in the survivor's modData until both are dealt with.
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Name = require "SecondNature/Core/Items/Name"
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
@@ -627,7 +630,7 @@ function Kitchen.duty(player, state, now, walk)
         if held(player, state, stove:getSquare()) then return false end
         local take = all and present or ready
         local first = take[1]
-        local name = first and (first:getDisplayName() .. (#take > 1 and (" and " .. (#take - 1) .. " more") or "")) or "the stove"
+        local name = first and (Name.of(first, "item") .. (#take > 1 and (" and " .. (#take - 1) .. " more") or "")) or "the stove"
         local cooked = first ~= nil
         for _, item in ipairs(take) do cooked = cooked and item:isCooked() and not nearBurning(item) end
         burning = first and nearBurning(first)
@@ -643,7 +646,7 @@ function Kitchen.duty(player, state, now, walk)
     entry.stage, entry.tries = "cooking", 0
     local share = math.floor(progress(slowest) * 100)
     state.kitchenNotice = nil
-    local name = slowest:getDisplayName() .. (#present > 1 and (" and " .. (#present - 1) .. " more") or "")
+    local name = Name.of(slowest, "item") .. (#present > 1 and (" and " .. (#present - 1) .. " more") or "")
     -- Stay near the stove; the dishes need taking out on time.
     P.setPhase(state, "kitchen-watch", "Cooking " .. name .. ": " .. share .. "%. Staying near the " .. Kitchen.heatName(stove) .. ".")
     return true
@@ -665,7 +668,7 @@ function Kitchen.urgent(player)
     local stove = stoveAt(entry)
     if not stove then return false end
     local present = dishesIn(stove, entry)
-    local waiting = entry.grace ~= nil and getTimestampMs() < entry.grace
+    local waiting = entry.grace ~= nil and Clock.wallMs() < entry.grace
     if #present == 0 or not canHeat(stove) or not (isOn(stove) or waiting) then return true end
     for _, dish in ipairs(present) do
         if dish:isCooked() or nearBurning(dish) then return true end
@@ -709,10 +712,9 @@ end
 -- ------------------------------------------------------------- making room
 
 local function heldInPlace(item)
-    local ok, equipped = pcall(function() return item:isEquipped() end)
-    if ok and equipped then return true end
-    local okSlot, slot = pcall(function() return item:getAttachedSlot() end)
-    return okSlot and type(slot) == "number" and slot >= 0
+    if Safe.call(item, "isEquipped") then return true end
+    local slot = Safe.call(item, "getAttachedSlot")
+    return type(slot) == "number" and slot >= 0
 end
 
 -- Too much to carry for a dish: set some carried things aside in the nearest
@@ -777,7 +779,7 @@ function Kitchen.makeRoom(player, state, weight, found, keep)
         for _, item in ipairs(chosen) do transfer(player, item, inventory, target) end
     end)
     -- Not picked up again before the dish has had its chance to start.
-    if queued then State.set(player, "SetAside", list); state.reclaimNext = getTimestampMs() + 120000 else state.pending = nil end
+    if queued then State.set(player, "SetAside", list); state.reclaimNext = Clock.wallMs() + 120000 else state.pending = nil end
     return queued
 end
 
@@ -996,7 +998,7 @@ function Kitchen.cook(player, state, now, entry, stove, pool, reason, found)
     local square = object:getSquare()
     local heat = heatOf(object)
     local record = {x = square:getX(), y = square:getY(), z = square:getZ(), heat = heat.kind, item = item:getID(), items = list,
-        name = item:getDisplayName() .. (#list > 1 and (" and " .. (#list - 1) .. " more") or ""), fetched = fetched,
+        name = Name.of(item, "item") .. (#list > 1 and (" and " .. (#list - 1) .. " more") or ""), fetched = fetched,
         tries = 0, stage = "fetching", reason = reason}
     -- Everything to bring: food from the cupboards and, for a fire, wood and a light.
     local fetch, seen = {}, {}
@@ -1117,7 +1119,7 @@ function Kitchen.place(player, state, now, entry, object)
     entry.stage = "starting"
     write(player, entry)
     local square = object:getSquare()
-    local queued = P.ownBatch(player, state, "kitchen", "Cooking " .. (entry.name or item:getDisplayName()) .. " on the " .. Kitchen.heatName(object) .. ".", function()
+    local queued = P.ownBatch(player, state, "kitchen", "Cooking " .. (entry.name or Name.of(item, "item")) .. " on the " .. Kitchen.heatName(object) .. ".", function()
         if not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
         for _, dish in ipairs(carried) do
             local into = transfer(player, dish, dish:getContainer(), container)
@@ -1250,7 +1252,7 @@ function Kitchen.thaw(player, state, now)
     -- minutes; a walk that could not be queued keeps the full wait.
     if held(player, state, Fetch.square(take[1])) then state.thawNext = previous; return false end
     log:event("kitchen.thaw", {"count", #take, "first", Describe.item(take[1].item)}, player)
-    local queued = P.ownBatch(player, state, "kitchen", "Taking " .. take[1].item:getDisplayName() .. " out of the freezer to thaw.", function()
+    local queued = P.ownBatch(player, state, "kitchen", "Taking " .. Name.of(take[1].item, "item") .. " out of the freezer to thaw.", function()
         local square = Fetch.square(take[1])
         if square and not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
         for _, entry in ipairs(take) do Fetch.queue(player, entry) end
@@ -1332,7 +1334,7 @@ function Kitchen.watchdog(player, now)
     if stove and not isOn(stove) then return end
     local dish = dishIn(stove, entry)
     local heatName = stove and Kitchen.heatName(stove) or "stove"
-    local detail = dish and nearBurning(dish) and (dish:getDisplayName() .. " is about to burn on the " .. heatName .. ".")
+    local detail = dish and nearBurning(dish) and (Name.of(dish, "item") .. " is about to burn on the " .. heatName .. ".")
         or ("The " .. heatName .. " is on" .. (entry.name and (" with " .. entry.name .. " inside") or "") .. " and nothing is watching it.")
     warned[player] = now
     log:headline("kitchen.unwatched", {"detail", detail}, player)
@@ -1341,7 +1343,7 @@ end
 
 function Kitchen.install()
     Hooks.on("autopilot", "EveryOneMinute", function()
-        local now = getTimestampMs()
+        local now = Clock.wallMs()
         for index = 0, getNumActivePlayers() - 1 do
             local player = getSpecificPlayer(index)
             if player then pcall(Kitchen.watchdog, player, now) end
@@ -1435,7 +1437,7 @@ function Kitchen.summary(player, now)
             local out = {dishes = {}, crafts = {}, more = math.max(0, #each - 6), moreCrafts = 0, at = now}
             for index, plan in ipairs(each) do
                 if index > 6 then break end
-                out.dishes[#out.dishes + 1] = {name = Dish.title(plan.def), base = plan.base.item:getDisplayName(), count = plan.real,
+                out.dishes[#out.dishes + 1] = {name = Dish.title(plan.def), base = Name.of(plan.base.item, "item"), count = plan.real,
                     heat = plan.heat and Kitchen.heatName(plan.heat.object) or nil}
             end
             if #each == 0 then
@@ -1483,7 +1485,7 @@ function Kitchen.status(player, state)
     for _, dish in ipairs(present) do
         if not slowest or progress(dish) < progress(slowest) then slowest = dish end
     end
-    local name = slowest and (slowest:getDisplayName() .. (#present > 1 and (" and " .. (#present - 1) .. " more") or "")) or entry.name
+    local name = slowest and (Name.of(slowest, "item") .. (#present > 1 and (" and " .. (#present - 1) .. " more") or "")) or entry.name
     return {dish = name, progress = slowest and progress(slowest) or nil, notice = notice,
         on = stove and isOn(stove) and canHeat(stove) or nil}
 end

@@ -164,10 +164,10 @@ local function moveClass()
         local tx, ty = goal:getX() + 0.5, goal:getY() + 0.5
         if homing then tx, ty = self.home.x, self.home.y end
         local dx, dy = tx - player:getX(), ty - player:getY()
-        local distance = math.sqrt(dx * dx + dy * dy)
+        local distance2 = Geom.hypot2(dx, dy) -- only compared with a limit, so squared
         if homing then
-            if distance < 0.4 then self:forceComplete() return end
-        elseif distance < Movement.turn[self.want] then
+            if distance2 < 0.4 * 0.4 then self:forceComplete() return end
+        elseif distance2 < Movement.turn[self.want] ^ 2 then
             self.leg = self.leg + 1
             -- Each leg looks at the square it goes to: a fire or a missing floor ends the walk where it stands.
             local nextGoal = self.leg % 2 == 1 and line.b or line.a

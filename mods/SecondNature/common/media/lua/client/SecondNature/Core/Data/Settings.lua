@@ -64,12 +64,6 @@ local overrides = {}
 local protected
 local page
 
-local log
-local function logger()
-    if not log then log = Log.module("core") end
-    return log
-end
-
 local function isInteger(value) return type(value) == "number" and value == math.floor(value) and Num.finite(value) ~= nil end
 
 local function pageOf()
@@ -427,13 +421,13 @@ function Settings.upgrade()
         local step = Settings.steps[from]
         local ok = type(step) == "function" and pcall(step, old, api)
         if not ok then
-            logger():warn("settings.upgrade.failed", { from = from })
+            Log.module("core"):warn("settings.upgrade.failed", { from = from })
             return false
         end
     end
     if not Settings.save() then return false end
     if Store.save("settings-version", { version = Settings.VERSION }) ~= true then return false end
-    logger():event("settings.upgraded", { from = version, to = Settings.VERSION })
+    Log.module("core"):event("settings.upgraded", { from = version, to = Settings.VERSION })
     return true
 end
 
@@ -454,7 +448,7 @@ function Settings.register(decls)
     local function put(id, spec)
         local entry = declare(id, spec)
         if not entry then
-            logger():warn("settings.skipped", { id = id, kind = tostring(spec.kind) })
+            Log.module("core"):warn("settings.skipped", { id = id, kind = tostring(spec.kind) })
             return nil
         end
         entries[id] = entry

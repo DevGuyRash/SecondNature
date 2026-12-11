@@ -70,4 +70,6 @@ print("PASS core/lang/tables")
 local inner = {1}
 local flat = Tables.shallow({a = inner, b = 2})
 S.check(flat.a == inner and flat.b == 2, "shallow keeps the fields, sharing the tables inside")
+local into = {a = 1, b = 2}
+S.check(Tables.assign(into, {b = 3, c = 4}) == into and into.a == 1 and into.b == 3 and into.c == 4, "assign sets the fields of the second on the first and returns the first")
 S.check(Tables.shallow({}) ~= nil, "shallow of nothing is a new empty table")

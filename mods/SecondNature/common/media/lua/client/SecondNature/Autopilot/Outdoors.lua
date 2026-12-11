@@ -8,6 +8,7 @@
 -- an alarmed car that has never been entered is left alone unless the survivor holds its key (the
 -- game sounds the alarm on opening it, ISOpenVehicleDoor), and a locked one is opened only with its
 -- key (ISUnlockVehicleDoor). Everything reads the game through pcall: a missing value is "not known".
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Danger = require "SecondNature/Core/Safety/Danger"
 local Body = require "SecondNature/Core/Body/Body"
 local Places = require "SecondNature/Core/World/Places"
@@ -188,8 +189,7 @@ end
 function Outdoors.classify(here, source)
     if not here or not source or not Places.at(here) then return nil end
     if Places.together(here, source) then return nil end
-    local room = Safe.call(source, "getRoom")
-    if not (room and Safe.call(room, "getRoomDef")) then return "yard" end
+    if not Places.roomDef(source) then return "yard" end
     if not Outdoors.settings().buildings then return "forbidden" end
     return "building"
 end
@@ -197,8 +197,7 @@ end
 -- Whether the building a remembered stop is in is one of those near the survivor's doors at the distance set now.
 function Outdoors.buildingQualifies(player, here, source)
     local scope = Places.scope(here, Outdoors.placeSettings())
-    local room = Safe.call(source, "getRoom")
-    local def = room and Safe.call(room, "getRoomDef")
+    local def = Places.roomDef(source)
     if not scope or not def then return false end
     for _, near in ipairs(Places.neighbours(scope, Outdoors.settings().buildingDistance, Outdoors.placeSettings(), nil, Outdoors.keyCheck(player))) do
         if near.scope.byDef[def] then return true end
@@ -241,8 +240,7 @@ function Outdoors.vehiclesByDoors(player, scope, distance, area)
         return door ~= nil and away <= distance and tile:getZ() == door.z
     end
     local found = Vehicles.near(function(vehicle, square)
-        local room = Safe.call(square, "getRoom")
-        local def = room and Safe.call(room, "getRoomDef")
+        local def = Places.roomDef(square)
         if def and place.byDef[def] then return false end
         -- A car well beyond a car's length from the reach is not worth reading the parts of.
         local _, centre = Places.nearestDoor(place, square:getX(), square:getY())
@@ -502,7 +500,7 @@ end
 
 -- The mark of a trip on what it opened: told apart from what an earlier trip left.
 function Outdoors.tagOf(trip)
-    if not trip.tag then trip.tag = tostring(getTimestampMs and getTimestampMs() or 0) .. ":" .. tostring(trip.origin and trip.origin.x or 0) end
+    if not trip.tag then trip.tag = tostring(Clock.wallMs()) .. ":" .. tostring(trip.origin and trip.origin.x or 0) end
     return trip.tag
 end
 
@@ -766,8 +764,7 @@ function Outdoors.overBudget(player, trip)
     if not x or not y or not trip.routeLimit then return false end
     if trip.reachBound and not trip.outsideSeen then
         local sq = Safe.call(player, "getSquare")
-        local room = sq and Safe.call(sq, "getRoom")
-        if sq and not (room and Safe.call(room, "getRoomDef")) then trip.outsideSeen, trip.walkFrom = true, nil end
+        if sq and not Places.roomDef(sq) then trip.outsideSeen, trip.walkFrom = true, nil end
         if not trip.outsideSeen then return false end
     end
     local from = trip.walkFrom
@@ -783,9 +780,7 @@ end
 
 -- Did something follow the survivor in, or is it after them? Chased, one right behind, or close by.
 function Outdoors.followed(player)
-    local stats = Safe.call(player, "getStats")
-    local chasing = Num.of(Safe.call(stats, "getNumChasingZombies")) or 0
-    local close = Num.of(Safe.call(stats, "getNumVeryCloseZombies")) or 0
+    local chasing, close = Danger.counts(player)
     if chasing > 0 then return true, "zombies are after the survivor" end
     if close > 0 then return true, "a zombie is right behind the survivor" end
     if Danger.within(Body.of(player), Outdoors.followTiles) then return true, "a zombie is close to the door" end

@@ -1,6 +1,10 @@
 -- The threat ring: a world-space drawing (it lies on the ground about the survivor), not a HUD piece: Defense's own element,
 -- registered through Hooks (Feature.lua) so a switched-off Defense has none. `Ring.arrows` is the pure geometry.
 require "ISUI/ISUIElement"
+local Num = require "SecondNature/Core/Lang/Num"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local hypot = Geom.hypot -- the core's one implementation, bound once for the hot loops
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Assess = require "SecondNature/Core/Safety/Assess"
 
 local Ring = ISUIElement:derive("DefenseRing")
@@ -248,17 +252,17 @@ function Ring:paint()
     local num = self.playerNum
     local player = getSpecificPlayer(num)
     if not player or #self.arrows == 0 then return end
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     local px, py, pz = player:getX(), player:getY(), player:getZ()
     local ax, ay = self:getAbsoluteX(), self:getAbsoluteY()
     local function at(x, y) return isoToScreenX(num, x, y, pz) - ax, isoToScreenY(num, x, y, pz) - ay end
     local cx, cy = at(px, py)
     -- (A tile's width on screen now, for what is sized on screen: the chevron, the ping, the edge's glow.)
     local ex, ey = at(px + 1, py)
-    local tile = math.sqrt((ex - cx) ^ 2 + (ey - cy) ^ 2)
+    local tile = hypot(ex - cx, ey - cy)
     local function toward(x, y)
         local dx, dy = x - cx, y - cy
-        local d = math.sqrt(dx * dx + dy * dy)
+        local d = hypot(dx, dy)
         if d < 1e-6 then return 0, -1 end
         return dx / d, dy / d
     end
@@ -282,7 +286,7 @@ function Ring:paint()
         local c = look.color
         local mark = look.shape == "mark"
         -- (Nearer is brighter; one about to be at the survivor thicker, and pulsing.)
-        local alpha = Ring.OPACITY * (mark and 0.5 or math.max(0.55, math.min(1, 1.15 - w.nearest / 40)))
+        local alpha = Ring.OPACITY * (mark and 0.5 or Num.clamp(1.15 - w.nearest / 40, 0.55, 1))
         local soon = not mark and (w.activity == "attack" or w.ttc < Ring.SOON)
         if soon then
             alpha = alpha * (0.7 + 0.3 * pulse)
@@ -335,7 +339,7 @@ end
 
 -- Called with the status line: keep this player's ring's arrows current, and show it while there is anything to show.
 function Ring.refresh(ctl, player)
-    local num = tonumber(tostring(player:getPlayerNum()))
+    local num = Num.of(player:getPlayerNum())
     local ring = Ring.rings[num]
     local arrows = {}
     -- (Worked out once for each new look at the world, a think's, not every frame, whether there is a ring yet or not.)
@@ -372,7 +376,7 @@ function Ring.refresh(ctl, player)
     for _, w in ipairs(arrows) do
         local look = Ring.ACTIVITY[w.activity]
         if look.shape ~= "mark" and w.rank > (before[w.sector] or 0) and w.rank >= Ring.ACTIVITY.chase.rank then
-            ring.pings[#ring.pings + 1] = { angle = w.near or w.angle, start = getTimestampMs(), color = look.color }
+            ring.pings[#ring.pings + 1] = { angle = w.near or w.angle, start = Clock.wallMs(), color = look.color }
         end
     end
     ring.arrows, ring.snap, ring.shown = arrows, ctl.snap, ctl.opts and ctl.opts.hud

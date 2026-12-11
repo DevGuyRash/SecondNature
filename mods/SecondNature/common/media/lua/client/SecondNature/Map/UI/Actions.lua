@@ -924,7 +924,7 @@ local function turnChildren()
         elseif id == "strong" then label = t("turns_strong", tostring(costs.turn), tostring(costs.uturn)) end
         rows[#rows + 1] = { id = "turns." .. id, label = label,
             checked = function() local now = Route.planTurns() return now ~= nil and turnLevel(now) == id end,
-            run = function() return editTurns(label, function(turns) for k, v in pairs(costs) do turns[k] = v end end) end }
+            run = function() return editTurns(label, function(turns) Tables.assign(turns, costs) end) end }
     end
     for _, ban in ipairs({ false, true }) do
         local label = ban and t("turnsUturnBan") or t("turnsUturnAllow")

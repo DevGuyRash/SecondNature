@@ -7,14 +7,12 @@ local Capacity = require "SecondNature/Core/Items/Capacity"
 local Recipes = require "SecondNature/Core/Items/Recipes"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Chores = require "SecondNature/Autopilot/Chores"
 
 local Dressings = {policy = {keepLiters = 0.5, spare = 1}}
 
 local function kind(item) return Safe.read(function() return item:getType() end, "") end
-local function fluidOf(item)
-    local world = Safe.read(function() return item:getWorldItem() end)
-    return world and world:getFluidContainer() or Safe.read(function() return item:getFluidContainer() end)
-end
+local fluidOf = Fluids.container
 
 -- What the game's recipes take, read from their scripts once the game has
 -- them: the dressing each uses up (its first item input, the items that can
@@ -112,17 +110,7 @@ local recipes = {wash = "CleanBandage", spirit = "DisinfectRag", boil = "Disinfe
 -- The survivor's own containers: the main inventory and the bags in it,
 -- as deep as first aid looks.
 local function carried(player)
-    local list = {}
-    local function add(container, depth)
-        list[#list + 1] = container
-        local items = container:getItems()
-        for index = 0, items:size() - 1 do
-            local item = items:get(index)
-            if depth < 3 and instanceof(item, "InventoryContainer") then add(item:getInventory(), depth + 1) end
-        end
-    end
-    add(player:getInventory(), 0)
-    return list
+    return Chores.carried(player, 2).containers
 end
 
 -- The game's crafting logic for a recipe, started from one input as its own

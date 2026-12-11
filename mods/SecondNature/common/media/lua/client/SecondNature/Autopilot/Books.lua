@@ -246,7 +246,7 @@ function Books.install()
     Hooks.on("autopilot", "EveryTenMinutes", function()
         for index = 0, 3 do
             local player = Safe.read(function() return getSpecificPlayer(index) end, nil)
-            if player and Safe.read(function() return player:isLocalPlayer() end, false) then pcall(Books.poll, player, getTimestampMs()) end
+            if player and Safe.read(function() return player:isLocalPlayer() end, false) then pcall(Books.poll, player, Clock.wallMs()) end
         end
     end, "books.poll")
 end
@@ -451,7 +451,7 @@ local function whereIs(player, perk, id)
     local near = Safe.read(function() return Supplies.skillBook(player, {priority = {[perk] = 1}, only = true}) end, nil)
     if near then return near.owned and "carried" or "next to you" end
     local best
-    for _, entry in ipairs(Books.known(player, getTimestampMs())[id] or {}) do
+    for _, entry in ipairs(Books.known(player, Clock.wallMs())[id] or {}) do
         if not best or (best.dark and not entry.dark) or (best.dark == entry.dark and math.abs(entry.dz) < math.abs(best.dz)) then best = entry end
     end
     if not best then return nil end
@@ -463,7 +463,7 @@ end
 -- One line about the skill's book, for the Start row and the Now tab: {text, spans, tone}, or nil
 -- when the skill has no book or is at level 10. Kept for a few seconds: the window asks on every refresh.
 function Books.line(player, id)
-    local at = getTimestampMs()
+    local at = Clock.wallMs()
     local cached = lookCache[player] and lookCache[player][id]
     if cached and at >= cached.at and at - cached.at < rowMs then return cached.line end
     local colors = Theme.colors

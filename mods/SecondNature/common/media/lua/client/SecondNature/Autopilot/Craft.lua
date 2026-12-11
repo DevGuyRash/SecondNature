@@ -8,8 +8,10 @@
 -- planner is asked what it would make if the craft's results existed, one or
 -- two crafts ahead (pie dough, then the crust, then the pie).
 local Dish = require "SecondNature/Autopilot/Dish"
+local Name = require "SecondNature/Core/Items/Name"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
+local Chores = require "SecondNature/Autopilot/Chores"
 local Diet = require "SecondNature/Autopilot/Diet"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Fluids = require "SecondNature/Autopilot/Fluids"
@@ -18,6 +20,7 @@ local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Watch = require "SecondNature/Core/Items/Watch"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 -- penalty: what a craft
 -- step must earn over the best dish without it; tries: walks, cuts and checks
@@ -147,13 +150,7 @@ end
 
 -- The survivor's own containers: the main inventory and the bags in it.
 local function carried(player)
-    local inventory = player:getInventory()
-    local list, items = {inventory}, inventory:getItems()
-    for index = 0, items:size() - 1 do
-        local item = items:get(index)
-        if instanceof(item, "InventoryContainer") then list[#list + 1] = item:getInventory() end
-    end
-    return list
+    return Chores.carried(player, 0).containers
 end
 
 -- The game's crafting logic for this recipe with these containers, or nil
@@ -269,7 +266,7 @@ end
 -- or nil when the plan does not use any of them.
 local function trial(player, found, virtual, gone, heatFor, skipped, now)
     local copy = {}
-    for key, value in pairs(found) do copy[key] = value end
+    Tables.assign(copy, found)
     copy.bases, copy.ingredients = without(found.bases, gone), without(found.ingredients, gone)
     for _, entry in ipairs(virtual) do
         if Dish.recipesFor(entry.item) then copy.bases[#copy.bases + 1] = entry end
@@ -447,7 +444,7 @@ function Craft.start(player, state, now, best)
         if not vessel.carried and not Capacity.room(player, inventory, vessel.item) then return false, "room", vessel.item:getActualWeight() end
         local entry = {stage = "craft-fill", craft = option.def.name, vessel = vessel.item:getID(), amount = option.def.fill.amount,
             tap = {x = tapSquare:getX(), y = tapSquare:getY(), z = tapSquare:getZ()}, tries = 0, forDish = true,
-            name = "Filling " .. vessel.item:getDisplayName() .. " with water"}
+            name = "Filling " .. Name.of(vessel.item, "item") .. " with water"}
         state.rejected[vessel.item:getID()] = now + Craft.policy.holdMs
         entry.inputs = {vessel.item:getID()}
         Craft.sources = Craft.sources or {}
@@ -516,7 +513,7 @@ function Craft.step(player, state, now, entry)
         if not vessel then
             local source = sources and sources.entries[1]
             if not source or not Fetch.present(source) then return fail(player, state, now, entry, "vessel-gone") end
-            return P.ownBatch(player, state, "kitchen", "Getting " .. source.item:getDisplayName() .. " to fill.", function()
+            return P.ownBatch(player, state, "kitchen", "Getting " .. Name.of(source.item, "item") .. " to fill.", function()
                 local square = Fetch.square(source)
                 if square and not Find.reach(player, square) and not luautils.walkAdj(player, square, true) then return end
                 Fetch.queue(player, source)

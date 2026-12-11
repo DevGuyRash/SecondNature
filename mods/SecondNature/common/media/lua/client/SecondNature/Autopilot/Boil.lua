@@ -9,6 +9,7 @@
 -- only ever cleared once the pot is off the heat and our heat is off; the pot
 -- is borrowed and goes back where it was.
 local Fetch = require "SecondNature/Autopilot/Fetch"
+local Name = require "SecondNature/Core/Items/Name"
 local Find = require "SecondNature/Core/Items/Find"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local Fire = require "SecondNature/Autopilot/Fire"
@@ -19,6 +20,7 @@ local Dressings = require "SecondNature/Autopilot/Dressings"
 local Alerts = require "SecondNature/Autopilot/Alerts"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
 
 -- hot: the game's own threshold; heatMs: how long water may take to heat;
 -- tries: steps that change nothing before it gives up; steps and cuts bound a
@@ -80,8 +82,8 @@ local function plain(player)
     for kind in pairs(Dressings.recipe("DisinfectBandage").items) do
         local found = inventory:getFirstTypeRecurse(kind)
         if found then
-            local ok, power = pcall(function() return found:getBandagePower() end)
-            power = ok and type(power) == "number" and power or 0
+            local power = Safe.call(found, "getBandagePower")
+            power = type(power) == "number" and power or 0
             if not best or power < bestPower or power == bestPower and kind > best:getType() then best, bestPower = found, power end
         end
     end
@@ -294,7 +296,7 @@ function Boil.step(player, state, now, entry, stove)
             return Boil.step(player, state, now, entry, stove)
         end
         if square and not Find.reach(player, square) then
-            return walkTo(player, state, now, entry, stove, square, "Going for " .. first.item:getDisplayName() .. " to boil water.")
+            return walkTo(player, state, now, entry, stove, square, "Going for " .. Name.of(first.item, "item") .. " to boil water.")
         end
         entry.fetched = #source.fetch - #missing
         return batch(player, state, entry, "Getting what it takes to boil water.", function()
@@ -336,10 +338,10 @@ function Boil.step(player, state, now, entry, stove)
                 entry.walks = 0
                 return Boil.step(player, state, now, entry, stove)
             end
-            return walkTo(player, state, now, entry, stove, square, "Going to the water to fill " .. pot:getDisplayName() .. ".")
+            return walkTo(player, state, now, entry, stove, square, "Going to the water to fill " .. Name.of(pot, "item") .. ".")
         end
         entry.before = fluid:getAmount()
-        return batch(player, state, entry, "Filling " .. pot:getDisplayName() .. " to sterilize dressings.", function()
+        return batch(player, state, entry, "Filling " .. Name.of(pot, "item") .. " to sterilize dressings.", function()
             local fill = ISTakeWaterAction:new(player, pot, tap, false)
             -- As far as the dressings left need, not to the brim.
             if fill.waterUnit then
@@ -385,7 +387,7 @@ function Boil.step(player, state, now, entry, stove)
         if not hot then
             if not on or late then return off("The water would not heat: the heat off, the pot away.", "cold") end
             entry.stage = "boil-heat"
-            local share = math.floor(math.max(0, math.min(1, (inside:getItemHeat() - 1) / (Boil.policy.hot - 1))) * 100)
+            local share = math.floor(Num.clamp((inside:getItemHeat() - 1) / (Boil.policy.hot - 1), 0, 1) * 100)
             P.setPhase(state, "kitchen-watch", "Heating water to sterilize dressings: " .. share .. "%. Staying near the " .. K.heatName(stove) .. ".")
             -- Watching water is no reason to skip a drink: other care goes on meanwhile.
             return false
@@ -394,7 +396,7 @@ function Boil.step(player, state, now, entry, stove)
         local logic = Dressings.logic(player, Dressings.recipes.boil, anchor, {container})
         if not logic then return off("The water would not sterilize: the heat off, the pot away.", "cannot") end
         entry.stage, entry.anchor = "boil-make", anchor:getID()
-        return batch(player, state, entry, "Sterilizing " .. anchor:getDisplayName() .. " in the hot water.", function()
+        return batch(player, state, entry, "Sterilizing " .. Name.of(anchor, "item") .. " in the hot water.", function()
             Dressings.craft(player, logic)
         end)
     end

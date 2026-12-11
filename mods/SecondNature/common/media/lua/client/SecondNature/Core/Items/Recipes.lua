@@ -19,6 +19,7 @@
 --   Recipes.kinds(recipe, data) -> the full types it makes, as a set; Recipes.count(recipe) -> how many items it makes
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Recipes = {}
 
@@ -193,7 +194,7 @@ end
 -- from an item of the narrowed kind) and its name apart: `base` is the recipe's, `name` the variant's.
 function Recipes.variant(rec, result)
     local variant = {}
-    for key, value in pairs(rec) do variant[key] = value end
+    Tables.assign(variant, rec)
     variant.base, variant.name, variant.vague, variant.mapped = rec.name, rec.name .. "@" .. result.type, nil, nil
     local set, narrowed = {}, false
     for _, kind in ipairs(result.pattern) do set[kind] = true end
@@ -205,7 +206,7 @@ function Recipes.variant(rec, result)
         end
         if #types > 0 then
             local narrow = {}
-            for key, value in pairs(slot) do narrow[key] = value end
+            Tables.assign(narrow, slot)
             narrow.types, narrowed = types, true
             variant.slots[index] = narrow
         else

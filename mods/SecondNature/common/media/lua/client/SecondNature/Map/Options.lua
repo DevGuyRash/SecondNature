@@ -18,6 +18,7 @@ local Log = require "SecondNature/Core/Runtime/Log"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Files = require "SecondNature/Map/Files"
+local Tables = require "SecondNature/Core/Lang/Tables"
 local log = Log.module("map")
 
 local Options = { world = {}, worldLoaded = false, session = {}, profiles = {}, profileRows = {}, profilesLoaded = false, lastApplied = nil,
@@ -525,7 +526,7 @@ end
 local function refuse(what, why, extra)
     local entry = { what = what, refused = why }
     -- `extra` is often not passed, and the game's Lua can leave a stale value in a parameter not passed.
-    if type(extra) == "table" then for k, v in pairs(extra) do entry[k] = v end end
+    if type(extra) == "table" then Tables.assign(entry, extra) end
     log:event("options.refused", entry)
     return nil, why
 end

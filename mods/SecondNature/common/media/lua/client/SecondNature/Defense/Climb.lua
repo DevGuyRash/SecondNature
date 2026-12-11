@@ -1,3 +1,4 @@
+local Num = require "SecondNature/Core/Lang/Num"
 -- Defense climbing: sheet ropes and ladders as escapes. Pure Lua: no game API.
 --
 -- Zombies never climb ropes or ladders, so going up one leaves every pursuer behind that
@@ -29,7 +30,7 @@ function Climb.speed(c, up)
     if c.allThumbs then level = level - 1 elseif c.dextrous then level = level + 1 end
     if c.burglar then level = level + 1 end
     if c.gymnast then level = level + 1 end
-    level = math.min(10, math.max(0, level))
+    level = Num.clamp(level, 0, 10)
     return SPEED_TABLE[level] * 0.5
 end
 

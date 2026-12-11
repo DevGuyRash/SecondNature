@@ -1,7 +1,9 @@
 -- Let the stock Skills pane lay out one extra read-only row. Lifestyle owns Yoga's XP.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Progress = require "SecondNature/Autopilot/Progress"
 local Handles = require "SecondNature/Autopilot/Handles"
+local Tables = require "SecondNature/Core/Lang/Tables"
 local Skills = Handles.SkillsPane or {}
 Handles.SkillsPane = Skills
 local REFRESH_MS = 250
@@ -30,7 +32,7 @@ local function project(pane, state)
     local row = state.row
     row.name = name
     local view, rows = {}, {}
-    for key, list in pairs(pane.perks) do view[key] = list end
+    Tables.assign(view, pane.perks)
     for i, perk in ipairs(view[group]) do
         rows[#rows+1] = perk
         if i == anchor then rows[#rows+1] = row end
@@ -46,7 +48,7 @@ local function current(pane, state)
         state.cache = nil
         return nil
     end
-    local t, c = getTimestampMs(), state.cache
+    local t, c = Clock.wallMs(), state.cache
     if c and not pane.reloadSkillBar and pane.progressBarLoaded and c.char == pane.char and c.perks == pane.perks
         and c.sorted == pane.sorted and c.native == Perks.Yoga and c.source == HiddenSkills
         and c.txtLen == pane.txtLen and t >= c.at and t-c.at < REFRESH_MS then return c.slot end

@@ -53,7 +53,7 @@ VehicleWork.surveyMs = 4000
 -- A tick of a timed action in ms, and the walk and the hood a unit adds (only for ranking and the stall budget).
 VehicleWork.tickMs, VehicleWork.walkMs = 33, 4000
 
-local function now() return getTimestampMs() end
+local now = require("SecondNature/Core/Runtime/Clock").wallMs
 
 -- ------------------------------------------------------------------ what the survivor keeps
 
@@ -492,8 +492,7 @@ end
 
 local function drainable(full)
     local script = type(getItem) == "function" and getItem(full) or nil
-    local ok, yes = pcall(function() return script:isItemType(ItemType.DRAINABLE) end)
-    return ok and yes == true
+    return Safe.try(function() return script:isItemType(ItemType.DRAINABLE) end) == true
 end
 
 -- "vfix:<full type>": an item a repair uses up, not a favourite or something in use; many of a kind are borrowed by count, a

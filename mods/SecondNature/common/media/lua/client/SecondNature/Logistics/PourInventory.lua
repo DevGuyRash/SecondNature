@@ -4,6 +4,8 @@ local Vessels = require "SecondNature/Logistics/Vessels"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Tables = require "SecondNature/Core/Lang/Tables"
+local Text = require "SecondNature/Core/Lang/Text"
 local call = Safe.call
 local Pour = {}
 local MAX_ITEMS, MAX_CONTAINERS, MAX_DEPTH = 4096, 48, 8
@@ -30,7 +32,7 @@ function Pour.vesselName(entry)
     if entry.amount > 0 then return text(call(entry.fluid,"getTranslatedContainerName")) or itemName(entry.item) end
     return itemName(entry.item)
 end
-function Pour.litres(amount) return (string.format("%.2f",amount):gsub("0+$",""):gsub("%.$","")) end
+function Pour.litres(amount) return Text.decimal(amount) end
 
 -- Filling or pouring in place neither moves nor deletes a vessel, which is all
 -- that Favorite and Keep guard against. Every other protection still applies.
@@ -167,11 +169,7 @@ local function scan(player, world, loot, allowLoot)
 end
 
 local function order(a,b) return a.id<b.id end
-local function copy(entry)
-    local duplicate={}
-    for key,value in pairs(entry) do duplicate[key]=value end
-    return duplicate
-end
+local copy = Tables.shallow
 
 -- A clicked receiver authorizes one inverse portable pour, not a wider
 -- search from a carried source. Loot-to-loot always needs the opt-in.

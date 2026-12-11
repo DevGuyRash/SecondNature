@@ -5,6 +5,7 @@
 --
 -- Whether the card is drawn at all, and whether it stands in for the game's tooltip, are the caller's
 -- (`Card.options`, set by UI/Tooltip): functions of the character, true when they fail.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Stats = require "SecondNature/Core/UI/Tooltip/Stats"
@@ -12,6 +13,7 @@ local Sections = require "SecondNature/Core/UI/Tooltip/Sections"
 local Catalog = require "SecondNature/Core/UI/Tooltip/Catalog"
 local F = require "SecondNature/Core/UI/Tooltip/Formulas"
 local Lines = require "SecondNature/Core/UI/Tooltip/Lines"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Card = { MIN = 220, MAX = 420, VALUE = 170, GAP = 4, BAR = 3, CACHE_MS = 500 }
 local colors = Theme.colors
@@ -218,12 +220,12 @@ local function bar(tip, row, x, y, width, height)
             at = at + size
         end
     else
-        local mine = math.max(0, math.min(1, row.bar.value or 0))
+        local mine = Num.clamp(row.bar.value or 0, 0, 1)
         if mine > 0 then tip:drawRect(x, y, math.max(1, width * mine), height, 0.85, fill.r, fill.g, fill.b) end
     end
     local other = row.bar.other
     if other then
-        local at = x + math.floor(width * math.max(0, math.min(1, other)))
+        local at = x + math.floor(width * Num.clamp(other, 0, 1))
         local t = colors.text
         tip:drawRect(math.min(at, x + width - 2), y - 2, 2, height + 4, 0.9, t.r, t.g, t.b)
     end
@@ -405,7 +407,7 @@ end
 function Card.model(item, playerIndex, stackWeight, standalone, lines)
     local chr = getSpecificPlayer(playerIndex)
     if not chr then return nil end
-    local all, now = shift(), getTimestampMs()
+    local all, now = shift(), Clock.wallMs()
     local primary, secondary = chr:getPrimaryHandItem(), chr:getSecondaryHandItem()
     if known.item == item and known.player == playerIndex and known.all == all and known.primary == primary
         and known.secondary == secondary and known.stack == stackWeight and known.standalone == standalone and known.lines == lines

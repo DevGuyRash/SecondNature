@@ -4,6 +4,7 @@
 -- menu is a list of the core's menu entries (Actions). Test seams: `field-state` is plain fields (`lastText`, `shownFor`,
 -- `shown`, `waiting`, `chooseWhenReady`, `list.rows`), and `SearchBox:show(text, job, began)` takes a finished search.
 require "ISUI/ISPanelJoypad"
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Kit = require "SecondNature/Core/UI/Kit"
 local Words = require "SecondNature/Map/Words"
@@ -277,7 +278,7 @@ end
 
 -- Searches over the next frames; what was found before stays until then.
 function SearchBox:runSearch(text)
-    local began = getTimestampMs()
+    local began = Clock.wallMs()
     self.packsSeen = Packs.version
     self.profilesSeen = Options.profilesVersion
     -- The index this search reads: one read again since is searched again (prerender).
@@ -472,7 +473,7 @@ end
 function SearchBox:syncBar()
     local n = Picked.count()
     -- The way back is offered for a minute, not for ever.
-    local back = n == 0 and Picked.cleared and getTimestampMs() - Picked.cleared.at < 60000 and #Picked.cleared.list or 0
+    local back = n == 0 and Picked.cleared and Clock.wallMs() - Picked.cleared.at < 60000 and #Picked.cleared.list or 0
     if n == 0 and back == 0 then
         if self.bar:isVisible() then self.bar:setVisible(false) end
         return 0
@@ -710,7 +711,7 @@ function SearchBox:show(text, job, began)
         self.chooseWhenReady = false
         if text == self.entry:getInternalText() then self:choose(self:firstRow()) end
     end
-    log:event("search", { query = text, problem = problem, total = total, ms = getTimestampMs() - began, top = top, because = because, unknown = job.unknown, hidden = job.hidden })
+    log:event("search", { query = text, problem = problem, total = total, ms = Clock.wallMs() - began, top = top, because = because, unknown = job.unknown, hidden = job.hidden })
 end
 
 -- The rows (their heights, the lines broken to fit them) and the chips of the answer on show and of the bar above it, laid out
@@ -782,7 +783,7 @@ function SearchBox:frame()
     self:syncChecks()
 
     local text = self.entry:getInternalText()
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     if text ~= self.pendingText then
         self.pendingText, self.pendingAt = text, now
     end

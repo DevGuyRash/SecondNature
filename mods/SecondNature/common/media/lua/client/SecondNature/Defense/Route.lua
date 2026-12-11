@@ -19,6 +19,8 @@ Route.STEP = 1.5       -- tiles between the points of a way beyond the flooded g
 Route.THERE = 0.7      -- tiles: this near a point it has been got to
 
 local floor, abs, sqrt = math.floor, math.abs, math.sqrt
+local Geom = require "SecondNature/Core/Lang/Geom"
+local hypot = Geom.hypot -- the core's one implementation, bound once for the hot loops
 
 -- Tenths of a tile between two squares with nothing in the way: 10 to the one beside, 14 to the one across a corner.
 local function octile(dx, dy)
@@ -247,7 +249,7 @@ function Route.to(g, c, exact)
     local rx, ry, rc, cx, cy = r.x, r.y, r.cost, c.x, c.y
     for n = 1, r.n do
         local ex, ey = cx - rx[n], cy - ry[n]
-        local whole = rc[n] + 10 * sqrt(ex * ex + ey * ey)
+        local whole = rc[n] + 10 * hypot(ex, ey)
         if not best or whole < best then best, at = whole, r.at[n] end
     end
     if not best then return false end

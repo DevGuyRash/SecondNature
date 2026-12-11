@@ -17,13 +17,14 @@ local Metrics = require "SecondNature/Autopilot/Hud/Metrics"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Style = require "SecondNature/Autopilot/Hud/Style"
 local Theme = require "SecondNature/Core/UI/Theme"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Studio = ISPanel:derive("SecondNatureHudStudio")
 Studio.windows = {}
 Studio.holdMs = 220
 Studio.valuesMs = 500
 
-local function now() return getTimestampMs and getTimestampMs() or 0 end
+local now = require("SecondNature/Core/Runtime/Clock").wallMs
 
 local textures = {}
 local function texture(path)
@@ -419,7 +420,7 @@ function Studio:slide(item, mx)
     if not track then return end
     if item.kind == "warning" then return self:slideWarning(item, mx) end
     local entry = item.entry
-    local f = math.max(0, math.min(1, (mx - track[1]) / track[2]))
+    local f = Num.clamp((mx - track[1]) / track[2], 0, 1)
     local value = HudSettings.clampSlider(entry, entry.min + f * (entry.max - entry.min))
     if value ~= tonumber(HudSettings.get(self.playerNum, entry.key)) then
         -- Live while dragged; saved when let go.
@@ -630,7 +631,7 @@ function Studio:drawWarning(item, y, look)
     if metric.ideal then lo, hi = (metric.max - metric.min) / 80, (metric.max - metric.min) / 2 end
     local f = (warn - lo) / (hi - lo)
     if flipped and not metric.ideal then f = 1 - f end
-    f = math.max(0, math.min(1, f))
+    f = Num.clamp(f, 0, 1)
     local ramp, steps = look.ramp, look.steps
     -- The track coloured as the stat would be along it.
     -- (Worked out once per warning line and direction: the item is rebuilt with
@@ -666,7 +667,7 @@ end
 
 function Studio:slideWarning(item, mx)
     local track, metric = item.track, item.metric
-    local f = math.max(0, math.min(1, (mx - track[1]) / track[2]))
+    local f = Num.clamp((mx - track[1]) / track[2], 0, 1)
     if item.flipped then f = 1 - f end
     local value = item.lo + f * (item.hi - item.lo)
     -- On steps of a hundredth of the range; moodle levels on whole tiers.

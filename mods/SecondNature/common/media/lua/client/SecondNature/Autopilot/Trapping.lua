@@ -72,8 +72,8 @@ function Trapping.traps(player)
     local name = Safe.call(player, "getUsername")
     local known = player:getModData()[Trapping.key] or {}
     for index = 1, Num.of(Safe.call(sys, "getLuaObjectCount"), 0) do
-        local ok, listed = pcall(function() return sys:getLuaObjectByIndex(index) end)
-        local x, y, z = ok and listed and Num.of(listed.x, 0), ok and listed and Num.of(listed.y, 0), ok and listed and Num.of(listed.z, 0)
+        local listed = Safe.call(sys, "getLuaObjectByIndex", index)
+        local x, y, z = listed and Num.of(listed.x, 0), listed and Num.of(listed.y, 0), listed and Num.of(listed.z, 0)
         if x then
             -- Asked again by place: the game refreshes it from the trap object when its square is loaded.
             local trap = Safe.call(sys, "getLuaObjectAt", x, y, z) or listed

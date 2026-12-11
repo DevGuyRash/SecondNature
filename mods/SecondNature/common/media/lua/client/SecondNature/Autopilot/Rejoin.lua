@@ -11,6 +11,7 @@
 -- Joining and leaving a server both reload all Lua, so what must outlast that
 -- (the server, the join under way, tries in a row, a dead character) is in the
 -- file; the countdown is not.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Store = require "SecondNature/Core/Data/Store"
@@ -63,7 +64,7 @@ end
 -- The saved server and account it names, or nil and why not ("password",
 -- "missing"). Read from the game's list at most every two seconds.
 function Rejoin.target(data)
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     local cache = Rejoin.targetCache
     if cache and cache.key == tostring(data.ip) .. tostring(data.port) .. tostring(data.user) and now >= cache.at and now - cache.at < 2000 then
         return cache.target, cache.why, cache.whyKey
@@ -186,8 +187,8 @@ function Rejoin.join(target, data)
     local main = MainScreen.instance
     local list = main.multiplayer
     local tries = tonumber(data.tries) or 0
-    if tries == 0 or not data.since then data.since = tostring(getTimestampMs()) end
-    data.tries, data.last = tostring(tries + 1), tostring(getTimestampMs())
+    if tries == 0 or not data.since then data.since = tostring(Clock.wallMs()) end
+    data.tries, data.last = tostring(tries + 1), tostring(Clock.wallMs())
     data.wfail, data.wmod = nil, nil
     Rejoin.save(data)
     Rejoin.joining = true
@@ -208,7 +209,7 @@ function Rejoin.hook()
         local data = Rejoin.load()
         data.pip, data.pport, data.pname, data.puser = tostring(ip or ""), tostring(port or ""), tostring(serverName or ""), tostring(userName or "")
         data.pauto = Rejoin.auto and "1" or nil
-        data.pat, data.pok = tostring(getTimestampMs()), nil
+        data.pat, data.pok = tostring(Clock.wallMs()), nil
         Rejoin.save(data)
         return connect(self, previousScreen, serverName, userName, password, ip, localIP, port, ...)
     end, {id = "rejoin.connect"})
@@ -333,7 +334,7 @@ function Rejoin.menuStart()
         -- A streak of tries long cold (the game was closed while a server was down)
         -- starts again rather than being counted against "Keep trying for".
         local last = tonumber(data.last)
-        if data.tries and (not last or getTimestampMs() - last > Options.rejoinIntervalMs() + 120000) then
+        if data.tries and (not last or Clock.wallMs() - last > Options.rejoinIntervalMs() + 120000) then
             data.tries, data.since, data.last = nil, nil, nil
             Rejoin.save(data)
         end
@@ -341,7 +342,7 @@ function Rejoin.menuStart()
     end
     local began = tonumber(data.pat)
     local promoted, auto = promote(data)
-    if promoted and auto and began and getTimestampMs() - began >= 300000 then data.tries, data.since, data.last = nil, nil, nil end
+    if promoted and auto and began and Clock.wallMs() - began >= 300000 then data.tries, data.since, data.last = nil, nil, nil end
     Rejoin.save(data)
 end
 
@@ -461,11 +462,11 @@ function Rejoin.workshop()
         -- only answers with a mismatch does not: those tries end in time.
         Rejoin.downloadSeen = true
         local data = Rejoin.load()
-        data.since = tostring(getTimestampMs())
+        data.since = tostring(Clock.wallMs())
         Rejoin.save(data)
         Rejoin.data = data
     end
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     if not Rejoin.workshopMoved or Rejoin.workshopMoved.amount ~= moved then Rejoin.workshopMoved = {amount = moved, at = now} end
     local stalled = now - Rejoin.workshopMoved.at > Rejoin.workshopStallMs
     if (prompt and label and label ~= prompt) or stalled then
@@ -509,7 +510,7 @@ function Rejoin.tick()
     if data.goNow then
         -- The countdown already ran on the dropped server's screen: the first
         -- try at once. Read once, whatever happens next.
-        Rejoin.goNow, Rejoin.goNowAt, data.goNow = true, getTimestampMs(), nil
+        Rejoin.goNow, Rejoin.goNowAt, data.goNow = true, Clock.wallMs(), nil
         Rejoin.save(data)
     end
     if failed then
@@ -518,7 +519,7 @@ function Rejoin.tick()
     end
     if not failed and not Rejoin.onMenu() then
         -- A join-at-once not used within a few seconds (the menu stayed busy) lapses.
-        if Rejoin.goNow and getTimestampMs() - (Rejoin.goNowAt or 0) > 15000 then Rejoin.goNow = nil end
+        if Rejoin.goNow and Clock.wallMs() - (Rejoin.goNowAt or 0) > 15000 then Rejoin.goNow = nil end
         Rejoin.deadline = nil; Rejoin.hide(); return
     end
     local name = (data.name and data.name ~= "") and data.name or data.ip or "the server"
@@ -540,7 +541,7 @@ function Rejoin.tick()
     if not data.ip then Rejoin.hide(); return end
     local target, why, whyKey = Rejoin.target(data)
     if not target then return note(whyKey or "missing", "The account " .. tostring(data.user) .. ": " .. tostring(why) .. ".", colors.warn) end
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     local tries = tonumber(data.tries) or 0
     if not Rejoin.deadline and Rejoin.goNow then
         Rejoin.goNow = nil
@@ -606,7 +607,7 @@ function Rejoin.show(first, second, countdown, noteKey)
         panel:initialise()
         panel.backgroundColor = {r = colors.window.r, g = colors.window.g, b = colors.window.b, a = 0.94}
         panel.borderColor = {r = colors.border.r, g = colors.border.g, b = colors.border.b, a = 1}
-        panel.joinButton = ISButton:new(0, 0, 80, buttonH, "Join now", panel, function() Rejoin.deadline = getTimestampMs() end)
+        panel.joinButton = ISButton:new(0, 0, 80, buttonH, "Join now", panel, function() Rejoin.deadline = Clock.wallMs() end)
         panel.cancelButton = ISButton:new(0, 0, 80, buttonH, "Cancel", panel, function()
             if panel.noteKey then Rejoin.close(panel.noteKey) else Rejoin.cancel() end
         end)
@@ -673,14 +674,14 @@ function Rejoin.disconnectScreen(ui, reason)
     data.dropped = "1"
     Rejoin.save(data)
     local update = ui.update
-    local deadline = getTimestampMs() + Options.rejoinDelayMs()
+    local deadline = Clock.wallMs() + Options.rejoinDelayMs()
     -- The game cleared every UI element on the way here: a panel from before is gone.
     Rejoin.panel = nil
     Rejoin.cancelled, Rejoin.deadline = nil, nil
     ui.update = function(self, ...)
         if update then update(self, ...) end
         if Rejoin.cancelled then Rejoin.hide(); return end
-        local left = deadline - getTimestampMs()
+        local left = deadline - Clock.wallMs()
         data = Rejoin.data or data
         if left <= 0 then
             Rejoin.hide()

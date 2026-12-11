@@ -8,6 +8,8 @@ local Journal = require "SecondNature/Defense/Journal"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local Rollout = require "SecondNature/Defense/Rollout"
 local Model = require "SecondNature/Core/Safety/Model"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local hypot = Geom.hypot -- the core's one implementation, bound once for the hot loops
 local Combat = require "SecondNature/Defense/Combat"
 local Sim = require "SecondNature/Defense/Sim"
 local Brain = require "SecondNature/Defense/Brain"
@@ -22,6 +24,8 @@ local Motor = require "SecondNature/Defense/Motor"
 local Presence = require "SecondNature/Core/Body/Presence"
 local Threat = require "SecondNature/Core/Safety/Threat"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Tables = require "SecondNature/Core/Lang/Tables"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Fight = {}
 
@@ -110,7 +114,7 @@ local function liveEntries(ctl, player, t)
             local hand = z:isCrawling() and math.max(Brain.REFLEX_REACH, Rules.engine.crawlerReach) or Brain.REFLEX_REACH
             if (zx - px) * (zx - px) + (zy - py) * (zy - py) <= hand * hand then atHand = true end
             local l = {}
-            for k, v in pairs(e) do l[k] = v end
+            Tables.assign(l, e)
             l.x, l.y, l.dead, l.crawling = zx, zy, z:isDead(), z:isCrawling()
             l.down, l.prone = Sense.isDown(z), z:isProne()
             l.staggered = Sense.reeling(st)
@@ -170,7 +174,7 @@ end
 local function stopIn(ctl, player)
     local g, m = ctl.goal, ctl.mem.motion
     if not ctl.moving or not g or not m or not m.vx then return nil end
-    local speed = math.sqrt(m.vx * m.vx + m.vy * m.vy)
+    local speed = hypot(m.vx, m.vy)
     if speed < 0.5 then return nil end
     return Planner.dist(player:getX(), player:getY(), g.x, g.y) / speed
 end
@@ -388,7 +392,7 @@ function Fight.strike(ctl, player, z, name, t)
         -- where the survivor looks (the body and twist, which turn after the facing): a blow
         -- only lands inside the weapon's cone around the look.
         local dx, dy = z:getX() - player:getX(), z:getY() - player:getY()
-        local d = math.sqrt(dx * dx + dy * dy)
+        local d = hypot(dx, dy)
         local lx, ly = Sense.look(player)
         local before = d > 1e-6 and (dx * fx0 + dy * fy0) / d or 1
         local after = d > 1e-6 and (dx * player:getForwardDirectionX() + dy * player:getForwardDirectionY()) / d or 1
@@ -445,7 +449,7 @@ end
 local function passDistance(x0, y0, x1, y1, z)
     local dx, dy = x1 - x0, y1 - y0
     local l2 = dx * dx + dy * dy
-    local f = l2 > 0 and math.max(0, math.min(1, ((z.x - x0) * dx + (z.y - y0) * dy) / l2)) or 0
+    local f = l2 > 0 and Num.clamp(((z.x - x0) * dx + (z.y - y0) * dy) / l2, 0, 1) or 0
     return Planner.dist(x0 + dx * f, y0 + dy * f, z.x, z.y)
 end
 
@@ -596,7 +600,7 @@ function Fight.view(ctl, player, snap, s, t, exit, pause, armingProfile)
         exit = exit or car.exits[1]
         rising = exit and Rules.engine.carExit + (exit.switch and Rules.engine.carSwitch or 0) or math.huge
         local m = {}
-        for k, val in pairs(me) do m[k] = val end
+        Tables.assign(m, me)
         if exit then m.x, m.y = exit.x, exit.y end
         m.vehicle, m.sitting, m.resting = nil, nil, nil
         me = m
@@ -627,7 +631,7 @@ end
 -- it from where we are (Sim.floorReachOf, Sim.headReachOf).
 local function floorRange(me, e, prof, R, head)
     local dx, dy = e.x - me.x, e.y - me.y
-    local d = math.max(1e-6, math.sqrt(dx * dx + dy * dy))
+    local d = math.max(1e-6, hypot(dx, dy))
     return head and Sim.headReachOf(prof, R, e, dx / d, dy / d) or Sim.floorReachOf(prof, R, e, dx / d, dy / d)
 end
 

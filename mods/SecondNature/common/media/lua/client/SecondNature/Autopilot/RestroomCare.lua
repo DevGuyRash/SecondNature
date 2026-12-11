@@ -6,6 +6,7 @@ local Grid = require "SecondNature/Autopilot/Grid"
 local Restroom = {}
 local Handles = require "SecondNature/Autopilot/Handles"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Danger = require "SecondNature/Core/Safety/Danger"
 Handles.RestroomCare = Restroom
 
 local function enabled()
@@ -15,7 +16,7 @@ local function enabled()
         and ToiletGroundContextMenu and ToiletGroundContextMenu.doBuildMenu
 end
 
-local function finite(v) return type(v) == "number" and v == v and math.abs(v) < math.huge end
+local finite = require("SecondNature/Core/Lang/Num").number
 local function read(player)
     if not enabled() or not player or not player:hasModData() then return end
     local d = player:getModData()
@@ -38,9 +39,8 @@ local function safeHere(player, privacy)
     if not permitted(player, sq) or sq:haveFire() or player:isDead() or player:isAsleep()
             or player:getVehicle() or player:isOnFire() or player:isRunning() or player:isSprinting()
             or player:isAttacking() or player:isAiming() then return false end
-    local stats = player:getStats()
-    if stats:getNumVisibleZombies() > 0 or stats:getNumChasingZombies() > 0
-            or stats:getNumVeryCloseZombies() > 0 then return false end
+    local chasing, close, visible = Danger.counts(player, 1) -- unread counts fail closed (as the former throw did)
+    if visible > 0 or chasing > 0 or close > 0 then return false end
     -- Same proximity used by Lifestyle before its involuntary full-bladder animation.
     -- Not an alleged native menu threshold: it is our safety preflight.
     if #LSMovObjs.getMovingObjects(sq, "IsoZombie", 8) > 0 then return false end

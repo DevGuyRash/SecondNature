@@ -6,12 +6,14 @@
 -- diet goal. Or the game's tooltip (or the item card) with that last part under it. A bait or lure also lists the fish it
 -- brings in. The settings are the section's modes: "Food tooltip" full is "replace", below is "below"; "Nutrition on food"
 -- (always, label only, off) is whether the nutrition rows are there. The card lays the rows out and draws them.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Diet = require "SecondNature/Autopilot/Diet"
 local Nutrition = require "SecondNature/Autopilot/Nutrition"
 local Options = require "SecondNature/Autopilot/Options"
 
 local Handles = require "SecondNature/Autopilot/Handles"
+local Name = require "SecondNature/Core/Items/Name"
 local Hover = Handles.FoodHover or {}
 Handles.FoodHover = Hover
 
@@ -148,7 +150,7 @@ function Hover.foodLines(player, item, mode)
                 word(math.floor(food.calories / (food.hunger * 100) + 0.5) .. " kcal", "text"), word(" for each point.", "dim"))
         end
     end
-    Hover.last = {player = player, food = food, at = getTimestampMs()}
+    Hover.last = {player = player, food = food, at = Clock.wallMs()}
     return lines
 end
 
@@ -252,7 +254,7 @@ end
 -- The food under the pointer a moment ago, for the Body tab's "after" markers.
 function Hover.recent(player)
     local last = Hover.last
-    if last and last.player == player and getTimestampMs() - last.at < 1500 then return last end
+    if last and last.player == player and Clock.wallMs() - last.at < 1500 then return last end
 end
 
 -- ------------------------------------------------------------ full tooltip
@@ -439,7 +441,7 @@ local function itemNames(types)
     local order, counts = {}, {}
     for index = 0, types and types:size() - 1 or -1 do
         local fullType = types:get(index)
-        local name = Safe.read(function() return getScriptManager():getItem(fullType):getDisplayName() end, nil) or tostring(fullType):gsub("^.*%.", "")
+        local name = Name.ofScript(fullType) or tostring(fullType):gsub("^.*%.", "")
         if not counts[name] then order[#order + 1] = name; counts[name] = 0 end
         counts[name] = counts[name] + 1
     end

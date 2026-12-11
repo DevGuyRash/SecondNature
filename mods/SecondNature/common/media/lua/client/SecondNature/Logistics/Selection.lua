@@ -33,7 +33,7 @@ local function normalizeSelection(pane, selected)
         if not pane.collapsed[group.name] and #group.items > 2 and selected[representative] == "item" then
             if not result then
                 result = {}
-                for item, marker in pairs(selected) do result[item] = marker end
+                Tables.assign(result, selected)
             end
             result[representative] = true
         end

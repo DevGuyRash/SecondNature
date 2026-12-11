@@ -25,7 +25,11 @@ local Combat = require "SecondNature/Defense/Combat"
 local Assess = require "SecondNature/Core/Safety/Assess"
 local Rollout = require "SecondNature/Defense/Rollout"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local hypot = Geom.hypot -- the core's one implementation, bound once for the hot loops
 local Sim = require "SecondNature/Defense/Sim"
+local Tables = require "SecondNature/Core/Lang/Tables"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Planner = {}
 
@@ -40,12 +44,9 @@ Planner.KITE_WAYS = 1                -- ... and the best of them fought along, b
 Planner.SAME = 2.5                   -- tiles: a goal this near the one under way is the one under way
 Planner.SLICE = 1                    -- plays between two offers to pause a plan made in slices (who makes it says when: Tactics)
 
-local sqrt, huge = math.sqrt, math.huge
+local huge = math.huge
 
-local function dist(ax, ay, bx, by)
-    local dx, dy = ax - bx, ay - by
-    return sqrt(dx * dx + dy * dy)
-end
+local dist = Geom.dist
 Planner.dist = dist
 
 -- Candidate destinations: rings around the player, points of interest, and the current goal.
@@ -1106,7 +1107,7 @@ function Planner.throws(v, doom, normal, world, tw)
     local px, py, order = {}, {}, {}
     for i = 1, doom.n do
         local dx, dy = doom.zx[i] - me.x, doom.zy[i] - me.y
-        local d = math.max(1e-6, sqrt(dx * dx + dy * dy))
+        local d = math.max(1e-6, hypot(dx, dy))
         local left = math.max(E.biteReach, d - doom.zv[i] * math.max(0, at - doom.zw[i]))
         px[i], py[i] = me.x + dx / d * left, me.y + dy / d * left
         order[#order + 1] = i
@@ -1117,7 +1118,7 @@ function Planner.throws(v, doom, normal, world, tw)
     for n = 1, math.min(Planner.THROW_AT, #order) do
         local i = order[n]
         local dx, dy = px[i] - me.x, py[i] - me.y
-        local d = math.max(1e-6, sqrt(dx * dx + dy * dy))
+        local d = math.max(1e-6, hypot(dx, dy))
         if d < safeAt then dx, dy, d = dx / d * safeAt, dy / d * safeAt, safeAt end
         -- (No farther than the aim allows along either axis.)
         local most = math.max(math.abs(dx), math.abs(dy)) / (k * tw.reach)
@@ -1172,7 +1173,7 @@ local function remainingPath(path, me, speed)
     for i = 1, path.n do
         local dx, dy = path.x[i] - x0, path.y[i] - y0
         local span = dx * dx + dy * dy
-        local part = span > 0 and math.max(0, math.min(1, ((me.x - x0) * dx + (me.y - y0) * dy) / span)) or 0
+        local part = span > 0 and Num.clamp(((me.x - x0) * dx + (me.y - y0) * dy) / span, 0, 1) or 0
         local off = dist(me.x, me.y, x0 + dx * part, y0 + dy * part)
         if off < best then at, best = t0 + (path.t[i] - t0) * part, off end
         x0, y0, t0 = path.x[i], path.y[i], path.t[i]
@@ -1189,7 +1190,7 @@ local function remainingPath(path, me, speed)
     for _, bar in ipairs(path.bars or {}) do
         if bar.t >= at then
             local copy = {}
-            for key, value in pairs(bar) do copy[key] = value end
+            Tables.assign(copy, bar)
             copy.t = bar.t - at + walk
             out.bars[#out.bars + 1] = copy
         end
@@ -1216,7 +1217,7 @@ function Planner.drawSafe(v, plan, seconds, pause, walking, reserve, lead)
     if not plan.option or not plan.option.play or plan.kind == "throw" then return false end
     local cast = Rollout.cast(v, Rules.doom, nil, pause)
     local option, play = plan.option, {}
-    for key, value in pairs(option.play) do play[key] = value end
+    Tables.assign(play, option.play)
     if play.path then
         play.path = remainingPath(play.path, v.me, play.speed or v.walk)
         if not play.path then return false end
@@ -1245,7 +1246,7 @@ function Planner.drawSafe(v, plan, seconds, pause, walking, reserve, lead)
     local exit = option.exit
     if not exit then return false end
     local route = {}
-    for key, value in pairs(exit.play) do route[key] = value end
+    Tables.assign(route, exit.play)
     route.path = route.path and remainingPath(route.path, v.me, route.speed or v.walk)
     if not route.path then return false end
     route.delay, route.pause = delay, pause
@@ -1382,7 +1383,7 @@ local function weaponSweep(ctx, target, reach, prof, tagged, hitAt, pause, first
         if ctx.arrival[other] > untilT then break end
         if other ~= target and not tagged[other] and not prone(other) then
             local ox, oy = other.x - x, other.y - y
-            local off = sqrt(ox * ox + oy * oy)
+            local off = hypot(ox, oy)
             local dot = off > 0 and (ox * dx + oy * dy) / off or 1
             local margin = Rules.doom.rangeMargin
             local angle = prof.angle or Rules.doom.shoveCone
@@ -1645,7 +1646,7 @@ function Planner.weaponValue(ctx, prof, seconds, pause, incumbent, optimistic)
                     -- Only the part of this service inside the planner's encounter
                     -- earns credit. A target at the boundary contributes smoothly.
                     local service = work - start
-                    local fraction = service > 0 and math.max(0, math.min(1, (horizon - draw - fightingWork) / service)) or 1
+                    local fraction = service > 0 and Num.clamp((horizon - draw - fightingWork) / service, 0, 1) or 1
                     expected = expected + readiness * fraction
                     work = start + service * fraction
                     if counted == 0 then result.ready = readiness end

@@ -1,5 +1,0 @@
-name=KAPackEpsilon
-id=KAPackEpsilon
-author=KnoxAtlas
-description=Developer-only snapshot pack for testing KnoxAtlas: written in a schema newer than this version reads. Never shipped.
-versionMin=42.0

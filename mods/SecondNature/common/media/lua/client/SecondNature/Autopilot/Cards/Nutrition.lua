@@ -25,7 +25,7 @@ local scaleReach = 15
 
 -- The projection is a few thousand steps: once every two seconds is plenty.
 local function project(player, s)
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     local seen = cache[player]
     if seen and now >= seen.at and now - seen.at < projectMs then return seen.events, seen.week end
     local events, week = Nutrition.project(s, horizonDays)

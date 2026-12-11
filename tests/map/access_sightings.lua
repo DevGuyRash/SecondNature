@@ -479,4 +479,10 @@ do
     end)
 end
 
+test("a saved sighting stamped exactly at the saved-data limit is not accepted", function()
+    local Sightings = require "SecondNature/Map/Sightings"
+    eq(Sightings.accept({ t = "cell", cx = 1, cy = 1, n = 1, at = 1e12, from = 0 }), nil, "a stamp at 1e12")
+    eq(Sightings.accept({ t = "cell", cx = 1, cy = 1, n = 1, at = 999999999999, from = 0 }) ~= nil, true, "one just inside")
+end)
+
 T.finish()

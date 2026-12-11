@@ -3,10 +3,13 @@
 -- strike timing, building entries). Built from the former Sense; the threat picture's own readers are Core/Safety/Sense.
 -- It turns live objects into the plain tables the pure modules (Planner, Rollout, Brain, Combat) consume. Nothing runs at
 -- load: `Readers.install()` subscribes the weapon-search revision events through Hooks.
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Name = require "SecondNature/Core/Items/Name"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Model = require "SecondNature/Core/Safety/Model"
 local Rules = require "SecondNature/Core/Safety/Rules"
+local Danger = require "SecondNature/Core/Safety/Danger"
 local Core = require "SecondNature/Core/Safety/Sense"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Access = require "SecondNature/Core/World/Access"
@@ -735,9 +738,7 @@ end
 -- leg) and WalkSpeed (what calculateWalkSpeed leaves of the gait), the animation variables its walk, jog and sprint
 -- blend by (Model.limpShare). In multiplayer the client has them from the server.
 function Sense.walkInjury(player)
-    local ok, injury = pcall(function() return player:getVariableFloat("WalkInjury", 0) end)
-    local okS, speed = pcall(function() return player:getVariableFloat("WalkSpeed", 1) end)
-    return ok and injury or 0, okS and speed or nil
+    return Safe.call(player, "getVariableFloat", "WalkInjury", 0) or 0, Safe.call(player, "getVariableFloat", "WalkSpeed", 1)
 end
 
 -- InventoryItem.damageCheck rolls once per ordinary weapon contact. Handle and head
@@ -783,8 +784,7 @@ function Sense.armPing()
 end
 
 function Sense.armChasing(player, fallback)
-    local ok, count = pcall(function() return player:getStats():getNumChasingZombies() end)
-    return ok and type(count) == "number" and count or fallback
+    return Danger.chasing(player, fallback)
 end
 
 function Sense.armRear(player, z, reach, sightKnown)
@@ -952,7 +952,7 @@ function Sense.throwable(item)
     if not item or not instanceof(item, "HandWeapon") or item:getPhysicsObject() == nil or not item:isInstantExplosion() then return nil end
     local power, range, fire = item:getExplosionPower() or 0, item:getExplosionRange() or 0, item:getFireRange() or 0
     if (power <= 0 or range <= 0) and fire <= 0 then return nil end
-    return { item = item, name = item:getDisplayName(), power = power, extra = item:getExtraDamage() or 0,
+    return { item = item, name = Name.of(item, "item"), power = power, extra = item:getExtraDamage() or 0,
         range = power > 0 and range or 0, fire = fire, chance = item:getFireStartingChance() or 0,
         reach = item:getMaxRange() or 0, timer = item:getTriggerExplosionTimer() or 0 }
 end

@@ -61,7 +61,7 @@ local retryAt = setmetatable({}, {__mode = "k"})
 -- Glass it could not get to, by square, until when (ms): passed over for ten minutes.
 local unreachable = {}
 GlassLoop.unreachableMs = 600000
-local function now() return getTimestampMs() end
+local now = require("SecondNature/Core/Runtime/Clock").wallMs
 
 local function typeName(part) return tostring(Safe.call(part, "getType") or "") end
 local function isFoot(part) local name = typeName(part); return name == "Foot_L" or name == "Foot_R" end

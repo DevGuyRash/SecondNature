@@ -3,6 +3,7 @@
 -- until a value is read. The settings window and Options > Mods show the same options, written once here.
 local Settings = require "SecondNature/Core/Data/Settings"
 local Tiers = require "SecondNature/Autopilot/TierTargets"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Options = {}
 local PREFIX = "autopilot."
@@ -299,7 +300,7 @@ function Options.moveQuietly() return value("moveQuietly") == true end
 slider("vehicleDistance", "Vehicles outside: tiles from the doors", 0, 30, 1, 10,
     "From inside a building, cars within this many tiles of its doors are searched, when outdoor trips are allowed and it is quiet. 0 leaves them alone.")
 function Options.vehicleDistance()
-    return math.max(0, math.min(30, math.floor(tonumber(value("vehicleDistance")) or 10)))
+    return Num.clamp(math.floor(tonumber(value("vehicleDistance")) or 10), 0, 30)
 end
 tick("searchBuildings", "Also search nearby buildings", false,
     "Off: only the building the survivor is in. On: other buildings near its doors are searched too, by the same rules, by going outside (so only when outdoor trips are allowed and it is quiet).")
@@ -307,7 +308,7 @@ function Options.searchBuildings() return value("searchBuildings") == true end
 slider("buildingDistance", "Nearby buildings: tiles from the doors", 2, 40, 1, 15,
     "How far from this building's doors another building may be and still be searched.")
 function Options.buildingDistance()
-    return math.max(2, math.min(40, math.floor(tonumber(value("buildingDistance")) or 15)))
+    return Num.clamp(math.floor(tonumber(value("buildingDistance")) or 15), 2, 40)
 end
 Options.windowText.searchArea = {"Search area", "Whole rooms and vehicles that touch the radius, or only the exact tiles inside it."}
 Options.windowText.outdoorTrips = {"Outdoor trips", "Whether a supply trip may go outside: never, only when it is quiet, or always."}
@@ -553,7 +554,7 @@ function Options.searchNearby() return value("searchNearby") == true end
 function Options.setSearchNearby(enabled) ready(); Settings.set(PREFIX .. "searchNearby", enabled == true) end
 
 function Options.searchRadius()
-    return math.max(2, math.min(30, math.floor(tonumber(value("searchRadius")) or 10)))
+    return Num.clamp(math.floor(tonumber(value("searchRadius")) or 10), 2, 30)
 end
 
 function Options.generalMenu() return value("generalContextMenu") == true end

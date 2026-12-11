@@ -50,18 +50,12 @@ local attempts = {}                                  -- world key -> when its fi
 local restored = setmetatable({}, { __mode = "k" })
 local waiting = setmetatable({}, { __mode = "k" })   -- character -> { key = true }: set before it could be filed
 
-local log
-local function logger()
-    if not log then log = Log.module("core") end
-    return log
-end
-
 function State.declare(module, key, opts)
     if type(key) ~= "string" or not key:match("^[%w_]+$") then return nil end
     local filed = not (type(opts) == "table" and opts.filed == false)
     local was = declared[key]
     if was and (was.module ~= module or was.filed ~= filed) then
-        logger():warn("state.declared", { key = key, by = tostring(was.module), also = tostring(module) })
+        Log.module("core"):warn("state.declared", { key = key, by = tostring(was.module), also = tostring(module) })
         return nil
     end
     -- `version` and `upgrade` (`{ [from] = fn(value) -> value }`, see Data/Schema): the shape of the value and the steps from
@@ -84,7 +78,7 @@ local function open(world)
     local rows, info = Store.load(world .. "/state")
     if rows == nil and (info.error or info.readOnly) then
         attempts[world] = now + State.RETRY_MS
-        logger():warn("state.unreadable", { world = world, why = info.error or "newer version" })
+        Log.module("core"):warn("state.unreadable", { world = world, why = info.error or "newer version" })
         return nil
     end
     file = { path = world .. "/state", rows = rows or {} }
@@ -137,7 +131,7 @@ local function put(file, ownerKey, key, value)
         -- One value the codec refuses would stop the whole world's file from being saved.
         local body, why = Store.tagged.encode({ stored })
         if not body then
-            logger():warn("state.refused", { key = key, why = why })
+            Log.module("core"):warn("state.refused", { key = key, why = why })
             return false
         end
         if mine and mine[key] == stored and type(stored) ~= "table" then return false end
@@ -234,19 +228,19 @@ function State.restore(character)
                 if stored > declaration.spec.version then
                     -- Written by a newer version: not read, not written over.
                     locked[ownerKey .. "/" .. key] = true
-                    logger():warn("state.newer", { key = key, version = stored })
+                    Log.module("core"):warn("state.newer", { key = key, version = stored })
                 elseif stored < declaration.spec.version then
                     local value, why = Schema.upgrade(Tables.copy(mine[key]), stored, declaration.spec)
                     if value == nil then
                         locked[ownerKey .. "/" .. key] = true
-                        logger():warn("state.upgrade.failed", { key = key, why = why })
+                        Log.module("core"):warn("state.upgrade.failed", { key = key, why = why })
                     else
                         data[dataKey] = value
                         mine[key] = nil -- (so that a value the steps left as it was is still filed with its new version)
                         -- Filed at the current version: until that is written the old version stays in the file and the
                         -- steps run again.
                         put(file, ownerKey, key, value)
-                        logger():event("state.upgraded", { key = key, from = stored, to = declaration.spec.version })
+                        Log.module("core"):event("state.upgraded", { key = key, from = stored, to = declaration.spec.version })
                     end
                 else
                     data[dataKey] = Tables.copy(mine[key])

@@ -9,6 +9,7 @@
 --   plan.roam = {origin = {x, y, z, pointX, pointY}, start = <where the plan started>, set = "start" | "player",
 --                outAt = {x, y, z} (where the last roaming batch left the survivor), walk = <doors seen on the way out>}
 --   plan.out  = the roaming entry whose round is under way: the survivor goes on from where it stands, not home first.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local State = require "SecondNature/Core/Data/State"
 local Num = require "SecondNature/Core/Lang/Num"
 local Geom = require "SecondNature/Core/Lang/Geom"
@@ -97,7 +98,7 @@ end
 local looks, lookCount = {}, 0
 function Roam.cached(kind, player, origin, ms, fn)
     local key = kind .. ":" .. origin.x .. ":" .. origin.y .. ":" .. origin.z .. ":" .. Roam.distance()
-    local at = getTimestampMs()
+    local at = Clock.wallMs()
     local row = looks[key]
     if row and row.player == player and at >= row.at and at - row.at < ms then return row.value end
     if lookCount > 16 then looks, lookCount = {}, 0 end

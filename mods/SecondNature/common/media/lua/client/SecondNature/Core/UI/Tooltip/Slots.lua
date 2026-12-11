@@ -4,6 +4,7 @@
 -- set against what the hands hold of the same kind.
 local Catalog = require "SecondNature/Core/UI/Tooltip/Catalog"
 local F = require "SecondNature/Core/UI/Tooltip/Formulas"
+local Safe = require "SecondNature/Core/Lang/Safe"
 
 local Slots = {}
 
@@ -11,7 +12,7 @@ local Slots = {}
 -- not set against each other.
 Slots.HELD = { melee = true, firearm = true, explosive = true, rod = true }
 
-local function has(object, method) return object ~= nil and type(object) ~= "string" and object[method] ~= nil end
+local has = Safe.has
 
 -- Where the item is worn, or nil: clothing names a body location, a bag the
 -- place it can be equipped.

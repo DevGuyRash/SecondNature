@@ -376,7 +376,7 @@ function Views.now(window)
         end
     end
     -- Skills trained by hand lately that it has no practice for: all it can do is read their books.
-    local untrained = Books.untrained(player, getTimestampMs())
+    local untrained = Books.untrained(player, Clock.wallMs())
     if #untrained > 0 then
         gap(rows, 5)
         head(rows, "Skills it can only read for")

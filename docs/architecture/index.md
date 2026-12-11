@@ -118,24 +118,26 @@ The four former mods each built something the others needed. In the merged desig
 
 ## Status of the merge
 
-The design above is being built in small slices, each landing on `main` with passing checks. Until a slice lands, the former code waits under `imports/<former repository>/` (history only: nothing there is built, shipped or tested). This table records what has landed.
+The design above is built and on `main`. The code of the former repositories is gone from the tree: their histories are in git (the import merge commits and tags), and nothing of them is built, shipped or tested. This table records what landed.
 
 | Part | State |
 |---|---|
-| Histories of the former repositories imported under `imports/` | landed |
+| Histories of the former repositories imported into git | landed (the `imports/` copies are removed) |
 | Architecture and docs index | landed |
 | Autopilot Lua under `SecondNature/Autopilot/`, old name dropped from code | landed |
 | Autopilot on the core (log, Lang, Body, Safety including the ladder, UI) | landed: its own copies of those services are deleted |
-| Lua moved to `SecondNature/`, feature registry, switches, hooks | registry and hooks landed for Autopilot (`Core/Runtime/Boot`, `Autopilot/Feature.lua`); switches pending the settings slice |
-| Core Lang, Runtime, Data | not yet |
-| Core UI | not yet |
+| Lua moved to `SecondNature/`, feature registry, switches, hooks | landed (`Core/Runtime/Boot`, `Core/Runtime/Features`, `Core/Runtime/Hooks`; module switches on `Core/Data/Settings`) |
+| Core Lang, Runtime, Data | landed |
+| Core UI (Theme, Kit, Menu, Toast, Hud, Marker) | landed |
+| One tooltip (the item card with sections) | landed: `Core/UI/Tooltip` |
 | Logistics on the core | landed: `Logistics/`, no migration from the former mod |
 | Core Items and World shared by Autopilot and Logistics: places, container keys, finding, capacity, transfers, result watching, loans, recipes | landed: the copies in both modules are deleted (see [core services](../core/index.md#world-places-buildings-and-memory)) |
 | Core Safety | landed |
 | Defense on the core: per-frame planning budget, relevant zombies only, core-only logging, the module contract | landed |
 | Fight or flee as a rung of the safety ladder | landed: `Defense/Rung.lua` registers `defense.fight` (order 200); Autopilot's "If zombies come while you are away" gains "Fight or flee first" (the default; Log off with Defense off) |
 | Map on the core (search, routes and trips, its memory kept per world) | landed |
-| World memory with provenance and buildings and ways in shared with the other modules | not yet |
-| One tooltip | not yet |
-| One verify for everything | not yet |
-| `imports/` removed | not yet |
+| World memory with provenance and buildings and ways in shared with the other modules | landed: `Core/World/Memory`, `Buildings`, `Access`, `Vehicles` |
+| One verify for everything | landed: `tools/verify.py`, with a source check for the old names and for logic that lives once |
+| `imports/` removed | landed |
+
+Remaining work is tracked in the open issues labelled `roadmap` (one per module). One item has no issue yet: the Autopilot suites still sit at the top of `tests/` and move to `tests/autopilot/` when the module's tests are regrouped.

@@ -1,4 +1,5 @@
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Name = require "SecondNature/Core/Items/Name"
 
 local Catalog = {}
 
@@ -38,7 +39,7 @@ function Catalog.read()
                 local id = "native:" .. raw
                 result.items[#result.items + 1] = {
                     fullType = fullType,
-                    name = tostring(item:getDisplayName() or item:getName()),
+                    name = tostring(Name.of(item) or item:getName()),
                     categoryId = id,
                 }
                 if not categories[id] then

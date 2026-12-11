@@ -37,7 +37,7 @@ Defs.TEXT = 5000
 -- Lines to a chunk of the text.
 Defs.CHUNK = 64
 
-local function lower(s) return string.lower(tostring(s)) end
+local lower = require("SecondNature/Core/Lang/Text").lower
 
 function Defs.reset()
     Defs.ready, Defs.failed, Defs.failedKinds, Defs.unread, Defs.list, Defs.over, Defs.byKey = false, 0, {}, {}, {}, {}, {}

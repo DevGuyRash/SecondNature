@@ -1,5 +1,5 @@
 -- UI/Theme: the palette, size and contrast switching, the bounded text caches, fit and wrap, spans, translated text and
--- icons. Expected values are worked by hand or come from the former mods' own tables (KnoxAtlas's high contrast, the
+-- icons. Expected values are worked by hand or come from the modules' own tables (the Map module's high contrast, the
 -- WCAG contrast ratio), never from the code under test.
 local S = loadTest and loadTest("core/support.lua") or dofile("tests/core/support.lua")
 local D = S.load("core/ui/doubles.lua")
@@ -43,7 +43,7 @@ end
 local text = Theme.colors.text
 Theme.apply("normal", "high")
 eq(Theme.colors.text, text, "contrast changes colours in place: a panel holding one sees it")
-near(text.r, 1, "high contrast text is white (KnoxAtlas's high palette)")
+near(text.r, 1, "high contrast text is white (the Map module's high palette)")
 near(Theme.colors.window.a, 0.99, "high contrast window is near opaque")
 for _, name in ipairs({ "text", "dim", "faint", "accent", "good", "warn", "bad", "info" }) do
     check(ratio(Theme.colors[name], Theme.colors.window) >= 7, "high contrast: " .. name .. " reaches 7:1 on the window (" .. ratio(Theme.colors[name], Theme.colors.window) .. ")")
@@ -280,5 +280,14 @@ do
     check(n <= 4, "a list dragged through many widths keeps a few layouts, not one per width: " .. n)
     local again = Theme.wrapSpans(spans2, 400)
     eq(Theme.wrapSpans(spans2, 400), again, "the latest is still kept")
+end
+-- Textures: a name, and a still-loading texture is usable unless the caller needs it ready.
+do
+    local loading = {getName = function() return "icon.png" end, isReady = function() return false end}
+    eq(Theme.textureName(loading), "icon.png", "a texture's name")
+    eq(Theme.textureName(nil), nil, "no texture has no name")
+    eq(Theme.usable(loading), true, "loading is usable")
+    eq(Theme.usable(loading, true), false, "loading is not ready")
+    eq(Theme.usable({getName = function() return "EngineErrorTexture" end}), false, "the engine's error texture is not usable")
 end
 S.pass("theme: icon misses kept, UTF-16 characters, bounded span layouts")

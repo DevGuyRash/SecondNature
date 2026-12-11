@@ -42,12 +42,6 @@ local Num = require "SecondNature/Core/Lang/Num"
 
 local Owner = { SETTLE_MS = 12000, CLOCK_WAIT_MS = 60000, RETRY_MS = 5000, PART = 40 }
 
-local log
-local function logger()
-    if not log then log = Log.module("core") end
-    return log
-end
-
 function Owner.safe(text, max)
     text = tostring(text)
     max = max or Owner.PART
@@ -148,7 +142,7 @@ end
 local function settle(state)
     local meta, info = Store.load("worlds/" .. state.base)
     if info.error or info.readOnly or info.corrupt or (meta == nil and info.damaged) then
-        logger():warn("owner.unsettled", { reason = info.readOnly and "newer version" or info.error or "damaged record" })
+        Log.module("core"):warn("owner.unsettled", { reason = info.readOnly and "newer version" or info.error or "damaged record" })
         return
     end
     state.meta = meta
@@ -161,13 +155,13 @@ local function settle(state)
         elseif age and meta.age and age < meta.age - 24 and age < meta.age / 2 then why = "clock" end
         if why then
             generation = generation + 1
-            logger():warn("owner.restarted", { by = why, before = meta.age, now = age, generation = generation })
+            Log.module("core"):warn("owner.restarted", { by = why, before = meta.age, now = age, generation = generation })
         end
     end
     state.generation, state.reset = generation, reset
     -- A new history that is not on record would be taken for the old one next time.
     if not record(state, age) and generation > before then
-        logger():warn("owner.unsettled", { reason = "could not record the generation" })
+        Log.module("core"):warn("owner.unsettled", { reason = "could not record the generation" })
         return
     end
     state.key = generation > 0 and state.base .. "-" .. generation or state.base

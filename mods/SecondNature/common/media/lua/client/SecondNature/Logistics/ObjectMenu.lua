@@ -3,11 +3,13 @@
 -- different object on that tile, are not about this container and are dropped.
 -- Everything the game's own menu code needs to be fooled about while one menu is built (the mouse, the menu it is given, the
 -- fetch of the world objects) is a nested Hooks.swap, put back whatever happens.
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local Find = require "SecondNature/Core/Items/Find"
 local Body = require "SecondNature/Core/Body/Body"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Menu = require "SecondNature/Core/UI/Menu"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local ObjectMenu = {}
 local log = Log.module("logistics")
@@ -185,11 +187,7 @@ end
 
 -- The game's rows keep the icons the game gave them; one it gave none, or one that repeats a sibling's, takes the next free
 -- picture of the module's pool. Done at every level of what was borrowed, from option `first` of `menu`.
-local function nameOf(texture)
-    if not texture then return nil end
-    local ok, name = pcall(function() return texture:getName() end)
-    return ok and name or nil
-end
+local nameOf = Theme.textureName
 
 -- Every borrowed row keeps a distinct icon in its menu: one that has none, or repeats a sibling's, is given to Menu.give,
 -- which takes the next free one.

@@ -291,7 +291,7 @@ The Runner calls the existing care chain before any activity on every decision (
 ### 2.3 Yoga and Meditation in the same scheduler
 
 - Release 1: entries delegate to `train()`; mode `both` is untouched.
-- Release 3: `both` becomes the preset plan; `TrainingCycle.complete` and the bridge rules become the Lifestyle activities' gate and owed-turn facts; `tests/training_scheduler_integration.lua`, `tests/training_cycle.lua` and `tests/training_resume.lua` must pass unchanged, which is the regression oracle for the move.
+- Release 3: `both` becomes the preset plan; `TrainingCycle.complete` and the bridge rules become the Lifestyle activities' gate and owed-turn facts; `tests/autopilot/training_scheduler_integration.lua`, `tests/autopilot/training_cycle.lua` and `tests/autopilot/training_resume.lua` must pass unchanged, which is the regression oracle for the move.
 
 ### 2.4 At level 10
 
@@ -566,7 +566,7 @@ receipt = {
 
 ## 8. Phasing
 
-Each release is independently shippable and keeps every existing test green (`tools/verify.py`). Tests follow the user's rule: outside-in, expected values from the game (vanilla Lua loaded from the install, as `tests/stock_queue.lua` and `tests/water_sources.lua` already do with the game media path), then integration with game doubles (`tests/contracts.lua` harness), then units; real-game checks in a disposable session (`tools/play.py`, the `tests/live` fixture, and `tools/server.py` for the loopback server) before release, with evidence kept as `docs/verification.md` describes. UI work in every release: written by Claude, reviewed by Claude, GPT review in parallel.
+Each release is independently shippable and keeps every existing test green (`tools/verify.py`). Tests follow the user's rule: outside-in, expected values from the game (vanilla Lua loaded from the install, as `tests/stock_queue.lua` and `tests/autopilot/water_sources.lua` already do with the game media path), then integration with game doubles (`tests/autopilot/contracts.lua` harness), then units; real-game checks in a disposable session (`tools/play.py`, the `tests/live` fixture, and `tools/server.py` for the loopback server) before release, with evidence kept as `docs/verification.md` describes. UI work in every release: written by Claude, reviewed by Claude, GPT review in parallel.
 
 ### Release 1 (0.13.0): registry and Reloading
 
@@ -580,7 +580,7 @@ Each release is independently shippable and keeps every existing test green (`to
 ### Release 2 (0.14.0): the two gaps
 
 - Food outlook as in 5.2; multi-floor scouting as in 5.1, with the "Floors to search" setting.
-- Tests: in game, a three-storey house with the pantry on the ground floor and the survivor on floor 2 (`Controller.outlook` shows no severity 3; a food trip walks downstairs and back), a basement, a 10+ floor building (scan time logged, lazy expansion stops at the first floor with food), a ladder-only attic (never targeted), a meditating rank-6 survivor with no food (severity 2 with the Mindfulness line); integration with a double world of several z levels and stair squares (`tests/nearby.lua`, `tests/scout_memory.lua` extended); units for `Floors.reachable` and the outlook severity table with expected numbers worked out by hand from the Lifestyle constants (`WellnessFacts.lua:35`).
+- Tests: in game, a three-storey house with the pantry on the ground floor and the survivor on floor 2 (`Controller.outlook` shows no severity 3; a food trip walks downstairs and back), a basement, a 10+ floor building (scan time logged, lazy expansion stops at the first floor with food), a ladder-only attic (never targeted), a meditating rank-6 survivor with no food (severity 2 with the Mindfulness line); integration with a double world of several z levels and stair squares (`tests/autopilot/nearby.lua`, `tests/scout_memory.lua` extended); units for `Floors.reachable` and the outlook severity table with expected numbers worked out by hand from the Lifestyle constants (`WellnessFacts.lua:35`).
 
 ### Release 3 (0.15.0): books and the N-way scheduler
 

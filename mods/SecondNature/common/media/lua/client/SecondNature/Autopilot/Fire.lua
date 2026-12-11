@@ -7,6 +7,7 @@
 -- with the game's own actions, the least wasteful way there is: tinder and the
 -- cheapest starter (matches before a lighter), else petrol and a starter, else
 -- a notched plank worked with a stick. Put out only if lit here.
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Hooks = require "SecondNature/Core/Runtime/Hooks"
 local BagPark = require "SecondNature/Autopilot/BagPark"
 local Grid = require "SecondNature/Autopilot/Grid"
@@ -38,13 +39,11 @@ local ranks = {
 local function spare(item)
     -- A bag set down for practice is the survivor's, waiting to go back on.
     if not item or Grid.favorite(item) or BagPark.placed(item) then return false end
-    local ok, worn = pcall(function() return item:isEquipped() end)
-    return not (ok and worn)
+    return not Safe.call(item, "isEquipped")
 end
 
 local function typeOf(item)
-    local ok, kind = pcall(function() return item:getType() end)
-    return ok and kind or nil
+    return Safe.call(item, "getType")
 end
 
 local function camping(check, item)
@@ -89,8 +88,8 @@ function Fire.isStarter(item)
     if not item or Grid.favorite(item) then return false end
     local kind = typeOf(item)
     if notStarters[kind or ""] then return false end
-    local ok, uses = pcall(function() return item:getCurrentUses() end)
-    return (kind == "Lighter" or kind == "Matches" or tagged(item, "START_FIRE")) and ok and type(uses) == "number" and uses > 0
+    local uses = Safe.call(item, "getCurrentUses")
+    return (kind == "Lighter" or kind == "Matches" or tagged(item, "START_FIRE")) and type(uses) == "number" and uses > 0
 end
 -- Enough petrol to light a fire with, as the game judges it.
 function Fire.isPetrol(item) return spare(item) and camping("isPetrol", item) end
@@ -134,8 +133,7 @@ end
 function Fire.kind(object)
     if not object or not object.getContainer or not object:getContainer() then return nil end
     if Fire.campfire(object) then return "campfire" end
-    local ok, fire = pcall(function() return object:isFireInteractionObject() end)
-    if not (ok and fire) then return nil end
+    if not Safe.call(object, "isFireInteractionObject") then return nil end
     if instanceof(object, "IsoBarbecue") and object:isPropaneBBQ() then return nil end
     return "fire"
 end
@@ -184,8 +182,7 @@ function Fire.plan(object, minutes, materials)
         elseif starter and materials.petrol and materials.petrol[1] then
             -- The lightest can: lighting takes a splash, not the generator's supply.
             local petrol = least(materials.petrol, function(item)
-                local ok, weight = pcall(function() return item:getActualWeight() end)
-                return ok and weight or 99
+                return Safe.call(item, "getActualWeight") or 99
             end)
             plan.method, plan.starter, plan.petrol = "petrol", starter, petrol
         elseif materials.kindling and materials.kindling[1] and materials.sticks and materials.sticks[1] and not materials.tired then

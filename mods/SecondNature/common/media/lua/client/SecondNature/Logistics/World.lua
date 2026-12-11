@@ -21,8 +21,8 @@ local log = Log.module("logistics")
 local call = Safe.call
 local World = {}
 World.__index = World
-for name, method in pairs(Facts) do World[name] = method end
-for name, method in pairs(Storage) do World[name] = method end
+Tables.assign(World, Facts)
+Tables.assign(World, Storage)
 
 local MAX_SQUARES, PLAN_SQUARES = 16384, 4096
 local DISCOVERY_RADIUS, SIGHT, SMALLEST_BIN = 12, 8, 10
@@ -544,7 +544,7 @@ local function observeTiles(self, tiles, playerNum)
 end
 
 function World:_scope(request)
-    local current = call(self.player, "getCurrentSquare") or call(self.player, "getSquare")
+    local current = Places.standing(self.player)
     if not current then return nil, "Player is not in a loaded world" end
     local scope = request.scope or "inventory"
     if scope == "inventory" or scope == "container" or scope == "lootPane" or scope == "labeled" then return {} end
@@ -745,7 +745,7 @@ function World:resolveSource(anchor) return ContainerKey.resolve(self.player, an
 
 function World:sectionTarget(section)
     local best = Find.waypoint(self.player, section.x1, section.y1, section.x2, section.y2, section.z, {mode = "loot",
-        only = function(square) return not section.room or call(call(square, "getRoom"), "getRoomDef") == section.room end,
+        only = function(square) return not section.room or Places.roomDef(square) == section.room end,
         accept = function(square) return call(square, "getFloor") and call(square, "isFree", false) end})
     if best then return {x = call(best, "getX"), y = call(best, "getY"), z = section.z} end
     return {x = math.floor((section.x1 + section.x2 - 1) / 2), y = math.floor((section.y1 + section.y2 - 1) / 2), z = section.z}
@@ -764,7 +764,7 @@ function World:walkTargets(point, visited, place)
     if direct then
         if not permitted(self.player, direct) then return nil, "Permission does not allow this destination" end
         if buildings then
-            local owner = call(call(call(direct, "getRoom"), "getRoomDef"), "getBuilding")
+            local owner = call(Places.roomDef(direct), "getBuilding")
             if not (owner and buildings[owner]) then return nil, "The survey waypoint is outside the place being searched" end
         end
         return {point}, true
@@ -773,7 +773,7 @@ function World:walkTargets(point, visited, place)
         visited = visited, ring = true,
         accept = function(square, level, room)
             if buildings and not (room and buildings[room.building]) then
-                local owner = call(call(call(square, "getRoom"), "getRoomDef"), "getBuilding")
+                local owner = call(Places.roomDef(square), "getBuilding")
                 if not (owner and buildings[owner] or level == 0 and owner == nil) then return false end
             end
             return permitted(self.player, square) and call(square, "getFloor") and call(square, "isFree", false)
@@ -794,7 +794,7 @@ function World:_section(section)
             room and function(x, y) return call(room, "contains", x, y) ~= false end or nil),
         -- A tile of another room is not this room's.
         only = function(square)
-            if room and call(call(square, "getRoom"), "getRoomDef") ~= room then missing = missing + 1; return false end
+            if room and Places.roomDef(square) ~= room then missing = missing + 1; return false end
         end,
         visit = function(square) squares[#squares + 1] = square end,
         denied = function() denied = denied + 1 end,
@@ -808,7 +808,7 @@ end
 function World:scanSection(section, request)
     local squares, missing, denied = self:_section(section)
     local scoped = {}
-    for key, value in pairs(request) do scoped[key] = value end
+    Tables.assign(scoped, request)
     scoped.includeInventory = false
     return self:_scan(scoped, squares), missing, denied
 end
@@ -833,7 +833,7 @@ function World:discover()
 end
 
 function World:_discover()
-    local current = call(self.player, "getCurrentSquare") or call(self.player, "getSquare")
+    local current = Places.standing(self.player)
     if not current then return end
     local playerNum = call(self.player, "getPlayerNum")
     local x, y = call(current, "getX"), call(current, "getY")
@@ -967,7 +967,7 @@ end
 function World:_observeNearby()
     local changed = self.dirty == true
     self.dirty = false
-    local current = call(self.player, "getCurrentSquare") or call(self.player, "getSquare")
+    local current = Places.standing(self.player)
     local x, y, z = call(current, "getX"), call(current, "getY"), call(current, "getZ")
     if not x or not y or not z or (x == self.observedX and y == self.observedY and z == self.observedZ) then return changed end
     self.observedX, self.observedY, self.observedZ = x, y, z

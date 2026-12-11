@@ -6,6 +6,7 @@
 local Catalog = require "SecondNature/Core/UI/Tooltip/Catalog"
 local Slots = require "SecondNature/Core/UI/Tooltip/Slots"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Num = require "SecondNature/Core/Lang/Num"
 
 local Stats = { SUMMARY = 3, EPSILON = 1e-6, LIST = 6 }
 
@@ -79,7 +80,7 @@ function Stats.level(share)
     local good = core and core.getGoodHighlitedColor and core:getGoodHighlitedColor() or nil
     local bad = core and core.getBadHighlitedColor and core:getBadHighlitedColor() or nil
     if not good or not bad then return share >= 0.5 and "good" or "bad" end
-    local t = math.max(0, math.min(1, share))
+    local t = Num.clamp(share, 0, 1)
     local function mix(a, b) return a + (b - a) * t end
     return { r = mix(bad:getR(), good:getR()), g = mix(bad:getG(), good:getG()), b = mix(bad:getB(), good:getB()), a = 1 }
 end

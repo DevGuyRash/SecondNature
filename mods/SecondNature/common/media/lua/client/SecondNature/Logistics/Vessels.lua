@@ -8,6 +8,7 @@ local Loans = require "SecondNature/Core/Items/Loans"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("logistics")
 local Num = require "SecondNature/Core/Lang/Num"
+local Tables = require "SecondNature/Core/Lang/Tables"
 require "TimedActions/ISInventoryTransferUtil"
 
 local Vessels = {}
@@ -107,7 +108,7 @@ local function borrow(player, loan)
         local spot = Vessels.spot(player, loan.item)
         if spot then made.floor.rotation = spot.rotation else made.floor = nil end
     end
-    for key, value in pairs(made) do loan[key] = value end
+    Tables.assign(loan, made)
     return true
 end
 

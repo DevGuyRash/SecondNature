@@ -1,3 +1,0 @@
-{"pack":1,"providerId":"epsilon","name":"Epsilon Atlas","lineageId":"epsilon-atlas","version":1,"license":"CC0-1.0","attribution":"From the Epsilon test team","domains":["places"],"builds":["42"],"maps":["*"],"schema":7,"access":"test fixture written for KnoxAtlas, not real data","retention":30}
-{"id":"e1","name":"Epsilon Gate","x":10870,"y":10140,"z":0,"cat":"landmark"}
-{"end":1}

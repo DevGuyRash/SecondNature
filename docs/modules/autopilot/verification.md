@@ -14,7 +14,7 @@ For cooperative training, the contracts track Lua and native action identities s
 
 For gameplay acceptance use a disposable survivor, not a personal save. Start both yoga and meditation separately; insert a workout, open and close a world and paper map, and verify the same mode resumes after each without a stop card. Check an occupied chair is left only after existing actions finish. Right-click the ground briefly while training and confirm it continues; hold aim and confirm it stops. Show a zombie and confirm the job pauses, then continues about ten seconds after it is gone.
 
-`tests/ui.lua` drives the real window and menus over widget doubles: it measures, draws and clicks rows, and checks that no text leaves the window at four font sizes. `tests/stock_menu.lua` repeats the menus over the installed `ISContextMenu`. `tests/log.lua` reads the log file back after scheduler runs. `tests/regressions.lua` holds the smallest reproduction of each defect reported from play or review.
+`tests/autopilot/ui.lua` drives the real window and menus over widget doubles: it measures, draws and clicks rows, and checks that no text leaves the window at four font sizes. `tests/autopilot/stock_menu.lua` repeats the menus over the installed `ISContextMenu`. `tests/autopilot/log.lua` reads the log file back after scheduler runs. `tests/autopilot/regressions.lua` holds the smallest reproduction of each defect reported from play or review.
 
 ### Train Both cycle
 
@@ -101,7 +101,7 @@ Implementation was checked against the installed Build 42 `ISInventoryPage.refre
 
 ### Clean-install context icons
 
-A normal mod load shows Second Nature's artwork; a client-only loader that restores Lua without mounting loose images shows built-in game icons. Verify both with real screenshots, not filenames or Lua return values. `tests/stock_menu.lua` covers option pooling and per-player submenus.
+A normal mod load shows Second Nature's artwork; a client-only loader that restores Lua without mounting loose images shows built-in game icons. Verify both with real screenshots, not filenames or Lua return values. `tests/autopilot/stock_menu.lua` covers option pooling and per-player submenus.
 
 ### Yoga in the native Skills layout (0.1.15)
 

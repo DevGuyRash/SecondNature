@@ -67,7 +67,7 @@ function Nutrition.range(index)
     return below and below.upTo or rules.weight.floor, band and band.upTo
 end
 
-local function real(value) return type(value) == "number" and value == value and math.abs(value) < math.huge end
+local function real(value) return Num.number(value) end
 
 function Nutrition.band(weight)
     for index, band in ipairs(Nutrition.bands) do

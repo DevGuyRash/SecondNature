@@ -16,7 +16,10 @@
 -- unknown, NOT of unknown is unknown, and only a definite yes is a match; the search
 -- counts how many were left out for not having a value. A field that does not apply
 -- (a street has no weight) behaves the same way, but is not counted as missing.
+local Num = require "SecondNature/Core/Lang/Num"
 local Regex = require "SecondNature/Map/Regex"
+local Text = require "SecondNature/Core/Lang/Text"
+local Tables = require "SecondNature/Core/Lang/Tables"
 local Query = {}
 
 -- Fields, what kind of value they hold, and their unit where there is one.
@@ -131,12 +134,12 @@ local function number(field, text)
     if exp then
         -- 1e999 is not a number anyone can compare with (it prints as inf).
         local v = tonumber(exp)
-        if not v or v ~= v or v == math.huge or v == -math.huge then return nil end
+        if not Num.number(v) then return nil end
         return v
     end
     local value, unit = string.match(text, "^(%-?%d+%.?%d*)(%a*)$")
     value = tonumber(value)
-    if not value or value ~= value or value == math.huge or value == -math.huge then return nil end
+    if not Num.number(value) then return nil end
     unit = string.lower(unit)
     if unit == "" then return value end
     if field == "age" then
@@ -404,7 +407,7 @@ end
 -- reads back as another number), so each precision is tried and checked with tonumber.
 local function numberText(n)
     if n == math.floor(n) and math.abs(n) < 1e15 then return string.format("%d", n) end
-    local short = (string.gsub(string.gsub(string.format("%.10f", n), "0+$", ""), "%.$", ""))
+    local short = Text.decimal(n, 10)
     if tonumber(short) == n then return short end
     for digits = 1, 17 do
         local text = string.format("%." .. digits .. "g", n)
@@ -552,7 +555,7 @@ function Query.toggle(tree, field, value)
             -- A group left with nothing in it is gone.
             if #list == 0 then return nil end
             local copy = {}
-            for k, v in pairs(node) do copy[k] = v end
+            Tables.assign(copy, node)
             copy.list = list
             return copy
         end
@@ -769,7 +772,7 @@ function Query.withoutField(tree, field)
             end
             if #list == 0 then return nil end
             local copy = {}
-            for k, v in pairs(node) do copy[k] = v end
+            Tables.assign(copy, node)
             copy.list = list
             return copy
         end
@@ -862,7 +865,7 @@ function Query.withoutFields(tree, fields)
             end
             if #list == 0 then return nil end
             local copy = {}
-            for k, v in pairs(node) do copy[k] = v end
+            Tables.assign(copy, node)
             copy.list = list
             return copy
         end
@@ -976,7 +979,7 @@ end
 -- A number as a person reads it in a reason: whole, or to two places.
 local function shownNumber(n)
     if n == math.floor(n) then return string.format("%d", n) end
-    return (string.gsub(string.gsub(string.format("%.2f", n), "0+$", ""), "%.$", ""))
+    return Text.decimal(n)
 end
 Query.shownNumber = shownNumber
 

@@ -1,5 +1,6 @@
 require "ISUI/ISInventoryPaneContextMenu"
 require "TimedActions/ISInventoryTransferUtil"
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local State = require "SecondNature/Core/Data/State"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
@@ -421,7 +422,7 @@ function Supplies.rejectScoutIntake(rejected,item,kind,carried)
     end
     local record=entry[kind] or {count=0}
     record.count=record.count+1
-    record.nextAt=getTimestampMs()+math.min(1800000,(carried and 60000 or 600000)*2^(record.count-1))
+    record.nextAt=Clock.wallMs()+math.min(1800000,(carried and 60000 or 600000)*2^(record.count-1))
     entry[kind]=record
 end
 
@@ -435,7 +436,7 @@ local function rejectedIntake(rejected,item,kind)
         evidence[id]=nil
         return false
     end
-    return entry[kind]~=nil and getTimestampMs()<entry[kind].nextAt
+    return entry[kind]~=nil and Clock.wallMs()<entry[kind].nextAt
 end
 
 local function preparationCost(player, entry)
@@ -533,7 +534,7 @@ local function consider(player, candidate, best, kind, critical)
     if kind == "food" and food and instanceof(food, "Food") then
         candidate.gloom = math.max(0, food.getUnhappyChange and food:getUnhappyChange() or 0)
         local limit, age = food.getOffAgeMax and food:getOffAgeMax(), food.getAge and food:getAge()
-        if type(limit) == "number" and type(age) == "number" then candidate.keeps = math.max(0, math.min(1000, limit - age)) end
+        if type(limit) == "number" and type(age) == "number" then candidate.keeps = Num.clamp(limit - age, 0, 1000) end
     end
     if better(candidate, best, kind, critical) then return candidate end
     return best

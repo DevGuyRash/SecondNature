@@ -13,7 +13,7 @@ public final class KahluaCheck {
         Path root = Path.of(args[0]).toRealPath();
         Path modules = root.resolve("mods/SecondNature/common/media/lua/client");
         Path references = args.length > 1 && !args[1].equals("-") ? Path.of(args[1]).toRealPath() : null;
-        String script = args.length > 2 ? args[2] : "contracts.lua";
+        String script = args.length > 2 ? args[2] : "autopilot/contracts.lua";
         J2SEPlatform platform = J2SEPlatform.getInstance();
         KahluaTable environment = platform.newEnvironment();
         KahluaThread thread = new KahluaThread(System.out, platform, environment);
@@ -66,7 +66,7 @@ public final class KahluaCheck {
         if (cpu.isCurrentThreadCpuTimeSupported() && cpu.isThreadCpuTimeEnabled()) {
             environment.rawset("cpuClock", (JavaFunction) (frame, count) -> frame.push(cpu.getCurrentThreadCpuTime() / 1e9));
         }
-        if (script.equals("ui.lua")) {
+        if (script.equals("autopilot/ui.lua")) {
             environment.rawset("nativeKeyRecord", (JavaFunction) (frame, count) -> frame.push(
                     new zombie.core.Core.KeyBinding((String) frame.get(0), ((Number) frame.get(1)).intValue(),
                             0, false, false, false)));

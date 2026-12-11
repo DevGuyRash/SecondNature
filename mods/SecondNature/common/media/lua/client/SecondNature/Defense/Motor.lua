@@ -24,6 +24,8 @@ local Control = require "SecondNature/Core/Body/Control"
 local Actions = require "SecondNature/Core/Body/Actions"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Geom = require "SecondNature/Core/Lang/Geom"
+local Num = require "SecondNature/Core/Lang/Num"
+local hypot = Geom.hypot -- the core's one implementation, bound once for the hot loops
 
 local OWNER = "defense"
 
@@ -76,13 +78,13 @@ Motor.AVOID_RADIUS = 2.2
 
 local function avoid(m, px, py, dx, dy)
     local obs = m.obstacles
-    local len = math.sqrt(dx * dx + dy * dy)
+    local len = hypot(dx, dy)
     if not obs or m.through or len < 1e-6 then return dx, dy end
     dx, dy = dx / len, dy / len
     local ax, ay = 0, 0
     for _, o in ipairs(obs) do
         local rx, ry = px - o.x, py - o.y
-        local d = math.sqrt(rx * rx + ry * ry)
+        local d = hypot(rx, ry)
         if d > 0.01 and d < Motor.AVOID_RADIUS then
             -- Only zombies ahead of or beside the direction of travel matter.
             local ahead = -(rx * dx + ry * dy) / d
@@ -475,7 +477,7 @@ function Motor.equipRemaining(m, player)
         else
             seconds = running and ticks / Motor.TICKS or Motor.seconds(action)
         end
-        if running then seconds = seconds * (1 - math.max(0, math.min(1, action:getJobDelta()))) end
+        if running then seconds = seconds * (1 - Num.clamp(action:getJobDelta(), 0, 1)) end
         remaining = remaining + seconds
         if action == m.action.action then return remaining end
     end

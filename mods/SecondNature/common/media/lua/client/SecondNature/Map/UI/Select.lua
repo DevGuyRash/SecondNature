@@ -3,6 +3,7 @@
 -- A pin is { target, color (a palette colour { r, g, b, a }), label?, seen?, row? }. Whose position the answers are worked out
 -- from is `Select.playerNum` (the player whose map or card asked; the route's follower, else the player at the controls, when
 -- none is set). `Select.install()` puts the slots in that the game's index calls (nothing is put in at load).
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Search = require "SecondNature/Map/Search"
 local World = require "SecondNature/Core/World/Buildings"
 local Loot = require "SecondNature/Map/Loot"
@@ -205,12 +206,12 @@ local function compareJob(entries)
         end
         local seen = 0
         for _, t in ipairs(group.types) do seen = seen + Memory.seenOf(t) end
-        local ok, weight = pcall(function() return group.script:getActualWeight() end)
+        local weight = Safe.call(group.script, "getActualWeight")
         -- The chance is a kind of room's from the tables, no one building's: where the game's loot
         -- differs somewhere (diminishing loot under a Region zone with no name), said as for a
         -- kind of fixture (Search.lootKind).
         local loot = bestRoom and Search.lootNote(Search.lootKind(), nil) or nil
-        out[#out + 1] = { group = group, room = bestRoom, chance = best, elsewhere = elsewhere, seen = seen, weight = ok and weight or nil, loot = loot }
+        out[#out + 1] = { group = group, room = bestRoom, chance = best, elsewhere = elsewhere, seen = seen, weight = weight, loot = loot }
         i, step = i + 1, nil
         return false
     end, out

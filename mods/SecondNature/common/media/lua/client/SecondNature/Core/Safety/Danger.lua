@@ -35,14 +35,28 @@ Danger.LOOK_MS = 1000                                                 -- quietFo
 
 local function count(value) return Num.of(value, 0) end
 
+-- The engine's own zombie counts for a character: how many chase it, are in sight within 3 tiles, and are in sight
+-- (each `unknown`, 0 unless given, when the game does not say).
+local function counter(character, unknown)
+    local stats = Safe.call(character, "getStats")
+    return function(method) return Num.of(Safe.call(stats, method), unknown or 0) end
+end
+
+function Danger.counts(character, unknown)
+    local read = counter(character, unknown)
+    return read("getNumChasingZombies"), read("getNumVeryCloseZombies"), read("getNumVisibleZombies")
+end
+
+-- Only how many chase the character: one engine counter read, not three.
+function Danger.chasing(character, unknown)
+    return counter(character, unknown)("getNumChasingZombies")
+end
+
 function Danger.read(body)
     if not body then return "clear" end
     local c = body.character
     if Safe.call(c, "isOnFire") == true then return "engaged", "the survivor is on fire" end
-    local stats = Safe.call(c, "getStats")
-    local chasing = count(Safe.call(stats, "getNumChasingZombies"))
-    local close = count(Safe.call(stats, "getNumVeryCloseZombies"))
-    local visible = count(Safe.call(stats, "getNumVisibleZombies"))
+    local chasing, close, visible = Danger.counts(c)
     if chasing > 0 then return "engaged", "zombies are after the survivor" end
     if close > 0 then return "engaged", "zombies are nearby" end
     if visible > 0 then return "wary", "zombies are nearby" end

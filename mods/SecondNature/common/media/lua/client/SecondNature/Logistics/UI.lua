@@ -18,6 +18,7 @@ local Settings = require "SecondNature/Core/Data/Settings"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Body = require "SecondNature/Core/Body/Body"
 local Presence = require "SecondNature/Core/Body/Presence"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local log = Log.module("logistics")
 
@@ -74,7 +75,7 @@ end
 local function editable(app, request)
     if not request.only then return request end
     local result, types, seen = {}, {}, {}
-    for key, value in pairs(request) do result[key] = value end
+    Tables.assign(result, request)
     Watch.eachCarried(app.player, function(item)
         local fullType = tostring(item:getFullType())
         if request.only[tostring(item:getID())] and not seen[fullType] then seen[fullType] = true; types[#types + 1] = fullType end

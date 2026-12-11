@@ -1,11 +1,13 @@
 -- Says so, out loud, when Recovery cannot keep the survivor safe by itself.
 -- One problem is announced once, again after a while if it is still there, and
 -- never again once it is over. Its cards, and the end-of-job card, are Core/UI/Toast's in Autopilot's colour and mark.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Toast = require "SecondNature/Core/UI/Toast"
 local CoreTheme = require "SecondNature/Core/UI/Theme"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Options = require "SecondNature/Autopilot/Options"
 local Theme = require "SecondNature/Core/UI/Theme"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Alerts = {}
 local active = {}
@@ -20,7 +22,7 @@ Alerts.mark = {{0,-10,0,-8}, {-3,-5,3,-5}, {3,-5,6,-2}, {6,-2,6,2},
 function Alerts.card(player, fields)
     if not CoreTheme.accent(ACCENT) then CoreTheme.setAccent(ACCENT, SAGE) end
     local card = {brand = Theme.brandMark, theme = ACCENT, mark = Alerts.mark}
-    for key, value in pairs(fields) do card[key] = value end
+    Tables.assign(card, fields)
     return Toast.show(player:getPlayerNum(), card)
 end
 local firstRepeatMs, repeatLimitMs, sameTroubleMs = 120000, 900000, 600000
@@ -54,7 +56,7 @@ end
 function Alerts.clear(player, id)
     local mine = active[player]
     if mine and mine[id] and not mine[id].over then
-        mine[id].over = getTimestampMs()
+        mine[id].over = Clock.wallMs()
         log:event("alert.over", {"id", id, "lastedS", math.floor((mine[id].over - mine[id].since) / 1000)}, player)
     end
 end

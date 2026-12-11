@@ -9,8 +9,11 @@
 --
 -- Text: `Theme.width`, `Theme.fit` and `Theme.wrap` keep their answers in bounded caches (when one is full it is let
 -- go and fills again, which costs only measures); the lists `wrap` returns are shared, read them, never change them.
--- Built from Autopilot's Theme (the look, rich text and span layout), KnoxAtlas's Theme (size and contrast applied in
--- place, bounded caches, `t`), the former Logistics' UIKit colours and Defense's activity palette.
+-- Built from Autopilot's Theme (the look, rich text and span layout), the Map module's Theme (size and contrast applied in
+-- place, bounded caches, `t`), the Logistics module's UIKit colours and Defense's activity palette.
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+
 local Theme = {}
 
 Theme.brand = "Second Nature"
@@ -77,7 +80,7 @@ local timeStops = {
     { 0, rgb(0.62, 0.10, 0.08) }, { 0.25, rgb(0.90, 0.30, 0.22) }, { 0.5, rgb(0.96, 0.74, 0.28) }, { 1, rgb(0.26, 0.82, 0.38) },
 }
 function Theme.timeLeft(fraction)
-    fraction = math.max(0, math.min(1, tonumber(fraction) or 0))
+    fraction = Num.clamp(tonumber(fraction) or 0, 0, 1)
     for index = 2, #timeStops do
         local low, high = timeStops[index - 1], timeStops[index]
         if fraction <= high[1] then
@@ -324,14 +327,22 @@ end
 -- Icons --------------------------------------------------------------------------------------------------------------
 
 -- A texture still loading is fine (it appears a frame later); one the engine failed to find is not.
-function Theme.usable(texture)
+-- With `ready`, one still loading is not usable either (a caller that draws it this frame).
+function Theme.usable(texture, ready)
     if not texture then return false end
     local ok, good = pcall(function()
         local name = texture.getName and texture:getName()
         return name ~= "EngineErrorTexture" and name ~= "EngineErrorTexture.png"
             and not (texture.isFailure and texture:isFailure()) and not (texture.isDestroyed and texture:isDestroyed())
+            and (not ready or not texture.isReady or texture:isReady())
     end)
     return ok and good == true
+end
+
+-- A texture's name (nil when it has none), so two lookups of one texture compare equal.
+function Theme.textureName(texture)
+    if not texture then return nil end
+    return Safe.call(texture, "getName")
 end
 
 local function lookup(key)

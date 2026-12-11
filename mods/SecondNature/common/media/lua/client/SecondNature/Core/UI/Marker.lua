@@ -36,7 +36,7 @@ Marker.TICK_MS = 250
 local byNum = {}           -- player number -> its markers, oldest first
 local installed = false
 
-local function now() return getTimestampMs and getTimestampMs() or 0 end
+local now = require("SecondNature/Core/Runtime/Clock").wallMs
 
 local function numOf(character)
     local body = Body.of(character)

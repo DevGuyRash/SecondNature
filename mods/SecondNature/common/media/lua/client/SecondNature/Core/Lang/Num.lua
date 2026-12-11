@@ -24,6 +24,17 @@ function Num.finite(value, lo, hi)
     return value >= (lo or -Num.LIMIT) and value <= (hi or Num.LIMIT)
 end
 
+-- Whether the value is a real number of any size (a wall-clock millisecond count is past Num.LIMIT).
+function Num.number(value)
+    return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+end
+
+-- The value itself when it is a real number within lo..hi (see Num.finite), nil otherwise.
+function Num.real(value, lo, hi)
+    if Num.finite(value, lo, hi) then return value end
+    return nil
+end
+
 -- A whole number within lo..hi, by default plus or minus Num.LIMIT.
 function Num.integer(value, lo, hi)
     if not Num.finite(value, lo, hi) then return false end

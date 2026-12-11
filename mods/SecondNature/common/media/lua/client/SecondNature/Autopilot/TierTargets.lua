@@ -1,4 +1,5 @@
 local Facts = require "SecondNature/Autopilot/WellnessFacts"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local Tiers = {}
 
@@ -123,17 +124,7 @@ local function positiveTint(tier)
     }
 end
 
-local function usable(texture)
-    if not texture then return false end
-    local ok, good = pcall(function()
-        local name = texture.getName and texture:getName()
-        return name ~= "EngineErrorTexture" and name ~= "EngineErrorTexture.png"
-            and not (texture.isFailure and texture:isFailure())
-            and not (texture.isDestroyed and texture:isDestroyed())
-            and (not texture.isReady or texture:isReady())
-    end)
-    return ok and good
-end
+local function usable(texture) return Theme.usable(texture, true) end
 
 local textures = {}
 local function texture(path, loose)

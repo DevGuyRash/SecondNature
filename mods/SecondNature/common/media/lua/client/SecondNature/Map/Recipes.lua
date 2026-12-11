@@ -16,7 +16,7 @@ local Recipes = { env = {}, ready = false, list = {}, byKey = {} }
 -- How many list entries a step reads (two Java calls each).
 Recipes.PER_STEP = 40
 
-local function lower(s) return string.lower(tostring(s)) end
+local lower = require("SecondNature/Core/Lang/Text").lower
 
 -- A list from the game (ArrayList, zero-based) as its size and a getter.
 local function nth(list, i) return list:get(i) end

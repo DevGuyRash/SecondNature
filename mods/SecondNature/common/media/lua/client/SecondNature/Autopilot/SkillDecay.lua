@@ -108,7 +108,7 @@ end
 -- with that step, so an XP fall seen long after one is something else (the
 -- server correcting what the client guessed).
 SkillDecay.lossWindowMs = 10000
-local function now() return getTimestampMs and getTimestampMs() or 0 end
+local now = require("SecondNature/Core/Runtime/Clock").wallMs
 function SkillDecay.tenMinutes()
     SkillDecay.steppedAt = now()
     for _, mirror in pairs(SkillDecay.mirrors) do

@@ -46,7 +46,10 @@ local Logger, Trace = {}, {}
 Logger.__index, Trace.__index = Logger, Trace
 local sessionText = ""
 
-local function now() return getTimestampMs and getTimestampMs() or 0 end
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Num = require "SecondNature/Core/Lang/Num"
+local Text = require "SecondNature/Core/Lang/Text"
+local now = require("SecondNature/Core/Runtime/Clock").wallMs
 
 -- Redaction -----------------------------------------------------------------
 
@@ -127,7 +130,7 @@ function value(v, inner)
     if kind == "number" then
         if v ~= v then return "nan" end
         if v == math.floor(v) and math.abs(v) < 1e12 then return string.format("%d", v) end
-        return (string.format("%.4f", v):gsub("0+$", ""):gsub("%.$", ""))
+        return Text.decimal(v, 4)
     elseif kind == "boolean" then
         return v and "true" or "false"
     elseif kind == "table" then
@@ -427,8 +430,7 @@ local function keyOf(character)
     if character == nil then return "-" end
     local number = type(character) == "number" and character
     if not number then
-        local ok, result = pcall(function() return character:getPlayerNum() end)
-        number = ok and tonumber(tostring(result))
+        number = Num.of(Safe.call(character, "getPlayerNum"))
     end
     return number and string.format("%d", number) or "-"
 end
@@ -771,7 +773,7 @@ end
 local function number(v, digits)
     if type(v) ~= "number" or v ~= v then return nil end
     if v == math.huge then return "inf" end
-    return (string.format("%." .. (digits or 2) .. "f", v):gsub("(%..-)0+$", "%1"):gsub("%.$", ""))
+    return Text.decimal(v, digits)
 end
 
 local function add(out, name, v)

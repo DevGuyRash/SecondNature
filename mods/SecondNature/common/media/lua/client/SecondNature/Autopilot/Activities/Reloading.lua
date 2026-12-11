@@ -3,6 +3,7 @@
 -- seating it again, whichever earns most, and puts every gun and magazine back as it was.
 -- Everything it does lives in Firearms.lua; this is the declaration (an activity file never
 -- requires the Registry, which would be a require cycle in the game's load order).
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Firearms = require "SecondNature/Autopilot/Firearms"
 local Progress = require "SecondNature/Autopilot/Progress"
 local Theme = require "SecondNature/Core/UI/Theme"
@@ -12,7 +13,7 @@ local Theme = require "SecondNature/Core/UI/Theme"
 local lastLook
 
 local function carried(player)
-    local at = getTimestampMs()
+    local at = Clock.wallMs()
     if lastLook and lastLook.player == player and at >= lastLook.at and at - lastLook.at < 3000 then return lastLook.text, lastLook.ready end
     local ctx = {player = player, level = 0, cache = {}}
     local text, ready

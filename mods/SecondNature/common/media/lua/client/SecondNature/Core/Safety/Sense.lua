@@ -8,6 +8,7 @@
 -- throwables, the survivor's character table, recoil and strike timing, building entries) are not here: they are in
 -- Defense/Readers.lua (building entries move to World/Access when that lands).
 
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Vehicles = require "SecondNature/Core/World/Vehicles"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Num = require "SecondNature/Core/Lang/Num"
@@ -191,7 +192,7 @@ end
 -- back its head is behind its facing; on its front, or crawling, ahead of it.
 function Sense.lying(z, crawling)
     local fx, fy = z:getForwardDirectionX(), z:getForwardDirectionY()
-    local l = math.sqrt(fx * fx + fy * fy)
+    local l = Geom.hypot(fx, fy)
     if l < 1e-6 then return nil end
     if crawling then return "crawl", fx / l, fy / l end
     if z:isFallOnFront() then return "front", fx / l, fy / l end
@@ -404,8 +405,7 @@ function Sense.who(target)
     if instanceof(target, "IsoAnimal") then return "an animal" end
     if instanceof(target, "IsoZombie") then return "a zombie" end
     if instanceof(target, "IsoPlayer") then
-        local ok, name = pcall(function() return target:getUsername() end)
-        return "player " .. tostring(ok and name or "?")
+        return "player " .. tostring(Safe.call(target, "getUsername") or "?")
     end
     return "something else"
 end

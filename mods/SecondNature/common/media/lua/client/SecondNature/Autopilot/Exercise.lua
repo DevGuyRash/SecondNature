@@ -182,21 +182,7 @@ function Exercise.capture(ctx, _, previous)
 end
 
 local function find(player, id)
-    local found
-    local function walk(container, depth)
-        if found or depth > 6 then return end
-        local list = container:getItems()
-        for index = 0, list:size() - 1 do
-            local item = list:get(index)
-            if item and Chores.idOf(item) == id then found = item; return end
-        end
-        for index = 0, list:size() - 1 do
-            local item = list:get(index)
-            if item and instanceof(item, "InventoryContainer") then walk(item:getInventory(), depth + 1) end
-        end
-    end
-    walk(player:getInventory(), 0)
-    return found
+    return Chores.firstCarried(player, function(item) return Chores.idOf(item) == id end, 6)
 end
 
 -- One step at a time, the Runner's way: the hands as they were. An item that is gone is not waited for.

@@ -64,7 +64,7 @@ local PARALLEL = math.sin(math.rad(15))
 -- returned too, as its start and end along the first segment.
 function Roads.alongside(ax, ay, bx, by, cx, cy, dx, dy, reach)
     local ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
-    local la, lb = math.sqrt(ux * ux + uy * uy), math.sqrt(vx * vx + vy * vy)
+    local la, lb = Geom.hypot(ux, uy), Geom.hypot(vx, vy)
     if la == 0 or lb == 0 then return 0 end
     ux, uy = ux / la, uy / la
     if math.abs(ux * vy - uy * vx) / lb > PARALLEL then return 0 end
@@ -904,7 +904,7 @@ end
 local function classify(ax, ay, bx, by)
     local norm = math.sqrt((ax * ax + ay * ay) * (bx * bx + by * by))
     local cosine = norm > 0 and (ax * bx + ay * by) / norm or 1
-    local angle = math.acos(math.max(-1, math.min(1, cosine))) * 180 / math.pi
+    local angle = math.acos(Num.clamp(cosine, -1, 1)) * 180 / math.pi
     return angle <= 15 and "straight" or angle <= 45 and "slight" or angle <= 120 and "turn" or angle <= 165 and "sharp" or "uturn"
 end
 
@@ -1565,8 +1565,8 @@ function Roads.routeJob(x1, y1, x2, y2, opts, vias, dirs, intervals, heading)
             return true
         end
         local relaxed, allowed = {}, {}
-        for k, v in pairs(opts) do relaxed[k] = v end
-        for k, v in pairs(turns) do allowed[k] = v end
+        Tables.assign(relaxed, opts)
+        Tables.assign(allowed, turns)
         allowed.noUturn = false
         relaxed.turns, relaxed.directed = allowed, true
         again, againOut = plainRouteJob(x1, y1, x2, y2, relaxed, vias, dirs, intervals, heading)

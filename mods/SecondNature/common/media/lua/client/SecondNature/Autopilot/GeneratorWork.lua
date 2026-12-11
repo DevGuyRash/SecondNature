@@ -17,7 +17,7 @@ local GeneratorWork = {}
 GeneratorWork.reach, GeneratorWork.lookMs = 12, 3000
 GeneratorWork.scrap = "Base.ElectronicsScrap"
 
-local function now() return getTimestampMs() end
+local now = require("SecondNature/Core/Runtime/Clock").wallMs
 
 -- The survivor's Electrical level (a chore has no perk of its own for the plan to read).
 local function electrical(player)

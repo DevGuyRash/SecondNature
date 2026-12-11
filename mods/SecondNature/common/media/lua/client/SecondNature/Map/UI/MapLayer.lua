@@ -2,6 +2,7 @@
 -- the minimap, and answers "what is under the cursor". All of this happens every frame
 -- the map is open, so lines are simplified to what the zoom can show and everything
 -- off screen is left out early.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Words = require "SecondNature/Map/Words"
 local Targets = require "SecondNature/Map/UI/Targets"
@@ -419,7 +420,7 @@ local function prepStep()
     Prep.current = t
     local why
     if Prep.round - t.wanted > (t.kind == "lod" and STALE_LOD or STALE) then why = "not drawn any more"
-    elseif getTimestampMs() - t.wantedAt > STALE_MS then why = "not drawn for 5 s"
+    elseif Clock.wallMs() - t.wantedAt > STALE_MS then why = "not drawn for 5 s"
     elseif t.leg.pts ~= t.pts then why = "the leg has other points"
     elseif not inRoute(t.leg) then why = "the leg is no longer on the route"
     elseif t.check then why = t.check(t) end
@@ -445,13 +446,13 @@ local RETRY_MS = 30000
 local function prepFailed()
     local t = Prep.current
     if not t then return end
-    t.failedAt = getTimestampMs()
+    t.failedAt = Clock.wallMs()
     over(t)
     log:warn("map", { what = "route drawing: work failed; the leg keeps what it has, asked again in 30 s", kind = t.kind, points = #t.pts / 2, steps = t.steps, level = t.level })
 end
 
 local function queue(t, later)
-    t.wanted, t.wantedAt, t.live, t.steps = Prep.round, getTimestampMs(), true, 0
+    t.wanted, t.wantedAt, t.live, t.steps = Prep.round, Clock.wallMs(), true, 0
     t.lane = later and Prep.later or Prep.now
     if t.kind == "lod" then Prep.lods = Prep.lods + 1 end
     push(t.lane, t)
@@ -508,11 +509,11 @@ function MapLayer.off() if Route.onCleared == routeCleared then Route.onCleared 
 
 -- Whether a task for the same question is queued (asked for again: kept) or failed less than RETRY_MS ago (not asked again
 -- yet).
-local function wantedNow(t) t.wanted, t.wantedAt = Prep.round, getTimestampMs() end
+local function wantedNow(t) t.wanted, t.wantedAt = Prep.round, Clock.wallMs() end
 local function asked(t, pts)
     if not (t and t.pts == pts) then return false end
     if t.live then wantedNow(t) return true end
-    return t.failedAt ~= nil and getTimestampMs() - t.failedAt < RETRY_MS
+    return t.failedAt ~= nil and Clock.wallMs() - t.failedAt < RETRY_MS
 end
 local function failedLately(t, pts, now) return t ~= nil and t.pts == pts and t.failedAt ~= nil and now - t.failedAt < RETRY_MS end
 
@@ -536,7 +537,7 @@ end
 -- same points), when the old ones are kept with the zoom levels made of them.
 local function setRuns(leg, runs, all, hidden, same)
     if not same then MapLayer.runsRev = MapLayer.runsRev + 1 end
-    leg.runs, leg.runsAll, leg.runsAt, leg.runsDone, leg.runsPts = runs, all, getTimestampMs(), not hidden, leg.pts
+    leg.runs, leg.runsAll, leg.runsAt, leg.runsDone, leg.runsPts = runs, all, Clock.wallMs(), not hidden, leg.pts
 end
 
 local function runsCheck(t)
@@ -1155,7 +1156,7 @@ end
 
 local function drawRouteNow(map, to, scale, mini, view)
     local x, y = Game.position(viewer(map))
-    local all, now = Options.get("unexplored") == true, getTimestampMs()
+    local all, now = Options.get("unexplored") == true, Clock.wallMs()
     if Prep.frame ~= Work.frame or map.mapRound == Prep.round then
         Prep.round, Prep.frame, Prep.mapsBefore, Prep.maps, Prep.mapsSeen = Prep.round + 1, Work.frame, Prep.maps, 0, 0
         for _, b in ipairs({ FINER, ROUGH_DASHES }) do b.before, b.need, b.seen, b.spent = b.need, 0, 0, 0 end

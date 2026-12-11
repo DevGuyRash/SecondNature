@@ -18,12 +18,16 @@ require "TimedActions/ISCleanBurn"
 require "TimedActions/ISComfreyCataplasm"
 require "TimedActions/ISGarlicCataplasm"
 require "TimedActions/ISPlantainCataplasm"
+local Clock = require "SecondNature/Core/Runtime/Clock"
+local Name = require "SecondNature/Core/Items/Name"
 local Fetch = require "SecondNature/Autopilot/Fetch"
 local Find = require "SecondNature/Core/Items/Find"
 local Grid = require "SecondNature/Autopilot/Grid"
 local Safe = require "SecondNature/Core/Lang/Safe"
+local Fluids = require "SecondNature/Autopilot/Fluids"
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 -- goodStitch: the stitch time at which the health panel calls stitches good
 -- and taking them out no longer opens the wound. scanMs: how long a look
@@ -42,10 +46,7 @@ end
 -- HDisinfect's own test: a bottle at least 40% alcohol with more than a sip
 -- left, or a drainable as strong as disinfectant (wipes, doused cotton).
 -- A bottle lying on the floor keeps its fluid on the world object.
-local function fluidOf(item)
-    local world = item:getWorldItem()
-    return world and world:getFluidContainer() or item:getFluidContainer()
-end
+local fluidOf = Fluids.container
 
 local function disinfectant(item)
     return Safe.read(function()
@@ -190,7 +191,7 @@ local looks = {}
 
 local function collect(player, radius)
     local here = player:getSquare()
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     local found, seen, inventory = {}, {}, player:getInventory()
     local function add(list, item, container, world, holder, body, square)
         if seen[item] or Grid.favorite(item) or not anyRole(item) then return end
@@ -536,7 +537,7 @@ function FirstAid.preview(player, part, radius, choice)
     for _, step in ipairs(chain) do
         have[step.kind] = true
         local entry = step.item or step.tool or step.thread or step.plank or step.alcohol or step.rag or step.herb
-        steps[#steps + 1] = {kind = step.kind, item = entry and Safe.read(function() return entry.item:getDisplayName() end, nil),
+        steps[#steps + 1] = {kind = step.kind, item = entry and Name.of(entry.item),
             carried = entry and entry.carried or false, walk = entry ~= nil and not entry.reach, hands = step.hands == true}
     end
     local missing = {}
@@ -651,17 +652,17 @@ local phrases = {unbandage = "Taking the dressing off", bandage = "Bandaging", g
 function FirstAid.describe(step)
     if step.kind == "take" then
         local names = {}
-        for _, entry in ipairs(step.entries) do names[#names + 1] = entry.item:getDisplayName() end
+        for _, entry in ipairs(step.entries) do names[#names + 1] = Name.of(entry.item, "item") end
         return "Getting " .. table.concat(names, ", ") .. "."
     end
-    if step.kind == "walk" then return "Going for " .. step.entry.item:getDisplayName() .. "." end
+    if step.kind == "walk" then return "Going for " .. Name.of(step.entry.item, "item") .. "." end
     if step.kind == "glass" and step.hands then return "Pulling glass out by hand: " .. FirstAid.partName(step.part) .. "." end
     return (phrases[step.kind] or "First aid") .. ": " .. FirstAid.partName(step.part) .. "."
 end
 
 -- Other care's roles, found in the same look around (Dressings).
 function FirstAid.addRoles(more)
-    for name, role in pairs(more) do roles[name] = role end
+    Tables.assign(roles, more)
     looks = {}
 end
 

@@ -4,6 +4,7 @@
 -- already carried goes between the running action and the next, through the
 -- game's own "add after". Nothing is cancelled, replaced or reordered.
 require "TimedActions/ISQueueActionsAction"
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Actions = require "SecondNature/Core/Body/Actions"
 local Body = require "SecondNature/Core/Body/Body"
 local Consumables = require "SecondNature/Autopilot/Consumables"
@@ -13,6 +14,7 @@ local MaskRestore = require "SecondNature/Autopilot/MaskRestore"
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
 local Describe = require("SecondNature/Core/Runtime/Log").describe
 local Supplies = require "SecondNature/Autopilot/Supplies"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Interject = {}
 -- Whose a bite is (Core/Body/Actions): Autopilot's, but not a batch of its session's, so its own Stop never clears it.
@@ -32,15 +34,15 @@ end
 function Interject.supply(player, kind, rejected)
     if kind == "food" and player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN) >= 3 then return nil end
     local skipped = {}
-    for key, value in pairs(rejected) do skipped[key] = value end
+    Tables.assign(skipped, rejected)
     for _ = 1, tries do
         local entry = Supplies.choose(player, kind, false, skipped)
         local item = entry and entry.item
         if not item then return nil end
         local d = entry.description
         if entry.owned and not entry.transfer and not (d and (d.needsOpening or d.needsVessel)) then return item end
-        if entry.transfer and entry.transfer.source.item then skipped[entry.transfer.source.item:getID()] = getTimestampMs() + 1000 end
-        skipped[item:getID()] = getTimestampMs() + 1000
+        if entry.transfer and entry.transfer.source.item then skipped[entry.transfer.source.item:getID()] = Clock.wallMs() + 1000 end
+        skipped[item:getID()] = Clock.wallMs() + 1000
     end
 end
 

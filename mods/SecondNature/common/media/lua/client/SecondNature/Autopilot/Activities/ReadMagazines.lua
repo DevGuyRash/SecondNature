@@ -10,8 +10,7 @@ local function Books() return require "SecondNature/Autopilot/Books" end
 Wants.define{id = "magazine-read", label = "a recipe magazine", match = function(_, item) return instanceof(item, "Literature") end}
 
 local function readList(player)
-    local ok, list = pcall(function() return player:getAlreadyReadBook() end)
-    return ok and list or nil
+    return Safe.call(player, "getAlreadyReadBook")
 end
 
 local function alreadyRead(player, fullType)

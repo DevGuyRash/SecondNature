@@ -10,6 +10,7 @@
 local Geom = require "SecondNature/Core/Lang/Geom"
 local Assess = require "SecondNature/Core/Safety/Assess"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Tables = require "SecondNature/Core/Lang/Tables"
 
 local Relevance = {}
 
@@ -82,7 +83,7 @@ function Relevance.limit(s, me)
     local playing = {}
     for _, z in ipairs(kept) do playing[z] = true end
     local out = {}
-    for k, v in pairs(s) do out[k] = v end
+    Tables.assign(out, s)
     out.all, out.population = kept, kept
     out.idle = {}
     for _, z in ipairs(s.idle or {}) do if playing[z] then out.idle[#out.idle + 1] = z end end

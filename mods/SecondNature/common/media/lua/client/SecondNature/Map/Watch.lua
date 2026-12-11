@@ -1,6 +1,7 @@
 -- Watches the native loot window and transfers, and turns what the player can
 -- actually see into Memory observations. Nothing here opens, requests or moves
 -- anything (it follows the game's own requests for contents: Watch.installAsking).
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Memory = require "SecondNature/Core/World/Memory"
 local Doors = require "SecondNature/Core/World/Access"
 local World = require "SecondNature/Core/World/Buildings"
@@ -67,7 +68,7 @@ local function dropAsked(c) Watch.asked[c] = nil Watch.askedCount = Watch.askedC
 
 -- Notes that this client asked the server for `container`'s contents.
 function Watch.noteAsked(container)
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     local oldest, oldestAt = nil, nil
     for c, at in pairs(Watch.asked) do
         if now - at >= UNSYNC_MS then dropAsked(c)
@@ -87,7 +88,7 @@ end
 -- When this client asked for `container`'s contents (ms), while that still matters.
 function Watch.askedAt(container)
     local at = Watch.asked[container]
-    if at and getTimestampMs() - at >= UNSYNC_MS then dropAsked(container) return nil end
+    if at and Clock.wallMs() - at >= UNSYNC_MS then dropAsked(container) return nil end
     return at
 end
 
@@ -534,7 +535,7 @@ function Watch.tick(who)
     if not Options.get("remember") or player:isDead() or player:isAsleep() then setVisit(nil) return end
     local container = Watch.shown(body)
     local visit = Watch.visits[pn]
-    local now = getTimestampMs()
+    local now = Clock.wallMs()
     if not container then
         if visit and visit.counted then log:detail("visit", { what = "ended", key = visit.key, ms = now - visit.began, items = visit.items }) end
         Watch.heldBack(visit, now)
@@ -735,14 +736,14 @@ end
 -- remembered then). Until then the old baseline stands, so a half-arrived transfer is never taken for one.
 function Watch.expect(container, why, ready, delay, wait)
     if not Memory.keyOf(container) then return end
-    local due = getTimestampMs() + delay
+    local due = Clock.wallMs() + delay
     Watch.recheck = Watch.recheck or {}
     Watch.recheck[container] = { due = due, deadline = due + wait, ready = ready, why = why }
 end
 
 function Watch.rechecks()
     if not Watch.recheck then return end
-    local now, left = getTimestampMs(), {}
+    local now, left = Clock.wallMs(), {}
     for container, r in pairs(Watch.recheck) do
         if r.due > now then
             left[container] = r

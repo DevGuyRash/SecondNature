@@ -17,6 +17,7 @@ local Chores = require "SecondNature/Autopilot/Chores"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Transfer = require "SecondNature/Core/Items/Transfer"
 local Num = require "SecondNature/Core/Lang/Num"
+local Name = require "SecondNature/Core/Items/Name"
 
 local Firearms = {}
 Firearms.id = "reloading"
@@ -51,14 +52,10 @@ end
 -- Fed by a magazine, or loaded a round at a time (revolver, shotgun, bolt action).
 function Firearms.fed(gun) return Firearms.magazineType(gun) ~= nil end
 
-local function displayName(item)
-    local name = Safe.call(item, "getDisplayName")
-    return type(name) == "string" and name or "firearm"
-end
+local function displayName(item) return Name.of(item, "firearm") end
 
 local function typeName(fullType)
-    local name = type(getItemDisplayName) == "function" and getItemDisplayName(fullType)
-    return type(name) == "string" and name ~= "" and name or tostring(fullType)
+    return Name.ofType(fullType, tostring(fullType), true)
 end
 
 -- The numbers the rules read off a gun, as plain data.
@@ -132,28 +129,9 @@ end
 -- type they take, with where each lies. Hands, hotbar and bags are all read; nothing is moved.
 function Firearms.survey(player)
     local inventory = player:getInventory()
-    local found = {guns = {}, mags = {}, rounds = {}, bags = {}, primary = Safe.call(player, "getPrimaryHandItem"),
-        secondary = Safe.call(player, "getSecondaryHandItem"), items = {}}
-    local seen, budget = {}, 4096
-    local function walk(container, depth)
-        if not container or seen[container] or depth > 6 then return end
-        seen[container] = true
-        local list = container:getItems()
-        for index = 0, list:size() - 1 do
-            if budget <= 0 then found.truncated = true; return end
-            budget = budget - 1
-            local item = list:get(index)
-            if item then
-                found.items[#found.items + 1] = {item = item, holder = container}
-                if instanceof(item, "InventoryContainer") then
-                    local inner = item:getInventory()
-                    found.bags[#found.bags + 1] = {item = item, container = inner}
-                    walk(inner, depth + 1)
-                end
-            end
-        end
-    end
-    walk(inventory, 0)
+    local carried = Chores.carried(player, 6)
+    local found = {guns = {}, mags = {}, rounds = {}, bags = carried.bags, primary = Safe.call(player, "getPrimaryHandItem"),
+        secondary = Safe.call(player, "getSecondaryHandItem"), items = carried.items, truncated = carried.truncated}
     local keys = {}
     for _, entry in ipairs(found.items) do
         local item = entry.item
@@ -440,7 +418,7 @@ end
 
 local function perBatch(unitMs)
     if isClient() then return 1 end
-    return math.max(1, math.min(40, math.ceil(15000 / math.max(1, unitMs))))
+    return Num.clamp(math.ceil(15000 / math.max(1, unitMs)), 1, 40)
 end
 
 local function equip(player, gun)
@@ -629,7 +607,7 @@ function Firearms.insertStep(ctx, setup)
     local unitMs = seedMs("insert", ctx)
     local tally = {n = 0}
     -- On a client a batch is five turns, not one: the 1.35 s opening after every batch is 46% of a single 1.6 s turn.
-    local sets = isClient() and 5 or math.max(1, math.min(40, math.ceil(15000 / unitMs)))
+    local sets = isClient() and 5 or Num.clamp(math.ceil(15000 / unitMs), 1, 40)
     local function clip() return Safe.call(gun, "isContainsClip") == true and 1 or 0 end
     return {phase = "reloading", message = setup.label .. ".", unitMs = unitMs,
         queue = function()

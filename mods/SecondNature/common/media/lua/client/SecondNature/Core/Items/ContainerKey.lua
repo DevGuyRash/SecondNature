@@ -104,7 +104,7 @@ function ContainerKey.square(container, character)
     local visited
     while container and not (visited and visited[container]) do
         if character and ContainerKey.owns(character, container) then
-            return call(character, "getCurrentSquare") or call(character, "getSquare")
+            return Places.standing(character)
         end
         local item = call(container, "getContainingItem")
         if item then

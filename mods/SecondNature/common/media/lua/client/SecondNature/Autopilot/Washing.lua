@@ -11,6 +11,7 @@
 --     takes 4 + 3 x its blood + its dirt litres, rounded up (ISWashClothing.GetRequiredWater), and one use of soap for each
 --     bloodied part while soap lasts (it washes without, slower). It leaves the item clean and wet. No XP.
 --   * On a server the wash completes there.
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Chores = require "SecondNature/Autopilot/Chores"
 local Find = require "SecondNature/Core/Items/Find"
 local Storage = require "SecondNature/Autopilot/Storage"
@@ -64,7 +65,7 @@ end
 -- Water within reach on the survivor's floor, in its building (or outside with it), that the menu would wash at: rows of object,
 -- square, x, y and liters, nearest first.
 function Washing.sources(player)
-    local at = getTimestampMs()
+    local at = Clock.wallMs()
     local seen = Washing.seen
     if seen and seen.player == player and at >= seen.at and at - seen.at < Washing.lookMs then return seen.list end
     local list = {}

@@ -13,6 +13,7 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import build
+import verify
 import workshop
 
 
@@ -249,7 +250,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual([line[len("description="):] for line in lines if line.startswith("description=")], source)
         self.assertEqual(lines[1], "title=Second Nature - Autopilot, Logistics, Defense and Map [B42]")
         self.assertIn("visibility=private", lines)
-        self.assertNotIn("AutoMindful", "\n".join(line for line in lines if line.startswith("title=")))
+        for name in verify.FORMER_NAMES:
+            self.assertNotIn(name, "\n".join(line for line in lines if line.startswith("title=")))
 
     def test_existing_workshop_id_is_required(self):
         self.assertEqual(workshop.workshop_id("3837554362"), "3837554362")

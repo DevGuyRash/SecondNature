@@ -27,7 +27,7 @@ local function same(a, b)
     return true
 end
 
--- The format, byte for byte: header, the body as LootBox wrote a value, the end marker.
+-- The format, byte for byte: header, the body as Logistics wrote a value, the end marker.
 check(Store.save("one", { x = 1 }), "a save works")
 eq(game.files[file("one", "a")], "SN|1|1|1|10e402fe\nm1:r1:xd1;\n#end", "the first copy is a.txt, revision 1, with its checksum and end marker")
 eq(game.files[file("one", "b")], nil, "no second copy yet")
@@ -35,14 +35,14 @@ local value, info = Store.load("one")
 check(same(value, { x = 1 }), "the value comes back")
 eq(info.revision, 1, "revision reported")
 
--- The tagged body is LootBox's value encoding: this text is what LootBox's own Store.encode made of the same table
+-- The tagged body is Logistics' value encoding: this text is what Logistics' own Store.encode made of the same table
 -- (run once with the former code; text with unusual bytes is hex in it, with a width that depends on the interpreter, so none is used here), so Data/Legacy can read the old files through Store.tagged.
-local lootbox = "m5:r4:flagnr4:listm3:d1;d1;d2;d2;d3;r1:xr1:nd1.5;r4:namer3:a br6:nestedm1:r1:ky"
-local old = Store.tagged.decode(lootbox, "f00f1963")
-check(same(old, { name = "a b", n = 1.5, list = { 1, 2, "x" }, flag = false, nested = { k = true } }), "a LootBox body is read")
-eq(Store.tagged.encode(old), lootbox, "and written the same, byte for byte")
-eq(Store.tagged.checksum(lootbox), "f00f1963", "with the same checksum")
-check(not Store.tagged.decode(lootbox, "00000000"), "a wrong checksum is refused")
+local logistics = "m5:r4:flagnr4:listm3:d1;d1;d2;d2;d3;r1:xr1:nd1.5;r4:namer3:a br6:nestedm1:r1:ky"
+local old = Store.tagged.decode(logistics, "f00f1963")
+check(same(old, { name = "a b", n = 1.5, list = { 1, 2, "x" }, flag = false, nested = { k = true } }), "a Logistics body is read")
+eq(Store.tagged.encode(old), logistics, "and written the same, byte for byte")
+eq(Store.tagged.checksum(logistics), "f00f1963", "with the same checksum")
+check(not Store.tagged.decode(logistics, "00000000"), "a wrong checksum is refused")
 
 -- Every kind of value survives, including text with line breaks, NUL and non-ASCII, and a list.
 local rich = { name = "Zoe\n\0\1 tab\t", flag = true, off = false, third = 0.1, big = -123456789012345, list = { 1, 2, 3, "four" },

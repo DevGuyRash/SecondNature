@@ -418,7 +418,7 @@ local copy = Tables.copy
 -- a string kept whole is at most that; no name the engine gives comes near it.
 local function str(v) return type(v) == "string" and string.sub(v, 1, LONGEST) or nil end
 local function whole(v) return type(v) == "string" and v or nil end
-local function num(v) return Num.finite(v) and v or nil end
+local num = Num.real
 local function flag(v) if type(v) == "boolean" then return v end return nil end
 -- A road: the street's name and a point on it (Roads.keyOf).
 local function road(k)

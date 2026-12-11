@@ -73,6 +73,9 @@
 local Rules = require "SecondNature/Core/Safety/Rules"
 local Model = require "SecondNature/Core/Safety/Model"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Geom = require "SecondNature/Core/Lang/Geom"
+local Tables = require "SecondNature/Core/Lang/Tables"
+local hypot = Geom.hypot -- the core's one implementation, bound once for the hot loops
 
 local Sim = {}
 
@@ -83,10 +86,7 @@ Sim.HORIZON = 2.0
 Sim.AHEAD = math.cos(math.rad(45)) -- a move within this dot of the look needs no turning round
 Sim.BACK = math.cos(math.rad(120))  -- ... and one under this dot of where the survivor is going is back, or nearly
 
-local function dist(ax, ay, bx, by)
-    local dx, dy = ax - bx, ay - by
-    return sqrt(dx * dx + dy * dy)
-end
+local dist = Geom.dist
 Sim.dist = dist
 
 -- The gait survivor `me` goes `speed` at: 0 a walk, 1 a run, 2 a sprint.
@@ -143,7 +143,7 @@ function Sim.world(state, R, opts)
         w.combatCharacter = state.character
     end
     local me = w.me
-    me.gait = m0.gait or (me.moving and Sim.gaitOf(me, sqrt(me.vx * me.vx + me.vy * me.vy)) or 0)
+    me.gait = m0.gait or (me.moving and Sim.gaitOf(me, hypot(me.vx, me.vy)) or 0)
     for i, z in ipairs(state.zeds) do
         Sim.add(w, z, i)
         if opts.hold and z.mayStay then w.zs[i].notice = math.huge end
@@ -384,7 +384,7 @@ end
 local function face(w, z, t)
     local me = w.me
     local dx, dy = z.x - me.x, z.y - me.y
-    local d = math.sqrt(dx * dx + dy * dy)
+    local d = hypot(dx, dy)
     if d > 1e-6 then setFacing(w, dx / d, dy / d, t or w.t) end
 end
 
@@ -459,7 +459,7 @@ end
 local function underWay(w, nx, ny, t)
     local me, R = w.me, w.R
     if not me.moving then return t + setOff(w, nx, ny, t) end
-    local v = sqrt(me.vx * me.vx + me.vy * me.vy)
+    local v = hypot(me.vx, me.vy)
     if t > me.go and v > 1e-6 and me.vx * nx + me.vy * ny < Sim.BACK * v then
         local coast = math.max(0, math.min(R.moveStop or 0, me.stopAt - t))
         leg(w, t, t + coast)
@@ -493,7 +493,7 @@ local function nearest(ax, ay, bx, by)
     local u = l2 > 1e-12 and -(ax * dx + ay * dy) / l2 or 0
     if u < 0 then u = 0 elseif u > 1 then u = 1 end
     local x, y = ax + dx * u, ay + dy * u
-    return sqrt(x * x + y * y)
+    return hypot(x, y)
 end
 
 -- Solid upright zombies (IsoZombie.isSolidForSeparate) include sprinters reeling from a blow.
@@ -555,11 +555,11 @@ end
 local function bump(w, t)
     local me, R = w.me, w.R
     if me.gait == 0 then
-        local v = sqrt(me.vx * me.vx + me.vy * me.vy)
+        local v = hypot(me.vx, me.vy)
         for _, z in ipairs(w.zs) do
             if standing(z) then
                 local dx, dy = z.x - me.x, z.y - me.y
-                local d = sqrt(dx * dx + dy * dy)
+                local d = hypot(dx, dy)
                 if d <= R.bodyGap and dx * me.vx + dy * me.vy > 0.5 * d * v then halt(w, t); return end
             end
         end
@@ -585,7 +585,7 @@ local function bumpOver(w, t)
     me.bumped = nil
     if not g then halt(w, t); return end
     local dx, dy = g.x - me.x, g.y - me.y
-    local d = sqrt(dx * dx + dy * dy)
+    local d = hypot(dx, dy)
     if d < 0.1 then halt(w, t); return end
     me.vx, me.vy = dx / d * g.speed, dy / d * g.speed
     me.stopAt = t + d / g.speed
@@ -654,7 +654,7 @@ function Sim.timed(prof, R)
     for _, k in ipairs(TIMES) do if prof[k] == nil then complete = false; break end end
     if complete then return prof end   -- worlds never change their profile: no copy needed
     local p = {}
-    for k, v in pairs(prof) do p[k] = v end
+    Tables.assign(p, prof)
     local t = Rules.timing({ weaponType = p.weaponType, unarmed = p.unarmed }, R or Rules.doom)
     local scale = (p.swing and not p.hitAt) and p.swing / t.swing or 1
     for _, k in ipairs({ "hitAt", "hitEarly", "floorSwing", "floorHitAt", "floorHitEarly" }) do
@@ -671,7 +671,7 @@ local function timingOf(w)
     local level = Rules.enduranceLevel(w.endurance)
     if w.enduranceLevel == level then return w.prof end
     local p, c = {}, {}
-    for key, value in pairs(w.baseProf) do p[key] = value end
+    Tables.assign(p, w.baseProf)
     for key, value in pairs(w.combatCharacter or {}) do c[key] = value end
     c.endurance = level
     -- A sampled speed is for the live endurance level only.
@@ -762,7 +762,7 @@ Sim.floorReach = Rules.floorReach
 -- (Rules.pinReach): a point of its step, ahead of it along its facing, near enough one of the bones it looks for?
 local function standsOn(R, me, z)
     local dx, dy = z.x - me.x, z.y - me.y
-    local d = sqrt(dx * dx + dy * dy)
+    local d = hypot(dx, dy)
     local ux, uy = me.fx or 1, me.fy or 0
     if d > 1e-6 then ux, uy = dx / d, dy / d end
     local pose, hx, hy = Rules.floorPose(z, ux, uy)
@@ -846,7 +846,7 @@ end
 function Sim.lookGap(w, z, t)
     local me = w.me
     local dx, dy = z.x - me.x, z.y - me.y
-    local d = sqrt(dx * dx + dy * dy)
+    local d = hypot(dx, dy)
     if d < 1e-6 then return 0 end
     local lx, ly = lookAt(w, t or w.t)
     local c = (dx * lx + dy * ly) / d
@@ -862,7 +862,7 @@ function Sim.strikeLands(w, z, kind, prone, t)
     local gap = Sim.lookGap(w, z, t)
     local carry = math.max(0, me.carryUntil - t)
     local dx, dy = z.x - me.x, z.y - me.y
-    local d = sqrt(dx * dx + dy * dy)
+    local d = hypot(dx, dy)
     if carry <= 0 and d > 1e-6 then
         local lx, ly = lookAt(w, t, true)
         if startsCarry(w, lx, ly, dx / d, dy / d) then
@@ -879,7 +879,7 @@ end
 local function pressFinds(w, z, t, reach, cone)
     local me = w.me
     local dx, dy = z.x - me.x, z.y - me.y
-    local d0 = sqrt(dx * dx + dy * dy)
+    local d0 = hypot(dx, dy)
     if distAt(w, z, d0, t) > reach or not sees(w, z) then return false end
     if d0 < 1e-6 then return true end
     local lx, ly = lookAt(w, t)
@@ -898,7 +898,7 @@ local function standingFound(w, t, hand)
     for _, z in ipairs(w.zs) do
         if upright(w, z) then
             local dx, dy = z.x - me.x, z.y - me.y
-            local d0 = sqrt(dx * dx + dy * dy)
+            local d0 = hypot(dx, dy)
             local d = distAt(w, z, d0, t)
             local near = Sim.nearestPart(w, z, d)
             if d <= range + Sim.leanOf(w, z) and (not best or near < best) then
@@ -919,7 +919,7 @@ local function ignoresProne(w, t)
     for _, z in ipairs(w.zs) do
         if z.notice <= 0 and upright(w, z) then
             local dx, dy = z.x - me.x, z.y - me.y
-            local d0 = sqrt(dx * dx + dy * dy)
+            local d0 = hypot(dx, dy)
             if Sim.nearestPart(w, z, distAt(w, z, d0, t)) <= range then
                 if not lx then lx, ly = lookAt(w, t) end
                 if dx * lx + dy * ly >= 0 then return true end
@@ -1097,7 +1097,7 @@ function Sim.act(w, a, at, pressed)
         w.ambush, w.ambushFrom, w.near, w.head, me.engage, me.engageSpeed = z, t, a.near, a.head, z, a.speed or me.walk
         -- Toward it from now on, not on as it was going.
         local dx, dy = z.x - me.x, z.y - me.y
-        local d = math.sqrt(dx * dx + dy * dy)
+        local d = hypot(dx, dy)
         me.go = d > 1e-6 and underWay(w, dx / d, dy / d, t) or (me.moving and math.max(t, me.go) or t + R.moveStart)
         me.moving, me.stopAt, me.guard, me.goal, me.gait = true, 1e9, 0, nil, 0
         me.till = t + (a.dur or w.H)
@@ -1108,7 +1108,7 @@ function Sim.act(w, a, at, pressed)
     elseif a.kind == "move" then
         goesOn(w, t)
         local dx, dy = a.x - me.x, a.y - me.y
-        local d = math.sqrt(dx * dx + dy * dy)
+        local d = hypot(dx, dy)
         me.guard, me.engage = 0, nil
         if d > 1e-6 then
             local gait = Sim.gaitOf(me, a.speed)
@@ -1316,7 +1316,7 @@ local function finds(w, p, at)
     for _, z in ipairs(w.zs) do
         if upright(w, z) then
             local dx, dy = z.x - me.x, z.y - me.y
-            local d0 = sqrt(dx * dx + dy * dy)
+            local d0 = hypot(dx, dy)
             local d = distAt(w, z, d0, at)
             local upTo = swing and prof.range - R.rangeMargin - z.loose or R.shoveReach
             local dot = d0 < 1e-6 and 1 or (dx * lx + dy * ly) / d0
@@ -1399,7 +1399,7 @@ local function covers(w, z, at)
     local me, R = w.me, w.R
     if me.guard <= at or me.floor then return nil end
     local dx, dy = z.x - me.x, z.y - me.y
-    local d = math.sqrt(dx * dx + dy * dy)
+    local d = hypot(dx, dy)
     if d < 1e-6 then return "front" end
     local lx, ly = lookAt(w, at)
     local dot = (dx * lx + dy * ly) / d
@@ -1677,7 +1677,7 @@ function Sim.step(w)
     if me.engage then
         local z = me.engage
         local dx, dy = z.x - me.x, z.y - me.y
-        local d = math.sqrt(dx * dx + dy * dy)
+        local d = hypot(dx, dy)
         if z.dead or d < (w.head and Sim.HEAD_NEAREST or 0.3) then
             halt(w, t)
         else
@@ -1701,7 +1701,7 @@ function Sim.step(w)
             local zx, zy = z.x, z.y
             if z.biteT0 then biteStep(w, z, t, t1) end
             local dx, dy = z.x - mx, z.y - my
-            local d = sqrt(dx * dx + dy * dy)
+            local d = hypot(dx, dy)
             if z.climb > 0 then
                 -- It comes on as it falls over, and its hand, lunging, is checked against us once.
                 local left = z.climb
@@ -1787,7 +1787,7 @@ function Sim.step(w)
                             z.x = z.x + ux * len
                             z.y = z.y + uy * len
                             dx, dy = z.x - mx, z.y - my
-                            d = sqrt(dx * dx + dy * dy)
+                            d = hypot(dx, dy)
                         end
                         local f = z.fence
                         if f and (z.x - f.x) * f.nx + (z.y - f.y) * f.ny <= 0 then
@@ -1939,7 +1939,7 @@ Sim.AFTER = 1.5 -- (s: no longer)
 local function after(w, opts, till)
     local me, out = w.me, w.out
     local kept = {}
-    for k, v in pairs(out) do kept[k] = v end
+    Tables.assign(kept, out)
     if me.moving and not me.engage then me.stopAt = math.huge end
     till = math.min(till, w.t + Sim.AFTER) + Sim.DT
     while w.t < till and out.bites == 0 do
@@ -1947,7 +1947,7 @@ local function after(w, opts, till)
         if opts.watch then opts.watch(w) end
     end
     local bites, firstBite, dead = out.bites, out.firstBite, out.dead
-    for k, v in pairs(kept) do out[k] = v end
+    Tables.assign(out, kept)
     out.bites, out.firstBite, out.dead = bites, firstBite, dead
 end
 
@@ -1998,7 +1998,7 @@ function Sim.result(w, opts, playAfter)
     if not out.lunge and lungeComes(w) then out.lunge = true end
     if opts.goal then
         local gx, gy = opts.goal.x - w.x0, opts.goal.y - w.y0
-        local gl = math.sqrt(gx * gx + gy * gy)
+        local gl = hypot(gx, gy)
         if gl > 1e-6 then out.progress = ((w.me.x - w.x0) * gx + (w.me.y - w.y0) * gy) / gl end
     end
     out.x, out.y = w.me.x, w.me.y

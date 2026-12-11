@@ -3,6 +3,7 @@
 -- all show the same choices in the same words. Each function adds to a menu
 -- the caller already has; none opens, positions or focuses it.
 require "ISUI/ISToolTip"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local FirstAid = require "SecondNature/Autopilot/FirstAid"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Look = require "SecondNature/Autopilot/Look"
@@ -38,8 +39,7 @@ function CareMenu.dressings(menu, player, part, choices)
         local option = menu:addOption((covered and "Replace with " or "Dress with ") .. choice.name .. ", " .. choice.where .. (index == 1 and ", best" or ""),
             player, function() Treat.request(player, part, {change = true, prefer = choice.item}) end)
         -- The dressing's own picture; a second of the same picture takes a step of the ladder.
-        local ok, texture = pcall(function() return choice.item:getTex() end)
-        Menu.give(menu, option, ok and texture or nil)
+        Menu.give(menu, option, Safe.call(choice.item, "getTex"))
     end
 end
 

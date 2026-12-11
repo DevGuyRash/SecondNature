@@ -1,5 +1,7 @@
 require "ISUI/ISInventoryPaneContextMenu"
 require "TimedActions/ISDrinkFluidAction"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Fluids = require "SecondNature/Autopilot/Fluids"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Recipes = require "SecondNature/Core/Items/Recipes"
@@ -7,6 +9,7 @@ local IntakeGuard = require "SecondNature/Autopilot/IntakeGuard"
 local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
 
 local Handles = require "SecondNature/Autopilot/Handles"
+local Tables = require "SecondNature/Core/Lang/Tables"
 -- Zero is satisfied; negative hunger is the game's stuffed range. Only ignore
 -- floating-point residue, never an entire percentage point of unmet need.
 local Consumables = {careThreshold = Needs.careThreshold, restoredThreshold = Needs.restoredThreshold,
@@ -25,7 +28,7 @@ end
 -- began, and one left behind by an error is simply not that moment.
 local places, placesAt = nil, nil
 function Consumables.scan(fn, ...)
-    local now = getTimestampMs and getTimestampMs() or 0
+    local now = Clock.wallMs()
     local outer = places == nil or placesAt ~= now
     if outer then places, placesAt = {}, now end
     local a, b, c = fn(...)
@@ -158,8 +161,8 @@ function Consumables.inspect(player, item, includeNearby, holder)
                 if safeScriptFood(result) and (result:getHungerChange() < 0 or result:getThirstChange() < 0) then
                     consumableOutputs = consumableOutputs + 1
                     effects(description, -result:getHungerChange() / 100, -result:getThirstChange() / 100)
-                    local ok, calories = pcall(function() return result:getCalories() end)
-                    description.calories = ok and type(calories) == "number" and math.max(0, calories) or 0
+                    local calories = Safe.call(result, "getCalories")
+                    description.calories = type(calories) == "number" and math.max(0, calories) or 0
                 end
             end
         end
@@ -190,7 +193,7 @@ function Consumables.inspect(player, item, includeNearby, holder)
             return description
         end
         description.nativeFoodRemaining = nil
-        for key, value in pairs(fluidDescription) do description[key] = value end
+        Tables.assign(description, fluidDescription)
         description.needsVessel = not Fluids.drinkable(item, fluid, description.openingRecipe ~= nil)
         if description.needsVessel then description.reason = "This supply needs a clean, empty drinking vessel." end
     end

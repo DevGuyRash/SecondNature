@@ -7,9 +7,8 @@ local Registry = require "SecondNature/Autopilot/Registry"
 local Zen = {}
 local numerals = {"I", "II", "III", "IV"}
 
-local function number(value)
-    return type(value) == "number" and value == value and math.abs(value) < math.huge
-end
+local Num = require "SecondNature/Core/Lang/Num"
+local number = Num.number
 
 local function workoutBonus(player)
     local data = player:getModData()
@@ -57,7 +56,7 @@ local function steady(player, name, timer)
     local seen = shown[player] or {}
     shown[player] = seen
     if not timer then seen[name] = nil return nil end
-    local now = getTimestampMs and getTimestampMs() or 0
+    local now = Clock.wallMs()
     local last, window = seen[name], 2 * Clock.syncMs
     if last and last.key == timer.key and now - last.at <= window and timer.left > last.left
         and timer.left - last.left <= window / 1000 / math.max(1e-6, Clock.realSeconds(1)) then
@@ -86,7 +85,7 @@ function Zen.countdown(player, name)
             {text = "Lasts " .. Clock.both(timer.left) .. " after you stop", muted = true}}
     else
         rows = {{text = (nextName and ("Drops to " .. nextName) or "Ends") .. " in " .. Clock.both(timer.left)},
-            {bar = math.max(0, math.min(1, timer.left / timer.span))}}
+            {bar = Num.clamp(timer.left / timer.span, 0, 1)}}
     end
     if nextName then rows[#rows + 1] = {text = "All tiers gone in " .. Clock.both(timer.gone), muted = true} end
     return rows, timer
@@ -118,7 +117,7 @@ local function draw(ui, player, name, title, description)
     end
     local font, tm = UIFont.Small, getTextManager()
     local lineHeight, pad, right = tm:getFontHeight(font), 7, -4
-    local maxWidth = math.max(1, math.min(350, x - 2 * pad + right))
+    local maxWidth = Num.clamp(x - 2 * pad + right, 1, 350)
     local lines = {title}
     wrap(lines, tm, font, description, maxWidth)
     for _, line in ipairs(details) do wrap(lines, tm, font, line, maxWidth) end
@@ -237,7 +236,7 @@ local function look()
     -- (after a death) pass through the hook, so there is nothing to look for.
     local manager = LSMoodleManager
     if attached >= 2 and type(manager) == "table" and shared.factory and manager.newType == shared.factory then return end
-    local now = getTimestampMs and getTimestampMs() or 0
+    local now = Clock.wallMs()
     if lookedAt and now >= lookedAt and now - lookedAt < lookMs then return end
     lookedAt = now
     Zen.install()

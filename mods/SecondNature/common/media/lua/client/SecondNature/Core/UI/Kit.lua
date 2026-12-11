@@ -19,13 +19,14 @@
 --   Kit.window(opts)                              the window shell (Kit/Window)
 --   Kit.place(widget, x, y, w, h), Kit.unfocus(window), Kit.tip(widget, text)
 --
--- Built from Autopilot's Window and Rows, the former Logistics' UIKit (button, icon, tab, card, toggle, label, text, rich, entry) and
--- KnoxAtlas's Ask. Colours are read from the palette at paint time, so a contrast change reaches open windows.
+-- Built from Autopilot's Window and Rows, the Logistics module's former UIKit (button, icon, tab, card, toggle, label, text, rich, entry) and
+-- the Map module's Ask. Colours are read from the palette at paint time, so a contrast change reaches open windows.
 require "ISUI/ISButton"
 require "ISUI/ISLabel"
 require "ISUI/ISPanel"
 require "ISUI/ISRichTextPanel"
 require "ISUI/ISTextEntryBox"
+local Clock = require "SecondNature/Core/Runtime/Clock"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Text = require "SecondNature/Core/Lang/Text"
@@ -397,11 +398,11 @@ function Kit.entry(parent, placeholder, onChange, opts)
     if placeholder and entry.setPlaceholderText then entry:setPlaceholderText(placeholder) end
     if entry.setClearButton then entry:setClearButton(true) end
     if onChange then
-        entry.onTextChangeFunction = function(_, widget) widget.changedAt = getTimestampMs() end
+        entry.onTextChangeFunction = function(_, widget) widget.changedAt = Clock.wallMs() end
         local native = entry.prerender
         function entry:prerender()
             if native then native(self) end
-            if self.changedAt and getTimestampMs() - self.changedAt >= 120 then
+            if self.changedAt and Clock.wallMs() - self.changedAt >= 120 then
                 self.changedAt = nil
                 guard(Kit.site(opts and opts.id, "entry"), onChange, self:getText())
             end

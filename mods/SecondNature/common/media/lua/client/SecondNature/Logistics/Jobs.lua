@@ -15,6 +15,7 @@ local Sort = require "SecondNature/Core/Lang/Sort"
 local Control = require "SecondNature/Core/Body/Control"
 local Holder = require "SecondNature/Logistics/Holder"
 local Body = require "SecondNature/Core/Body/Body"
+local Num = require "SecondNature/Core/Lang/Num"
 local Jobs = {}
 Jobs.__index = Jobs
 
@@ -39,7 +40,7 @@ end
 local function pointKey(point) return point.x .. ":" .. point.y .. ":" .. point.z end
 local function copyRecord(record)
     local result = {}
-    for key, value in pairs(record) do result[key] = value end
+    Tables.assign(result, record)
     result.itemId = record.itemId or record.item:getID()
     result.fullType = record.fullType or tostring(record.item:getFullType())
     return result
@@ -78,7 +79,7 @@ end
 
 function Jobs:status()
     local result = {}
-    for key, value in pairs(self.view) do result[key] = value end
+    Tables.assign(result, self.view)
     result.hasJob = self.execution ~= nil or self.ending ~= nil or self.suspended ~= nil
     result.recoveryRequired = self.recoveryRequired == true
     result.intent = result.hasJob and self.plan and self.plan.request and self.plan.request.shortcutIntent or nil
@@ -990,7 +991,7 @@ function Jobs:walkLocation(point, callback, place, loadedOnly)
     if not origin then callback(false, "Player has no loaded location", "unreachable"); return end
     local distance = math.abs(point.x - origin.x) + math.abs(point.y - origin.y)
     self.execution.walk = {point = point, after = callback, place = place, loadedOnly = loadedOnly,
-        visited = {}, hops = 0, limit = math.min(2048, math.max(8, math.ceil(distance / 8) + math.abs(point.z - origin.z) * 8))}
+        visited = {}, hops = 0, limit = Num.clamp(math.ceil(distance / 8) + math.abs(point.z - origin.z) * 8, 8, 2048)}
     self.execution.phase = "walk"
 end
 

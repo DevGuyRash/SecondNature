@@ -38,7 +38,7 @@ Measured in the game's own interpreter (`tests/defense/budget.lua` and `frame.lu
 
 ## One owner of the survivor
 
-Defense claims the survivor through `Core/Body/Control` at its own priority (above Autopilot's care and the jobs). Autopilot queues a batch only as the owner at the care priority (`Controller.holdsBody`, a short claim that lapses by itself) and its walks check it every frame, so a survivor Defense holds is neither queued for nor walked by Autopilot, and Autopilot is admitted again as soon as Defense lets go (`tests/module_contract.lua` boots both).
+Defense claims the survivor through `Core/Body/Control` at its own priority (above Autopilot's care and the jobs). Autopilot queues a batch only as the owner at the care priority (`Controller.holdsBody`, a short claim that lapses by itself) and its walks check it every frame, so a survivor Defense holds is neither queued for nor walked by Autopilot, and Autopilot is admitted again as soon as Defense lets go (`tests/autopilot/module_contract.lua` boots both).
 
 ## Code
 

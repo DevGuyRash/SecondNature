@@ -181,7 +181,7 @@ function Gas.job(known)
     local function boxDist(blk, px, py)
         local dx = math.max(st.bx1[blk] - px, 0, px - st.bx2[blk])
         local dy = math.max(st.by1[blk] - py, 0, py - st.by2[blk])
-        return math.sqrt(dx * dx + dy * dy)
+        return Geom.hypot(dx, dy)
     end
     -- A measured station goes into the shortlist, the nearest along the route first.
     local function keep(c)

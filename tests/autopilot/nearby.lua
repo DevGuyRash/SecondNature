@@ -315,11 +315,129 @@ part.id="TruckBedOpen"; part.zeroCapacity=true; part.uninstalled=true; refresh()
 part.zeroCapacity=false; part.uninstalled=false; client=true; area.noLoot=true; refresh()
 assert(not find("literature"), "vehicle area safehouse protected")
 area.noLoot=false; center.noLoot=true; refresh(); assert(not find("literature"), "vehicle center safehouse protected")
-center.noLoot=false; part.inventory.items={}; part.inventory.explored=false; refresh()
+center.noLoot=false
+do
+    local other=object(square(9,0),{item({book=true})}).containers[1]
+    refresh()
+    local cached=Nearby.scan(player,origin,10)
+    assert(find("literature").part==part)
+    for _, tile in ipairs({area,center}) do
+        for _, rule in ipairs({"noLoot","noInteract"}) do
+            tile[rule]=true
+            assert(find("literature").container==other, "cached known vehicle stock needs current permission at both ends")
+            tile[rule]=false
+            assert(find("literature").part==part and Nearby.scan(player,origin,10)==cached,
+                "restored permission re-admits known vehicle stock without rebuilding the snapshot")
+        end
+    end
+end
+part.inventory.items={}; part.inventory.explored=false; refresh()
 assert(find("food").unknown and find("food").part==part, "unknown MP vehicle contents are scoutable")
 assert(find("food").key=="unknown:8:0:0:vehicle:12:0")
 assert(not find("food",10,{["unknown:8:0:0:vehicle:12:0"]=true}))
+do
+    local other=object(square(9,0),{}).containers[1]; other.explored=false
+    refresh()
+    local cached=Nearby.scan(player,origin,10)
+    assert(find("food").part==part)
+    for _, tile in ipairs({area,center}) do
+        tile.noLoot=true
+        assert(find("food").container==other, "cached unknown vehicle stock needs current permission at both ends")
+        tile.noLoot=false
+        assert(find("food").part==part and Nearby.scan(player,origin,10)==cached,
+            "restored permission re-admits the closer car without rebuilding the snapshot")
+    end
+end
 print("Nearby discovery and snapshot contracts passed; no native network/pathfinding exercised")
+
+do
+    reset()
+    local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
+    local part = object(square(3,0))
+    local master = object(square(4,0))
+    local alternate = object(square(5,0))
+    part.master, part.water, master.water, alternate.water = master, true, true, true
+    master.amount = 5
+    function master:getFluidAmount() return self.amount end
+
+    local rejected = {}
+    local function scout()
+        return Nearby.find(player, "water", origin, 10, {}, true, rejected)
+    end
+    local first = assert(scout())
+    assert(first.object == part and Nearby.waterObject(player, first) == master,
+        "scouting must retain the access part while drinking uses the master")
+
+    -- The same source identity as Controller's failed hydration receipt.
+    Needs.rejectDryReceipt(rejected, master, now)
+    assert(scout().object == alternate, "no-hydration master rejection must select the other clean-water fixture")
+    now = now + 60000
+    assert(scout().object == part, "the existing first retry delay still ends")
+    Needs.rejectDryReceipt(rejected, master, now)
+    now = now + 60001
+    assert(scout().object == alternate, "two dry receipts suspend the unchanged native fixture")
+    master.amount = 6
+    assert(scout().object == part, "a real refill re-admits the exact master without changing the route")
+    master.tainted = true
+    assert(scout().object == alternate, "clearing backoff must not bypass current water safety")
+end
+print("PASS: world-water scouting honors the master's dry-receipt backoff and a safe refill rearms it")
+
+do
+    reset(); client = true
+    local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
+    local a, b = object(square(3,0)), object(square(5,0))
+    a.water,b.water,a.amount = true,true,5
+    function a:getFluidAmount() return self.amount end
+    local rejected = {}
+    local function scout(forRefill,olderThan)
+        return Nearby.find(player,"water",origin,10,{},true,rejected,nil,forRefill,olderThan)
+    end
+    assert(scout().object==a and Needs.deferWorldDrink(rejected,a,now))
+    assert(not Needs.supplyRejected(rejected,a,now),"a stopped drink is not a rejection")
+    assert(scout().object==b and scout(true).object==a,"try the other drinking route without blocking normal refills")
+    b.square.noInteract=true
+    assert(not scout(),"do not make a denied alternate eligible just to avoid the wait")
+    a.square.noInteract=true
+    assert(not scout(true),"refill mode still honors normal permissions")
+    a.square.noInteract=false
+    now=5999
+    assert(not scout())
+    now=6000
+    assert(scout().object==a,"the only usable fixture may retry at the exact scheduling boundary")
+    b.square.noInteract=false; refresh()
+    assert(scout(nil,1).object==b,"a confirmed untried route remains preferred after cooldown expiry")
+    b.square.noInteract=true
+    assert(not scout(nil,1) and scout(true,1).object==a,"fresh-route preference neither bypasses access nor restricts refill")
+    assert(Needs.deferWorldDrink(rejected,a,now))
+    a.amount=6
+    assert(scout().object==a and not Needs.supplyRejected(rejected,a,now),"live fixture change rearms only after real validation")
+end
+print("PASS: unconfirmed stop only defers direct-drink routing; refill and permissions are independent")
+
+-- More known, permitted water fixtures than the bounded stop history.
+-- The cursor must break ties in the *routed* selector as well as at our feet.
+do
+    reset(); client=true
+    local Needs=require "SecondNature/Autopilot/SurvivalNeeds"
+    local stock,seen,rejected=0,{},{}
+    for x=-8,8 do for y=-8,8 do
+        local d=x*x+y*y
+        if d<=81 and d>3 and stock<68 then
+            local tap=object(square(x,y)); tap.water=true; function tap:getObjectIndex() return 0 end
+            stock=stock+1
+        end
+    end end
+    for i=1,78 do
+        local hit=assert(Nearby.find(player,"water",origin,10,{},true,rejected))
+        seen[hit.object]=true
+        Needs.deferWorldDrink(rejected,hit.object,now)
+        now=now+6000
+    end
+    local distinct=0; for _ in pairs(seen) do distinct=distinct+1 end
+    assert(distinct==stock,"stopped world drinks starved confirmed routes: "..distinct.."/"..stock)
+end
+print("PASS: bounded drink history rotates beyond 64 confirmed routed fixtures")
 
 -- A proven path failure is not a failed sip. Cooldown expiry alone must not
 -- turn the same disconnected rooms back into an opportunity to abandon care.
@@ -406,3 +524,22 @@ do
     assert(find("water",10,rejected).container==a,"A real route change re-arms speculative scouting")
 end
 print("PASS: unconfirmed path exhaustion persists; positive stock and navigation changes rearm")
+
+do
+    reset(); client=true
+    local near=square(3,0)
+    local a=object(near,{}).containers[1]
+    local b=object(square(5,0),{}).containers[1]
+    a.explored,b.explored=false,false
+    local cached=Nearby.scan(player,origin,10)
+    assert(find("food").container==a)
+    for _, rule in ipairs({"noLoot","noInteract"}) do
+        near[rule]=true
+        local other=find("food")
+        assert(other and other.unknown and other.container==b, "cached unknown stock must skip the newly denied shelf")
+        near[rule]=false
+        assert(find("food").container==a and Nearby.scan(player,origin,10)==cached,
+            "restored permission re-admits the closer shelf without rebuilding the snapshot")
+    end
+end
+print("PASS: cached unknown stock rechecks permission and considers permitted alternatives without requesting contents")

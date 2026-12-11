@@ -346,6 +346,55 @@ for _, mp in ipairs({ false, true }) do
         assert(job.state == 'cancelled' and job.reason:find('something else'), job.reason)
     end)
 
+    case('background carried food needs a live age below its spoilage threshold', function()
+        local Inventory = require 'SecondNature/Logistics/NeedsInventory'
+        local opts = { autoConsumeCarried = true }
+        player.hunger = 0.2
+        -- Stock may mark a fertilized egg non-rotten even at the age where eating hurts.
+        local expired = give(Game.item('Base.Egg', { food = { hunger = 0.2, age = 7, rotsAt = 7 } }))
+        local unreadable = give(food(0.2))
+        function unreadable:getOffAgeMax() return nil end
+        local edible = give(Game.item('Base.Food', { food = { hunger = 0.2, age = 6.99, rotsAt = 7 } }))
+        assert(not expired:isRotten() and expired:getAge() == expired:getOffAgeMax())
+        local selected = assert(Inventory.select(player, opts, 'food', Game.world))
+        local function allowed(item)
+            return not item or Inventory.eligible(player, opts, 'food', Game.world, item)
+        end
+        local job = Game.run(start({ selected }, 'food', nil, { automatic = { guard = allowed } }))
+        assert(expired:getContainer() == player.main and near(expired.food.hunger, 0.2),
+            'background intake ate an item at the native spoilage threshold')
+        assert(unreadable:getContainer() == player.main and near(unreadable.food.hunger, 0.2),
+            'background intake ate food whose spoilage threshold was unavailable')
+        assert(selected == edible and job.state == 'finished' and Game.consumed == 1 and near(player.hunger, 0),
+            'the ordinary carried food just below the threshold remains eligible')
+        print('PASS ' .. label .. ' carried-food live age admits only pre-spoilage stock')
+    end)
+
+    case('automatic drinks check the age of Food owners, not just the fluid', function()
+        local Inventory = require 'SecondNature/Logistics/NeedsInventory'
+        local opts = { autoConsumeCarried = true }
+        player.thirst = 0.2
+        local function drink(age)
+            return give(Game.item('Test.FoodDrink', { food = { hunger = 0, age = age, rotsAt = 7 }, litres = 0.5, capacity = 0.5 }))
+        end
+        local expired, unreadable, fresh = drink(7), drink(2), drink(6.99)
+        function unreadable:getOffAgeMax() return nil end
+        assert(not expired:isRotten() and expired:getFluidContainer():getOwner() == expired)
+        local function allowed(item)
+            return not item or Inventory.eligible(player, opts, 'fluid', Game.world, item)
+        end
+        local selected = assert(Inventory.select(player, opts, 'fluid', Game.world))
+        local job = Game.run(start({ selected }, 'fluid', nil, { automatic = { guard = allowed } }))
+        local function remaining(item)
+            return player.main:getItemWithID(item.id):getFluidContainer():getAmount()
+        end
+        assert(near(remaining(expired), 0.5) and near(remaining(unreadable), 0.5),
+            'automatic intake drank from an expired or unverifiable Food owner')
+        assert(not allowed(expired) and not allowed(unreadable) and selected == fresh)
+        assert(job.state == 'finished' and Game.consumed == 1 and near(remaining(fresh), 0.3) and near(player.thirst, 0))
+        print('PASS ' .. label .. ' automatic drink verifies live Food owner age')
+    end)
+
     case('offers nothing when it would do nothing', function()
         local snack = give(food(0.2))
         assert(Full.offers(player, Game.world, { snack }, { kind = 'food' }) == false)

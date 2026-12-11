@@ -902,6 +902,248 @@ test("unconfirmed fixture intake has one delayed retry and rearms on real supply
     C.stop(p); sources.scan,sources.drink=scan,drink
 end)
 
+test("a stopped metered world drink rechecks thirst and fairly schedules unconfirmed retries",function()
+    local name="SecondNature/Autopilot/WaterSources"
+    local sources=package.loaded[name]
+    local Handles=require "SecondNature/Autopilot/Handles"
+    local previousHandle=Handles.WaterSources
+    local oldAction,oldMenu,oldSafe,oldClient=ISTakeWaterAction,ISInventoryPaneContextMenu,SafeHouse,T.client
+    local oldLoaded={}
+    for _, module in ipairs({"TimedActions/ISTakeWaterAction","TimedActions/ISWearClothing"}) do
+        oldLoaded[module]=package.loaded[module] or false
+        package.loaded[module]=true
+    end
+    package.loaded[name]=nil
+    local real=require(name)
+    package.loaded[name]=sources
+    local previousScan,previousDrink=sources.scan,sources.drink
+    sources.drink=real.drink
+    ISInventoryPaneContextMenu={getEatingMask=function() end,getContainers=function() end}
+    SafeHouse={isSafehouseAllowInteract=function() return true end,isSafehouseAllowLoot=function() return true end}
+    T.client=true
+
+    local function run(mode, drift, activeMs)
+        local p=T.playerNew()
+        p.values.THIRST,p.thirstMoodle=.8,4
+        function p:hasFullInventory() return self.full == true end
+        local square=p:getSquare()
+        local function tap(id,amount)
+            local world={id=id,amount=amount,capacity=amount}
+            function world:getSquare() return square end
+            function world:getMasterObject() return self end
+            function world:getFluidAmount() return self.amount end
+            function world:getFluidCapacity() return self.capacity end
+            function world:getUsesExternalWaterSource() return id=="first" and mode=="piped" end
+            function world:getFluidContainer() return nil end
+            function world:hasFluid() return self.amount>0 end
+            world.hasWater=world.hasFluid
+            function world:getPrimaryFluid() return Fluid.Water end
+            function world:isTaintedWater() return false end
+            return world
+        end
+        local first,backup=tap("first",mode=="mains" and 10000 or 5),tap("backup",3)
+        local single=mode=="single" or mode=="refilled" or mode=="restocked"
+        local group=mode=="sweep3" and 3 or mode=="sweep5" and 5 or mode=="sweep70" and 70
+        local many
+        if group then
+            many={first,backup}
+            for i=3,group do many[i]=tap("tap"..i,3) end
+        end
+        sources.scan=function()
+            local found={}
+            local choices=many or single and {first} or {first,backup}
+            for _, world in ipairs(choices) do
+                local entry=real.inspect(p,world)
+                if entry then found[#found+1]=entry end
+            end
+            return found
+        end
+        ISTakeWaterAction={new=function(_,player,item,world)
+            assert(item==nil)
+            local action=T.action(player,"world-drink-"..world.id)
+            action.waterObject,action.waterUnit=world,math.min(world.amount,player.values.THIRST*2)
+            function action:start() end
+            function action:isValid()
+                return self.waterObject:hasFluid() and not player:hasFullInventory()
+                    and not (mode=="refused" and world==first)
+            end
+            if mode=="unstarted" and world==first then function action:begin() end end
+            return action
+        end}
+        local function poll(ms) T.now=T.now+ms; T.frame(); C.update(p) end
+        local function head() return ISTimedActionQueue.getTimedActionQueue(p).queue[1] end
+        local function choseBackup() return T.hasHistory(p,"world-drink-backup") end
+        local function requests(id)
+            local count=0
+            for _, kind in ipairs(p.history) do if kind=="world-drink-"..id then count=count+1 end end
+            return count
+        end
+        local function firstRequests() return requests("first") end
+
+        local mixed=mode=="mixed-thirst" or mode=="mixed-both"
+        local opts,nearby,oldWalk,oldSearch,oldFind
+        if mixed then
+            opts=require "SecondNature/Autopilot/Options"
+            nearby=require "SecondNature/Autopilot/Nearby"
+            oldWalk,oldSearch,oldFind=luautils,opts.searchNearby,nearby.find
+            luautils={walkAdjObject=function(player,w)
+                ISTimedActionQueue.add(T.action(player,"walk-to-"..w.id)); return true
+            end}
+            opts.searchNearby=function() return true end
+            local other=tap("working",6)
+            local there=T.square(6,0); function other:getSquare() return there end
+            nearby.find=function(_,kind,_,_,_,_,rejected,_,refill,bound)
+                if kind=="water" and require("SecondNature/Autopilot/SurvivalNeeds").allowDrinkRoute(rejected,other,T.now,refill,bound) then
+                    return {square=there,key="water:6:0:0",object=other}
+                end
+            end
+            if mode=="mixed-both" then p.values.HUNGER,p.hungerMoodle=.8,4 end
+        end
+        assert(C.start(p,"recovery",true))
+        for _=1,3 do if not head() then poll(1000) end end
+        if mixed then
+            if drift then first.capacity,backup.capacity=8,8 end
+            for _,expected in ipairs({first,backup}) do
+                local action=assert(head()); assert(action.waterObject==expected)
+                T.now=T.now+(activeMs or 3500)
+                if drift then first.amount,backup.amount=first.amount+drift,backup.amount+drift end
+                action:stop(); poll(2000)
+            end
+            assert(head() and head().Type=="walk-to-working","two failed taps must not displace an eligible water route: "..mode)
+            C.stop(p);luautils,opts.searchNearby,nearby.find=oldWalk,oldSearch,oldFind;return
+        end
+        if many then
+            local seen,hits={},0
+            for i=1,group*2 do
+                local a=assert(head())
+                if not seen[a.waterObject] then seen[a.waterObject]=true; hits=hits+1 end
+                if hits==group then break end
+                if group==3 then T.now=T.now+3500 end
+                a:stop(); poll(2000)
+            end
+            assert(hits==group,"later safe sources were starved: "..hits.."/"..group)
+            if group<64 then assert(#p.history==group,"an old tap displaced an untried one") end
+            C.stop(p); return
+        end
+        if mode=="refused" then
+            assert(choseBackup() and not T.hasHistory(p,"world-drink-first"),"invalid admission falls back without a started receipt")
+            C.stop(p)
+            return
+        end
+        local action=assert(head())
+        assert(action.waterObject==first and (not not action:isStarted())==(mode~="unstarted"))
+        if mode=="invalid" then p.full=true; assert(not action:isValid()); p.full=false end
+        if mode=="cancel" then p.cancelInput=true end
+        if mode=="foreign" then ISTimedActionQueue.add(T.action(p,"outside-action")) end
+        local at=T.now
+        local Needs=require "SecondNature/Autopilot/SurvivalNeeds"
+        local oldRelief,oldReject=C.scoutRelief,Needs.rejectDryReceipt
+        local credited,dry=0,0
+        C.scoutRelief=function(state,kind,partial)
+            if state.player==p and kind=="water" then credited=credited+1 end
+            return oldRelief(state,kind,partial)
+        end
+        Needs.rejectDryReceipt=function(rejected,object,now)
+            if object==first or object==backup then dry=dry+1 end
+            return oldReject(rejected,object,now)
+        end
+        if mode=="performed" then action:perform() else action:stop() end
+        p.cancelInput=false
+        if mode=="first-late" or mode=="first-late-with-deltas" or mode=="first-late-relieved" or mode=="backward" then
+            if mode=="first-late-with-deltas" then first.amount,p.values.THIRST=4.6,.6 end
+            if mode=="first-late-relieved" then first.amount,p.values.THIRST,p.thirstMoodle=3.4,0,0 end
+            poll(mode=="backward" and -500 or 6000)
+            assert(credited==0 and dry==0,"expiry and unrelated deltas do not prove or reject the old tap: "..mode)
+            assert(firstRequests()==1 and choseBackup()==(mode~="first-late-relieved"),
+                "first poll outside the world-stop window must replan or continue immediately: "..mode)
+        elseif mode=="repeat-callback" then
+            T.now=T.now+1250
+            action:stop()
+            poll(750)
+            assert(T.now==at+2000 and firstRequests()==1 and choseBackup() and credited==0 and dry==0,
+                "an extra stop callback must not restart the wait")
+        else
+            poll(1000)
+            if mode=="cancel" or mode=="foreign" then
+                assert(not choseBackup(),"manual/foreign action must still have control")
+                if mode=="foreign" then assert(head() and head().Type=="outside-action") end
+            elseif mode=="unstarted" or mode=="invalid" or mode=="mains" or mode=="piped" then
+                assert(choseBackup(),mode.." must not gain metered grace")
+            else
+                assert(firstRequests()==1 and not choseBackup(),"queued another drink before the stopped tap's grace: "..mode)
+                if mode=="relieved" or mode=="performed" then
+                    first.amount,p.values.THIRST,p.thirstMoodle=3.4,0,0
+                elseif mode=="dried" or mode=="restocked" then first.amount=0
+                elseif mode=="independent" then
+                    -- Same tap spent by somebody else; separate hydration of this survivor.
+                    first.amount,p.values.THIRST=4.6,.6
+                end
+                poll(250)
+                if mode=="relieved" or mode=="performed" then
+                    assert(firstRequests()==1 and not choseBackup() and C.status(p).phase~="drinking")
+                    assert(credited==(mode=="performed" and 1 or 0) and dry==0,
+                        "only the existing native completion route may credit the source")
+                else
+                    poll(500)
+                    assert(firstRequests()==1 and not choseBackup() and credited==0 and dry==0,
+                        "ambiguous effects cannot settle a source before expiry: "..mode)
+                    poll(250)
+                    assert(T.now==at+2000 and p.values.THIRST>0 and credited==0 and dry==0,
+                        "expiry allows another decision, not a source verdict: "..mode)
+                    if single then
+                        assert(not head() and firstRequests()==1, "the only tap must not start another action immediately")
+                        if mode~="single" then
+                            first.amount=mode=="restocked" and 2 or 6
+                            poll(250)
+                        else
+                            poll(4750)
+                            assert(not head() and firstRequests()==1 and dry==0,"no same-source loop while briefly deferred")
+                            poll(250)
+                        end
+                        local retry=assert(head(),"normal expiry or changed stock should rearm the only tap")
+                        assert(retry.waterObject==first and firstRequests()==2 and credited==0 and dry==0)
+                        if mode=="single" then
+                            retry:stop()
+                            poll(2000)
+                            assert(not head() and firstRequests()==2 and dry==0,"a second stop cannot create an immediate retry loop either")
+                        end
+                    else
+                        assert(head() and head().waterObject==backup and requests("backup")==1 and firstRequests()==1,
+                            "unchanged top-ranked tap must let a normal alternative go next: "..mode)
+                        if mode=="none" then
+                            head():stop()
+                            poll(1000)
+                            assert(not head() and requests("backup")==1 and firstRequests()==1,"wait after the exact backup stop too")
+                            poll(1000)
+                            assert(not head() and requests("backup")==1 and firstRequests()==1 and dry==0 and credited==0,
+                                "two unconfirmed stops must not ping-pong between unchanged taps")
+                            poll(2750)
+                            assert(not head() and firstRequests()==1,"neither tap is still due for another immediate attempt")
+                            poll(250)
+                            assert(head() and head().waterObject==first and firstRequests()==2 and credited==0 and dry==0,
+                                "an unconfirmed stop cannot permanently blacklist a source")
+                        end
+                    end
+                end
+            end
+        end
+        C.scoutRelief,Needs.rejectDryReceipt=oldRelief,oldReject
+        C.stop(p)
+    end
+    for _, mode in ipairs({"performed","relieved","none","single","refilled","restocked","sweep3","sweep5","sweep70","mixed-thirst","mixed-both","independent","dried","first-late","first-late-with-deltas",
+            "first-late-relieved","backward","repeat-callback","unstarted","invalid","refused","mains","piped","cancel","foreign"}) do run(mode) end
+    -- External consumption or rain changes both amounts without hydrating us.
+    -- Cross the 5s retry boundary including the 2s settlement grace.
+    for _, mode in ipairs({"mixed-thirst","mixed-both"}) do
+        for _, drift in ipairs({-0.01,0.01}) do
+            for _, activeMs in ipairs({2999,3000,3001}) do run(mode,drift,activeMs) end
+        end
+    end
+    for module, loaded in pairs(oldLoaded) do package.loaded[module]=loaded or nil end
+    sources.scan,sources.drink,Handles.WaterSources=previousScan,previousDrink,previousHandle
+    ISTakeWaterAction,ISInventoryPaneContextMenu,SafeHouse,T.client=oldAction,oldMenu,oldSafe,oldClient
+end)
+
 test("water uses native fluid portions and waits for the native fullness gate",function()
     local p=T.playerNew(); p.values.THIRST=0.2; p.foodMoodle=3
     T.add(p.inventory,T.water()); assert(C.start(p,"yoga",false)); T.tick(p)
@@ -1509,6 +1751,9 @@ end
 
 test("nearby care walks, borrows, reads, returns the book and returns home before training", function()
     roaming.enabled=true
+    local logger = require("SecondNature/Core/Runtime/Log").module("autopilot")
+    local level = logger.level
+    logger:setLevel("normal")
     local p=T.playerNew(); p.values.BOREDOM=40; p.sitting=true
     local origin=p:getSquare(); local shelf=T.container(6,0)
     local book=T.add(shelf,T.item("Literature")); p.available={shelf}
@@ -1519,6 +1764,11 @@ test("nearby care walks, borrows, reads, returns the book and returns home befor
     assert(#p.cards==0, "The outing and return are part of the same session")
     assert(shelf:contains(book), "Borrowed literature goes back before the return trip")
     assert(hasHistory(p,"read") and hasHistory(p,"Meditation"))
+    local line = logger:recent(1, " trip.home ", p)[1]
+    logger:setLevel(level)
+    assert(line and line:find("key=6:0:0 ",1,true)
+        and line:find("reason=original-training-tile-reached ",1,true),
+        "original-training-tile-reached must describe the observed home settlement: " .. tostring(line))
     C.stop(p); roaming.enabled=false; nearbyTarget=nil
 end)
 
@@ -2206,6 +2456,9 @@ end)
 
 test("unknown adjacent container inspection does not walk and times out with cooldown", function()
     roaming.enabled=true
+    local logger = require("SecondNature/Core/Runtime/Log").module("autopilot")
+    local level = logger.level
+    logger:setLevel("normal")
     local p=T.playerNew(); p.values.BOREDOM=25
     local shelf=T.container(1,0); p.available={shelf}
     nearbyTarget={square=shelf.square,key="unknown:1:0:0",unknown=true,container=shelf}
@@ -2215,6 +2468,11 @@ test("unknown adjacent container inspection does not walk and times out with coo
     for i=1,6 do T.tick(p) end
     assert(not hasHistory(p,"ISWalkToTimedAction") and not hasHistory(p,"read"))
     assert(hasHistory(p,"Meditation"), "Unavailable optional care must not create endless scouting")
+    local line = logger:recent(1, " trip.home ", p)[1]
+    logger:setLevel(level)
+    assert(line and line:find("key=unknown:1:0:0 ",1,true)
+        and line:find("reason=already-at-original-training-tile ",1,true),
+        "already-at-original-training-tile must describe the observed home settlement: " .. tostring(line))
     C.stop(p); roaming.enabled=false; nearbyTarget=nil
 end)
 

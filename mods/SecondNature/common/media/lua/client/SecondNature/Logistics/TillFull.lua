@@ -2,6 +2,7 @@
 -- first where needed. Every portion comes from the live item and need.
 local Flow = require "SecondNature/Logistics/Flow"
 local Capacity = require "SecondNature/Core/Items/Capacity"
+local Food = require "SecondNature/Core/Items/Food"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Watch = require "SecondNature/Core/Items/Watch"
 local Opening = require "SecondNature/Logistics/Opening"
@@ -103,7 +104,8 @@ local function readAutomaticEffects(item, kind, opening)
     if food then
         local onEat = item.getOnEat and item:getOnEat()
         local required = item.getRequireInHandOrInventory and item:getRequireInHandOrInventory()
-        if not safeFood(item) or (onEat and onEat ~= "") or (required and required:size() ~= 0) then return end
+        if not safeFood(item) or not Food.beforeSpoilage(item)
+            or (onEat and onEat ~= "") or (required and required:size() ~= 0) then return end
     end
     if kind == "food" and food then
         if item:getScriptItem():isCantEat() then return end

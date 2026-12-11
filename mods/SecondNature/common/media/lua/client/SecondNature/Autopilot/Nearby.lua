@@ -531,7 +531,7 @@ local function remembered(player, want, kind, origin, radius, hints, admit)
 end
 
 Nearby.remembered = remembered
-function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWorldWater, rejectedItems, memory)
+function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWorldWater, rejectedItems, memory, forRefill, olderThan)
     local want = Wants.get(kind)
     if kind ~= "food" and kind ~= "water" and kind ~= "literature" and kind ~= "pain" and not want then return nil end
     local here = player:getSquare()
@@ -549,17 +549,23 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     local probe
     -- What it takes to open a closed car door from beside the car, for each entry that needs it.
     local openings = {}
-    local function usable(entry)
+    local sweep=kind=="water" and not forRefill and Needs.hasDrinkSweep(rejectedItems)
+    local function usable(entry,master)
+        -- The snapshot may outlive permission at a stop or at its vehicle's center, even for known stock.
+        if entry.unknown and not Find.permitted(player, entry.square) then return false end
+        local vehicle = entry.part and entry.part:getVehicle()
+        if entry.part and not Find.permitted(player, vehicle and vehicle:getSquare()) then return false end
         if entry.shut and entry.part then
-            local vehicle = entry.part:getVehicle()
             local opening = vehicle and Outdoors.vehicleOpening(player, vehicle, entry.shut)
             if not opening then return false end
             openings[entry] = opening
         end
         if entry.unknown then return true end
         if entry.object then
-            local reject=Needs.supplyRejected(rejectedItems,entry.object)
-            return not reject and Nearby.waterObject(player,entry)~=nil
+            -- Route to the part's tile, but use the master that owns the drink receipt.
+            local object=master or Nearby.waterObject(player,entry)
+            return object~=nil and not Needs.supplyRejected(rejectedItems,object,now)
+                and Needs.allowDrinkRoute(rejectedItems,object,now,forRefill,olderThan)
         end
         if not Find.permitted(player, entry.square) then return false end
         probe=probe or Supplies.scoutProbe(player,kind,rejectedItems)
@@ -608,13 +614,16 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
                 local distance = dx * dx + dy * dy
                 -- Another floor is farther by 12 tiles a floor, as the walk's sections are ranked.
                 if dz > 0 then distance = (math.sqrt(distance) + 12 * dz) ^ 2 end
-                if (not best or distance < best.distance or (distance == best.distance and (targetKey < best.key
+                local master,first
+                if sweep and entry.object then master=Nearby.waterObject(player,entry) end
+                if sweep and best then first=Needs.drinkFirst(rejectedItems,master,best.drinkMaster,now) end
+                if (first==true or (first==nil and (not best or distance < best.distance or (distance == best.distance and (targetKey < best.key
                         or (targetKey == best.key and entry.object and entry.item and entry.item == best.item and not best.object)
                         -- (Food lying loose before the same food in a body's pockets: taking from the dead costs the living.)
-                        or (targetKey == best.key and not entry.container and best.container and Find.bodyOf(best.container)))))
-                        and usable(entry) then
+                        or (targetKey == best.key and not entry.container and best.container and Find.bodyOf(best.container)))))))
+                        and usable(entry,master) then
                     -- Do not mutate the shared snapshot while choosing targets.
-                    best = {square = square, key = targetKey, distance = distance, routeLayout=routeLayout, routeScope=routeScope,
+                    best = {square = square, key = targetKey, distance = distance, drinkMaster=master, routeLayout=routeLayout, routeScope=routeScope,
                         unknown = entry.unknown, container = entry.container, storageScoped = entry.storageScoped,
                         item = entry.item, object = entry.object, part = entry.part, recheck = entry.recheck,
                         outdoor = entry.outdoor, vehicle = entry.vehicle, building = entry.building,
@@ -640,7 +649,10 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     -- Indoors comes first: known stock, then the unopened containers of the building, and only then what is out
     -- there. A survivor dying of thirst or hunger takes known stock outside before opening cupboards.
     local best = stock(indoors)
-    if not best and critical() then best = stock(outside) end
+    if best and best.drinkMaster and sweep and critical() then
+        local other=stock(outside)
+        if other and Needs.drinkFirst(rejectedItems,other.drinkMaster,best.drinkMaster,now) then best=other end
+    elseif not best and critical() then best=stock(outside) end
     if best then return best end
     -- Pain care only scouts known medicine; never rummage blind for a dose.
     -- Nor for a book: a known one, indoors or out, but no opening cupboards to find one.

@@ -12,17 +12,20 @@ import sys
 import tempfile
 import time
 
-from build import ROOT, build
+from build import MOD_ID, ROOT, VERSION_PATTERN, build
 
 
 def fingerprint() -> str:
     digest = hashlib.sha256()
+    # The builder copies the top-level licence into the ZIP too.
+    paths = [ROOT / "LICENSE"]
     for directory in ("mods", "tests", "tools", "workshop", ".github"):
-        for path in sorted((ROOT / directory).rglob("*")):
-            # (Build output of the lab, which `sn-lab facts --check` writes while verify runs, is not source: tools/lab/target.)
-            if path.is_file() and "__pycache__" not in path.parts and path.relative_to(ROOT).parts[:3] != ("tools", "lab", "target"):
-                digest.update(path.relative_to(ROOT).as_posix().encode())
-                digest.update(path.read_bytes())
+        paths.extend(sorted((ROOT / directory).rglob("*")))
+    for path in paths:
+        # (Build output of the lab, which `sn-lab facts --check` writes while verify runs, is not source: tools/lab/target.)
+        if path.is_file() and "__pycache__" not in path.parts and path.relative_to(ROOT).parts[:3] != ("tools", "lab", "target"):
+            digest.update(path.relative_to(ROOT).as_posix().encode())
+            digest.update(path.read_bytes())
     return digest.hexdigest()
 
 
@@ -575,12 +578,65 @@ def run_source_checks(evidence: Path, game: Path | None) -> list[dict]:
     return results
 
 
+def checkout_sha() -> str | None:
+    try:
+        result = subprocess.run(["git", "rev-parse", "--verify", "HEAD^{commit}"], cwd=ROOT,
+                                capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    sha = result.stdout.strip()
+    return sha.decode("ascii") if result.returncode == 0 and re.fullmatch(rb"(?:[0-9a-f]{40}|[0-9a-f]{64})", sha) else None
+
+
+def package_identity(archive: Path) -> dict[str, str]:
+    manifest_path = archive.with_name("manifest.json")
+    for path in (archive, manifest_path):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("Package file is missing or not a regular file: " + path.name)
+    raw_manifest = manifest_path.read_bytes()
+    manifest = json.loads(raw_manifest)
+    version = manifest.get("version") if isinstance(manifest, dict) else None
+    if not isinstance(version, str) or not re.fullmatch(VERSION_PATTERN, version) or (
+            manifest.get("id") != MOD_ID or archive.name != f"{MOD_ID}-{version}.zip"):
+        raise ValueError("Package manifest version or ID does not match the archive name")
+    digest = hashlib.sha256()
+    with archive.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    archive_sha = digest.hexdigest()
+    if archive_sha != manifest.get("archiveSha256"):
+        raise ValueError("Package archive SHA256 does not match the manifest")
+    return {"id": MOD_ID, "version": version, "archiveSha256": archive_sha,
+            "manifestSha256": hashlib.sha256(raw_manifest).hexdigest()}
+
+
+def package_readback(evidence: Path, archive: Path, expected: dict[str, str]) -> tuple[dict, dict[str, str] | None]:
+    started = time.monotonic()
+    log = evidence / "package-readback.log"
+    try:
+        package = package_identity(archive)
+        if package != expected:
+            raise ValueError("Package archive or manifest changed after build")
+    except (OSError, ValueError) as failure:
+        package = None
+        detail = str(failure)
+    else:
+        detail = "Retained archive and manifest match the verified build."
+    passed = package is not None
+    log.write_text(detail + "\n", encoding="utf-8")
+    print(f"package-readback: {'PASS' if passed else 'FAIL'}", flush=True)
+    return {"name": "package-readback", "passed": passed, "exitCode": 0 if passed else 1,
+            "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}, package
+
+
 def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str | None = None,
            autoall: Path | None = None) -> bool:
     evidence = evidence.expanduser().resolve()
     evidence.mkdir(parents=True, exist_ok=False)
+    checkout_before = checkout_sha()
     source_before = fingerprint()
-    build(evidence / "package", tag)
+    archive = build(evidence / "package", tag)
+    package_before = package_identity(archive)
     lua = shutil.which("lua5.1")
     if not lua:
         raise RuntimeError("Lua 5.1 (lua5.1) is required")
@@ -778,12 +834,20 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                 checks += map_suites(evidence, lua, native=(java, os.pathsep.join((str(classes), str(jar))), game, env))
         native_scope = "Installed Kahlua interpreter. Game, player, queue, mood and XP receiver boundaries are explicit doubles."
     stable = source_before == fingerprint()
+    # A stable HEAD identifies the checkout, not uncommitted worktree bytes.
+    checkout = checkout_before if checkout_before == checkout_sha() else None
+    package_check, package = package_readback(evidence, archive, package_before)
+    checks.append(package_check)
     report = {"passed": stable and all(item["passed"] for item in checks), "sourceStable": stable,
-              "sourceSha256": source_before, "checks": checks, "nativeScope": native_scope,
-              "upstreamSha256": references,
+              "sourceSha256": source_before, "checkoutSha": checkout, "package": package,
+              "checks": checks, "nativeScope": native_scope, "upstreamSha256": references,
               "progressionScope": "With --lifestyle, real upstream menu/action/hidden-skill Lua and raw perk metadata run under an accelerated action clock. This is not native gameplay or multiplayer progression."}
     (evidence / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"Report: {evidence / 'report.json'}", flush=True)
+    if report["passed"] and package is not None:
+        receipt = {**package, "checkoutSha": checkout, "sourceSha256": source_before,
+                   "scope": "portable+installed-kahlua-doubles" if game else "portable-only"}
+        print("Verified package: " + json.dumps(receipt, sort_keys=True), flush=True)
     return report["passed"]
 
 

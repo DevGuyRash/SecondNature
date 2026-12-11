@@ -363,6 +363,49 @@ do
     assert(text:find("VITALS", 1, true) and text:find("1 to watch", 1, true) and text:find("Hunger", 1, true) and text:find("70%", 1, true)
         and text:find("6.0 / 12", 1, true), text)
     local all = D.byId(Metrics.all())
+    -- Keep compact rows compact, but show additional precision when the player inspects one.
+    do
+        local function hover(id)
+            for _, row in ipairs(vs.rows) do
+                if row.metric and row.metric.id == id then
+                    return row, assert(vs:tipAt(row.left + 1, row.top + 1))
+                end
+            end
+            error("missing vital " .. id)
+        end
+        local previousHunger = D.values.Hunger
+        D.values.Hunger = 0.0034
+        tick(vitals)
+        local row, tip = hover("HUNGER")
+        assert(row.text == "100%" and not row.problem)
+        assert(tip:find("99.66%", 1, true), "hover must distinguish 99.66% from rounded 100%")
+
+        HudSettings.setDirection(0, all.HUNGER, "need")
+        tick(vitals)
+        row, tip = hover("HUNGER")
+        assert(row.text == "0%" and tip:find("0.34%", 1, true), tip)
+        HudSettings.setWarn(0, all.HUNGER, 0.1542)
+        D.values.Hunger = 0.1544
+        tick(vitals)
+        row, tip = hover("HUNGER")
+        assert(row.problem and row.text == "15%" and tip:find("15.44%", 1, true)
+            and tip:find("Counts as a problem above 15.42%.", 1, true), tip)
+
+        HudSettings.setDirection(0, all.HUNGER, "left")
+        tick(vitals)
+        row, tip = hover("HUNGER")
+        assert(row.problem and row.text == "85%" and tip:find("84.56%", 1, true)
+            and tip:find("Counts as a problem below 84.58%.", 1, true), tip)
+        local temperature, temperatureTip = hover("TEMPERATURE")
+        assert(temperatureTip:find(temperature.text, 1, true) and temperature.text:find(" C", 1, true), temperatureTip)
+        local carry, carryTip = hover("carry")
+        assert(carry.text == "6.0 / 12" and carryTip:find("6.0 / 12", 1, true), carryTip)
+
+        HudSettings.setWarn(0, all.HUNGER, nil)
+        D.values.Hunger = previousHunger
+        tick(vitals)
+        print("hud: percentage hover distinguishes close readings and warning lines without changing compact rows or native units")
+    end
     D.values.Endurance = 0.75
     tick(vitals)
     local endurance = vs.rows[3]

@@ -63,6 +63,88 @@ function Needs.rejectDryReceipt(rejected,object,now)
     rejected[object]={noIntake=true,amount=amount,square=square,retryAt=not again and now+60000 or nil}
 end
 
+-- Separate from rejection/stock evidence. An ambiguous native stop changes
+-- scheduling order only while this character's thirst is unresolved.
+local worldDrinkRetryKey = {}
+local drinkRetryMs, sweepLimit = 5000, 64
+
+local function orderKey(object)
+    local s=object:getSquare()
+    -- Same master reached through two fixture parts is one resource. Co-located
+    -- fixture masters have distinct native object indices.
+    return tostring(s:getX())..":"..tostring(s:getY())..":"..tostring(s:getZ())..":"
+        ..tostring(object.getObjectIndex and object:getObjectIndex() or object)
+end
+
+function Needs.deferWorldDrink(rejected,object,now)
+    if now<=0 or not object:getSquare() then return false end
+    local sweep=rejected[worldDrinkRetryKey] or {taps={},count=0,serial=0}
+    rejected[worldDrinkRetryKey]=sweep
+    if not sweep.taps[object] then
+        if sweep.count>=sweepLimit then
+            local oldest
+            for tap,r in pairs(sweep.taps) do
+                if not oldest or r.seq<sweep.taps[oldest].seq then oldest=tap end
+            end
+            sweep.taps[oldest]=nil
+        else sweep.count=sweep.count+1 end
+    end
+    sweep.serial=sweep.serial+1
+    sweep.taps[object]={at=now,seq=sweep.serial,square=object:getSquare(),amount=object:getFluidAmount()}
+    if sweep.count==sweepLimit then sweep.cursor=orderKey(object) end
+    return true
+end
+
+function Needs.worldDrinkRank(rejected,object,now)
+    local sweep=rejected and rejected[worldDrinkRetryKey]
+    local record=sweep and sweep.taps[object]
+    if not record then return 0,false end
+    now=now or Clock.wallMs()
+    if object:getSquare()~=record.square or now<record.at then
+        sweep.taps[object]=nil; sweep.count=sweep.count-1
+        return 0,false
+    end
+    -- A refill can rearm this tap, but a level change (rain, another drinker)
+    -- is not our receipt. Keep its place behind untried sources.
+    return record.seq,now-record.at<drinkRetryMs and object:getFluidAmount()==record.amount
+end
+
+function Needs.worldDrinkDeferred(rejected,object,now)
+    local _,waiting=Needs.worldDrinkRank(rejected,object,now)
+    return waiting
+end
+
+function Needs.allowDrinkRoute(rejected,object,now,forRefill,olderThan)
+    if forRefill then return true end
+    local rank,waiting=Needs.worldDrinkRank(rejected,object,now)
+    return not waiting and (not olderThan or rank<olderThan)
+end
+
+-- With more resources than the bounded history, don't repeatedly mistake
+-- the just-evicted oldest tap for the only new one: use a stable ring.
+function Needs.drinkOverflow(rejected)
+    local sweep=rejected and rejected[worldDrinkRetryKey]
+    return sweep and sweep.cursor~=nil
+end
+
+-- Three-way tournament for already admitted drinks. nil means keep the
+-- caller's normal tie-break (distance, reserve, measured trip time, etc.).
+function Needs.drinkFirst(rejected,left,right,now)
+    local sweep=rejected and rejected[worldDrinkRetryKey]
+    if not sweep or left==right then return nil end
+    local x=left and Needs.worldDrinkRank(rejected,left,now) or 0
+    local y=right and Needs.worldDrinkRank(rejected,right,now) or 0
+    if x~=y then return x<y end
+    if not (x==0 and sweep.cursor and left and right and left:getSquare() and right:getSquare()) then return nil end
+    local a,b=orderKey(left),orderKey(right)
+    if a==b then return nil end
+    if (a>sweep.cursor)~=(b>sweep.cursor) then return a>sweep.cursor end
+    return a<b
+end
+
+function Needs.hasDrinkSweep(rejected) return rejected and rejected[worldDrinkRetryKey]~=nil end
+function Needs.endDrinkSweep(rejected) if rejected then rejected[worldDrinkRetryKey]=nil end end
+
 function Needs.supplyRejected(rejected,key,now)
     local entry=rejected[key]
     if type(entry)=="number" then

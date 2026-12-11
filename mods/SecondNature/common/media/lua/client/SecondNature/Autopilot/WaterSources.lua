@@ -116,6 +116,25 @@ function WaterSources.drink(player, source)
     if not current.directDrink then return false, "Transfer this nearby fluid supply into a drinking vessel first." end
     local action = ISTakeWaterAction:new(player, nil, current.object, false)
     if not action:isValid() then return false, "The game currently refuses drinking from this water source. Make room in your inventory." end
+    if isClient() and action.start then
+        local start, valid = action.start, action.isValid
+        function action:isValid(...)
+            local allowed = valid(self, ...)
+            if not allowed then self.secondNatureDrinkInvalid = true end
+            return allowed
+        end
+        function action:start(...)
+            self.secondNatureMeteredDrink = nil
+            local world = self.waterObject
+            -- Keep the existing behavior for external plumbing and the 10000 mains reading.
+            if world == current.object and world:getSquare() == current.square and world.getUsesExternalWaterSource
+                    and world:getUsesExternalWaterSource() == false then
+                local amount = world:getFluidAmount()
+                if amount > 0 and amount < 10000 then self.secondNatureMeteredDrink = world end
+            end
+            return start(self, ...)
+        end
+    end
     IntakeGuard.bind(action, function(self)
         if self.waterObject ~= current.object then return false end
         local live = WaterSources.inspect(self.character, self.waterObject, source.part)
@@ -125,7 +144,7 @@ function WaterSources.drink(player, source)
     local mask = ISInventoryPaneContextMenu.getEatingMask(player, true)
     ISTimedActionQueue.add(action)
     if mask then ISTimedActionQueue.add(ISWearClothing:new(player, mask, 50)) end
-    return true
+    return true, nil, action
 end
 
 return WaterSources

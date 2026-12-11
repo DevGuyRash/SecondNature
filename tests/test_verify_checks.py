@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -14,6 +15,21 @@ def write(base: Path, files: dict):
         path = base / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(text if isinstance(text, bytes) else text.encode())
+
+
+class SourceFingerprint(unittest.TestCase):
+    def test_the_packaged_license_is_part_of_source_identity(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            write(base, {"LICENSE": "original license\n", "mods/example.lua": "return true\n"})
+            with mock.patch.object(verify, "ROOT", base):
+                original = verify.fingerprint()
+                write(base, {"LICENSE": "changed license\n"})
+                self.assertNotEqual(verify.fingerprint(), original)
+                (base / "LICENSE").unlink()
+                self.assertNotEqual(verify.fingerprint(), original)
+                write(base, {"LICENSE": "original license\n"})
+                self.assertEqual(verify.fingerprint(), original)
 
 
 class FormerNames(unittest.TestCase):

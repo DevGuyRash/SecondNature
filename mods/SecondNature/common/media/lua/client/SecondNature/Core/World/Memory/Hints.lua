@@ -185,7 +185,7 @@ local function closer(d,at,oldD,oldAt)
     return not oldD or d < oldD or (d == oldD and at > oldAt)
 end
 
-local function choose(memory, kind, currentSquare, radius, now, resolve)
+local function choose(memory, kind, currentSquare, radius, now, resolve, prefer)
     if type(memory) ~= "table" or (not fixtures[kind] and not isSupply(kind)) or not currentSquare or not finite(radius) or radius < 0
             or not finite(now) or type(resolve) ~= "function" then return end
     local records = bucket(memory,kind,now)
@@ -225,10 +225,15 @@ local function choose(memory, kind, currentSquare, radius, now, resolve)
                             latest,latestD,latestAt=candidate,d,h.at
                         else
                             local ms = timeFor(h,x,y,z)
-                            if closer(d,h.at,nearestD,nearestAt) then
+                            local ahead
+                            if nearest and prefer then ahead=prefer(candidate,nearest) end
+                            -- A strictly preferred candidate starts a new tie group.
+                            -- Only comparable fixtures can use measured travel time.
+                            if ahead==true then nearestD,nearestMs,fastestMs=nil,nil,nil end
+                            if ahead~=false and closer(d,h.at,nearestD,nearestAt) then
                                 nearest,nearestD,nearestAt,nearestMs = candidate,d,h.at,ms
                             end
-                            if ms and (not fastestMs or ms < fastestMs
+                            if ahead~=false and ms and (not fastestMs or ms < fastestMs
                                     or (ms == fastestMs and closer(d,h.at,fastestD,fastestAt))) then
                                 fastest,fastestD,fastestAt,fastestMs = candidate,d,h.at,ms
                             end
@@ -242,7 +247,9 @@ local function choose(memory, kind, currentSquare, radius, now, resolve)
     -- A travel-time comparison cannot displace a nearer, unmeasured fixture.
     -- If nearest was measured, only other comparable measurements compete.
     if nearestMs then nearest,nearestD,nearestAt=fastest,fastestD,fastestAt end
-    if latest and (not nearest or latestAt>=nearestAt) then return latest,latestD end
+    local first
+    if latest and nearest and prefer then first=prefer(latest,nearest) end
+    if latest and (first==true or (first==nil and (not nearest or latestAt>=nearestAt))) then return latest,latestD end
     return nearest,nearestD
 end
 
@@ -250,8 +257,8 @@ end
 -- candidate (or nil for permission/usability). Only explicit, confirmed obsolete
 -- stock returns a second true. No routes get saved, replayed
 -- or assumed. Revalidate the returned exact object normally on arrival.
-function Hints.choose(memory,kind,currentSquare,radius,now,resolve)
-    local ok, target, distance = pcall(choose,memory,kind,currentSquare,radius,now,resolve)
+function Hints.choose(memory,kind,currentSquare,radius,now,resolve,prefer)
+    local ok, target, distance = pcall(choose,memory,kind,currentSquare,radius,now,resolve,prefer)
     if ok then return target,distance end
 end
 

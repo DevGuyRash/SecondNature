@@ -1,6 +1,9 @@
+from contextlib import redirect_stdout
 import hashlib
+import io
 import json
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -276,6 +279,119 @@ class ReleaseTests(unittest.TestCase):
             text=True, capture_output=True, timeout=30)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("changed after verification", result.stderr)
+
+
+class PackageReadbackTests(unittest.TestCase):
+    def build_fixture(self, source, output, tag=None):
+        # Real ZIP and manifest I/O. Only the external compiler for the tiny
+        # fixture is doubled.
+        with mock.patch.object(build, "ROOT", source), mock.patch("build.subprocess.run"):
+            return build.build(output, tag)
+
+    def run_verifier(self, change=None):
+        with tempfile.TemporaryDirectory(prefix="secondnature-package-readback-") as folder:
+            root = Path(folder)
+            source = root / "source"
+            files = {
+                "mods/SecondNature/42/mod.info": b"id=SecondNature\nmodversion=1.2.3\n",
+                "mods/SecondNature/common/media/lua/client/Probe.lua": b"return 42\n",
+                "LICENSE": b"fixture license\n",
+                **{name: (ROOT / name).read_bytes() for name in build.MENU_ICONS},
+            }
+            for name, content in files.items():
+                path = source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+
+            expected = {}
+            def check(evidence, name, command, **kwargs):
+                if name == "portable-contracts":
+                    archive = evidence / "package/SecondNature-1.2.3.zip"
+                    manifest = archive.with_name("manifest.json")
+                    with zipfile.ZipFile(archive) as package:
+                        self.assertIsNone(package.testzip())
+                    expected.update(id="SecondNature", version="1.2.3",
+                                    archiveSha256=hashlib.sha256(archive.read_bytes()).hexdigest(),
+                                    manifestSha256=hashlib.sha256(manifest.read_bytes()).hexdigest())
+                    self.assertEqual(json.loads(manifest.read_bytes())["archiveSha256"], expected["archiveSha256"])
+                    if change:
+                        change(archive, manifest, source)
+                return {"name": name, "passed": True}
+
+            def passed(evidence):
+                return {"passed": True}
+
+            evidence = root / "checked"
+            stdout = io.StringIO()
+            executables = {"lua5.1": "/fixture/lua5.1", "luac5.1": "/fixture/luac5.1"}
+            with mock.patch.multiple(verify, ROOT=source, check=check,
+                    build=lambda output, tag: self.build_fixture(source, output, tag),
+                    card_names_no_mod=passed, former_names=passed, docs_links=passed, defense_source=passed, ssot_source=passed,
+                    run_source_checks=lambda *_: [], map_suites=lambda *_, **__: []), \
+                    mock.patch("verify.shutil.which", side_effect=executables.get), redirect_stdout(stdout):
+                result = verify.verify(evidence, None, None)
+            report = json.loads((evidence / "report.json").read_bytes())
+            self.assertTrue(report["sourceStable"])
+            self.assertEqual(report["nativeScope"], "not requested")
+            return result, report, stdout.getvalue(), expected
+
+    def test_healthy_retained_package_has_a_deterministic_portable_receipt(self):
+        first = self.run_verifier()
+        again = self.run_verifier()
+        for passed, report, log, expected in (first, again):
+            self.assertTrue(passed)
+            self.assertTrue(report["passed"])
+            self.assertEqual(report["package"], expected)
+            receipt, = [json.loads(line.removeprefix("Verified package: ")) for line in log.splitlines()
+                        if line.startswith("Verified package: ")]
+            self.assertEqual(receipt, {**expected, "sourceSha256": report["sourceSha256"],
+                                       "checkoutSha": report["checkoutSha"], "scope": "portable-only"})
+        self.assertEqual(first[3], again[3])
+
+    def test_a_truncated_retained_package_cannot_pass(self):
+        def truncate(archive, _manifest, _source):
+            with archive.open("r+b") as stream:
+                stream.truncate(archive.stat().st_size - 32)
+            with self.assertRaises(zipfile.BadZipFile), zipfile.ZipFile(archive):
+                pass
+        self.assert_refused(truncate)
+
+    def test_a_changed_manifest_or_missing_archive_cannot_pass(self):
+        for name, change in (("manifest bytes", lambda a, m, s: m.write_bytes(m.read_bytes() + b" ")),
+                             ("missing ZIP", lambda a, m, s: a.unlink())):
+            with self.subTest(name=name):
+                self.assert_refused(change)
+
+    def test_a_consistent_same_version_replacement_pair_cannot_pass(self):
+        def replace_pair(archive, manifest, source):
+            alternate = source.with_name("alternate")
+            shutil.copytree(source, alternate)
+            license = alternate / "LICENSE"
+            license.write_bytes(license.read_bytes() + b"\n")
+            other = self.build_fixture(alternate, source.with_name("alternate-package"))
+            other_manifest = other.with_name("manifest.json").read_bytes()
+            current = json.loads(manifest.read_bytes())
+            replacement = json.loads(other_manifest)
+            self.assertEqual(replacement["version"], current["version"])
+            self.assertNotEqual(replacement["archiveSha256"], current["archiveSha256"])
+            self.assertEqual(replacement["archiveSha256"], hashlib.sha256(other.read_bytes()).hexdigest())
+            with zipfile.ZipFile(other) as package:
+                self.assertIsNone(package.testzip())
+                self.assertEqual(set(package.namelist()), replacement["files"].keys())
+                for name, digest in replacement["files"].items():
+                    self.assertEqual(hashlib.sha256(package.read(name)).hexdigest(), digest)
+            shutil.copyfile(other, archive)
+            manifest.write_bytes(other_manifest)
+
+        self.assert_refused(replace_pair)
+
+    def assert_refused(self, change):
+        passed, report, log, _ = self.run_verifier(change)
+        self.assertFalse(passed)
+        self.assertFalse(report["passed"])
+        self.assertEqual([row["name"] for row in report["checks"] if not row["passed"]], ["package-readback"])
+        self.assertIsNone(report["package"])
+        self.assertNotIn("Verified package: ", log)
 
 
 class WorkflowTests(unittest.TestCase):

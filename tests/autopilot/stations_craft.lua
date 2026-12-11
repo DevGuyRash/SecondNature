@@ -19,8 +19,8 @@ local Receipt = require "SecondNature/Autopilot/Receipt"
 local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
 local CraftKit = require "SecondNature/Autopilot/CraftKit"
 local Work = require "SecondNature/Core/Runtime/Work"
--- The game's frames: the search for loops is a job of the work service, which the game ticks once a frame. Frames pass before the plan
--- is started or asks; the search ends in the first tick (the clock stands still here).
+-- The game's frames: the search for loops is a job of the work service, which the game ticks once a frame, and a plan waits for it
+-- (CraftKit.LOOKING). Frames pass before the plan is started or asks: the search ends in the first tick (the clock stands still here).
 local function frames()
     CraftKit.loops()
     for _ = 1, 1000 do

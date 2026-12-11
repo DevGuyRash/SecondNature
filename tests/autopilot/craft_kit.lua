@@ -195,6 +195,26 @@ test("the search for loops takes one small slice a frame however many ask in it,
     CraftKit.reset()
 end)
 
+test("no loop is given while the search is going: a list found so far is not an answer", function()
+    local recs = pairsOf(750)
+    local clock = 0
+    getTimestampMs = function() clock = clock + 1; return clock end
+    local catalog = CraftKit.catalog
+    CraftKit.catalog = function() return {list = recs, variants = {}} end
+    CraftKit.reset()
+    -- 750 loops are there to find. Forty frames of about 48 units (3 steps of 16) are 1920 of the 3046 units of the search (46 of the graph,
+    -- then 1500 for the pairs and 1500 for the rings): every pair is found by then, and none of them is handed out.
+    for _ = 1, 40 do
+        CraftKit.loops()
+        Work.endFrame(); Work.tick(10, 4)
+    end
+    assert(CraftKit.loopsPending(), "40 frames do not end the search")
+    assert(#CraftKit.loops() == 0 and #CraftKit.loopsFor("Carving") == 0, "loops handed out while the search goes: " .. #CraftKit.loops())
+    CraftKit.catalog = catalog
+    getTimestampMs = function() return 0 end
+    CraftKit.reset()
+end)
+
 test("the graph of recipes is built in the search's slices, not whole before the first look at the clock", function()
     local recs = pairsOf(750)
     local clock = 0

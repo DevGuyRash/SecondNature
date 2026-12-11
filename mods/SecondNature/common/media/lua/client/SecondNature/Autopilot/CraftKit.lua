@@ -382,9 +382,11 @@ end
 -- The loops of the loaded recipes, in the hands, on a surface or at a station (found once; a station loop runs only where a
 -- station stands). The search is one job of the core's work service (Core/Runtime/Work): a few milliseconds a frame, whoever asks and
 -- however often, and not in one go, which on a game with many recipes is a freeze (#264's rule). Until it is done CraftKit.loopsPending()
--- is true and CraftKit.loops() gives the loops found so far.
+-- is true and CraftKit.loops() gives no loops: a list found so far is not an answer (the loop that would reuse a material may be the
+-- one not found yet), so the plan waits (CraftKit.choose, CraftKit.need).
 local LOOP_JOB, LOOP_STEP_UNITS = "craftloops", 16
 local loopState
+CraftKit.LOOKING = "Still looking for loops in the game's recipes."
 function CraftKit.loopsPending() return CraftKit.loopCache == nil and loopState ~= nil end
 function CraftKit.dropLoopJob() loopState = nil; Work.cancel(LOOP_JOB) end
 
@@ -415,7 +417,14 @@ end
 function CraftKit.loops()
     if CraftKit.loopCache then return CraftKit.loopCache end
     if not loopState then startLoops() end
-    return loopState.found or {}
+    return {}
+end
+
+-- Whether a plan for this context must wait for the search: it asks for the loops, and a rider never uses them.
+local function lookingForLoops(ctx)
+    if ctx.rider then return false end
+    CraftKit.loops()
+    return CraftKit.loopsPending()
 end
 
 -- The loops that award a perk (its id: "MetalWelding").
@@ -1260,6 +1269,7 @@ local recent = {}
 function CraftKit.forgetChoice() recent = {}; needRecent = {} end
 function CraftKit.choose(ctx, perk, options)
     options = options or {}
+    if lookingForLoops(ctx) then return nil, CraftKit.LOOKING end
     -- Asked every tick while a plan waits: the answer stands for a moment, until something is carried or crafted. The stamp is read
     -- before the survey (the survey is the heavy part, and a standing answer needs none): the main inventory's count, the level and
     -- where the survivor stands (a walk to a station ends somewhere else).
@@ -1459,7 +1469,7 @@ function CraftKit.admit(perk, options, player)
         if options and options.loopsOnly then
             ok = #CraftKit.loopsFor(perk) > 0
             -- Not remembered: the search for loops is still going, and loops found later would be refused until a reset.
-            if not ok and CraftKit.loopsPending() then return false, "Still looking for loops in the game's recipes." end
+            if not ok and CraftKit.loopsPending() then return false, CraftKit.LOOKING end
         else
             for _, rec in ipairs(CraftKit.catalog().list) do
                 if (rec.perks[perk] or 0) > 0 and not rec.skip then
@@ -1551,6 +1561,7 @@ end
 
 -- Asked every tick while a plan waits, and it looks into nearby containers: the answer stands for a moment, as a choice does.
 function CraftKit.need(ctx, perk, options)
+    if lookingForLoops(ctx) then return nil, CraftKit.LOOKING end
     local key = perk .. (options and options.loopsOnly and ":loops" or "")
     local at, row, stamp = Clock.wallMs(), needRecent[key], standingStamp(ctx)
     if row and row.player == ctx.player and row.plan == ctx.plan and row.stamp == stamp and at >= row.at and at - row.at < 1500 then

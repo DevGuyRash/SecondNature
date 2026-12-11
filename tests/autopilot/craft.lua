@@ -16,8 +16,8 @@ local Registry = require "SecondNature/Autopilot/Registry"
 local IdleTraining = require "SecondNature/Autopilot/IdleTraining"
 local CraftKit = require "SecondNature/Autopilot/CraftKit"
 local Work = require "SecondNature/Core/Runtime/Work"
--- The game's frames: the search for loops is a job of the work service, which the game ticks once a frame. Frames pass before the plan
--- is started or asks; the search ends in the first tick (the clock stands still here).
+-- The game's frames: the search for loops is a job of the work service, which the game ticks once a frame, and a plan waits for it
+-- (CraftKit.LOOKING). Frames pass before the plan is started or asks: the search ends in the first tick (the clock stands still here).
 local function frames()
     CraftKit.loops()
     for _ = 1, 1000 do
@@ -1215,6 +1215,51 @@ test("the choice stands for a moment, and is made again after it has passed", fu
     assert(first and ask() == first, "the same answer within a moment")
     T.now = T.now + 2000
     assert(ask() ~= first, "a new look after it has passed")
+end)
+
+-- A plan does not act on a partial answer. The pair above is a loop on As; TestStamp uses up an A for 8 XP, which the loop would not
+-- (its Join takes two As and its Split gives them back). With 1100 recipes of no relation the search takes many steps, and while it goes
+-- the loop is not found: a plan that acted then would craft the As one recipe at a time, or fetch As for a recipe, before the loop that
+-- reuses them is known.
+test("while the search for loops goes on, the plan waits and says it is still looking; once it is whole, the loop is chosen over the stamp", function()
+    reset()
+    local stamp = {name = "TestStamp", time = 100, perks = {MetalWelding = 8}, inHand = true, slots = {{types = {"Base.TestA"}}}, outputs = {{type = "Base.TestC"}}}
+    local filler = {}
+    for n = 1, 1100 do
+        filler[n] = {name = "TestFill" .. n, time = 10, perks = {}, inHand = true, slots = {{types = {"Base.F" .. n}}}, outputs = {{type = "Base.G" .. n}}}
+    end
+    install(pair, stamp, filler)
+    local p = survivor({})
+    add(p.inventory, "Base.TestA", 8)
+    local clock = 0
+    local tick = getTimestampMs
+    getTimestampMs = function() clock = clock + 1; return clock end
+    local function ctx() return {player = p, level = 0, cache = {}, plan = {made = {}}, state = {loans = {}}} end
+    local choose, need = asking.choose, asking.need
+    CraftKit.reset()
+    -- Frames pass (the search runs its few milliseconds in each) while the plan asks every one of them: it never gets an answer, and never
+    -- a want to fetch As with.
+    local asked = 0
+    for _ = 1, 3 do
+        CraftKit.forgetChoice()
+        local setup, why = choose(ctx(), "MetalWelding")
+        local want, wantWhy = need(ctx(), "MetalWelding")
+        assert(setup == nil and why == "Still looking for loops in the game's recipes.", "choose: " .. tostring(setup and setup.rec.name) .. " " .. tostring(why))
+        assert(want == nil and wantWhy == why, "need: " .. tostring(want) .. " " .. tostring(wantWhy))
+        asked = asked + 1
+        Work.endFrame(); Work.tick(10, 4)
+        assert(CraftKit.loopsPending(), "1100 recipes are not done in " .. asked .. " frames")
+    end
+    for _ = 1, 2000 do
+        if not CraftKit.loopsPending() then break end
+        Work.endFrame(); Work.tick(10, 4)
+    end
+    assert(not CraftKit.loopsPending(), "the search never ends")
+    CraftKit.forgetChoice()
+    local setup = choose(ctx(), "MetalWelding")
+    assert(setup and setup.loop and setup.loop.key == "TestJoin+TestSplit", "with the whole answer the loop is chosen: " .. tostring(setup and setup.rec.name))
+    getTimestampMs = tick
+    CraftKit.reset()
 end)
 
 print("PASS " .. passes .. " craft cases")

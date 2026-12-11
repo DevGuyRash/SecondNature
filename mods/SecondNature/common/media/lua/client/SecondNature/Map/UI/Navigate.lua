@@ -61,6 +61,7 @@ end
 -- With `width` (and the `font` it is drawn in) the first line is made to fit by shortening the
 -- street's name, never the distance.
 function Navigate.lines(view, width, font)
+    if view.waiting then return t("working"), t("toStop", view.stop.name, Game.distance(view.remaining)) end
     if view.off and not view.direct then return t("offRoute"), t("toStop", view.stop.name, Game.distance(view.remaining)) end
     local sub = t("toStop", view.stop.name, Game.distance(view.remaining)) .. "  -  " .. Format.duration(view.seconds)
     if view.more > 0 then sub = sub .. "  " .. t(view.more == 1 and "moreStopsOne" or "moreStops", tostring(view.more)) end

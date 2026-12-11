@@ -20,6 +20,7 @@ local Geom = require "SecondNature/Core/Lang/Geom"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
 local Work = require "SecondNature/Core/Runtime/Work"
+local Guidance = require "SecondNature/Map/UI/Guidance"
 local MapLayer = { hits = {} }
 
 local SIZE = 22
@@ -44,7 +45,7 @@ local function shades()
     if palette.version ~= Theme.version then
         local function array(c) return { c.r, c.g, c.b } end
         palette.version = Theme.version
-        palette.route, palette.text, palette.dim, palette.accent = array(Theme.accent("route")), array(Theme.colors.text), array(Theme.colors.dim), array(Theme.colors.accent)
+        palette.text, palette.dim, palette.accent = array(Theme.colors.text), array(Theme.colors.dim), array(Theme.colors.accent)
     end
     return palette
 end
@@ -225,7 +226,9 @@ MapLayer.boxJob = boxJob
 local RUN_UNITS = 4
 local function runsJob(pts)
     local out, n = {}, #pts / 2
-    local runs, run, hiddenAny = {}, nil, false
+    -- Origin ordinals for the trip cut: a fog boundary belongs to both runs. A long segment can have extra
+    -- samples between two trip vertices. Until the first such segment the two numbering systems are identical.
+    local runs, run, hiddenAny, sample = {}, nil, false, 0
     local function extend(r, x, y)
         r.pts[#r.pts + 1], r.pts[#r.pts + 2] = x, y
         if x < r.x1 then r.x1 = x elseif x > r.x2 then r.x2 = x end
@@ -233,10 +236,11 @@ local function runsJob(pts)
     end
     -- Whether a stretch was begun.
     local function add(x, y, known)
+        sample = sample + 1
         local begun = false
         if not run or run.known ~= known then
             local last = run
-            run = { known = known, pts = {}, lod = {}, x1 = x, y1 = y, x2 = x, y2 = y }
+            run = { first = (not last or known) and sample or sample - 1, known = known, pts = {}, lod = {}, x1 = x, y1 = y, x2 = x, y2 = y }
             if last then
                 if known then extend(last, x, y) end
                 boxIn(runs, #runs, last)
@@ -264,6 +268,10 @@ local function runsJob(pts)
             if p >= pieces then
                 ax, ay, bx, by = pts[i * 2 - 3], pts[i * 2 - 2], pts[i * 2 - 1], pts[i * 2]
                 pieces, p = math.max(1, math.ceil(Geom.dist(ax, ay, bx, by) / PIECE)), 0
+                if pieces > 1 or runs.origins then
+                    runs.origins = runs.origins or {}
+                    runs.origins[i] = sample + pieces
+                end
             end
             p = p + 1
             local f = p / pieces
@@ -285,8 +293,9 @@ MapLayer.runsJob = runsJob
 -- short), then cut into pieces with the box around each, so those off screen are left out at once. `out.list`.
 local function lodJob(src, level)
     local out, tolerance, n0 = {}, level == 0 and 0 or 2 ^ (level - 1), #src / 2
-    local pts, from, i = src, nil, nil
-    if n0 > 2 and tolerance >= 0.5 then pts, from, i = { src[1], src[2] }, 1, 2 end
+    -- A simplified vertex still names its sample in the original stretch.
+    local pts, indices, from, i = src, nil, nil, nil
+    if n0 > 2 and tolerance >= 0.5 then pts, indices, from, i = { src[1], src[2] }, { 1 }, 1, 2 end
     local list, at, n = nil, 1, nil
     return function()
         local over, units = Work.slice(16), 0
@@ -305,11 +314,13 @@ local function lodJob(src, level)
                 end
                 if far or i - from >= 24 then
                     pts[#pts + 1], pts[#pts + 2] = src[i * 2 - 1], src[i * 2]
+                    indices[#indices + 1] = i
                     from = i
                 end
                 i = i + 1
                 if over() then return false end
             end
+            indices[#indices + 1] = n0
             pts[#pts + 1], pts[#pts + 2] = src[n0 * 2 - 1], src[n0 * 2]
             from = nil
             return false
@@ -318,7 +329,7 @@ local function lodJob(src, level)
         local made = 0
         while at < n do
             local last = math.min(at + STRETCH, n)
-            local s = { joined = at > 1, pts = {}, x1 = pts[at * 2 - 1], y1 = pts[at * 2], x2 = pts[at * 2 - 1], y2 = pts[at * 2] }
+            local s = { first = at, indices = indices, joined = at > 1, pts = {}, x1 = pts[at * 2 - 1], y1 = pts[at * 2], x2 = pts[at * 2 - 1], y2 = pts[at * 2] }
             for k = at, last do
                 local x, y = pts[k * 2 - 1], pts[k * 2]
                 s.pts[#s.pts + 1], s.pts[#s.pts + 2] = x, y
@@ -866,7 +877,7 @@ end
 -- worked out (`style` "pending") is dotted, thinner and fainter, so it is not taken for country not discovered (whose
 -- stretches are dashed) nor for a leg with no road (dashed too); a rough stand-in ("rough") is short thin faint dashes close
 -- together, traced along its road (polyline).
-local STYLES = { pending = { 0.2, 2, 0.6 }, rough = { 0.6, 2, 0.6 } }
+local STYLES = { walk = { 0.23, 4, 1 }, pending = { 0.2, 2, 0.6 }, rough = { 0.6, 2, 0.6 } }
 local PLAIN = { 0.55, 3, 0.9 }
 local function dashed(map, ax, ay, bx, by, c, period, style, exact)
     local st = STYLES[style] or PLAIN
@@ -1154,6 +1165,63 @@ local function needs(b, map)
     if map[b.key] ~= Prep.round then map[b.key], b.need = Prep.round, b.need + 1 end
 end
 
+-- Only the first piece still ahead can straddle the survivor. Cut a scratch copy of that one piece, never
+-- the leg, its visibility runs, or a zoom cache shared with another panel. The rest are still drawn as prepared.
+local function ahead(pieces, count, cut, v)
+    for i = 1, count do
+        local pc = pieces[i]
+        local pts, first, ix = pc.pts, pc.first, pc.indices
+        local last = first + #pts / 2 - 1
+        if (ix and ix[last] or last) > cut then
+            if (ix and ix[first] or first) < cut then
+                local q, ax, ay, bx, by = { v.px, v.py }, v.px, v.py, v.px, v.py
+                for j = first + 1, last do
+                    if (ix and ix[j] or j) > cut then
+                        local k = (j - first) * 2
+                        local x, y = pts[k + 1], pts[k + 2]
+                        q[#q + 1], q[#q + 2] = x, y
+                        ax, ay, bx, by = math.min(x, ax), math.min(y, ay), math.max(x, bx), math.max(y, by)
+                    end
+                end
+                pieces[i] = { pts = q, joined = false, x1 = ax, y1 = ay, x2 = bx, y2 = by }
+            end
+            return i
+        end
+    end
+    return count + 1
+end
+
+-- Only count and mark visible spans. Carry the spacing over piece boundaries: one dot per short
+-- segment looks like a solid line, and a single segment may run thousands of pixels off screen.
+local function footsteps(map, to, op, walk)
+    local p, c = op.stretch.pts, op.c
+    local ax, ay = to(p[1], p[2])
+    local length, nextDot, period, size = walk.length, walk.nextDot, walk.period, walk.size
+    -- Start the active leg at the survivor even when later legs are on the same panel.
+    if walk.color ~= c then walk.color, nextDot = c, length end
+    for i = 3, #p, 2 do
+        local bx, by = to(p[i], p[i + 1])
+        local u, v = onScreenPart(map.width, map.height, ax, ay, bx, by)
+        if u then
+            local d = Geom.dist(ax, ay, bx, by)
+            local last = length + d * (v - u)
+            if period then
+                while nextDot < last do
+                    local t = u + (nextDot - length) / d
+                    local x = math.max(1, math.min(map.width - size - 1, ax + (bx - ax) * t - size / 2))
+                    local y = math.max(1, math.min(map.height - size - 1, ay + (by - ay) * t - size / 2))
+                    drawRectKept(map, x - 1, y - 1, size + 2, size + 2, 1, DARK[1], DARK[2], DARK[3])
+                    drawRectKept(map, x, y, size, size, 1, c[1], c[2], c[3])
+                    nextDot = nextDot + period
+                end
+            end
+            length = last
+        end
+        ax, ay = bx, by
+    end
+    walk.length, walk.nextDot = length, nextDot
+end
+
 local function drawRouteNow(map, to, scale, mini, view)
     local x, y = Game.position(viewer(map))
     local all, now = Options.get("unexplored") == true, Clock.wallMs()
@@ -1238,6 +1306,12 @@ local function drawRouteNow(map, to, scale, mini, view)
     -- frame before: its calls again. Once a second they are worked out afresh anyway.
     local key = still and table.concat({ still, Route.version, Route.legSerial or 0, #legs, math.floor(now / 1000),
         MapLayer.runsRev, all and 1 or 0 }, "|")
+    local trip = Trip.current()
+    if key then
+        -- Include sub-tile movement, mode and cue, even when the panel didn't pan.
+        key = key .. "|" .. Theme.version .. "|" .. Guidance.version
+        if trip then key = table.concat({ key, trip.index, trip.fraction, trip.x, trip.y, trip.driving and 1 or 0, Trip.approach(trip) or -1 }, "|") end
+    end
     if key and map.mapRouteKey == key then
         serve()
         replay(map, map.mapRouteCalls, map.mapRouteN)
@@ -1424,11 +1498,13 @@ local function drawRouteNow(map, to, scale, mini, view)
         end
         if from then flush(np) end
     end
-    local function piecesOf(list, near, c, borrowed)
+    local function piecesOf(list, near, c, borrowed, cut)
         local np = visible(list, to, w, h, pieces, 1)
+        local first = cut and ahead(pieces, np, cut, trip) or 1
+        if first > np then return end
         if near == "rough" then
             if np > 0 then needs(ROUGH_DASHES, map) end
-            for m = 1, np do
+            for m = first, np do
                 local pc = pieces[m]
                 local more = roughDashes(to, pc, w, h)
                 if more <= roughLeft then
@@ -1442,7 +1518,7 @@ local function drawRouteNow(map, to, scale, mini, view)
             end
         elseif near == "finer" or borrowed then
             if np > 0 then needs(FINER, map) end
-            for m = 1, np do
+            for m = first, np do
                 local pc = pieces[m]
                 local more = #pc.pts / 2
                 if more <= finerLeft then
@@ -1455,7 +1531,7 @@ local function drawRouteNow(map, to, scale, mini, view)
                 end
             end
         else
-            for m = 1, np do ops[#ops + 1] = { stretch = pieces[m], c = c } end
+            for m = first, np do ops[#ops + 1] = { stretch = pieces[m], c = c } end
         end
     end
     -- A stretch with no zoom level of its own yet, drawn from the old stretches wholly inside it (wasIn) that can be on the
@@ -1518,7 +1594,7 @@ local function drawRouteNow(map, to, scale, mini, view)
                                     if on then
                                         local before, list, near = #ops, nil, nil
                                         if lods[i] then list, near = nearest(lods[i], level, tol) end
-                                        if list then piecesOf(list, near, c, true)
+                                        if list then piecesOf(list, near, c, true, nil)
                                         else waiting(at[q + 1], at[q + 2], at[q + 3], at[q + 4], c, box[q + 1], box[q + 2], box[q + 3], box[q + 4]) end
                                         standLeft = standLeft - STANDIN_EACH
                                         for o = before + 1, #ops do
@@ -1536,30 +1612,38 @@ local function drawRouteNow(map, to, scale, mini, view)
     end
     -- A discovered or undiscovered stretch, as it is drawn (a discovered place alone between undiscovered ones has no piece
     -- of road to draw: runsJob).
-    local function drawRun(leg, run, c)
+    local function drawRun(run, c, at)
         local rp = run.pts
-        if #rp < 4 then return end
+        local cut = at and at - (run.first or 1) + 1
+        if #rp < 4 or (cut and cut >= #rp / 2) then return end
+        if cut and cut <= 1 then cut = nil end
         if run.known then
             local list, near = nearest(run.lod, level, tol)
             if not (list and near == nil) then pending = true end
             if list then
                 -- A level of its own: what stood in for it before it had one is let go.
                 if run.was then run.was = nil end
-                piecesOf(list, near, c, false)
+                piecesOf(list, near, c, false, cut)
+            elseif cut then waiting(trip.px, trip.py, rp[#rp - 1], rp[#rp], c, nil, nil, nil, nil, nil)
             elseif run.was then standIn(run, c)
             elseif #rp <= LEG_ALONG * 2 then
                 -- A stretch of few points dotted along itself, as a leg of few points is.
                 along(rp, c)
             else waiting(rp[1], rp[2], rp[#rp - 1], rp[#rp], c, run.x1, run.y1, run.x2, run.y2, false) end
+        elseif cut then
+            -- Never disclose a projection onto a road in the fog.
+            dash(trip.x, trip.y, rp[#rp - 1], rp[#rp], c)
         else dash(rp[1], rp[2], rp[#rp - 1], rp[#rp], c) end
     end
     for i = #legs, 1, -1 do
         local leg = legs[i]
-        local c = i == 1 and shades().route or LATER
+        local current = i == 1 and trip
+        local c = i == 1 and Guidance.color(current) or LATER
         local pts = leg.pts
         local n = #pts
         if leg.direct then
-            dash(pts[1], pts[2], pts[3], pts[4], c)
+            local walk = trip and not trip.driving and not leg.waiting and (leg.why == "close" or leg.why == "shorter on foot")
+            dash(current and current.x or pts[1], current and current.y or pts[2], pts[3], pts[4], c, walk and "walk" or nil)
         else
             local p = placeOf(i, leg)
             local runs = p == "on" and readyRuns(leg, all) or nil
@@ -1571,13 +1655,20 @@ local function drawRouteNow(map, to, scale, mini, view)
                 summary[i] = true
             end
             if runs then
+                local at
+                if current then
+                    local idx, origins = current.index, runs.origins
+                    local a = origins and origins[idx] or idx
+                    local b = origins and origins[idx + 1] or idx + 1
+                    at = a + (b - a) * current.fraction
+                end
                 local list, part, ok, count = sh.list, sh.part, sh.ok, #runs
                 -- A group's stretches on the panel, as drawn ready (those of one partly on it each looked at).
                 local function group(k)
                     local g = -list[k] - 1
                     for r = g * GROUP + 1, math.min(g * GROUP + GROUP, count) do
                         local run = runs[r]
-                        if not part[k] or boxPlace(to, run.x1, run.y1, run.x2, run.y2, w, h) > 0 then drawRun(leg, run, c) end
+                        if not part[k] or boxPlace(to, run.x1, run.y1, run.x2, run.y2, w, h) > 0 then drawRun(run, c, at) end
                     end
                 end
                 if not summary[i] then
@@ -1596,7 +1687,9 @@ local function drawRouteNow(map, to, scale, mini, view)
                         local g = -list[k] - 1
                         local first, final = g * GROUP + 1, math.min(g * GROUP + GROUP, count)
                         local q = g * 4
-                        if ok[k] or done[g] then group(k)
+                        if at and (runs[final].first or 1) + #runs[final].pts / 2 - 1 <= at then
+                            -- The whole group is behind us; don't even show a stand-in for it.
+                        elseif ok[k] or done[g] or (at and (runs[first].first or 1) < at) then group(k)
                         elseif final - first + 1 <= expandLeft
                             and boxAcross(to, groups[q + 1], groups[q + 2], groups[q + 3], groups[q + 4]) >= DENSE * (final - first + 1) then
                             expandLeft = expandLeft - (final - first + 1)
@@ -1633,7 +1726,7 @@ local function drawRouteNow(map, to, scale, mini, view)
                                         if #rp >= 4 then dash(rp[1], rp[2], rp[#rp - 1], rp[#rp], c) end
                                     elseif list then
                                         if near ~= nil then pending = true elseif run.was then run.was = nil end
-                                        piecesOf(list, near, c, false)
+                                        piecesOf(list, near, c, false, nil)
                                     elseif run.was then
                                         standIn(run, c)
                                     end
@@ -1653,6 +1746,9 @@ local function drawRouteNow(map, to, scale, mini, view)
                         end
                     end
                 end
+            elseif current and p ~= "off" then
+                pending = true
+                waiting(current.x, current.y, pts[n - 1], pts[n], c, nil, nil, nil, nil, nil)
             elseif p ~= "off" then
                 -- Its box or its stretches are being worked out: the leg as a straight dotted line, end to end (its box's
                 -- sides where that line is off the panel and the box is not).
@@ -1698,13 +1794,26 @@ local function drawRouteNow(map, to, scale, mini, view)
                     end
                 end
             end
-            if i == 1 and leg.startGap > 3 then dash(Route.originX or x, Route.originY or y, pts[1], pts[2], c) end
-            if leg.endGap > 3 then dash(pts[n - 1], pts[n], leg.stop.x, leg.stop.y, c) end
+            if i == 1 and leg.startGap > 3 and (not current or (current.index == 1 and current.fraction == 0)) then
+                dash(current and current.x or Route.originX or x, current and current.y or Route.originY or y, pts[1], pts[2], c)
+            end
+            if leg.endGap > 3 then
+                local arrived = current and current.direct
+                dash(arrived and current.x or pts[n - 1], arrived and current.y or pts[n], leg.stop.x, leg.stop.y, c)
+            end
         end
     end
-    local period = math.max(14, total / DASHES)
+    local period, walk = math.max(14, total / DASHES), nil
+    if trip and not trip.driving then
+        -- Measure only the part on screen to keep the number of marks near DASHES; paint in the usual layer order.
+        walk = { length = 0, size = mini and 3 or 4 }
+        for _, op in ipairs(ops) do if op.stretch and not op.rough then footsteps(map, to, op, walk) end end
+        walk.period, walk.length, walk.color = math.max(mini and 8 or 10, walk.length / DASHES), 0, nil
+    end
     for _, op in ipairs(ops) do
-        if op.stretch then polyline(map, to, op.stretch, scale, mini and 5 or 7, mini and 3 or 4, DARK, op.c, op.rough)
+        if op.stretch then
+            if walk and not op.rough then footsteps(map, to, op, walk)
+            else polyline(map, to, op.stretch, scale, mini and 5 or 7, mini and 3 or 4, DARK, op.c, op.rough) end
         elseif op.poly then dottedPoly(map, op.poly, op.lens, op.len, op.c, period, op.seen)
         elseif op.square then
             local c = op[3]

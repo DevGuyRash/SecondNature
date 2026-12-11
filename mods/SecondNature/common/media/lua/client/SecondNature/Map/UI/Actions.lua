@@ -48,6 +48,7 @@ local Why = require "SecondNature/Map/Why"
 local Watched = require "SecondNature/Map/Watched"
 local Gas = require "SecondNature/Map/Gas"
 local Dusk = require "SecondNature/Map/Dusk"
+local Guidance = require "SecondNature/Map/UI/Guidance"
 local Navigate = require "SecondNature/Map/UI/Navigate"
 local Actions = {}
 local t = Words.t
@@ -1100,6 +1101,19 @@ local fuelAbout = { id = "fuelAbout", icon = "map_question", label = function() 
     when = function() return Route.exists() and #Route.pending() > 0, "no route to go" end, children = aboutChildren }
 Actions.fuelChildren = function() return { gasStations, fuelAbout } end
 
+local function routeColors()
+    local function choice(slot, icon, label)
+        return { id = slot, icon = icon, label = label, run = function()
+            Ask.text("route.color", t("routeRGB"), Guidance.hex(slot), function(text)
+                if not Guidance.set(slot, text) then Ask.tell("route.color", t("routeRGBError")) end
+            end)
+        end }
+    end
+    return { choice("road", "map_arroweast", t("routeAhead", Guidance.hex("road"))),
+        choice("turn", "map_arrowsoutheast", t("routeTurnNear", Guidance.hex("turn"))),
+        { id = "defaults", icon = "map_arrowwest", label = t("routeTheme"), run = Guidance.reset } }
+end
+
 Actions.routeChildren = function()
     return trace {
         { id = "start", icon = "map_arrowsoutheast", label = function() return pendingCount() == 0 and t("routeRestart") or t("routeStart") end,
@@ -1134,6 +1148,7 @@ Actions.routeChildren = function()
         { id = "roads", label = t("roadsClear"), icon = "map_garbage", when = function() return Route.plan ~= nil and (#Route.plan.vias + #Route.plan.avoid + #(Route.plan.prefer or {})) > 0, "no road choices" end, run = function() return Actions.edit(t("roadsClear"), Route.clearRoads) end },
         { id = "follow", label = t("routeFollow"), icon = "walk", checked = function() return Trip.follow ~= false end, when = function() return Route.plan ~= nil and Route.plan.active, "not following a trip" end,
             run = function() Trip.follow = Trip.follow == false return Trip.follow end },
+        { id = "colors", label = t("routeColors"), icon = "map_flower", children = routeColors },
         { id = "zoom", label = t("routeZoom"), icon = "map_satellite", checked = function() return Trip.zoomWithSpeed ~= false end,
             run = function() Trip.zoomWithSpeed = Trip.zoomWithSpeed == false return Trip.zoomWithSpeed end },
         { id = "drafts", label = t("routeDrafts"), icon = "map_book", when = function() return #Route.drafts > 0, "no recent plans" end, children = function()

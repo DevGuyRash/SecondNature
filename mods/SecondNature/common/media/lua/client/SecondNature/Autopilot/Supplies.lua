@@ -484,6 +484,11 @@ end
 
 local function better(candidate, best, kind, critical)
     if not best then return true end
+    if kind=="water" and (candidate.source or best.source) then
+        local first=Needs.drinkFirst(candidate.drinkHistory or best.drinkHistory,
+            candidate.source and candidate.source.object,best.source and best.source.object)
+        if first~=nil then return first end
+    end
     local comparisons = {}
     if critical then comparisons[#comparisons + 1] = {candidate.plan.primary, best.plan.primary} end
     comparisons[#comparisons + 1] = {candidate.plan.utility, best.plan.utility}
@@ -731,16 +736,24 @@ function Supplies.choose(player, kind, includeNearby, rejected, worldOnly, exact
             end
         end
     end
+    local retryWaiting
     if kind == "water" and not exactContainer then
         for _, source in ipairs(scan.waterSources) do
             if not rejectedItem(rejected, source.object) and not (source.item and rejectedItem(rejected, source.item:getID())) then
                 local candidate = {source = source, description = source.description}
-                best = consider(player, candidate, best, kind, critical)
-                note(candidate, nil, candidate)
+                candidate.drinkHistory=rejected
+                local _,waiting=Needs.worldDrinkRank(rejected,source.object)
+                if waiting then
+                    retryWaiting = true
+                    note(candidate, "stopped-drink-retry-delay")
+                else
+                    best = consider(player, candidate, best, kind, critical)
+                    note(candidate, nil, candidate)
+                end
             end
         end
     end
-    return best
+    return best, retryWaiting
 end
 
 -- The best place to fetch a want from, among what the scan sees: one entry

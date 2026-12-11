@@ -383,6 +383,62 @@ do
 end
 print("PASS: world-water scouting honors the master's dry-receipt backoff and a safe refill rearms it")
 
+do
+    reset(); client = true
+    local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
+    local a, b = object(square(3,0)), object(square(5,0))
+    a.water,b.water,a.amount = true,true,5
+    function a:getFluidAmount() return self.amount end
+    local rejected = {}
+    local function scout(forRefill,olderThan)
+        return Nearby.find(player,"water",origin,10,{},true,rejected,nil,forRefill,olderThan)
+    end
+    assert(scout().object==a and Needs.deferWorldDrink(rejected,a,now))
+    assert(not Needs.supplyRejected(rejected,a,now),"a stopped drink is not a rejection")
+    assert(scout().object==b and scout(true).object==a,"try the other drinking route without blocking normal refills")
+    b.square.noInteract=true
+    assert(not scout(),"do not make a denied alternate eligible just to avoid the wait")
+    a.square.noInteract=true
+    assert(not scout(true),"refill mode still honors normal permissions")
+    a.square.noInteract=false
+    now=5999
+    assert(not scout())
+    now=6000
+    assert(scout().object==a,"the only usable fixture may retry at the exact scheduling boundary")
+    b.square.noInteract=false; refresh()
+    assert(scout(nil,1).object==b,"a confirmed untried route remains preferred after cooldown expiry")
+    b.square.noInteract=true
+    assert(not scout(nil,1) and scout(true,1).object==a,"fresh-route preference neither bypasses access nor restricts refill")
+    assert(Needs.deferWorldDrink(rejected,a,now))
+    a.amount=6
+    assert(scout().object==a and not Needs.supplyRejected(rejected,a,now),"live fixture change rearms only after real validation")
+end
+print("PASS: unconfirmed stop only defers direct-drink routing; refill and permissions are independent")
+
+-- More known, permitted water fixtures than the bounded stop history.
+-- The cursor must break ties in the *routed* selector as well as at our feet.
+do
+    reset(); client=true
+    local Needs=require "SecondNature/Autopilot/SurvivalNeeds"
+    local stock,seen,rejected=0,{},{}
+    for x=-8,8 do for y=-8,8 do
+        local d=x*x+y*y
+        if d<=81 and d>3 and stock<68 then
+            local tap=object(square(x,y)); tap.water=true; function tap:getObjectIndex() return 0 end
+            stock=stock+1
+        end
+    end end
+    for i=1,78 do
+        local hit=assert(Nearby.find(player,"water",origin,10,{},true,rejected))
+        seen[hit.object]=true
+        Needs.deferWorldDrink(rejected,hit.object,now)
+        now=now+6000
+    end
+    local distinct=0; for _ in pairs(seen) do distinct=distinct+1 end
+    assert(distinct==stock,"stopped world drinks starved confirmed routes: "..distinct.."/"..stock)
+end
+print("PASS: bounded drink history rotates beyond 64 confirmed routed fixtures")
+
 -- A proven path failure is not a failed sip. Cooldown expiry alone must not
 -- turn the same disconnected rooms back into an opportunity to abandon care.
 do

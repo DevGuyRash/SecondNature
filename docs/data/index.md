@@ -66,6 +66,8 @@ Shared by every world: `Zomboid/Lua/SecondNature/shared/map/profiles` (settings 
 
 Files the player moves around are plain text in `Zomboid/Lua/SecondNature/map/`: `export-<time>.txt` (saved places, routes and collections; a new file each time, never over one), `profiles-<time>[-n].txt`, and `import.txt` and `import-profiles.txt` to read one back (it must end with `#end`; at most 20,000 characters a line and 10,000 rows, profiles 150). The log is the core's, in `Zomboid/Lua/SecondNature/log/map/`. Snapshot packs of other mods are read only from `media/secondnature/pack.txt`.
 
+**Everything** exports use map format 2 with `preserveTiles: true`. Two places with the same name stay separate on different tiles or floors, including an unknown floor versus ground level. An exact match keeps the local place and its note. New places get local ids, and collections follow those ids. Older readers refuse this format rather than merge the places. **Names and positions only** still writes format 1. Format 1 imports (including old Everything files) still match names within one tile and treat an unknown floor as ground.
+
 Map keeps no data on the server, sends no client commands and sets no mod data.
 
 ## Versioned data

@@ -537,7 +537,10 @@ local function written(v) return (type(v) == "string" and v ~= "") or (type(v) =
 -- plain export does not know: a later version's, another file's), notes, tags (places and routes that had them), folders (folder names: of the
 -- places that go, and the hidden folders), searches (collections that came from one) }.
 function Places.exportRowsCounted(full)
-    local rows = { { t = "secondnature.map", format = 1 } }
+    -- Everything has its own version so an older reader refuses it instead of silently merging neighboring notes.
+    local header = { t = "secondnature.map", format = 1 }
+    if full then header.format, header.preserveTiles = 2, true end
+    local rows = { header }
     local kept = {}
     local left = not full and { hiddenPlaces = 0, savedMembers = 0, unsavedPlaces = 0, rememberedMembers = 0, unknownKinds = 0, notes = 0, tags = 0, folders = 0, searches = 0 } or nil
     local folders, remembered, hidden, unsaved = {}, {}, {}, {}
@@ -625,23 +628,28 @@ function Places.exportRows(full)
     return (Places.exportRowsCounted(full))
 end
 
--- Index whole tiles by name, treating an unknown floor as ground for matching as before.
+-- Only a plain or legacy share treats an unknown floor as ground and looks one tile away.
+local function placeFloor(p, preserveTiles)
+    if preserveTiles then return p.z end
+    return p.z or 0
+end
+
 -- A collection can hold thousands of namesakes: don't scan them all for every member.
-local function rememberPlace(byName, p)
+local function rememberPlace(byName, p, preserveTiles)
     local tiles = byName[p.name] or {}
     byName[p.name] = tiles
-    local key = squareKey(p.x, p.y, p.z or 0)
+    local key = squareKey(p.x, p.y, placeFloor(p, preserveTiles))
     if tiles[key] == nil then tiles[key] = p else tiles[key] = false end
 end
 
 -- Prefer one exact tile to any nearby namesakes. False means a tie, not a missing place:
 -- don't add a duplicate, but don't attach a collection to whichever place was saved first.
-local function matchPlace(byName, p)
+local function matchPlace(byName, p, preserveTiles)
     local tiles = byName[p.name]
     if not tiles then return nil end
-    local z = p.z or 0
+    local z = placeFloor(p, preserveTiles)
     local exact = tiles[squareKey(p.x, p.y, z)]
-    if exact ~= nil then return exact end
+    if exact ~= nil or preserveTiles then return exact end
     local near
     for x = p.x - 1, p.x + 1 do
         for y = p.y - 1, p.y + 1 do
@@ -664,13 +672,14 @@ function Places.importPlanJob(rows, unreadable)
     local plan = { places = {}, routes = {}, collections = {}, folders = {}, already = 0, bad = unreadable or 0 }
     local out = { plan = plan }
     if type(rows[1]) ~= "table" or rows[1].t ~= "secondnature.map" then plan.notOurs = true return function() return true end, out end
-    if rows[1].format ~= 1 then plan.newer = true return function() return true end, out end
+    if rows[1].format == 2 and rows[1].preserveTiles == true then plan.preserveTiles = true
+    elseif rows[1].format ~= 1 then plan.newer = true return function() return true end, out end
     local byName, byOld, routes, collections = nil, {}, {}, {}
     local i = 2
     return function()
         if not byName then
             byName = {}
-            for _, q in ipairs(Places.list) do rememberPlace(byName, q) end
+            for _, q in ipairs(Places.list) do rememberPlace(byName, q, plan.preserveTiles) end
             for _, r in ipairs(Places.routes) do routes[r.name] = true end
             for _, c in ipairs(Places.collections) do collections[c.name] = true end
             return false
@@ -688,7 +697,7 @@ function Places.importPlanJob(rows, unreadable)
                 local p = aPlace(row)
                 if not p then plan.bad = plan.bad + 1
                 else
-                    local here = matchPlace(byName, p)
+                    local here = matchPlace(byName, p, plan.preserveTiles)
                     -- A preview owns the ids in its file, never the live places. Several ids can point to one local
                     -- match, but a single id on different places is ambiguous (a collection member has no floor).
                     if old then
@@ -701,7 +710,7 @@ function Places.importPlanJob(rows, unreadable)
                         plan.already = plan.already + 1
                     else
                         plan.places[#plan.places + 1] = p
-                        rememberPlace(byName, p)
+                        rememberPlace(byName, p, plan.preserveTiles)
                     end
                 end
             elseif t == "route" then
@@ -773,7 +782,7 @@ function Places.importApplyJob(plan)
         local p = source and sameAs(m, source.name, source.x, source.y) and match.place
         -- The list can change while the question is open. Only the same unique place can still win;
         -- a replacement or a new tie leaves the file's snapshot detached. Check once per file match.
-        if p and checked[match] == nil then checked[match] = matchPlace(byName, source) == p end
+        if p and checked[match] == nil then checked[match] = matchPlace(byName, source, plan.preserveTiles) == p end
         if p and checked[match] then m.id, m.key, m.title, m.x, m.y = p.id, "saved:" .. tostring(p.id), p.name, p.x, p.y
         -- A saved place the file did not bring is another world's: its id names no place here, and is not kept as if it did;
         -- nor its key, which a pick of the place here with that id has (Picked.entry: kind and id). Its id, name and position
@@ -795,7 +804,7 @@ function Places.importApplyJob(plan)
         if phase == "list" then
             if each(Places.list, function(p, n)
                 list[n] = p
-                rememberPlace(byName, p)
+                rememberPlace(byName, p, plan.preserveTiles)
             end, over) then go("routes") end
         elseif phase == "routes" then
             for n, r in ipairs(Places.routes) do routes[n] = r end
@@ -806,7 +815,7 @@ function Places.importApplyJob(plan)
                 p.id = nextId
                 nextId = nextId + 1
                 list[#list + 1] = p
-                rememberPlace(byName, p)
+                rememberPlace(byName, p, plan.preserveTiles)
             end, over) then go("collections") end
         elseif phase == "collections" then
             -- A collection can hold 2,000 members. Keep its index while each advances through the members.

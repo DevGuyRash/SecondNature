@@ -430,4 +430,205 @@ test("a list made before its width is known lays its journal rows out again when
     Journal.reset()
 end)
 
+-- The maps and strip share the trip's next instruction, including the position within a
+-- segment. Read the drawing calls rather than reconstructing the renderer's visibility or LOD.
+local MapLayer = require "SecondNature/Map/UI/MapLayer"
+local Hud = require "SecondNature/Map/UI/Hud"
+local Work = require "SecondNature/Core/Runtime/Work"
+local function route()
+    reset()
+    local stop = { id = 1, x = 300, y = 220, name = "Market" }
+    local leg = { pts = { 20, 20, 100, 20, 300, 20, 300, 220 }, roads = {
+        { from = 1, to = 3, street = { name = "East" } }, { from = 3, to = 4, street = { name = "South" } } },
+        startGap = 0, endGap = 0, length = 480, stop = stop }
+    Route.plan = { active = true, stops = { stop }, vias = {}, avoid = {} }
+    Route.legs, Trip.view, Trip.playerNum = { leg }, nil, 0
+    now, vehicle = 1000, nil
+    return leg
+end
+local function move(x, y, inVehicle)
+    px, py, driving = x, y, inVehicle
+    return assert(Trip.update(px, py, 0))
+end
+local function panel(mini, scale)
+    local lines, dots
+    local function noop() end
+    local jo = { DrawTextureScaledAspect = noop, DrawText = noop, DrawTextCentre = noop }
+    function jo:DrawLine(_, x, y, u, v, width, r, g, b, a)
+        lines[#lines + 1] = { x, y, u, v, width, r, g, b, a }
+    end
+    function jo:DrawTextureScaledColor(_, x, y, width, h, r, g, b, alpha)
+        if width == (mini and 3 or 4) and width == h then dots[#dots + 1] = { x + width / 2, y + h / 2, r, g, b } end
+    end
+    local api = { getWorldScale = function() return scale end, worldToUIX = function(_, x) return x * scale end,
+        worldToUIY = function(_, x, y) return y * scale end, uiToWorldX = function(_, x) return x / scale end,
+        uiToWorldY = function(_, x, y) return y / scale end }
+    local map = { width = 400, height = 300, javaObject = jo, mapAPI = api, isMouseOverChild = function() return true end }
+    return function()
+        for _ = 1, 150 do
+            lines, dots = {}, {}
+            if mini then MapLayer.drawMini(map) else MapLayer.draw(map) end
+            Work.endFrame()
+            if not MapLayer.preparing then return lines, dots end
+            Work.tick(3, 3)
+        end
+        error("route not ready")
+    end
+end
+
+test("ahead: both panels clip between long samples and within a simplified piece; a reversal restores the earlier road", function()
+    local leg = route()
+    local full, mini = panel(false, 1), panel(true, 0.25)
+    move(153.25, 21, true)
+    local function begins(draw, x, scale)
+        local lines = draw()
+        assert(#lines > 0, "missing road")
+        T.near(lines[1][1], x * scale, 0.001, "the projection rather than the old start")
+        T.near(lines[1][2], 20 * scale, 0.001, "on the road rather than beside it")
+        for _, l in ipairs(lines) do assert(l[1] >= x * scale - 0.001 and l[3] >= x * scale - 0.001, "travelled section visible") end
+    end
+    begins(full, 153.25, 1) begins(mini, 153.25, 0.25)
+    local shared = leg.runs
+    move(153.75, 21, true)
+    begins(mini, 153.75, 0.25) begins(full, 153.75, 1)
+    move(92, 20, true)
+    begins(full, 92, 1)
+    eq(leg.runs, shared, "movement didn't invalidate geometry") eq(leg.pts[1], 20)
+    Route.plan.active = false
+    begins(full, 20, 1)
+    Route.plan.active = true
+    Trip.playerNum = 1
+    begins(full, 20, 1)
+    Trip.playerNum = 0
+    move(300, 60, true)
+    local lines = full()
+    for _, l in ipairs(lines) do eq(l[1], 300) assert(l[2] >= 60, "earlier turn still visible") end
+    eq(lines[1][2], 60)
+end)
+
+test("ahead: the same route changes immediately between walking dots and a solid vehicle line, not stale cached calls", function()
+    route()
+    local full, mini = panel(false, 1), panel(true, 0.5)
+    for _, draw in ipairs({ full, mini }) do
+        move(122, 20, false)
+        local lines, dots = draw()
+        eq(#lines, 0) assert(#dots > 4 and #dots < 60)
+        local first = draw == full and 122 or 61
+        T.near(dots[1][1], first, 0.001)
+        for _, dot in ipairs(dots) do assert(dot[1] >= first - 0.001, "dots behind the survivor") end
+        move(122, 20, true)
+        lines, dots = draw()
+        eq(#dots, 0) assert(#lines > 1)
+        T.near(lines[1][1], first, 0.001)
+    end
+end)
+
+test("ahead: direct and undiscovered directions begin at the survivor without exposing hidden geometry", function()
+    local leg = route()
+    local full = panel(false, 1)
+    local known = Game.known
+    Game.known = function() return false end
+    move(175, 29, true)
+    local lines = full()
+    Game.known = known
+    assert(#lines >= 2)
+    T.near(lines[1][1], 175, 0.001) T.near(lines[1][2], 29, 0.001)
+    for _, l in ipairs(lines) do eq(l[5], 3) assert(l[2] >= 29 and l[1] >= 175, "no bend behind the fog") end
+    leg = route()
+    leg.direct, leg.why, leg.pts, leg.roads = true, "close", { 20, 20, 300, 220 }, {}
+    move(129, 92, false)
+    lines = full()
+    assert(#lines >= 2)
+    T.near(lines[1][1], 129, 0.001) T.near(lines[1][2], 92, 0.001)
+    eq(lines[1][5], 4)
+end)
+
+test("ahead: route menu colors reach both panels and the strip, invalid input is rejected, reset follows the theme", function()
+    route()
+    local full, mini = panel(false, 1), panel(true, 0.5)
+    local function choose(slot, text)
+        local ctx = { surface = "navigate", player = 0 }
+        for _, item in ipairs(Actions.routeChildren()) do if item.id == "colors" then
+            for _, entry in ipairs(item.children(ctx)) do if entry.id == slot then
+                entry.run(ctx)
+                if text then
+                    local _, box = asking()
+                    box.entry:setText(text)
+                    answer(true)
+                end
+                return
+            end end
+        end end
+        error("missing color option " .. slot)
+    end
+    local frame = { num = 0, look = { text = Theme.colors.text, muted = Theme.colors.dim }, DrawTextureAngle = function() end, drawText = function() end,
+        drawRect = function(self, x, y, w, h, a, r, g, b) self.cue = { w, r, g, b } end }
+    local function cue(x, width, r, g)
+        local v = move(x, 20, true)
+        eq(v.turnIn, 300 - x)
+        local w, h = Hud.def.size(frame, player)
+        Hud.def.draw(frame, player, 0, 0, w, h)
+        eq(frame.cue[1], width) T.near(frame.cue[2], r, 0.001) T.near(frame.cue[3], g, 0.001)
+        for _, draw in ipairs({ full, mini }) do
+            local line
+            for _, l in ipairs(draw()) do if l[5] == 4 or l[5] == 3 then line = l break end end
+            T.near(line[6], r, 0.001) T.near(line[7], g, 0.001)
+        end
+    end
+    move(120, 20, true) full() mini()
+    choose("road", "#ff0000") choose("turn", "00FF00")
+    cue(120, 14, 1, 0) cue(195, 28, 0.5, 0.5) cue(230, 42, 0, 1)
+    choose("turn", "0xFFFF00")
+    assert(asking() and asking():find("routeRGBError", 1, true))
+    answer(true)
+    cue(230, 42, 0, 1)
+    choose("defaults")
+    cue(230, 42, Theme.colors.warn.r, Theme.colors.warn.g)
+    local v = move(230, 20, false)
+    eq(Trip.approach(v), 3.5, "only 20 tiles lead on foot")
+    eq(Trip.approach(move(280, 20, false)), 1)
+    eq(Trip.approach(move(205, 105, true)), nil, "off route")
+    eq(Trip.approach({ waiting = true, turn = { kind = "left" }, turnIn = 1 }), nil)
+    eq(Trip.approach({ turn = { kind = "straight" }, turnIn = 1 }), nil)
+end)
+
+test("ahead: crossing the old road stays on the arm being followed, not the first matching screen point", function()
+    local leg = route()
+    leg.pts, leg.roads = { 20, 20, 300, 20, 300, 120, 120, 120, 120, 5, 350, 5 }, {}
+    leg.stop.x, leg.stop.y, leg.length = 350, 5, 905
+    local full = panel(false, 1)
+    move(120, 75, true)
+    local v = move(120, 20, true)
+    eq(v.remaining, 245)
+    local lines = full()
+    eq(lines[1][1], 120) eq(lines[1][2], 20) eq(lines[1][3], 120)
+    assert(lines[1][4] < 20)
+    for _, l in ipairs(lines) do assert(l[2] <= 20 and l[4] <= 20, "a completed arm was drawn") end
+end)
+
+test("ahead: keep later stops, not the initial gap; a pending route never instructs a turn", function()
+    local leg = route()
+    leg.startGap = 10
+    local second = { id = 2, x = 360, y = 290, name = "Bank" }
+    Route.plan.stops[2] = second
+    Route.legs[2] = { pts = { 300, 220, 360, 220, 360, 290 }, roads = {}, startGap = 0, endGap = 0, length = 130, stop = second }
+    local full = panel(false, 1)
+    local v = move(150, 20, true)
+    eq(v.total, 480)
+    local lines, tail = full(), false
+    for _, l in ipairs(lines) do
+        assert(l[1] >= 150 and l[3] >= 150)
+        if l[3] == 360 and l[4] == 290 then tail = true end
+    end
+    eq(tail, true)
+    move(150, 20, false)
+    local _, dots = full()
+    local atStart = false
+    for _, p in ipairs(dots) do if p[1] == 150 and p[2] == 20 then atStart = true end end
+    eq(atStart, true, "later dots do not shift the first one away from the survivor")
+    leg.waiting = true
+    local text = Navigate.lines(move(275, 20, true))
+    eq(text, "working()")
+end)
+
 T.finish()

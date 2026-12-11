@@ -9,6 +9,7 @@ local Body = require "SecondNature/Core/Body/Body"
 local Num = require "SecondNature/Core/Lang/Num"
 local Log = require "SecondNature/Core/Runtime/Log"
 local Words = require "SecondNature/Map/Words"
+local Guidance = require "SecondNature/Map/UI/Guidance"
 local Navigate = require "SecondNature/Map/UI/Navigate"
 local Trip = require "SecondNature/Map/Trip"
 local Route = require "SecondNature/Map/Route"
@@ -30,10 +31,9 @@ local ARROW_ROOM, TEXT_X = 68, 60
 local function actions() return require "SecondNature/Map/UI/Actions" end
 
 -- Announces each turn once, close enough to act on (the voice setting). Kept on the frame, so each player's strip has its own.
-local function announce(frame, character, view)
-    if not Options.get("voice") or not view.turn or view.waiting then return end
-    local lead = Game.driving(character) and 70 or 20
-    if view.turnIn <= lead and frame.announced ~= view.turn then
+local function announce(frame, view)
+    local approach = Trip.approach(view)
+    if Options.get("voice") and approach and approach <= 1 and frame.announced ~= view.turn then
         frame.announced = view.turn
         getSoundManager():playUISound("UIActivateButton")
         log:detail("announce", { turn = view.turn.kind, street = view.turn.street, tiles = Num.round(view.turnIn) })
@@ -74,15 +74,15 @@ local function size(frame, character)
 end
 
 local function draw(frame, character, x, y, w, h)
-    local view = Trip.view
+    local view = Trip.current()
     if not view then return end
-    announce(frame, character, view)
+    announce(frame, view)
     local kept = said(frame, character, view)
     local m = Theme.metrics()
     local look = frame.look
     local main, sub, warn = kept.main, kept.sub, kept.warn
     local angle
-    if view.turn and not view.off then angle = TURN[view.turn.kind] or 0
+    if view.turn and not view.off and not view.waiting then angle = TURN[view.turn.kind] or 0
     else
         -- World to isometric screen direction.
         local dx, dy = math.cos(view.bearing), math.sin(view.bearing)
@@ -90,6 +90,13 @@ local function draw(frame, character, x, y, w, h)
     end
     local arrow = Theme.icon("map_arrownorth")
     if arrow then frame:DrawTextureAngle(arrow, x + 32, y + h / 2, angle) end
+    -- The arrow's underline grows with proximity so the cue doesn't rely on colour alone. Keep the text
+    -- in the HUD's own high-contrast ink even with custom route colours.
+    if not view.off and not view.waiting then
+        local cue, weight = Guidance.color(view)
+        local width = 14 + math.floor(28 * weight)
+        frame:drawRect(x + 32 - width / 2, y + h - 4, width, 3, 1, cue[1], cue[2], cue[3])
+    end
     local c = view.off and Theme.colors.bad or look.text
     -- Not room for the maneuver: the street's name is shortened, the distance is kept (kept with the view, for this width).
     local room = w - ARROW_ROOM

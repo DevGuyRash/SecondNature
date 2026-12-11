@@ -536,6 +536,62 @@ test("switching the module off after a trip was paused gives the world map the z
     T.near(miniApi.zoom, 18, 1e-9, "and the minimap's")
 end)
 
+test("ahead: zoom reacts to a real turn, releases both panels, and never fights a drag or a manual zoom", function()
+    switch.map = true
+    boot()
+    Feature.gameStart()
+    Route.clear() Route.resetUndo()
+    worldApi.zoom, miniApi.zoom = 18, 18
+    driving = true
+    local stop = { id = 1, name = "East", x = 300, y = 200 }
+    local leg = { pts = { 10, 10, 300, 10, 300, 200 }, roads = {
+        { from = 1, to = 2, street = { name = "A" } }, { from = 2, to = 3, street = { name = "B" } } },
+        startGap = 0, endGap = 0, stop = stop, length = 480 }
+    Route.plan = { active = true, stops = { stop }, vias = {}, avoid = {} }
+    Route.legs, Trip.playerNum = { leg }, 0
+    showMap()
+    local function at(x)
+        assert(Trip.update(x, 10, 0))
+        Install.follow(map)
+    end
+    at(100)
+    eq(worldApi.zoom, 17.5) eq(miniApi.zoom, 17.5)
+    at(230)
+    eq(worldApi.zoom, 18.5) eq(miniApi.zoom, 18.5)
+    at(229)
+    eq(worldApi.zoom, 18.5, "no oscillation at the boundary")
+    worldApi.zoom = 19
+    at(100)
+    eq(worldApi.zoom, 19, "manual zoom sticks") eq(miniApi.zoom, 17.5)
+    Trip.zoomWithSpeed = false
+    Install.follow(map)
+    eq(worldApi.zoom, 19, "manual zoom not restored over") eq(miniApi.zoom, 18, "minimap released on toggle")
+    Trip.zoomWithSpeed = true
+    at(100)
+    eq(worldApi.zoom, 17.5)
+    map.dragging, map.dragMoved = true, true
+    at(240)
+    eq(Trip.follow, false) eq(worldApi.zoom, 17.5, "browsing") eq(miniApi.zoom, 18.5)
+    map.dragging, map.dragMoved = false, false
+    Trip.follow, map.playerNum = true, 1
+    at(250)
+    eq(worldApi.zoom, 17.5, "another player's map")
+    map.playerNum = 0
+    local mode = Route.env.driving
+    driving, Route.env.driving = false, function() return false end
+    at(250)
+    eq(miniApi.zoom, 17.5, "50 tiles away on foot is still a long stretch")
+    at(280)
+    eq(miniApi.zoom, 18.5, "20 tiles away on foot")
+    driving, Route.env.driving = true, mode
+    miniApi.zoom = 20
+    Route.plan.active = false
+    Install.follow(map)
+    eq(miniApi.zoom, 20, "unobserved manual change survives trip end") eq(worldApi.zoom, 19)
+    switch.map = false
+    boot()
+end)
+
 test("nothing the module does faulted, except the one wrapper this spec made fail on purpose", function()
     local others, deliberate = {}, 0
     for _, line in ipairs(game.console) do

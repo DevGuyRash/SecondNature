@@ -163,7 +163,7 @@ local function locate(leg, x, y)
     local t = span > 0 and (at - cum[bi]) / span or 0
     px = leg.pts[bi * 2 - 1] + t * (leg.pts[bi * 2 + 1] - leg.pts[bi * 2 - 1])
     py = leg.pts[bi * 2] + t * (leg.pts[bi * 2 + 2] - leg.pts[bi * 2])
-    return Geom.dist(x, y, px, py), at, px, py
+    return Geom.dist(x, y, px, py), at, px, py, t
 end
 
 -- Only the tests (tests/map/perf_trip.lua) call this, to compare it with the full scan it replaced.
@@ -285,12 +285,13 @@ function Trip.update(x, y, z)
     -- No leg (the route could not be worked out): nothing to guide by, so no view rather than the last one.
     if not leg or leg.stop.id ~= stop.id then Trip.view = nil return nil end
     if Trip.leg ~= leg then Trip.leg, Trip.turns, Trip.offSince = leg, Trip.maneuvers(leg), nil end
-    local off, at, plannedX, plannedY = locate(leg, x, y)
+    local off, at, plannedX, plannedY, fraction = locate(leg, x, y)
     local total = leg.cum[#leg.cum]
     -- Getting to the road, and the last stretch from it, are off it by design.
     local beginning = at < 5 and Geom.dist(x, y, leg.pts[1], leg.pts[2]) <= leg.startGap + 10
     local ending = total - at < 5 and Geom.dist(x, y, stop.x, stop.y) <= leg.endGap + 15
-    local limit = Route.env.driving() and OFF_DRIVE or OFF_WALK
+    local driving = Route.env.driving()
+    local limit = driving and OFF_DRIVE or OFF_WALK
     local d = Trip.departure
     if d then
         local why = nil
@@ -327,7 +328,7 @@ function Trip.update(x, y, z)
             trace:finish("rerouted", { length = Num.round(Route.length), counted = counted })
             leg = Route.legs[1]
             Trip.leg, Trip.turns = leg, Trip.maneuvers(leg)
-            off, at, plannedX, plannedY = locate(leg, x, y)
+            off, at, plannedX, plannedY, fraction = locate(leg, x, y)
             total = leg.cum[#leg.cum]
         end
     else
@@ -353,10 +354,28 @@ function Trip.update(x, y, z)
         tailTime = tailTime + Route.legTime(l)
     end
     local remainingTime = Route.timeOf(leg, remaining)
-    Trip.view = { stop = stop, waiting = leg.waiting, remaining = remaining, total = remaining + tail, more = #Route.legs - 1, turn = turn, turnIn = turn and turn.at - at or nil,
+    -- Keep the winning segment as well as its projection. Looking up this point again in a simplified line would
+    -- jump between crossings and loops. A new leg (or follower) cannot inherit an old cut between two samples.
+    Trip.view = { leg = leg, points = leg.pts, owner = Trip.playerNum, version = Route.version, driving = driving,
+        index = leg.index, fraction = fraction, px = plannedX, py = plannedY, x = x, y = y,
+        stop = stop, waiting = leg.waiting, remaining = remaining, total = remaining + tail, more = #Route.legs - 1, turn = turn, turnIn = turn and turn.at - at or nil,
         street = currentStreet(leg), direct = leg.direct or (not turn and total - at < 3) or false, off = isOff, offBy = off, compass = Geom.compass(x, y, stop.x, stop.y),
         final = not turn and not leg.direct, seconds = Route.seconds(remainingTime), totalSeconds = Route.seconds(remainingTime + tailTime), bearing = math.atan2(stop.y - y, stop.x - x) }
     return Trip.view
+end
+
+function Trip.current()
+    local v = Trip.view
+    if v and Route.plan and Route.plan.active and v.owner == Trip.playerNum and v.version == Route.version and
+        v.leg and v.leg == Route.legs[1] and v.points == v.leg.pts and v.waiting == v.leg.waiting then return v end
+    return nil
+end
+
+-- One lead for the cue, chime and camera. A street-name change alone isn't a turn.
+function Trip.lead(driving) return driving and 70 or 20 end
+function Trip.approach(view)
+    if not view or view.off or view.waiting or not view.turn or view.turn.kind == "straight" or not view.turnIn then return nil end
+    return view.turnIn / Trip.lead(view.driving)
 end
 
 -- What is left of the route from where the player is, while following it; nil otherwise.

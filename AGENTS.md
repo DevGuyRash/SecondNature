@@ -6,7 +6,7 @@ One client mod: a shared core and four modules (Autopilot, Logistics, Defense, M
 
 - Every piece of logic exists once ([decision 2](docs/decisions/0002-one-source-of-truth.md)). Before writing something, look for it in the [core services](docs/core/index.md); if two modules need it, move it into the core and leave no copy behind.
 - Read what the game already knows instead of hard-coding it: items, recipes, tags, skills and names come from the game's own data at run time. Fix a problem generically, never for one item, one weapon, one mod or one scenario.
-- The former mods' names are never written into the repository outside the release notes and the research ([decision 3](docs/decisions/0003-former-names-dropped-no-import.md)). Name the module or core service instead.
+- The former mods' names are never written into the repository outside the release notes, the research and the checker's own list ([decision 3](docs/decisions/0003-former-names-dropped-no-import.md)). Name the module or core service instead.
 - Land work as small slices, each on its own branch and worktree cut from `origin/main`, with one review round and the full verify ([decision 5](docs/decisions/0005-work-tracking-and-landing.md), [testing](docs/testing/index.md)). When other agents are working at the same time, never edit their branches or worktrees, and do work that touches the same files one after another.
 - Planned work and known bugs are GitHub issues labelled by module. Do not add plans or to-do lists to the docs.
 - Ask the author before changing, retiring or redirecting the former mods' Workshop items or repositories, and before anything about server-side NPCs.

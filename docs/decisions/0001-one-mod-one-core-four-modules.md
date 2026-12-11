@@ -5,7 +5,7 @@
 
 ## Context
 
-Four client mods by the same author each solved part of the same problem: looking after a survivor, moving items, staying alive near zombies, and knowing the map. Each carried its own copy of finding items, moving them, settings, logging, saving, menus, the window kit, zombie awareness and container knowledge, and each needed what the others had built. The author asked for them to become "a singular mod under Second Nature", built so that "these repos can benefit each other" and so that it is "fully scalable and able to be worked with moving forward".
+Four client mods by the same author each solved part of the same problem: looking after a survivor, moving items, staying alive near zombies, and knowing the map. Several of them had written the same concerns separately (finding items, moving them, settings, logging, saving, menus, the window kit, zombie awareness, container knowledge), and each needed what the others had built. The author asked for them to become "a singular mod under Second Nature", built so that "these repos can benefit each other" and so that it is "fully scalable and able to be worked with moving forward".
 
 ## Decision
 

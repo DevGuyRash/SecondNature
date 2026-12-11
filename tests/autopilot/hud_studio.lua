@@ -115,6 +115,58 @@ do
 end
 
 do
+    -- Choose each position through Layout, then check what the frame
+    -- actually draws and the tooltip the player gets over the same row.
+    D.values.Hunger = 0.1544
+    local function choose(mode)
+        local function setting() return assert(item(function(it) return it.entry and it.entry.key == "decimals" end), "Exact percentages") end
+        frame()
+        studio.scroll = setting().y - 20
+        frame()
+        for _, button in ipairs(setting().buttons) do
+            if button.choice[1] == mode then click(button.x + 3, button.y + 3); return end
+        end
+        error("missing decimal choice " .. mode)
+    end
+    local function reading(number, detail)
+        local panel = Hud.frame(0, "vitals")
+        D.drawnAt = {}
+        panel:update(); panel:prerender(); panel:render()
+        for _, row in ipairs(vitalsState().rows) do
+            if row.metric and row.metric.id == "HUNGER" then
+                local drawn = false
+                for _, at in ipairs(D.drawnAt) do
+                    if at[1] == number and at[2] == row.valueRight and at[3] == row.textY then drawn = true end
+                end
+                assert(drawn and row.valueBeside and close(row.fraction, 0.8456), row.text)
+                panel.mouseOver, panel.mouseX, panel.mouseY = true, row.left + 1, row.top + 1
+                panel:updateTip()
+                assert(panel.tip.shown and (panel.tip.description:find("84.56%", 1, true) ~= nil) == detail, panel.tip.description)
+                panel.mouseOver = false
+                panel:updateTip()
+                return
+            end
+        end
+        error("missing Hunger row")
+    end
+    assert(HudSettings.get(0, "decimals") == "hover")
+    choose("right")
+    reading("84.56%", false)
+    choose("both")
+    assert(hudFile().decimals == "both" and HudSettings.get(1, "decimals") == "hover")
+    HudSettings.forget()
+    reading("84.56%", true)
+    HudSettings.set(0, "columns", "strip")
+    reading("84.56%", true)
+    HudSettings.set(0, "columns", nil)
+    choose("hover")
+    reading("85%", true)
+    assert(hudFile().decimals == nil)
+    studio.scroll, D.values.Hunger = 0, 0.3
+    print("hud studio: exact percentages on hover, beside the bar or both, including strip, save and reload")
+end
+
+do
     D.values.Hunger = 0.25
     local function needsRow()
         return item(function(it) return it.entry and it.entry.key == "needs" end)

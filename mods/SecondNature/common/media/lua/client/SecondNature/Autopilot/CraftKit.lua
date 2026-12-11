@@ -1462,21 +1462,24 @@ function CraftKit.need(ctx, perk, options)
         if a.value ~= b.value then return a.value > b.value end
         return a.rec.name < b.rec.name
     end)
-    -- The first of them that something nearby can answer; with none, the first (a trip may find it). Stuff is wanted by the one
-    -- kind found, so that what is borrowed is one kind and goes back as it came.
+    -- Always take the best match at hand. Otherwise ask for one ranked want per retry. If the previous
+    -- slot is still missing (even after a trip), give the next recipe a turn; wrap after the last one.
+    -- A slot no longer missing drops out naturally, so fetching a tool does not skip its recipe's material.
     local Options = require "SecondNature/Autopilot/Options"
     local Supplies = require "SecondNature/Autopilot/Supplies"
     local state = ctx.state
     local collect = state and (state.collectNearby or Options.searchNearby() or state.excursion ~= nil)
-    local pick, kind
-    for _, row in ipairs(list) do
-        local found = state and Supplies.chooseWant(ctx.player, "craft:" .. row.rec.name .. ":" .. row.index, collect, state.rejected, nil, 10)
+    local pick, kind, alternative
+    for i, row in ipairs(list) do
+        local id = "craft:" .. row.rec.name .. ":" .. row.index
+        if id == ctx.lastRequested then alternative = list[i + 1] end
+        local found = state and Supplies.chooseWant(ctx.player, id, collect, state.rejected, nil, 10)
         if found then
             pick, kind = row, not row.slot.keep and Safe.call(found.item, "getFullType") or nil
             break
         end
     end
-    if not pick then pick = list[1] end
+    if not pick then pick = alternative or list[1] end
     if not pick then return nil end
     local want = "craft:" .. pick.rec.name .. ":" .. pick.index .. (kind and (":" .. kind) or "")
     local label = Wants.get(want) and Wants.get(want).label or "what the recipe needs"

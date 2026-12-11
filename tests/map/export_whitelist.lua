@@ -22,8 +22,7 @@ local game = T.installGame({ worldName = function() return worldName end })
 function getTimestamp() return 1700000000 end
 T.index()
 
--- The file every export starts with (what tells an import it is ours, and which version wrote it); a new table each time, as an import changes
--- the rows it is given.
+-- A fresh format 1 header for plain shares and older exports. An import changes the rows it is given.
 local function head() return { t = "secondnature.map", format = 1 } end
 -- A new world on an empty disk: the places of it read (there are none).
 local function openWorld(name)
@@ -397,8 +396,8 @@ test("a member whose place the same file brings is that place, and goes in a pla
     same(collectionOf(Places.exportRows(false)).members, { { key = "saved:2", kind = "saved", id = 2, title = "Depot", x = 300, y = 400 } })
     end)
 
-local function garagePlan()
-    return Places.importPlan({ head(),
+local function garagePlan(header)
+    return Places.importPlan({ header or head(),
         { t = "place", id = 17, name = "Garage", x = 51, y = 60, z = 0 },
         { t = "collection", name = "Trip", total = 1, members = {
             { key = "saved:17", kind = "saved", id = 17, title = "Garage", x = 51, y = 60 }
@@ -428,6 +427,85 @@ local function detachedGarage(plan, count)
     eq(m.title, "Garage") eq(m.x, 51) eq(m.y, 60)
     eq(#collectionOf(Places.exportRows(false)).members, 0)
 end
+
+test("Everything keeps adjacent namesakes, their floors, notes and distinct local links on repeat import", function()
+    openWorld("Origin")
+    local discarded = Places.add("Old", 1, 1)
+    assert(Places.remove(discarded))
+    local marks = { { 50, 0, "west" }, { 51, 0, "east" }, { 51, 1, "upstairs" }, { 51, nil, "unknown floor" } }
+    local picks = {}
+    for i, mark in ipairs(marks) do
+        local p = Places.add("Garage", mark[1], 60, mark[2])
+        assert(Places.change(p, "note", mark[3]))
+        picks[#marks + 1 - i] = { key = "saved:" .. p.id, kind = "saved", id = p.id, title = p.name, x = p.x, y = p.y }
+    end
+    assert(Places.saveCollection("Trip", picks, nil, #marks))
+    local plan = throughAFile(Places.exportRows(true))
+    eq(#plan.places, 4) eq(plan.already, 0) eq(plan.bad, 0)
+    for _ = 1, 2 do
+        assert(Places.importApply(plan))
+        Places.load()
+        eq(#Places.list, 4) eq(#Places.collections, 1) eq(Places.nextId, 5)
+        for i, mark in ipairs(marks) do
+            local p, m = Places.list[i], Places.collections[1].members[#marks + 1 - i]
+            eq(p.id, i) eq(p.x, mark[1]) eq(p.y, 60) eq(p.z, mark[2]) eq(p.note, mark[3])
+            eq(m.id, i) eq(m.key, "saved:" .. i) eq(m.x, p.x) eq(m.y, p.y)
+        end
+        plan = Places.importPlan((Files.readFile("import.txt")))
+        eq(#plan.places, 0) eq(#plan.collections, 0) eq(plan.already, 5)
+    end
+end)
+
+local function tilesHeader() return { t = "secondnature.map", format = 2, preserveTiles = true } end
+
+test("only an explicitly marked format 2 file requests exact tiles", function()
+    openWorld("Origin")
+    local a = Places.add("Garage", 50, 60, 0)
+    Places.add("Garage", 51, 60) -- Legacy matching treats the unknown floor as ground.
+    same(Places.exportRows(true)[1], tilesHeader())
+    same(Places.exportRows(false)[1], head())
+    assert(Places.change(a, "note", "west"))
+    local full, plain = Places.exportRows(true), Places.exportRows(false)
+    eq(plain[2].note, nil) eq(full[2].note, "west")
+    full[1] = head() -- Legacy Everything exports have notes but no discriminator.
+    for _, rows in ipairs({ plain, full, { { t = "secondnature.map", format = 1, preserveTiles = true }, full[2], full[3] } }) do
+        local plan = throughAFile(rows)
+        eq(#plan.places, 1) eq(plan.already, 1) eq(plan.places[1].note, rows[2].note)
+    end
+    for _, pair in ipairs({ { 2 }, { 2, false }, { 2, "true" }, { 2, 1 }, { "2", true }, { 3, true } }) do
+        local plan = throughAFile({ { t = "secondnature.map", format = pair[1], preserveTiles = pair[2] }, full[2] })
+        eq(plan.newer, true) eq(#plan.places, 0)
+    end
+    eq(Places.importPlan({ { t = "other", format = 2, preserveTiles = true } }).notOurs, true)
+end)
+
+test("Everything keeps a local note on an exact match but assigns a new id to a neighbor", function()
+    openWorld("Destination")
+    local here = Places.add("Garage", 50, 60, 0)
+    assert(Places.change(here, "note", "local"))
+    local plan = Places.importPlan({ tilesHeader(),
+        { t = "place", id = 1, name = "Garage", x = 51, y = 60, z = 0, note = "east" },
+        { t = "place", id = 2, name = "Garage", x = 50, y = 60, z = 0, note = "west" },
+        { t = "collection", name = "Trip", members = {
+            { key = "saved:1", kind = "saved", id = 1, title = "Garage", x = 51, y = 60 },
+            { key = "saved:2", kind = "saved", id = 2, title = "Garage", x = 50, y = 60 }
+        } } })
+    eq(#plan.places, 1) eq(plan.already, 1)
+    assert(Places.importApply(plan))
+    Places.load()
+    eq(Places.list[1].note, "local") eq(Places.list[2].note, "east")
+    local m = Places.collections[1].members
+    eq(m[1].id, 2) eq(m[1].key, "saved:2") eq(m[2].id, 1) eq(m[2].key, "saved:1")
+end)
+
+test("Everything does not follow an exact preview match that moved one tile", function()
+    openWorld("Destination")
+    local here = Places.add("Garage", 51, 60, 0)
+    local plan = garagePlan(tilesHeader())
+    eq(plan.already, 1)
+    assert(Places.change(here, "x", 50))
+    detachedGarage(plan, 1)
+end)
 
 test("two nearby matches or two exact ones leave the member as a snapshot", function()
     for _, pair in ipairs({ { 50, 52 }, { 52, 50 }, { 51, 51 } }) do
@@ -478,17 +556,19 @@ test("two ids in one file can both match the same nearby place here", function()
 end)
 
 test("an ambiguous file id on two floors cannot choose a floor for a member", function()
-    openWorld("One")
-    local plan = Places.importPlan({ head(),
-        { t = "place", id = 17, name = "Garage", x = 50, y = 60, z = 0 },
-        { t = "place", id = 17, name = "Garage", x = 50, y = 60, z = 1 },
-        { t = "collection", name = "Trip", total = 1, members = {
-            { key = "saved:17", kind = "saved", id = 17, title = "Garage", x = 50, y = 60 }
-        } } })
-    assert(Places.importApply(plan))
-    Places.load()
-    eq(#Places.list, 2)
-    eq(Places.collections[1].members[1].id, nil)
+    for _, header in ipairs({ head(), tilesHeader() }) do
+        openWorld("One")
+        local plan = Places.importPlan({ header,
+            { t = "place", id = 17, name = "Garage", x = 50, y = 60, z = 0 },
+            { t = "place", id = 17, name = "Garage", x = 50, y = 60, z = 1 },
+            { t = "collection", name = "Trip", total = 1, members = {
+                { key = "saved:17", kind = "saved", id = 17, title = "Garage", x = 50, y = 60 }
+            } } })
+        assert(Places.importApply(plan))
+        Places.load()
+        eq(#Places.list, 2)
+        eq(Places.collections[1].members[1].id, nil)
+    end
 end)
 
 test("a full export preserves a foreign snapshot even if a place in the same file shares its id", function()

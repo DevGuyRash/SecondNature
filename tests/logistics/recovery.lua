@@ -251,6 +251,7 @@ test("only confirmed, saved transfers log the exact item and its staging locatio
     f.safe.items[#f.safe.items + 1], item.source = item, f.safe
     f.failSave = true
     assert(not f.recovery:settle(staging, true))
+    assert(not f.recovery:status().items[1].staged, "An unsaved move has no confirmed location")
     assert(#locations() == 2, "An unsaved settlement is not a confirmed location receipt")
 end)
 
@@ -269,7 +270,8 @@ test("a stale index or changed staging endpoint is not a gear location", functio
         change(f, op, item)
         local settled = f.recovery:settle(op, true)
         assert(#log:recent(10, " gear.location ", f.player) == 0, name .. ": unverified location logged")
-        assert(not settled and f.recovery:status().blocking, name .. ": unverified result accepted")
+        local status = f.recovery:status()
+        assert(not settled and status.blocking and not status.items[1].staged, name .. ": unverified result accepted")
     end
     check("wrong holder", function(f, op, item) item.source = f.source end)
     check("stale index", function(f, op, item)
@@ -307,6 +309,37 @@ test("a cancelled action alone says nothing; a verified replacement object does"
     assert(#log:recent(10, " gear.location ", f.player) == 1)
     assert(f:run("restore") and f.inventory:contains(replica))
     assert(#log:recent(10, " gear.location ", f.player) == 2)
+end)
+
+test("an intent reserves gear but does not tell the player it is in storage", function()
+    local f = fixture()
+    local item = f:item(f.inventory, 35)
+    local heavy = f:item(f.source, 25)
+    assert(f.recovery:prepare(heavy))
+    local op = assert(f.recovery:next("stage"))
+    local queued = f.recovery:status()
+    assert(queued.blocking and not queued.items[1].staged, "A transfer intent is not evidence")
+    assert(not f.recovery:settle(op, false, "Cancelled"))
+    local cancelled = f.recovery:status()
+    assert(cancelled.blocking and cancelled.reason == "Cancelled" and not cancelled.items[1].staged)
+    assert(f.inventory:contains(item) and f:run("restore") and #f.moves == 0)
+end)
+
+test("only saved observations report a last sighting; old receipts remain recoverable", function()
+    local f = fixture()
+    local item = f:item(f.inventory, 35)
+    local heavy = f:item(f.source, 25)
+    assert(f.recovery:prepare(heavy) and f:run("stage"))
+    local seen = f.recovery:status()
+    assert(seen.items[1].staged and seen.reason:find("1 item last seen at safe cupboard", 1, true))
+    f.documents["fixture/recovery"].reason = "Personal gear is safely staged until the heavy load has been delivered"
+    local loaded = Recovery.new(f.player, f.world, "fixture")
+    local old = loaded:status()
+    assert(old.blocking and not old.items[1].staged and old.reason:find("Staging spot: safe cupboard", 1, true))
+    local restore = assert(f.recovery:next("restore"))
+    assert(f.recovery:status().blocking and not f.recovery:status().items[1].staged, "The return is in flight")
+    f:apply(restore)
+    assert(f:run("restore") and f.inventory:contains(item))
 end)
 
 test("a receipt keeps every worn slot and protects later additions inside its bag or endpoint", function()

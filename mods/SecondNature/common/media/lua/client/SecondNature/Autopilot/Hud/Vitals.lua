@@ -83,6 +83,12 @@ function Vitals:collect(now)
     -- The strip draws no headings, so nothing in it can be folded away.
     local strip = HudSettings.get(num, "columns") == "strip"
     local trend = HudSettings.get(num, "trend") == true
+    local previous = trend and self.readings or nil
+    -- Keep only this survivor's last set of readings, by stat rather than
+    -- row number. Missing or hidden stats start fresh when they return.
+    self.readings = trend and {} or nil
+    local decimals = HudSettings.get(num, "decimals")
+    local exactRight = (decimals == "right" or decimals == "both") and HudSettings.get(num, "values") ~= "off"
     local look = self.skin
     -- A group heading is {heading = its label, group = its key (the group's
     -- name, or "Skills/<category>" for a skill category: one level in, depth 1)}.
@@ -121,11 +127,13 @@ function Vitals:collect(now)
                     heading.hidden = heading.hidden + 1
                 elseif HudSettings.visible(num, metric, problem) then
                     local flipped = HudSettings.flipped(num, metric)
-                    local direction = trend and Metrics.trend(metric, player) or 0
+                    local direction, worsening = Metrics.trend(metric, value, previous and previous[metric.id])
+                    if trend then self.readings[metric.id] = value end
                     rows[#rows + 1] = {metric = metric, value = value, warn = warn, problem = problem, severity = s, flipped = flipped,
-                        label = Metrics.labelFor(metric, flipped), text = Metrics.text(metric, value, flipped, player),
+                        label = Metrics.labelFor(metric, flipped), text = Metrics.text(metric, value, flipped, player, exactRight),
+                        exactRight = exactRight and metric.percent, exactTip = not exactRight or decimals == "both",
                         fraction = Metrics.fraction(metric, value, flipped), trend = flipped and -direction or direction,
-                        worsening = Metrics.worsening(metric, direction), color = colourInto({}, look, s)}
+                        worsening = worsening, color = colourInto({}, look, s)}
                 end
             end
         end
@@ -164,7 +172,7 @@ function Vitals:layout()
     local values = HudSettings.get(num, "values")
     local style = {line = line, font = font, pad = compact and 6 or 8, icons = HudSettings.get(num, "icons") == true,
         names = HudSettings.get(num, "names"), values = values, ticks = HudSettings.get(num, "ticks") == true, bar = bar,
-        stacked = stacked, compact = compact}
+        stacked = stacked, compact = compact, arrowW = self.readings and 9 or 0}
     style.barH = (bar == "slim" and 2) or (compact and 5 or 7)
     if values == "bar" and bar ~= "none" and bar ~= "slim" and not stacked then style.barH = line + 2 end
     style.rowH = stacked and (line + style.barH + (compact and 6 or 10)) or (math.max(line, style.barH) + (compact and 3 or 7))
@@ -239,19 +247,20 @@ end
 function Vitals:placeRows(style, rows, colW)
     local line, pad, font = style.line, style.pad, style.font
     local iconW = style.icons and (line + 6) or 0
-    local arrowW = 0
+    -- Reserve the arrow gutter even when steady, so the bars do not shift
+    -- sideways every time one stat moves.
+    local arrowW = style.arrowW
+    local showValue = style.values ~= "off"
+    local valueBeside = showValue and (style.values == "beside" or style.bar == "none" or style.bar == "slim" or style.stacked)
     local nameW, valueW = 0, 0
     for _, row in ipairs(rows) do
         if row.metric and row.shown then
             nameW = math.max(nameW, Theme.width(row.label, font))
-            valueW = math.max(valueW, Theme.width(row.text, font))
-            if row.trend ~= 0 then arrowW = 9 end
+            if valueBeside or row.exactRight then valueW = math.max(valueW, Theme.width(row.text, font)) end
         end
     end
     local inner = colW - 2 * pad - iconW
-    local showValue = style.values ~= "off"
-    local valueBeside = showValue and (style.values == "beside" or style.bar == "none" or style.bar == "slim" or style.stacked)
-    local beside = valueBeside and (valueW + 6) or 0
+    local beside = valueW > 0 and (valueW + 6) or 0
     local names = style.names ~= "off"
     if style.names == "auto" and inner - beside - arrowW - nameW - 8 < 50 then names = false end
     if not style.stacked then nameW = names and math.min(nameW + 8, math.floor(inner * 0.5)) or 0 end
@@ -271,26 +280,32 @@ function Vitals:placeRows(style, rows, colW)
             local right = x0 + colW - pad
             -- A stat without a picture keeps its name even with names hidden.
             local named = names or not row.iconTex
-            row.valueBeside = valueBeside
+            row.valueBeside = valueBeside or row.exactRight
+            -- An explicit right-hand percentage takes precedence over In the
+            -- bar for this row alone; a temperature or weight stays in its bar.
+            local inset = row.valueBeside and beside or 0
             row.valueRight = right - arrowW
             row.arrowX = right - 7
             if style.stacked then
-                row.name = named and Theme.fit(row.label, math.max(0, right - x - beside - arrowW - 4), font) or nil
+                row.name = named and Theme.fit(row.label, math.max(0, right - x - inset - arrowW - 4), font) or nil
                 row.nameX, row.textY = x, y
                 row.barX, row.barW, row.barY, row.barH = x, math.max(0, right - x), y + line + 3, style.barH
             else
                 local nw = named and (names and nameW or math.min(Theme.width(row.label, font) + 8, math.floor(inner * 0.5))) or 0
+                -- Even the narrowest bar may have to give way to its number.
+                local reserve = showValue and math.max(inset, Theme.width(row.text, font) + 6) or 0
+                nw = math.max(0, math.min(nw, inner - arrowW - reserve))
                 row.name = nw > 0 and Theme.fit(row.label, nw - 6, font) or nil
                 row.nameX, row.textY = x, y + math.floor((math.max(line, style.barH) - line) / 2)
                 row.barX = x + nw
-                row.barW = math.max(0, right - arrowW - beside - row.barX)
+                row.barW = math.max(0, right - arrowW - inset - row.barX)
                 row.barH = style.barH
                 row.barY = y + math.floor((math.max(line, style.barH) - style.barH) / 2)
                 if style.bar == "slim" then row.barY = row.textY + line - 1 end
             end
             row.iconY = row.textY
-            row.valueInBar = showValue and not valueBeside and row.barW >= Theme.width(row.text, font) + 8
-            if showValue and not valueBeside and not row.valueInBar then
+            row.valueInBar = showValue and not row.valueBeside and row.barW >= Theme.width(row.text, font) + 8
+            if showValue and not row.valueBeside and not row.valueInBar then
                 -- Too narrow to write in: beside it after all.
                 row.barW = math.max(0, row.barW - Theme.width(row.text, font) - 6)
                 row.valueBeside = true
@@ -340,7 +355,6 @@ function Vitals:layoutStrip(style, width, height)
     local scale = math.max(1, line / 16)
     local cellW, cellH, gap = math.floor(Vitals.stripCell * scale + 0.5), line + 12, 8
     local values = style.values ~= "off"
-    local arrow = 9
     local avail = math.max(cellW + 8, width - self:figureRoom())
     local titleH = self.ui.titleH
     local top0 = titleH + (titleH > 0 and 2 or 4)
@@ -353,7 +367,7 @@ function Vitals:layoutStrip(style, width, height)
         else
             row.iconTex = style.icons and texture(row.metric.icon) or nil
             row.valueWidth = values and Theme.width(row.text, font) or 0
-            row.trendWidth = row.trend ~= 0 and arrow or 0
+            row.trendWidth = style.arrowW
             local needs = (row.iconTex and line or Theme.width(row.label, font)) + row.valueWidth + row.trendWidth + 4 * pad
             row.cellW = math.min(math.max(row.iconTex and cellW or 2 * cellW, needs), avail - 12)
             if x + row.cellW > avail - 6 and x > 6 then x, y = 6, y + cellH end
@@ -405,9 +419,13 @@ end
 -- Every frame, from the frame's size: the stats read again at the update rate (or when a setting changed), laid out
 -- again while the grip is dragged.
 function Vitals:refresh(ui)
-    self.ui, self.line, self.font, self.skin = ui, ui.line, ui.font, HudSettings.look(self.playerNum)
     local now = Clock.wallMs()
     local rate = tonumber(HudSettings.get(self.playerNum, "rate")) or 250
+    -- Do not compare with a reading from a closed panel or a long pause.
+    if self.ui ~= ui or not self.lastRead or now < self.lastRead or now - self.lastRead > math.max(1000, rate * 2) then
+        self.readings, self.nextRefresh = nil, 0
+    end
+    self.ui, self.line, self.font, self.skin = ui, ui.line, ui.font, HudSettings.look(self.playerNum)
     if now < self.nextRefresh and self.revision == HudSettings.revision then
         -- Being resized: lay out again from the new size, the stats not read again.
         if self.sizeDirty or self.titleH ~= ui.titleH then
@@ -418,7 +436,7 @@ function Vitals:refresh(ui)
         return
     end
     self.sizeDirty, self.titleH = nil, ui.titleH
-    self.nextRefresh, self.revision = now + rate, HudSettings.revision
+    self.lastRead, self.nextRefresh, self.revision = now, now + rate, HudSettings.revision
     self.rows = self:collect(now)
     self.tipRow = nil
     self:layout()
@@ -533,7 +551,9 @@ local good = {}
 function Vitals:drawTrend(row, x, y)
     if row.trend == 0 then return end
     local theme = self.skin.theme
-    local color = row.worsening and (row.severity >= 0.25 and row.color or theme.muted) or Style.rampInto(good, self.skin.ramp, 0)
+    local color = theme.text
+    if row.worsening then color = row.severity >= 0.25 and row.color or theme.muted
+    elseif row.worsening == false then color = Style.rampInto(good, self.skin.ramp, 0) end
     Style.arrow(self.ui, x, y, 7, row.trend > 0, 0.9, color)
 end
 
@@ -647,7 +667,7 @@ function Vitals:tipFor(row)
     local metric, player = row.metric, self.player
     local c = Theme.colors
     local valueColor = row.severity >= 0.25 and row.color or c.text
-    local text = metric.percent and Metrics.text(metric, row.value, row.flipped, player, true) or row.text
+    local text = metric.percent and Metrics.text(metric, row.value, row.flipped, player, row.exactTip) or row.text
     local lines = {{{row.label, c.text}, {"  " .. text, valueColor}}}
     if metric.about then lines[#lines + 1] = {{metric.about, c.dim}} end
     if metric.moodle then
@@ -671,8 +691,8 @@ function Vitals:tipFor(row)
         end
     end
     if row.warn and not metric.band and not metric.calories and not metric.level and not metric.fatal then
-        local shown = metric.ideal and (metric.format(metric.ideal + row.warn, player) .. " or " .. metric.format(metric.ideal - row.warn, player))
-            or (metric.percent and Metrics.text(metric, row.warn, row.flipped, player, true)) or metric.format(row.warn, player)
+        local function warning(at) return Metrics.text(metric, at, row.flipped, player, true) end
+        local shown = metric.ideal and (warning(metric.ideal + row.warn) .. " or " .. warning(metric.ideal - row.warn)) or warning(row.warn)
         local down = HudSettings.direction(self.playerNum, metric) == "left"
         local side = metric.ideal and "past" or Metrics.warningSide(metric, down)
         lines[#lines + 1] = {{"Counts as a problem " .. side .. " " .. shown .. ".", c.faint}}

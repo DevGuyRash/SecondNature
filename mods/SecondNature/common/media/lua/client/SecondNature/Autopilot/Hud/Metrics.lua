@@ -251,7 +251,7 @@ local function derived()
     health.format = function(value) return percentOf(value, health) .. "%" end
     list[#list + 1] = health
     -- Heat the body makes against what it loses, as the game's temperature panel shows it (0 to 1, balanced in the middle).
-    local heat = {id = "heat", group = "Body", label = "Body heat", good = "middle", min = 0, max = 1, ideal = 0.5, warn = 0.2,
+    local heat = {id = "heat", group = "Body", label = "Body heat", good = "middle", min = 0, max = 1, ideal = 0.5, warn = 0.2, percent = true,
         about = "Heat the body makes from activity, against what clothing and the weather take away (the game's temperature panel). Balanced in the middle.",
         read = function(player) return player:getBodyDamage():getThermoregulator():getHeatGenerationUI() end}
     heat.format = function(value) return percentOf(value, heat) .. "%" end
@@ -713,7 +713,7 @@ function Metrics.value(metric, player)
     -- (pcall with the reader itself: no closure made for every reading.)
     local ok, value = pcall(metric.read, player)
     if not ok then return nil end
-    if type(value) ~= "number" or value ~= value then return nil end
+    if not Num.number(value) then return nil end
     return value
 end
 
@@ -851,19 +851,28 @@ function Metrics.text(metric, value, flipped, player, detailed)
     return metric.format(value, player)
 end
 
--- Which way it is moving: 1 up, -1 down, 0 still or not known (moodle stats only).
-function Metrics.trend(metric, player)
-    if not metric.moodle or metric.level then return 0 end
-    local rate = MoodleClock.rate(player, metric.moodle)
-    if not rate or math.abs(rate) < 1e-7 then return 0 end
-    return rate > 0 and 1 or -1
-end
-
--- Whether a move that way is a change for the worse.
-function Metrics.worsening(metric, direction)
-    if direction == 0 then return false end
-    if metric.falling or metric.good == "high" then return direction < 0 end
-    return direction > 0
+-- Direction since the previous panel reading, before rounding or reversing the
+-- scale. Compare the level plus XP for a skill, not its bar (which wraps at
+-- every level). The longer moodle forecast belongs in the tip, not the arrow.
+function Metrics.trend(metric, value, previous)
+    if previous == nil then return 0 end
+    if metric.percent then
+        value = Num.clamp(value, metric.min, metric.max)
+        previous = Num.clamp(previous, metric.min, metric.max)
+    end
+    if value == previous then return 0 end
+    local direction = value > previous and 1 or -1
+    -- The second result says whether this is worse. For a band or a stat
+    -- with no known good end, just show movement, not a recommendation.
+    if metric.ideal then
+        local before, after = math.abs(previous - metric.ideal), math.abs(value - metric.ideal)
+        if before ~= after then return direction, after > before end
+    elseif metric.good == "high" or metric.positive or metric.skill then
+        return direction, direction < 0
+    elseif metric.good == "low" then
+        return direction, direction > 0
+    end
+    return direction
 end
 
 return Metrics

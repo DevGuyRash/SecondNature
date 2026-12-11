@@ -401,6 +401,21 @@ do
         local carry, carryTip = hover("carry")
         assert(carry.text == "6.0 / 12" and carryTip:find("6.0 / 12", 1, true), carryTip)
 
+        HudSettings.set(0, "decimals", "right")
+        HudSettings.set(0, "values", "bar")
+        tick(vitals)
+        row, tip = hover("HUNGER")
+        assert(row.valueBeside and not row.valueInBar and row.text == "84.56%" and close(row.fraction, 0.8456))
+        assert(tip:find("85%", 1, true) and not tip:find("84.56%", 1, true)
+            and tip:find("Counts as a problem below 84.58%.", 1, true), tip)
+        temperature, temperatureTip = hover("TEMPERATURE")
+        assert(temperature.valueInBar and temperatureTip:find(temperature.text, 1, true) and temperature.text:find(" C", 1, true))
+        HudSettings.set(0, "values", "off")
+        tick(vitals)
+        row, tip = hover("HUNGER")
+        assert(not row.valueInBar and not row.valueBeside and tip:find("84.56%", 1, true))
+        HudSettings.set(0, "values", nil)
+        HudSettings.set(0, "decimals", nil)
         HudSettings.setWarn(0, all.HUNGER, nil)
         D.values.Hunger = previousHunger
         tick(vitals)
@@ -580,7 +595,8 @@ do
     local clock = require "SecondNature/Autopilot/MoodleClock"
     values.Hunger = 0.2
     clock.sample(player, 0)
-    values.Hunger = 0.3
+    tick(vitals)
+    values.Hunger = 0.29
     clock.sample(player, 10)
     HudSettings.set(0, "needs", "need")
     HudSettings.set(0, "bar", "segments")
@@ -588,6 +604,7 @@ do
     local food = vs.rows[4]
     assert(#food.segments == 5 and close(food.segments[1][2], 0.15) and close(food.segments[4][2], 0.7) and food.segments[5][2] == 1)
     assert(food.trend == 1 and food.worsening)
+    values.Hunger = 0.3
     HudSettings.set(0, "needs", "left"); tick(vitals)
     food = vs.rows[4]
     assert(#food.segments == 5 and close(food.segments[1][2], 0.3) and close(food.segments[4][2], 0.85) and food.segments[5][2] == 1)
@@ -595,6 +612,35 @@ do
     local tip = vs:tipFor(food)
     assert(tip:find("Hunger", 1, true) and tip:find("70%", 1, true) and tip:find("Counts as a problem below 85%", 1, true), tip)
     assert(food.trend == -1 and food.worsening)
+    -- A reversal between game-minute updates: the panel follows this
+    -- reading even though the long forecast and the rounded 70% haven't changed.
+    values.Hunger, D.health = 0.299, 99.96
+    tick(vitals)
+    food = vs.rows[4]
+    assert(clock.rate(player, "HUNGRY") > 0 and food.text == "70%")
+    assert(food.trend == 1 and food.worsening == false, "the remaining bar is rising now")
+    assert(vs.rows[2].trend == -1 and vs.rows[2].worsening, "health has no moodle clock")
+    -- The actual arrow heads: a single top point for up, a bottom point for down.
+    local arrows, draw = {}, vitals.drawTextureAllPoint
+    function vitals:drawTextureAllPoint(_, x1, y1, x2, y2, x3, y3, x4, y4)
+        if close(y3 - y1, 4.9) and y1 == y2 and y3 == y4 then arrows[#arrows + 1] = x1 == x2 and "up" or "down" end
+    end
+    vitals:prerender(); vitals:render()
+    assert(table.concat(arrows, ",") == "down,up", table.concat(arrows, ","))
+    local right = food.valueRight
+    arrows = {}
+    tick(vitals)
+    vitals:prerender(); vitals:render()
+    vitals.drawTextureAllPoint = draw
+    assert(#arrows == 0 and vs.rows[4].trend == 0 and vs.rows[2].trend == 0 and vs.rows[4].valueRight == right, "flat, no moving column")
+    HudSettings.set(0, "trend", false)
+    values.Hunger = 0.4
+    tick(vitals)
+    assert(vs.rows[4].trend == 0)
+    HudSettings.set(0, "trend", nil)
+    values.Hunger, D.health = 0.3, 100
+    tick(vitals)
+    assert(vs.rows[4].trend == 0 and vs.rows[2].trend == 0, "first reading after enabling")
     clock.forget(player)
     HudSettings.set(0, "needs", nil)
     HudSettings.set(0, "bar", nil)

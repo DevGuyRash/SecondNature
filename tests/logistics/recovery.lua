@@ -208,6 +208,47 @@ test("whole bags return with their nested hierarchy and original worn slot", fun
     assert(f.documents["fixture/recovery"].pending == false)
 end)
 
+test("only confirmed, saved transfers log the exact item and its staging location", function()
+    local f = fixture()
+    function f.player:getPlayerNum() return 7 end
+    local log = require("SecondNature/Core/Runtime/Log").module("logistics")
+    log:setLevel("normal")
+    local function locations() return log:recent(10, " gear.location ", f.player) end
+    local item = f:item(f.inventory, 35, {fullType = "Base.PersonalTool"})
+    local heavy = f:item(f.source, 25)
+    f:item(f.safe, 1, {fullType = "Base.PersonalTool"}) -- a different item already there
+
+    assert(f.recovery:prepare(heavy))
+    local staging = assert(f.recovery:next("stage"))
+    assert(staging.item == item and #locations() == 0, "Planning or queuing does not say the item moved")
+    assert(not f.recovery:settle(staging, true))
+    assert(#locations() == 0, "A completion signal and a same-type item do not prove this item moved")
+
+    f:apply(assert(f.recovery:next("stage")))
+    local staged = locations()
+    assert(#staged == 1, "The confirmed move out of inventory must be searchable at normal logging level")
+    local function includes(line, fields)
+        for _, field in ipairs(fields) do assert(line:find(field, 1, true), line .. " missing " .. field) end
+    end
+    includes(staged[1], {" gear.location ", "itemId=1 ", "itemType=Base.PersonalTool", "from=inventory",
+        "to=crate", "at=10,20,0", 'containerKey="safe cupboard"', 'reason="heavy-lift staging"'})
+
+    f:apply(assert(f.recovery:next("restore")))
+    local recovered = locations()
+    assert(#recovered == 2)
+    includes(recovered[2], {"itemId=1 ", "itemType=Base.PersonalTool", "from=crate", "to=inventory",
+        "at=10,20,0", 'reason="heavy-lift recovery"'})
+    assert(f:run("restore") and #locations() == 2, "Closing the receipt does not log the move again")
+
+    assert(f.recovery:prepare(heavy))
+    staging = assert(f.recovery:next("stage"))
+    assert(remove(f.inventory.items, item))
+    f.safe.items[#f.safe.items + 1], item.source = item, f.safe
+    f.failSave = true
+    assert(not f.recovery:settle(staging, true))
+    assert(#locations() == 2, "An unsaved settlement is not a confirmed location receipt")
+end)
+
 test("a receipt keeps every worn slot and protects later additions inside its bag or endpoint", function()
     local f, bag, nested, _, heavy = wholeBagFixture()
     f.worn[#f.worn + 1] = {slot = "SecondSlot", item = bag}

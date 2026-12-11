@@ -550,10 +550,10 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
     -- What it takes to open a closed car door from beside the car, for each entry that needs it.
     local openings = {}
     local function usable(entry)
-        -- Unknown contents can stay cached, but permission to approach them may change.
+        -- The snapshot may outlive permission at a stop or at its vehicle's center, even for known stock.
         if entry.unknown and not Find.permitted(player, entry.square) then return false end
-        local vehicle = entry.part and (entry.shut or entry.unknown) and entry.part:getVehicle()
-        if entry.unknown and entry.part and not Find.permitted(player, vehicle and vehicle:getSquare()) then return false end
+        local vehicle = entry.part and entry.part:getVehicle()
+        if entry.part and not Find.permitted(player, vehicle and vehicle:getSquare()) then return false end
         if entry.shut and entry.part then
             local opening = vehicle and Outdoors.vehicleOpening(player, vehicle, entry.shut)
             if not opening then return false end

@@ -1765,3 +1765,111 @@ do
     Perks.Tailoring=nil
 end
 print("PASS an explicit MP plan fetches real stock revealed by a permitted adjacent look, not while scouting is off")
+
+-- Outdoors with a tool but no materials. The top recipe lacks a usable plank.
+-- Only a second recipe can be made, from what is on a shelf in a shop six tiles away.
+do
+    local W=loadTest and loadTest("autopilot/craft_world.lua") or assert(loadfile("tests/autopilot/craft_world.lua"))()
+    local Kit=require "SecondNature/Autopilot/CraftKit"
+    local transfer=ISInventoryTransferUtil.newInventoryTransferAction
+    local lists,radius,buildings=ArrayList,Options.searchRadius,Options.searchBuildings
+    local loot,search,serverOptions=SafeHouse.isSafehouseAllowLoot,Options.searchNearby,getServerOptions
+    function getServerOptions() return {getBoolean=function() return false end} end
+    Perks.Carving={id="Carving",getId=function() return "Carving" end,getName=function() return "Carving" end,
+        getXpForLevel=function() return 100 end,getTotalXpForLevel=function(_,level) return level*100 end}
+    T.client=true
+    for _,mode in ipairs({"scout","first-cancelled","first-unconfirmed","shop","same-house","in-reach","off","far","private","blocked","taken","refused","revoked"}) do
+        newYard()
+        World.edge("door",14,7,15,7,0)
+        World.room(World.record(15,4,5,5),"shop",15,4,5,5,0)
+        local world=W.install(T,{
+            {name="CarveSmallHandlesFromPlank",time=500,perks={Carving=10},levels={Carving=1},surface=true,
+                slots={{types={"Base.HuntingKnife"},keep=true},{types={"Base.Plank"}}},outputs={{type="Base.SmallHandle",count=12}}},
+            {name="CarveWoodenSpoon",time=100,perks={Carving=10},levels={Carving=1},surface=true,
+                slots={{types={"Base.HuntingKnife"},keep=true},{types={"Base.SmallHandle"}}},outputs={{type="Base.WoodenSpoon"}}},
+        })
+        -- World needs a clearable list; the recipe double reads the same list as .items.
+        ArrayList.new=function() local list=lists.new(); list.items=list.values; return list end
+        world.surface={}
+        Kit.reset()
+        local p=survivor()
+        p.xpOf={}
+        if mode~="shop" and mode~="same-house" then p.square=World.square(11,7,0) end
+        local origin,level=p.square,p.getPerkLevel
+        function p:getPerkLevel(perk) return perk==Perks.Carving and 1 or level(self,perk) end
+        local crate=shelf(mode=="in-reach" and 12 or 17,7,0)
+        p.available={crate}
+        if mode=="in-reach" then p.nearby={crate} end
+        p.pathBlocked=mode=="blocked"
+        T.add(p.inventory,W.item(T,"Base.HuntingKnife"))
+        local stock={}
+        for i=1,12 do stock[i]=T.add(crate,W.item(T,"Base.SmallHandle")) end
+        -- The first trip can start, even reach its shelf, without bringing back a single plank.
+        local preferred,attempts=nil,0
+        if mode=="first-cancelled" or mode=="first-unconfirmed" then
+            preferred=shelf(14,7,0)
+            p.available[2]=preferred
+            for _=1,12 do T.add(preferred,W.item(T,"Base.Plank")) end
+            ISInventoryTransferUtil.newInventoryTransferAction=function(player,item,source,dest)
+                local action=transfer(player,item,source,dest)
+                if source==preferred then
+                    attempts=attempts+1
+                    if mode=="first-cancelled" then function action:isValid() return false end
+                    else action.effect=function() end end
+                end
+                return action
+            end
+        end
+        SafeHouse.isSafehouseAllowLoot=function() return mode~="private" end
+        Options.searchNearby=function() return mode~="off" end
+        Options.searchBuildings=function() return mode=="shop" end
+        Options.searchRadius=function() return mode=="far" and 2 or 10 end
+        assert(C.start(p,"plan",false,"carving"))
+        local state=C.stateFor(p)
+        Recovery.setAway(p,state,true)
+        Danger.quietFor(Body.of(p),T.now); quiet(p,200)
+        local chose,entered,arrived,home
+        for i=1,90 do
+            T.tick(p)
+            local trip=state.excursion
+            if not chose and trip and trip.target.container==crate then
+                assert(trip.kind=="craft:CarveWoodenSpoon:2")
+                chose=i
+                if mode=="revoked" then SafeHouse.isSafehouseAllowLoot=function() return false end end
+                if mode=="refused" then p.inventory.reject=true end
+                if mode=="taken" then while #crate.items>0 do T.remove(crate,crate.items[1]) end end
+            end
+            if p.square:getX()>=15 then entered=entered or i end
+            for _,item in ipairs(stock) do
+                if item:getContainer()==p.inventory then arrived=arrived or i end
+            end
+            if entered and p.square==origin then home=home or i end
+            if world.made.CarveWoodenSpoon then break end
+        end
+        local queued=count(p,"ISInventoryTransferAction")
+        ISInventoryTransferUtil.newInventoryTransferAction=transfer
+        if preferred then
+            assert(attempts==1 and #preferred.items==12 and chose and entered and arrived and home,
+                "an admitted but unfulfilled trip must not starve other recipes")
+            assert(queued==2 and #crate.items==11 and world.made.CarveWoodenSpoon==1 and p.xpOf.Carving==10)
+        elseif mode=="scout" or mode=="shop" then
+            assert(chose and entered and arrived and home and chose<entered and entered<arrived and arrived<home,
+                "a missed plank search must yield to a reachable ingredient for another recipe")
+            assert(queued==1 and #crate.items==11 and world.made.CarveWoodenSpoon==1 and p.xpOf.Carving==10)
+        elseif mode=="in-reach" then
+            assert(not chose and count(p,"ISWalkToTimedAction")==0 and world.made.CarveWoodenSpoon==1)
+        else
+            assert(not arrived and not world.made.CarveWoodenSpoon)
+            if mode~="refused" then assert(queued==0) end
+            if mode=="blocked" then assert(chose and not entered and #crate.items==12)
+            elseif mode=="taken" then assert(chose and entered and home and #crate.items==0)
+            elseif mode=="refused" then assert(chose and entered and queued>0 and #crate.items==12)
+            elseif mode=="revoked" then assert(chose and #crate.items==12)
+            else assert(not chose and count(p,"ISWalkToTimedAction")==0 and #crate.items==12) end
+        end
+        C.stop(p)
+    end
+    SafeHouse.isSafehouseAllowLoot,Options.searchNearby,T.client,Perks.Carving=loot,search,false,nil
+    getServerOptions,ArrayList,Options.searchRadius,Options.searchBuildings=serverOptions,lists,radius,buildings
+end
+print("PASS an outdoor plan scouts the next craftable recipe after a miss; permission, reach and stock still gate the transfer")

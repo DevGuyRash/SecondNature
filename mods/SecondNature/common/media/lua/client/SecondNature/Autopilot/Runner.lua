@@ -954,6 +954,7 @@ local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
         -- Nothing carried will do: ask for what is missing, from a bag, a shelf, a trip.
         local need, reason = nil, why
         if def.need then
+            ctx.lastRequested = entry.lastRequested
             local wanted, why2, limit = guarded(player, "need", def.need, ctx)
             -- A want says what to fetch; with nothing to fetch, the reason a method refused is the better one.
             if wanted then need, reason, plan.fetchLimit = wanted, why2, limit else reason = why or why2 end
@@ -965,6 +966,8 @@ local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
         if chore and not need then return endChore(player, plan, entry, def, reason or why) end
         if need and (not plan.fetchAt or at < plan.fetchAt or at - plan.fetchAt >= retryFetchMs) then
             plan.fetchAt = at
+            -- Remember the request per entry, not each poll. An accepted trip is not proof anything arrived.
+            entry.lastRequested = Options.searchNearby() and need or nil
             if P.supply(player, state, need) then
                 plan.fetchMisses = nil
                 setStatus(entry, "running", "Fetching " .. (Wants.get(need) and Wants.get(need).label or need))
@@ -988,6 +991,7 @@ local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
         if fetchOnly or chore then return false end
         return readBooks(player, state, plan, entry, ctx, nil, at)
     end
+    entry.lastRequested = nil
     -- Training can run: first, the volume that would speed it up, if it pays.
     -- (A setup in the middle of something that must not be broken off, the glass loop's round, says noBook.)
     if not idle and def.kind ~= "chore" and not choice.setup.noBook and readBooks(player, state, plan, entry, ctx, choice, at) then return true end

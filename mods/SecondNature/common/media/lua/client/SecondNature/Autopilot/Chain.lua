@@ -16,6 +16,7 @@ function Chain.riders(plan)
     local inPlan, kinds, ids = {}, {}, {}
     for _, entry in ipairs(plan.entries or {}) do inPlan[entry.id] = true end
     for kind, count in pairs(plan.made or {}) do if count > 0 then kinds[#kinds + 1] = kind end end
+    if #kinds == 0 then return {} end
     for id in pairs(CraftKit.perks) do ids[#ids + 1] = id end
     table.sort(kinds)
     table.sort(ids)

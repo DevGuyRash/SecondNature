@@ -513,4 +513,57 @@ test("riders are the crafting skills outside the plan that use what the plan act
     assert(ids(plan) == "knapping<carving", ids(plan))
 end)
 
+test("a cold craft plan reads recipes in slices ahead of unrelated indexing, once even with repeated menu queries", function()
+    local defs = {}
+    for i = 1, 80 do
+        defs[i] = {name = "Plank" .. i, perks = {Woodwork = 5}, inHand = true,
+            slots = {{types = {"Base.Log"}}}, outputs = {{type = "Base.Plank"}}}
+    end
+    local world = W.install(T, defs)
+    local clock, reads = 0, 0
+    getTimestampMs = function() return clock end
+    for _, recipe in ipairs(world.list) do
+        local name = recipe.getName
+        recipe.getName = function(self)
+            reads, clock = reads + 1, clock + 1
+            return name(self)
+        end
+    end
+    CraftKit.reset()
+    Work.add("index", function() clock = clock + 4; return false end)
+    assert(CraftKit.admit("Woodwork", nil, nil, true))
+    assert(reads <= 4, "Start read " .. reads .. " recipes")
+    assert(#Chain.riders({made = {}}) == 0)
+    for frame = 1, 25 do
+        local before = reads
+        CraftKit.admit("Woodwork")
+        CraftKit.loopsFor("Woodwork")
+        assert(reads == before, "asking ran the pending job")
+        Work.endFrame()
+        Work.tick(10, 4)
+        assert(reads - before <= 4, "more than a frame of reads")
+    end
+    assert(reads == 80 and not CraftKit.loopsPending(), "waiting behind indexing or rebuilding: " .. reads)
+    assert(Work.busy("index") and CraftKit.catalog().count == 80)
+    Work.cancel("index")
+    getTimestampMs = function() return 0 end
+    CraftKit.reset()
+end)
+
+test("a dense recipe row yields before its end and resumes every pair", function()
+    local rows = {rec("Split", {Carving = 1}, {{"A"}}, {{"B"}})}
+    for i = 1, 40 do rows[i + 1] = rec("Join" .. i, {}, {{"B"}}, {{"A"}}) end
+    local state, loops = {}, nil
+    local function step()
+        return CraftKit.cycles(rows, {state = state, pause = function() return true end})
+    end
+    assert(not step() and state.steps > 0 and state.steps < 40, "one step walked the whole row")
+    for i = 1, 500 do
+        loops = step()
+        if loops then break end
+    end
+    assert(loops and #loops == 40)
+    for i = 1, 40 do assert(find(loops, "Join" .. i .. "+Split")) end
+end)
+
 print("PASS " .. passes .. " craft kit cases")

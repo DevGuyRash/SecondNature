@@ -50,15 +50,14 @@ CraftKit.msPerTime = 33
 
 -- ------------------------------------------------------------------ the catalogue
 
-local catalog
+local catalog, building
 -- Every recipe the game has loaded, read once: {list, byName, count, variants (a mapped recipe once for each result), sources (the
 -- recipes, variants too, that make each kind)}.
-function CraftKit.catalog()
-    if catalog then return catalog end
+local function catalogBuilder()
     local built = {list = {}, byName = {}, takers = {}, makers = {}, variants = {}, sources = {}, count = 0}
     local all = Safe.read(function() return getScriptManager():getAllCraftRecipes() end)
-    for index = 0, all and all:size() - 1 or -1 do
-        local rec = Recipes.read(all:get(index))
+    local function read(index)
+        local rec = Recipes.read(all:get(index - 1))
         if rec then
             built.list[#built.list + 1] = rec
             built.byName[rec.name] = rec
@@ -90,7 +89,7 @@ function CraftKit.catalog()
             end
         end
     end
-    for _, rec in ipairs(built.list) do
+    local function variants(rec)
         for _, result in ipairs(rec.mapped and not rec.skip and rec.mapped.results or {}) do
             local variant = Recipes.variant(rec, result)
             if variant then
@@ -100,21 +99,19 @@ function CraftKit.catalog()
         end
     end
     -- The recipes that make each kind for sure: where a lead-in looks for what a loop is short of.
-    for _, group in ipairs({built.list, built.variants}) do
-        for _, rec in ipairs(group) do
-            if (rec.free or rec.station) and not rec.skip and not rec.vague then
-                for _, output in ipairs(rec.outputs) do
-                    if output.chance >= 1 then
-                        built.sources[output.type] = built.sources[output.type] or {}
-                        table.insert(built.sources[output.type], rec)
-                    end
+    local function sources(rec)
+        if (rec.free or rec.station) and not rec.skip and not rec.vague then
+            for _, output in ipairs(rec.outputs) do
+                if output.chance >= 1 then
+                    built.sources[output.type] = built.sources[output.type] or {}
+                    table.insert(built.sources[output.type], rec)
                 end
             end
         end
     end
     -- A recipe's products may be set down on the floor (Carry) when it can be done from the floor and no recipe that is not done from
     -- the floor uses them up and pays XP (a rider, such as Carving on planks, works from what is carried and would not find them).
-    for _, rec in ipairs(CraftKit.all(built)) do
+    local function setDown(rec)
         rec.setDown = rec.floor
         for _, output in ipairs(rec.outputs) do
             for _, taker in ipairs(built.takers[output.type] or {}) do
@@ -126,7 +123,7 @@ function CraftKit.catalog()
     end
     -- A drainable that holds no more uses than the reserve when full (a sandbag: 4) could never keep that reserve: such a slot is guarded
     -- by the last five bags instead, as whole items are. A charge a station fills is not (it is used to the end).
-    for _, rec in ipairs(CraftKit.all(built)) do
+    local function charges(rec)
         for _, slot in ipairs(rec.slots) do
             if slot.uses then
                 for _, kind in ipairs(slot.types) do
@@ -141,8 +138,43 @@ function CraftKit.catalog()
     end
     -- Every kind some recipe keeps as a tool.
     built.toolKinds = {}
-    for _, rec in ipairs(built.list) do for kind in pairs(rec.tools) do built.toolKinds[kind] = true end end
-    if built.count > 0 then catalog = built end
+    local function tools(rec)
+        for kind in pairs(rec.tools) do built.toolKinds[kind] = true end
+    end
+    -- Finish each index before its consumers run. No caller sees a partial catalogue.
+    local passes = {
+        {read, nil, all and all:size() or 0}, {variants, built.list},
+        {sources, built.list}, {sources, built.variants},
+        {setDown, built.list}, {setDown, built.variants},
+        {charges, built.list}, {charges, built.variants}, {tools, built.list},
+    }
+    local phase, index = 1, 1
+    return function()
+        local over = Work.slice(4)
+        while passes[phase] do
+            local pass = passes[phase]
+            while index <= (pass[3] or #pass[2]) do
+                pass[1](pass[2] and pass[2][index] or index)
+                index = index + 1
+                if over() then return nil end
+            end
+            phase, index = phase + 1, 1
+        end
+        return built
+    end
+end
+
+function CraftKit.catalog(sliced)
+    if catalog then return catalog end
+    building = building or catalogBuilder()
+    local built = building()
+    if not sliced then
+        while not built do built = building() end
+    end
+    if built then
+        building = nil
+        if built.count > 0 then catalog = built end
+    end
     return built
 end
 
@@ -155,7 +187,7 @@ function CraftKit.all(built)
 end
 
 local keepsakes = {}
-function CraftKit.reset() catalog, CraftKit.loopCache, CraftKit.available, keepsakes = nil, nil, {}, {}; CraftKit.dropLoopJob(); if CraftKit.forgetAdmit then CraftKit.forgetAdmit() end; if CraftKit.forgetChoice then CraftKit.forgetChoice() end end
+function CraftKit.reset() building = nil; catalog, CraftKit.loopCache, CraftKit.available, keepsakes = nil, nil, {}, {}; CraftKit.dropLoopJob(); if CraftKit.forgetAdmit then CraftKit.forgetAdmit() end; if CraftKit.forgetChoice then CraftKit.forgetChoice() end end
 CraftKit.available = {}
 
 -- ------------------------------------------------------------------ loops
@@ -340,39 +372,43 @@ function CraftKit.cycles(recs, options)
         return false
     end
     -- Two recipes that feed each other first, then rings of three (one that holds a loop already is skipped).
-    if st.phase == 1 then
+    -- A single recipe can have hundreds of neighbours. Resume inside that row, in
+    -- the same iteration order as the uninterrupted walk (including the budget cut).
+    while st.phase <= 2 and (st.phase == 1 or maxLen >= 3) do
         while st.first <= #recs do
             local first = st.first
-            for second in pairs(succ[first] or {}) do
-                st.steps = st.steps + 1
-                if second > first and succ[second] and succ[second][first] then evaluate({first, second}) end
+            if not st.out then
+                st.out = Tables.keys(succ[first] or {})
+                st.back = st.phase == 2 and Tables.keys(pred[first] or {}) or nil
+                st.second, st.third = 1, 1
             end
-            st.first = first + 1
-            if pause and pause() then return nil end
-        end
-        st.phase, st.first = 2, 1
-    end
-    while maxLen >= 3 and st.first <= #recs do
-        local first = st.first
-        local out, back = succ[first], pred[first]
-        if out and back then
-            for second in pairs(out) do
+            while st.second <= #st.out do
+                local second = st.out[st.second]
                 local onward = succ[second]
-                if second > first and onward then
-                    -- Walk the smaller side: what the second makes something of, or what feeds the first.
-                    for third in pairs(back) do
+                if st.phase == 1 then
+                    st.steps = st.steps + 1
+                    if second > first and onward and onward[first] then evaluate({first, second}) end
+                elseif second > first and onward then
+                    while st.third <= #st.back do
+                        local third = st.back[st.third]
+                        st.third = st.third + 1
                         st.steps = st.steps + 1
                         if st.steps > budget then break end
-                        if third > first and third ~= second and onward[third] then
+                        local ring = third > first and third ~= second and onward[third]
+                        if ring then
                             local indexes = {first, second, third}
                             if not inside(indexes) then evaluate(indexes) end
                         end
+                        if pause and (ring or st.third % 32 == 0) and pause() then return nil end
                     end
                 end
+                st.second, st.third = st.second + 1, 1
+                if pause and st.second <= #st.out and pause() then return nil end
             end
+            st.first, st.out, st.back = first + 1, nil, nil
+            if pause and pause() then return nil end
         end
-        st.first = first + 1
-        if pause and pause() then return nil end
+        st.phase, st.first = st.phase + 1, 1
     end
     -- In the same slices as the search (Core/Lang/Sort): the game's table.sort runs out of stack on a long list already in order.
     st.sorting = st.sorting or Sort.job(found, function(a, b) return a.key < b.key end)
@@ -397,11 +433,13 @@ function CraftKit.dropLoopJob() loopState = nil; Work.cancel(LOOP_JOB) end
 local function startLoops()
     local st = {}
     loopState = st
-    Work.add(LOOP_JOB, function()
+    Work.soon(LOOP_JOB, function()
         if loopState ~= st then return true end
         if not st.usable then
+            local kit = CraftKit.catalog(true)
+            if not kit then return false end
             local usable = {}
-            for _, rec in ipairs(CraftKit.all(CraftKit.catalog())) do
+            for _, rec in ipairs(CraftKit.all(kit)) do
                 if (rec.free or rec.station) and not rec.skip and not rec.vague and #rec.outputs > 0 then usable[#usable + 1] = rec end
             end
             st.usable = usable
@@ -1465,7 +1503,14 @@ end
 -- the stations each time, from Stations' short-lived look.
 local admitted = {}
 function CraftKit.forgetAdmit() admitted = {} end
-function CraftKit.admit(perk, options, player)
+function CraftKit.admit(perk, options, player, fresh)
+    -- A cold Start can queue the plan. Its choose and need gates wait for the same job.
+    -- Menu queries must not finish the catalogue on the input frame.
+    if not catalog and (building or not CraftKit.catalog(true)) then
+        CraftKit.loops()
+        if fresh and not (options and options.loopsOnly) then return true end
+        return false, CraftKit.LOOKING
+    end
     local key = perk .. ((options and options.loopsOnly) and ":loops" or "")
     local row = admitted[key]
     if not row then
@@ -1814,7 +1859,7 @@ function CraftKit.entry(spec)
         -- It walks to a work surface or a station in the circle: the Controller does not take that for the player. A station skill
         -- (spec.stations) may work at a forge outdoors, so the safety ladder takes it for outdoor work; the others keep still.
         exposure = spec.stations and "outdoor" or "still", unattended = true, restful = true, walks = true, summary = spec.summary,
-        admit = function(player) return CraftKit.admit(spec.perk, {loopsOnly = spec.loopsOnly}, player) end,
+        admit = function(player, fresh) return CraftKit.admit(spec.perk, {loopsOnly = spec.loopsOnly}, player, fresh) end,
         need = function(ctx)
             local want, why, limit = CraftKit.need(ctx, spec.perk, {loopsOnly = spec.loopsOnly})
             return want, why, limit

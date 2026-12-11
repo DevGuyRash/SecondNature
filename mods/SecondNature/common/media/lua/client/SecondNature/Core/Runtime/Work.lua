@@ -3,6 +3,7 @@
 --   Work.now(key, step, done, failed)           something the player is waiting for; it runs its first slice at once, and
 --                                               a new job with the same key replaces an unfinished one
 --   Work.add(name, step, done, failed, onCancel) background; `onCancel` lets go of what the job holds open (a file)
+--   Work.soon(name, step, done, failed)         ahead of background indexing, still within the background budget
 --   Work.routine(name, step, done, failed)      background like add, but its end is not logged; the caller adds it again
 --                                               when it wants it to come round (`done` or its own timer)
 --   Work.cancel(key) / Work.cancelLike(prefix) / Work.busy([key])
@@ -47,6 +48,15 @@ end
 
 function Work.add(name, step, done, failed, onCancel)
     Work.queue[#Work.queue + 1] = job(name, step, done, failed, onCancel)
+end
+
+function Work.soon(name, step, done, failed)
+    -- A step can enqueue work. Leave its own slot in place until run has settled it.
+    local at = 1
+    for _, active in ipairs(running) do
+        if Work.queue[1] == active then at = 2 end
+    end
+    table.insert(Work.queue, at, job(name, step, done, failed))
 end
 
 function Work.routine(name, step, done, failed)

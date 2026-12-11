@@ -397,6 +397,67 @@ test("a member whose place the same file brings is that place, and goes in a pla
     same(collectionOf(Places.exportRows(false)).members, { { key = "saved:2", kind = "saved", id = 2, title = "Depot", x = 300, y = 400 } })
     end)
 
+local function garagePlan()
+    return Places.importPlan({ head(),
+        { t = "place", id = 17, name = "Garage", x = 51, y = 60, z = 0 },
+        { t = "collection", name = "Trip", total = 1, members = {
+            { key = "saved:17", kind = "saved", id = 17, title = "Garage", x = 51, y = 60 }
+        } } })
+end
+
+test("an exact place wins over adjacent names whichever was saved first", function()
+    for _, first in ipairs({ 50, 51 }) do
+        openWorld("One")
+        local a = Places.add("Garage", first, 60, 0)
+        local b = Places.add("Garage", 101 - first, 60, 0)
+        local exact = first == 51 and a or b
+        assert(Places.importApply(garagePlan()))
+        Places.load()
+        eq(#Places.list, 2)
+        local m = Places.collections[1].members[1]
+        eq(m.id, exact.id) eq(m.x, 51) eq(m.key, "saved:" .. exact.id)
+    end
+end)
+
+local function detachedGarage(plan, count)
+    assert(Places.importApply(plan))
+    Places.load()
+    eq(#Places.list, count)
+    local m = Places.collections[1].members[1]
+    eq(m.id, nil) eq(m.key, "saved:elsewhere:17:Garage@51,60")
+    eq(m.title, "Garage") eq(m.x, 51) eq(m.y, 60)
+    eq(#collectionOf(Places.exportRows(false)).members, 0)
+end
+
+test("two nearby matches or two exact ones leave the member as a snapshot", function()
+    for _, pair in ipairs({ { 50, 52 }, { 52, 50 }, { 51, 51 } }) do
+        openWorld("One")
+        Places.add("Garage", pair[1], 60, 0)
+        Places.add("Garage", pair[2], 60, 0)
+        detachedGarage(garagePlan(), 2)
+    end
+end)
+
+test("a deleted preview match does not redirect to a neighbor or its replacement", function()
+    for _, replace in ipairs({ false, true }) do
+        openWorld("One")
+        local picked = Places.add("Garage", 51, 60, 0)
+        Places.add("Garage", 50, 60, 0)
+        local plan = garagePlan()
+        assert(Places.remove(picked))
+        if replace then Places.add("Garage", 51, 60, 0) end
+        detachedGarage(plan, replace and 2 or 1)
+    end
+end)
+
+test("a second nearby match appearing after preview cannot silently pick the first", function()
+    openWorld("One")
+    Places.add("Garage", 50, 60, 0)
+    local plan = garagePlan()
+    Places.add("Garage", 52, 60, 0)
+    detachedGarage(plan, 2)
+end)
+
 test("two ids in one file can both match the same nearby place here", function()
     openWorld("One")
     local here = Places.add("Garage", 50, 60, 0)

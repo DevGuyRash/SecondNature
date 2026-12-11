@@ -397,6 +397,57 @@ test("a member whose place the same file brings is that place, and goes in a pla
     same(collectionOf(Places.exportRows(false)).members, { { key = "saved:2", kind = "saved", id = 2, title = "Depot", x = 300, y = 400 } })
     end)
 
+test("two ids in one file can both match the same nearby place here", function()
+    openWorld("One")
+    local here = Places.add("Garage", 50, 60, 0)
+    local plan = Places.importPlan({ head(),
+        { t = "place", id = 17, name = "Garage", x = 49, y = 60, z = 0 },
+        { t = "place", id = 23, name = "Garage", x = 51, y = 60, z = 0 },
+        { t = "collection", name = "Trip", total = 2, members = {
+            { key = "saved:17", kind = "saved", id = 17, title = "Garage", x = 49, y = 60 },
+            { key = "saved:23", kind = "saved", id = 23, title = "Garage", x = 51, y = 60 }
+        } } })
+    eq(plan.already, 2)
+    assert(Places.importApply(plan))
+    Places.load()
+    eq(#Places.list, 1)
+    local members = Places.collections[1].members
+    eq(#members, 2)
+    for _, m in ipairs(members) do eq(m.id, here.id) eq(m.x, 50) eq(m.y, 60) end
+end)
+
+test("an ambiguous file id on two floors cannot choose a floor for a member", function()
+    openWorld("One")
+    local plan = Places.importPlan({ head(),
+        { t = "place", id = 17, name = "Garage", x = 50, y = 60, z = 0 },
+        { t = "place", id = 17, name = "Garage", x = 50, y = 60, z = 1 },
+        { t = "collection", name = "Trip", total = 1, members = {
+            { key = "saved:17", kind = "saved", id = 17, title = "Garage", x = 50, y = 60 }
+        } } })
+    assert(Places.importApply(plan))
+    Places.load()
+    eq(#Places.list, 2)
+    eq(Places.collections[1].members[1].id, nil)
+end)
+
+test("a full export preserves a foreign snapshot even if a place in the same file shares its id", function()
+    openWorld("Old")
+    local shed = Places.add("Shed", 10, 10, 0)
+    Places.saveCollection("Trip", {
+        { key = "saved:" .. shed.id, kind = "saved", id = shed.id, title = "Shed", x = 10, y = 10 },
+        { key = "saved:" .. shed.id, kind = "saved", id = shed.id, title = "Cabin", x = 450, y = 470 }
+    }, nil, 2)
+    Places.load()
+    local plan = throughAFile(Places.exportRows(true))
+    assert(Places.importApply(plan))
+    Places.load()
+    local members = Places.collections[1].members
+    eq(#members, 2)
+    eq(members[1].title, "Shed") eq(members[1].id, Places.list[1].id)
+    eq(members[2].title, "Cabin") eq(members[2].x, 450) eq(members[2].y, 470) eq(members[2].id, nil)
+    eq(#collectionOf(Places.exportRows(false)).members, 1)
+end)
+
 test("a rename whose collections write was lost before a crash keeps the member in a plain export, as the place is now", function()
     openWorld("One")
     local shed = Places.add("Shed", 10, 10, 0)

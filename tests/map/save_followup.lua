@@ -190,6 +190,34 @@ test("a plain file is read a hundred lines a step, and a file too long, cut shor
     eq(#rows, 1) eq(why, nil) eq(bad, 1)
 end)
 
+test("a dismissed preview cannot lend a current place to a later collection-only file", function()
+    wipe() Places.load() Game.loaded = true
+    Places.add("Garage", 50, 60, 0)
+    local restore = ticking()
+    local function preview(row)
+        game.files["SecondNature/map/import.txt"] = '{"t":"secondnature.map","format":1}\n' .. row .. '\n#end'
+        local asked, ask = nil, Kit.confirm
+        Kit.confirm = function(spec) asked = spec end
+        Game.importPlaces()
+        for i = 1, 1000 do if asked then break end Work.tick(10, 4) end
+        Kit.confirm = ask
+        return assert(asked, "no preview")
+    end
+    -- The first file's #17 is already here; decline it. Only the second file is accepted.
+    preview('{"t":"place","id":17,"name":"Garage","x":50,"y":60,"z":0}')
+    local before = Places.exportRows(false)
+    local second = preview('{"t":"collection","name":"Theirs","total":1,"members":[{"kind":"saved","key":"saved:17","id":17,"title":"Cabin","x":450,"y":470}]}')
+    second.yes()
+    for i = 1, 1000 do if not Work.busy("map.importApply") then break end Work.tick(10, 4) end
+    restore() Game.loaded = false
+    eq(Work.busy("map.importApply"), false)
+    Places.load()
+    eq(#Places.list, 1)
+    local m = Places.collections[1].members[1]
+    eq(m.title, "Cabin") eq(m.x, 450) eq(m.y, 470) eq(m.id, nil)
+    eq(before[2].from, nil, "a preview leaves no file id on the place we export")
+end)
+
 test("an import of 10,000 rows takes many frames to read, plan and write, and is put in place once, at the end", function()
     wipe() Places.load() Game.loaded = true
     Places.add("Mine", 1, 1, 0)

@@ -279,6 +279,62 @@ test("an import's plan and its writing are many steps of a hundred rows, and the
     eq(aout.ok, true) eq(#Places.list, 10001)
 end)
 
+-- Empty, longer than two full steps, and short: the member cursor restarts for every collection.
+local function collectionPlan()
+    local rows, members = { { t = "secondnature.map", format = 1 } }, {}
+    for i = 1, 201 do
+        local id, x = 10000 + i, i * 3
+        rows[#rows + 1] = { t = "place", id = id, name = "Depot", x = x, y = 10, z = 0 }
+        members[i] = { key = "saved:" .. id, kind = "saved", id = id, title = "Depot", x = x, y = 10 }
+    end
+    rows[#rows + 1] = { t = "collection", name = "A", members = {} }
+    rows[#rows + 1] = { t = "collection", name = "B", members = members }
+    rows[#rows + 1] = { t = "collection", name = "C", members = { members[201] } }
+    return Places.importPlan(rows)
+end
+
+test("one long collection yields even on a stopped clock; all collections appear once at the end", function()
+    wipe() Places.load()
+    local plan = collectionPlan()
+    local step, result = Places.importApplyJob(plan)
+    local members, done = plan.collections[2].members, 0
+    for _ = 1, 10000 do
+        if step() then break end
+        eq(#Places.list, 0) eq(#Places.collections, 0)
+        local before = done
+        while done < 201 and members[done + 1].id == done + 1 do done = done + 1 end
+        assert(done - before <= 100, "members in one step: " .. (done - before))
+    end
+    eq(result.ok, true) eq(done, 201)
+    eq(#Places.collections, 3)
+    Places.load()
+    eq(#Places.collections, 3) eq(#Places.collections[1].members, 0)
+    eq(#Places.collections[2].members, 201)
+    for i, m in ipairs(Places.collections[2].members) do eq(m.id, i) eq(m.x, i * 3) end
+    eq(#Places.collections[3].members, 1) eq(Places.collections[3].members[1].id, 201)
+end)
+
+test("a clock-limited member step can be cancelled before writing or publishing anything", function()
+    wipe() Places.load()
+    Places.add("Home", 1, 1, 0)
+    local plan, opens = collectionPlan(), game.opens
+    local members = plan.collections[2].members
+    local step, result = Places.importApplyJob(plan)
+    local restore = ticking()
+    Work.now("map.importApply", step)
+    for _ = 1, 1000 do
+        if members[1].id ~= 10001 then break end
+        Work.tick(0, 0)
+    end
+    Work.cancel("map.importApply")
+    restore()
+    eq(members[1].id, 2) eq(members[9].id, 10009, "yield by the first clock check")
+    eq(Work.busy("map.importApply"), false) eq(result.ok, false) eq(game.opens, opens)
+    eq(#Places.list, 1) eq(#Places.collections, 0) eq(Places.nextId, 2)
+    Places.load()
+    eq(#Places.list, 1) eq(Places.list[1].name, "Home") eq(#Places.collections, 0) eq(Places.nextId, 2)
+end)
+
 test("a source is forgotten by a job: its kept copy emptied in steps, the answer told when it ends", function()
     wipe() Game.loaded = true
     Files.save("pack-x", { { t = "kept", n = 1 } })

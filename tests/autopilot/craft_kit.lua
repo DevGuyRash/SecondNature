@@ -554,8 +554,8 @@ test("a cold craft plan reads recipes in slices ahead of unrelated indexing, onc
 end)
 
 test("a dense recipe row yields before its end and resumes every pair", function()
-    local rows = {rec("Split", {Carving = 1}, {{"A"}}, {{"B"}})}
-    for i = 1, 40 do rows[i + 1] = rec("Join" .. i, {}, {{"B"}}, {{"A"}}) end
+    local rows = {rec("Split", {Carving = 1}, {{"A"}}, {{"B"}}, 100)}
+    for i = 1, 40 do rows[i + 1] = rec("Join" .. i, {}, {{"B"}}, {{"A"}}, 100) end
     local state, loops = {}, nil
     local function step()
         return CraftKit.cycles(rows, {state = state, pause = function() return true end})

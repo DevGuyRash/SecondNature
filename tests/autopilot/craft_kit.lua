@@ -530,18 +530,21 @@ test("a cold craft plan reads recipes in slices ahead of unrelated indexing, onc
         end
     end
     CraftKit.reset()
-    Work.add("index", function() clock = clock + 4; return false end)
-    assert(CraftKit.admit("Woodwork", nil, nil, true))
+    local indexed = 0
+    Work.add("index", function() indexed = indexed + 1; clock = clock + 4; return false end)
+    assert(CraftKit.admit("Woodwork"))
     assert(reads <= 4, "Start read " .. reads .. " recipes")
     assert(#Chain.riders({made = {}}) == 0)
     for frame = 1, 25 do
         local before = reads
-        CraftKit.admit("Woodwork")
+        assert(CraftKit.admit("Woodwork"), "a pending catalogue disabled a menu or saved plan")
+        Chain.riders({made = {["Base.Log"] = 1}})
         CraftKit.loopsFor("Woodwork")
         assert(reads == before, "asking ran the pending job")
         Work.endFrame()
         Work.tick(10, 4)
         assert(reads - before <= 4, "more than a frame of reads")
+        assert(indexed == frame, "the waiting plan starved background work")
     end
     assert(reads == 80 and not CraftKit.loopsPending(), "waiting behind indexing or rebuilding: " .. reads)
     assert(Work.busy("index") and CraftKit.catalog().count == 80)

@@ -399,7 +399,7 @@ function CraftKit.cycles(recs, options)
                             local indexes = {first, second, third}
                             if not inside(indexes) then evaluate(indexes) end
                         end
-                        if pause and (ring or st.third % 32 == 0) and pause() then return nil end
+                        if pause and (ring or st.third % 32 == 0) and pause(ring) then return nil end
                     end
                 end
                 st.second, st.third = st.second + 1, 1
@@ -446,7 +446,11 @@ local function startLoops()
             return false
         end
         local calls = 0
-        local done = CraftKit.cycles(st.usable, {state = st, pause = function() calls = calls + 1; return calls >= LOOP_STEP_UNITS end})
+        -- A ring can try six cubed repeat counts. Check the scheduler deadline after each one.
+        local done = CraftKit.cycles(st.usable, {state = st, pause = function(ring)
+            calls = calls + 1
+            return ring or calls >= LOOP_STEP_UNITS
+        end})
         if not done then return false end
         CraftKit.loopCache, loopState = done, nil
         return true
@@ -1503,14 +1507,20 @@ end
 -- the stations each time, from Stations' short-lived look.
 local admitted = {}
 function CraftKit.forgetAdmit() admitted = {} end
-function CraftKit.admit(perk, options, player, fresh)
-    -- A cold Start can queue the plan. Its choose and need gates wait for the same job.
-    -- Menu queries must not finish the catalogue on the input frame.
-    if not catalog and (building or not CraftKit.catalog(true)) then
-        CraftKit.loops()
-        if fresh and not (options and options.loopsOnly) then return true end
-        return false, CraftKit.LOOKING
+-- UI, resume and chained training share the first slice. Only the job advances a pending build.
+function CraftKit.readyCatalog()
+    if catalog then return catalog end
+    if not building then
+        local kit = CraftKit.catalog(true)
+        if kit then return kit end
     end
+    CraftKit.loops()
+    return nil
+end
+
+function CraftKit.admit(perk, options, player)
+    -- A plan can wait for its methods. Refusing here disables a static menu or backs off a saved plan.
+    if not CraftKit.readyCatalog() then return true end
     local key = perk .. ((options and options.loopsOnly) and ":loops" or "")
     local row = admitted[key]
     if not row then
@@ -1859,7 +1869,7 @@ function CraftKit.entry(spec)
         -- It walks to a work surface or a station in the circle: the Controller does not take that for the player. A station skill
         -- (spec.stations) may work at a forge outdoors, so the safety ladder takes it for outdoor work; the others keep still.
         exposure = spec.stations and "outdoor" or "still", unattended = true, restful = true, walks = true, summary = spec.summary,
-        admit = function(player, fresh) return CraftKit.admit(spec.perk, {loopsOnly = spec.loopsOnly}, player, fresh) end,
+        admit = function(player) return CraftKit.admit(spec.perk, {loopsOnly = spec.loopsOnly}, player) end,
         need = function(ctx)
             local want, why, limit = CraftKit.need(ctx, spec.perk, {loopsOnly = spec.loopsOnly})
             return want, why, limit

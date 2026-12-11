@@ -3,7 +3,7 @@
 --   Work.now(key, step, done, failed)           something the player is waiting for; it runs its first slice at once, and
 --                                               a new job with the same key replaces an unfinished one
 --   Work.add(name, step, done, failed, onCancel) background; `onCancel` lets go of what the job holds open (a file)
---   Work.soon(name, step, done, failed)         ahead of background indexing, still within the background budget
+--   Work.soon(name, step, done, failed)         waiting plans share the front budget with background indexing
 --   Work.routine(name, step, done, failed)      background like add, but its end is not logged; the caller adds it again
 --                                               when it wants it to come round (`done` or its own timer)
 --   Work.cancel(key) / Work.cancelLike(prefix) / Work.busy([key])
@@ -18,6 +18,7 @@ local Log = require "SecondNature/Core/Runtime/Log"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 
 local Work = { queue = {}, front = {} }
+local waiting = {}
 
 local log
 local function logger()
@@ -51,12 +52,7 @@ function Work.add(name, step, done, failed, onCancel)
 end
 
 function Work.soon(name, step, done, failed)
-    -- A step can enqueue work. Leave its own slot in place until run has settled it.
-    local at = 1
-    for _, active in ipairs(running) do
-        if Work.queue[1] == active then at = 2 end
-    end
-    table.insert(Work.queue, at, job(name, step, done, failed))
+    waiting[#waiting + 1] = job(name, step, done, failed)
 end
 
 function Work.routine(name, step, done, failed)
@@ -70,7 +66,7 @@ end
 local function cancelWhere(match)
     for i = 1, #running do if match(running[i].name) then running[i].cancelled = true end end
     local gone = {}
-    for _, list in ipairs({ Work.front, Work.queue }) do
+    for _, list in ipairs({ Work.front, waiting, Work.queue }) do
         for i = #list, 1, -1 do
             if match(list[i].name) then
                 list[i].cancelled = true
@@ -93,8 +89,9 @@ function Work.cancelLike(prefix)
 end
 
 function Work.busy(name)
-    for i = 1, #Work.front do if not name or Work.front[i].name == name then return true end end
-    for i = 1, #Work.queue do if not name or Work.queue[i].name == name then return true end end
+    for _, list in ipairs({ Work.front, waiting, Work.queue }) do
+        for i = 1, #list do if not name or list[i].name == name then return true end end
+    end
     return false
 end
 
@@ -185,6 +182,12 @@ function Work.tick(frontMs, backMs)
     ended = false
     if Work.front[1] then
         counted(Work.front, math.max(0, frontMs - used), true)
+    elseif waiting[1] then
+        -- Reserve a background slice for saves and indexing. Charge both to the same frame.
+        counted(waiting, math.max(0, math.min(backMs, frontMs - backMs) - used), false)
+        if Work.queue[1] and used < frontMs then
+            counted(Work.queue, math.min(backMs, frontMs - used), false)
+        end
     elseif Work.queue[1] then
         counted(Work.queue, math.max(0, backMs - used), false)
     end

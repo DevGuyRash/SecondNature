@@ -20,7 +20,9 @@ function Chain.riders(plan)
     for id in pairs(CraftKit.perks) do ids[#ids + 1] = id end
     table.sort(kinds)
     table.sort(ids)
-    local takers = CraftKit.catalog().takers
+    local kit = CraftKit.readyCatalog()
+    if not kit then return {} end
+    local takers = kit.takers
     local found, seen = {}, {}
     for _, kind in ipairs(kinds) do
         for _, rec in ipairs(takers[kind] or {}) do

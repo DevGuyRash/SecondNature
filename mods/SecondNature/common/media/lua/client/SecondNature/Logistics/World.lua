@@ -1222,7 +1222,7 @@ function World:smartLootSources(container, allContainers)
             return nil, "The displayed loot container is no longer accessible"
         end
         if self.recovery and self.recovery:isReservedContainer(container) then
-            return nil, "Recover staged personal gear before looting this container"
+            return nil, "Recovery pending. Check your gear before looting this container"
         end
         return {container}
     end

@@ -2324,8 +2324,8 @@ function Controller.scoutRelief(state,kind,partial)
     end
 end
 
-local function arrivedHome(player,state,trip,now)
-    Controller.scoutTrace(player,state,trip,"home","original-training-tile-reached")
+local function arrivedHome(player,state,trip,now,reason)
+    Controller.scoutTrace(player,state,trip,"home",reason)
     -- Back in from outside: did anything follow? (Recovery.followed pauses outdoor trips, warns and
     -- shelters or holds.)
     if trip.outdoor then
@@ -2744,7 +2744,7 @@ local function returnToOrigin(player, state, now)
     -- (A car opened in the survivor's own garage is shut again too, though nothing went outside.)
     if (trip.outdoor or trip.opened) and not trip.legFailed and not trip.homeFailures and Controller.doorStep(player,state,trip,now) then return true end
     if atOrigin(here, trip.origin) then
-        arrivedHome(player,state,trip,now)
+        arrivedHome(player,state,trip,now,"already-at-original-training-tile")
         return false
     end
     if trip.homeRetrySince then
@@ -6217,7 +6217,7 @@ function Controller.update(player)
             if trip.doorLeg and not failedPath then
                 Controller.doorArrived(player,state,trip,now)
             elseif atOrigin(player:getSquare(), trip.origin) then
-                arrivedHome(player,state,trip,now)
+                arrivedHome(player,state,trip,now,"original-training-tile-reached")
             elseif failedPath and (trip.homeRetrySince or trip.legFailed) then
                 trip.stage = "resume-home"
                 -- Wait below after loan settlement, even if stock has already

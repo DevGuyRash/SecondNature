@@ -424,6 +424,25 @@ check("unknown on-eat effects are not used as food; ordinary and verified wild f
     assert(not C.consume(player,mystery,"food"))
 end)
 
+check("a missing or throwing live food age getter is a local refusal", function()
+    player.values.hunger=.2
+    local missing=item({kind="Food",hunger=-.2,container=inventory})
+    missing.getAge=nil
+    local throwing=item({kind="Food",hunger=-.2,container=inventory})
+    function throwing:getOffAgeMax() error("unavailable stock age threshold") end
+    local function verdict(candidate)
+        local ok, description = pcall(C.inspect, player, candidate)
+        if not ok then return "threw" end
+        if description.food or description.water or C.consume(player,candidate,"food") then return "accepted" end
+        return "refused"
+    end
+    local a,b=verdict(missing),verdict(throwing)
+    assert(a=="refused" and b=="refused", "food age must fail locally: missing="..a.." throwing="..b)
+    assert(#events==0)
+    local edible=item({kind="Food",hunger=-.2,age=6.99,rotsAt=7,container=inventory})
+    assert(C.consume(player,edible,"food") and #events==1 and events[1].kind=="eat" and events[1].item==edible)
+end)
+
 check("native opening obeys nearby scope and exposes exact tool origins", function()
     local opener = item({fullType = "Base.TinOpener", container = nearby})
     nearby.items = {opener}

@@ -151,4 +151,33 @@ local anchor = Dispenser.capture(player, { object })
 assert(#Dispenser.destinations(player, Game.world, anchor) == 0, 'a full bottle offers nothing')
 assert(Dispenser.capture(player, { object, Game.dispenser(Game.square(9, 10), 1) }) == nil, 'two dispensers are not one choice')
 assert(Dispenser.capture(player, {}) == nil)
+
+-- Read the actual rows built for a world right-click through the game's menu double.
+local S = loadTest and loadTest("core/support.lua") or dofile("tests/core/support.lua")
+S.load("core/ui/doubles.lua")
+local DispenserMenu = require 'SecondNature/Logistics/DispenserMenu'
+local function menuFor(amount, unknownName)
+    player = Game.reset(false)
+    local stand = Game.dispenser(Game.square(11, 10), amount)
+    if unknownName then
+        stand.fluid.getPrimaryFluid = function() return nil end
+        stand.fluid.getUiName = function() return nil end
+    end
+    if amount == nil then give(Game.bottle(3)) end
+    bucket(4)
+    local parent = ISContextMenu.get(0, 1, 1)
+    assert(DispenserMenu.add({ playerIndex = 0, objects = { stand }, app = { world = Game.world }, parent = parent,
+        menuContext = { module = "logistics", playerIndex = 0 } }))
+    return parent
+end
+local function tip(menu) return menu.options[1].toolTip.description end
+local function child(menu) return menu:getSubMenu(menu.options[1].subOption) end
+local unknown = tip(menuFor(6, true))
+assert(unknown:find('6 / 18.9 L', 1, true) and unknown:find('Unknown liquid', 1, true), unknown)
+local mounted = menuFor(6)
+assert(tip(mounted):find('Water', 1, true))
+assert(tip(child(mounted)):find('same bottle again', 1, true))
+assert(tip(menuFor(0)):find('Empty', 1, true))
+local donor = tip(child(child(menuFor(nil))))
+assert(donor:find('carried bottle', 1, true) and not donor:find('again', 1, true), donor)
 print('dispenser tests passed')

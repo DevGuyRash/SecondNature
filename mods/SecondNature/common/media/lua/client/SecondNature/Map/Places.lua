@@ -634,7 +634,7 @@ function Places.importPlanJob(rows, unreadable)
     local out = { plan = plan }
     if type(rows[1]) ~= "table" or rows[1].t ~= "secondnature.map" then plan.notOurs = true return function() return true end, out end
     if rows[1].format ~= 1 then plan.newer = true return function() return true end, out end
-    local byName, routes, collections = nil, {}, {}
+    local byName, byOld, routes, collections = nil, {}, {}, {}
     local i = 2
     return function()
         if not byName then
@@ -659,15 +659,20 @@ function Places.importPlanJob(rows, unreadable)
                 else
                     local here = nil
                     for _, q in ipairs(byName[p.name] or {}) do if samePlace(p, q) then here = q break end end
+                    -- A preview owns the ids in its file, never the live places. Several ids can point to one local
+                    -- match, but a single id on different places is ambiguous (a collection member has no floor).
+                    if old then
+                        local prior = byOld[old]
+                        if prior == nil then byOld[old] = { source = p, place = here or p }
+                        elseif prior and prior.place ~= (here or p) then byOld[old] = false end
+                    end
                     if here then
                         plan.already = plan.already + 1
-                        p = here
                     else
                         plan.places[#plan.places + 1] = p
                         byName[p.name] = byName[p.name] or {}
                         table.insert(byName[p.name], p)
                     end
-                    p.from = old
                 end
             elseif t == "route" then
                 local r = type(row.name) == "string" and row.name ~= "" and type(row.stops) == "table" and #row.stops <= 101 and Places.aRoute(row)
@@ -699,8 +704,7 @@ function Places.importPlanJob(rows, unreadable)
             if over() then break end
         end
         if i <= #rows then return false end
-        plan.byOld = {}
-        for _, list in pairs(byName) do for _, p in ipairs(list) do if p.from then plan.byOld[p.from] = p end end end
+        plan.byOld = byOld
         return true
     end, out
 end
@@ -731,7 +735,11 @@ function Places.importApplyJob(plan)
     end
     local function go(name) phase, i = name, 1 end
     local function member(m)
-        local p = m.kind == "saved" and plan.byOld[m.id]
+        -- A full export can also carry another world's snapshot with the same id. Match the file's name and
+        -- position before redirecting to the place here (which may be a tile away).
+        local match = m.kind == "saved" and plan.byOld[m.id]
+        local source = match and match.source
+        local p = source and sameAs(m, source.name, source.x, source.y) and match.place
         if p then m.id, m.key, m.title, m.x, m.y = p.id, "saved:" .. tostring(p.id), p.name, p.x, p.y
         -- A saved place the file did not bring is another world's: its id names no place here, and is not kept as if it did;
         -- nor its key, which a pick of the place here with that id has (Picked.entry: kind and id). Its id, name and position
@@ -774,14 +782,12 @@ function Places.importApplyJob(plan)
             if each(plan.routes, function(r)
                 r.rid, r.trip, r.from = Random.uid(), nil, nil
                 routes[#routes + 1] = r
-            end, over) then go("clear") end
-        elseif phase == "clear" then
-            if each(list, function(p) p.from = nil end, over) then
-                Sort.sortBy(routes, function(r) return string.lower(r.name) end)
-                Sort.sortBy(collections, function(r) return string.lower(r.name) end)
-                files = { { "ids", { { next = nextId } } }, { "places", list }, { "routes", routes }, { "collections", collections } }
-                go("write")
-            end
+            end, over) then go("sort") end
+        elseif phase == "sort" then
+            Sort.sortBy(routes, function(r) return string.lower(r.name) end)
+            Sort.sortBy(collections, function(r) return string.lower(r.name) end)
+            files = { { "ids", { { next = nextId } } }, { "places", list }, { "routes", routes }, { "collections", collections } }
+            go("write")
         elseif phase == "write" then
             local file = files[f]
             if not file then

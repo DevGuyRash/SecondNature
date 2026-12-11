@@ -64,9 +64,11 @@ Map's data belongs to the world, never to a survivor: no file holds a character 
 
 Shared by every world: `Zomboid/Lua/SecondNature/shared/map/profiles` (settings profiles; at most 50). The trip strip's place on the screen is the core HUD's file `Zomboid/Lua/SecondNature/hud/<player number>`.
 
-Files the player moves around are plain text in `Zomboid/Lua/SecondNature/map/`: `export-<time>.txt` (saved places, routes and collections; a new file each time, never over one), `profiles-<time>[-n].txt`, and `import.txt` and `import-profiles.txt` to read one back (it must end with `#end`; at most 20,000 characters a line and 10,000 rows, profiles 150). The log is the core's, in `Zomboid/Lua/SecondNature/log/map/`. Snapshot packs of other mods are read only from `media/secondnature/pack.txt`.
+Files the player moves around are plain text in `Zomboid/Lua/SecondNature/map/`: `export-<time>.txt` (saved places, routes and collections; a new file each time, never over one), `profiles-<time>[-n].txt`, and `import.txt` and `import-profiles.txt` to read one back. A map import can have up to 20,000 rows, a profiles import 150, including the header but not the required final `#end`. Each encoded line has a length limit of 20,000, excluding the newline. The log is the core's, in `Zomboid/Lua/SecondNature/log/map/`. Snapshot packs of other mods are read only from `media/secondnature/pack.txt`.
 
 **Everything** exports use map format 2 with `preserveTiles: true`. Two places with the same name stay separate on different tiles or floors, including an unknown floor versus ground level. An exact match keeps the local place and its note. New places get local ids, and collections follow those ids. Older readers refuse this format rather than merge the places. **Names and positions only** still writes format 1. Format 1 imports (including old Everything files) still match names within one tile and treat an unknown floor as ground.
+
+Each collection is one row. **Everything** checks the size limits before writing a file. If a format 2 import has any unreadable or invalid rows, nothing is imported. Format 1 still offers to import the valid rows.
 
 Map keeps no data on the server, sends no client commands and sets no mod data.
 

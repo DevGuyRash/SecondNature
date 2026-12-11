@@ -2,7 +2,8 @@
 -- The rows' functions are the core's (`Files.loadJob`, `saveJob`, `load`, `save`, `rowsJob`, `exists`, `refused`, `path`,
 -- `ready`: see Core/Data/Rows); the plain files, `Zomboid/Lua/SecondNature/map/<name>` (exports and imports), are not the
 -- module's own data: one copy, written once, ending with `#end`, through the game's file API directly:
---   Files.writeFile(name, rows)        a NEW file only, never over one there, read back and compared: whether it was written
+--   Files.writeFile(name, rows, most)  a NEW file only, never over one there, read back and compared: whether it was written.
+--                                      With a row limit, refuse "too long" before writing if the reader would drop a long line or reject the file.
 --   Files.readFileJob(name, most)      step, out: `out.rows`, or `out.why` ("missing", "too long", "cut short"), and `out.bad`,
 --                                      the count of lines that were not rows, in steps; a file is whole only when it ends with `#end`
 --   Files.readFile(name, most)         the same run to its end now: rows, or nil and why, and the count of bad lines
@@ -116,11 +117,17 @@ function Files.readFile(name, most)
     return out.rows, out.why, out.bad
 end
 
-function Files.writeFile(name, rows)
+function Files.writeFile(name, rows, most)
+    if most and #rows > most then return false, "too long" end
     local path = plainPath(name)
     if readLines(path, 0) then return false end
     local lines = {}
-    for i, row in ipairs(rows) do lines[i] = Json.encode(row) end
+    for i, row in ipairs(rows) do
+        local line = Json.encode(row)
+        -- As readLine sees it: after escaping, without the newline.
+        if most and #line > Files.LONGEST_LINE then return false, "too long" end
+        lines[i] = line
+    end
     local ok, writer = pcall(getFileWriter, path, true, false)
     if not ok or not writer then return false end
     local wrote = pcall(function()

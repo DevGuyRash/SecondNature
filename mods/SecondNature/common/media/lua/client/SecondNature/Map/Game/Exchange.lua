@@ -35,6 +35,7 @@ end
 local function counted(n, one, many) return getText("UI_SecondNature_map_" .. (n == 1 and one or many), tostring(n)) end
 
 local IMPORT = "import.txt"
+local MOST_PLACE_ROWS = 20000
 local PROFILES_IN = "import-profiles.txt"
 
 -- Writes what the player made to a new file, after asking what to put in: names and
@@ -56,9 +57,11 @@ function Game.exportPlaces()
     local full = Places.exportRowsCounted(true)
     local function write(isFull)
         local rows = isFull and full or plain
-        local ok = Files.writeFile(name, rows)
-        log:event("export", { what = "places exported", ok = ok, rows = #rows, full = isFull, heldBack = not isFull and heldBack or nil })
-        if ok then Game.told("exported", FOLDER .. name) else Game.tell("exportFailed") end
+        local ok, why = Files.writeFile(name, rows, isFull and MOST_PLACE_ROWS or nil)
+        log:event("export", { what = "places exported", ok = ok, why = why, rows = #rows, full = isFull, heldBack = not isFull and heldBack or nil })
+        if ok then Game.told("exported", FOLDER .. name)
+        elseif why == "too long" then Game.tell("exportTooLong")
+        else Game.tell("exportFailed") end
         return ok
     end
     local places, routes, collections = count(plain)
@@ -71,7 +74,7 @@ end
 function Game.importPlaces()
     if Work.busy("map.import") or Work.busy("map.importApply") then return end
     local where = FOLDER .. IMPORT
-    local read, rout = Files.readFileJob(IMPORT, 20000)
+    local read, rout = Files.readFileJob(IMPORT, MOST_PLACE_ROWS)
     local plan, plannedBy, pout = nil, nil, nil
     Work.now("map.import", function()
         if read then
@@ -93,6 +96,11 @@ function Game.importPlaces()
         end
         if plan.notOurs then Ask.tell("places.import", getText("UI_SecondNature_map_importNotOurs")) return end
         if plan.newer then Ask.tell("places.import", getText("UI_SecondNature_map_importNewer")) return end
+        if plan.invalid then
+            log:event("export", { what = "places not imported", bad = plan.bad })
+            Ask.tell("places.import", getText("UI_SecondNature_map_importInvalid", where))
+            return
+        end
         Ask.confirm("places.import", getText("UI_SecondNature_map_importAsk", counted(#plan.places, "placesCountOne", "placesCount"), counted(#plan.routes, "routesCountOne", "routesCount"), counted(#plan.collections, "collectionsCountOne", "collectionsCount"), counted(plan.already, "importAlreadyOne", "importAlready"), counted(plan.bad, "importBadOne", "importBad")), function()
             -- Applied in steps, once: the places, routes and collections are put in place when all are written.
             local apply, aout = Places.importApplyJob(plan)

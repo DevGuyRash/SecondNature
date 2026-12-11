@@ -190,6 +190,84 @@ test("a plain file is read a hundred lines a step, and a file too long, cut shor
     eq(#rows, 1) eq(why, nil) eq(bad, 1)
 end)
 
+test("Everything checks the encoded line without its newline before opening an export", function()
+    wipe() Places.load()
+    local members = {}
+    -- Each quote takes two characters on the wire. With the query the last row is exactly 20,000, then 20,001.
+    for i = 1, 100 do members[i] = { key = "item:" .. i, kind = "item", id = i, title = string.rep('"', 74) } end
+    local function export(stamp)
+        local clock, choose, tell, told = getTimestamp, Kit.choose, Game.tell, Game.told
+        local ok, notice
+        getTimestamp = function() return stamp end
+        Kit.choose = function(spec) ok = spec.second.run() end
+        Game.tell = function(key) notice = key end
+        Game.told = Game.tell
+        Game.exportPlaces()
+        getTimestamp, Kit.choose, Game.tell, Game.told = clock, choose, tell, told
+        return ok, notice
+    end
+    assert(Places.saveCollection("Test", members, string.rep("q", 49), 100))
+    eq(export(1), true)
+    local previous = game.files["SecondNature/map/export-1.txt"]
+    eq(#game.lines("SecondNature/map/export-1.txt")[2], 20000)
+    local rows, why, bad = Files.readFile("export-1.txt")
+    eq(why, nil) eq(bad, 0) eq(#rows[2].members, 100)
+    assert(Places.saveCollection("Test", members, string.rep("q", 50), 100))
+    local opens = game.opens
+    local ok, notice = export(2)
+    eq(ok, false) eq(notice, "exportTooLong") eq(game.opens, opens)
+    eq(game.files["SecondNature/map/export-2.txt"], nil)
+    eq(export(1), false) eq(game.files["SecondNature/map/export-1.txt"], previous)
+    Places.load()
+    eq(#Places.collections[1].members, 100) eq(#Places.collections[1].query, 50)
+end)
+
+test("a bounded export counts the header but not the end marker against the reader's row limit", function()
+    wipe()
+    local rows = { { t = "secondnature.map", format = 2, preserveTiles = true }, { t = "place", name = "Here", x = 5, y = 6 } }
+    eq(Files.writeFile("fits.txt", rows, 2), true)
+    eq(#Files.readFile("fits.txt", 2), 2)
+    local opens = game.opens
+    eq(Files.writeFile("over.txt", rows, 1), false)
+    eq(game.opens, opens)
+end)
+
+test("Everything refuses dropped lines and invalid records before confirmation or saving, unlike a legacy share", function()
+    wipe() Places.load()
+    Places.add("Home", 2, 3, 0)
+    local opens = game.opens
+    local function preview(header, damaged)
+        game.files["SecondNature/map/import.txt"] = header .. '\n{"t":"place","name":"New","x":5,"y":6}\n' .. damaged .. '\n#end'
+        local ask, tell = Kit.confirm, Kit.tell
+        local asked, reason
+        Kit.confirm = function(spec) asked = spec end
+        Kit.tell = function(spec) reason = spec.text end
+        Game.importPlaces()
+        for _ = 1, 1000 do if not Work.busy("map.import") then break end Work.tick(10, 4) end
+        Kit.confirm, Kit.tell = ask, tell
+        eq(Work.busy("map.import"), false)
+        local rows, why, bad = Files.readFile("import.txt")
+        eq(why, nil)
+        local plan = Places.importPlan(rows, bad)
+        eq(plan.bad, 1)
+        return asked, reason, plan
+    end
+    local full = '{"t":"secondnature.map","format":2,"preserveTiles":true}'
+    for _, bad in ipairs({ "not json", '{"t":"collection","name":"C","members":[{}]}', '{"t":"folder","folder":"' .. string.rep("x", 20000) .. '"}' }) do
+        local asked, reason, plan = preview(full, bad)
+        eq(asked, nil) eq(reason, "UI_SecondNature_map_importInvalid")
+        eq(Places.importApply(plan), false)
+        eq(game.opens, opens)
+    end
+    Places.load()
+    eq(#Places.list, 1) eq(Places.list[1].name, "Home")
+    local asked, reason, plan = preview('{"t":"secondnature.map","format":1}', "not json")
+    assert(asked) eq(reason, nil)
+    eq(Places.importApply(plan), true)
+    Places.load()
+    eq(#Places.list, 2) eq(Places.list[2].name, "New")
+end)
+
 test("a dismissed preview cannot lend a current place to a later collection-only file", function()
     wipe() Places.load() Game.loaded = true
     Places.add("Garage", 50, 60, 0)

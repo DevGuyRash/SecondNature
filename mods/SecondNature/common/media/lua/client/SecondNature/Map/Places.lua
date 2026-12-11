@@ -743,6 +743,8 @@ function Places.importPlanJob(rows, unreadable)
             if over() then break end
         end
         if i <= #rows then return false end
+        -- Everything cannot offer a partial restore. Count both lines the reader dropped and rows we rejected here.
+        if plan.preserveTiles and plan.bad > 0 then plan.invalid = true end
         plan.byOld = byOld
         return true
     end, out
@@ -759,6 +761,7 @@ end
 -- it was done. (The files are written a whole file at a time, each through the store's own steps.)
 function Places.importApplyJob(plan)
     local out = { ok = false }
+    if plan.invalid then return function() return true end, out end
     local list, routes, collections, nextId = {}, {}, {}, Places.nextId
     local byName, checked = {}, {}
     local phase, i, collection = "list", 1, 1

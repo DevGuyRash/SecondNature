@@ -28,7 +28,8 @@ end
 local function remove(values, item)
     for index, value in ipairs(values) do if value == item then table.remove(values, index); return true end end
 end
-local function fixture()
+local World = require "SecondNature/Logistics/World"
+local function fixture(legacy)
     local f = {documents = {}, writes = {}, moves = {}, nextId = 0, maximum = 50, worn = {}, candidates = {}, locations = {}}
     local function container(name, capacity, kind)
         local value = {name = name, capacity = capacity or 100, kind = kind or "crate", items = {}}
@@ -76,7 +77,9 @@ local function fixture()
         return list(entries)
     end
     f.player = player
-    local world = {}
+    local world = World.new(player, {})
+    -- Exercise the old worn/held receipt and restoration paths with the former permissive policy.
+    if legacy then function world:stagingProtection() return false end end
     function world:carrying()
         local total = 0
         for _, item in ipairs(f.inventory.items) do total = total + (player:isEquipped(item) and item.equippedWeight or item.raw) end
@@ -132,6 +135,7 @@ local function fixture()
         function value:getUnequippedWeight() return self.raw end
         function value:getEquippedWeight() return self.equippedWeight end
         function value:getInventory() return self.bag end
+        function value:getCategory() return self.bag and "Container" or "Item" end
         function value:getAttachedSlot() return self.attached end
         function value:isHumanCorpse() return false end
         function value:isForceDropHeavyItem() return self.forceDrop == true end
@@ -171,13 +175,14 @@ local function fixture()
     end
     active = f
     f.recovery = Recovery.new(player, world, "fixture")
+    world.recovery = f.recovery
     return f
 end
 local function test(name, body)
     print("RUN " .. name); body(); tests = tests + 1; print("PASS " .. name)
 end
 local function wholeBagFixture()
-    local f = fixture()
+    local f = fixture(true)
     f:item(f.inventory, 25, {slot = "Torso"})
     local bag = f:item(f.inventory, 20, {bag = true, equippedWeight = 5, slot = "Back"})
     local nested = f:item(bag.bag, 4, {bag = true})
@@ -247,6 +252,61 @@ test("only confirmed, saved transfers log the exact item and its staging locatio
     f.failSave = true
     assert(not f.recovery:settle(staging, true))
     assert(#locations() == 2, "An unsaved settlement is not a confirmed location receipt")
+end)
+
+test("a stale index or changed staging endpoint is not a gear location", function()
+    local log = require("SecondNature/Core/Runtime/Log").module("logistics")
+    log:setLevel("normal")
+    local function check(name, change)
+        local f = fixture()
+        function f.player:getPlayerNum() return 8 end
+        local item = f:item(f.inventory, 35)
+        assert(f.recovery:prepare(f:item(f.source, 25)))
+        local op = assert(f.recovery:next("stage"))
+        assert(f.recovery:allows(op))
+        assert(remove(f.inventory.items, item))
+        f.safe.items[1], item.source = item, f.safe
+        change(f, op, item)
+        local settled = f.recovery:settle(op, true)
+        assert(#log:recent(10, " gear.location ", f.player) == 0, name .. ": unverified location logged")
+        assert(not settled and f.recovery:status().blocking, name .. ": unverified result accepted")
+    end
+    check("wrong holder", function(f, op, item) item.source = f.source end)
+    check("stale index", function(f, op, item)
+        f.safe.items = {}
+        function f.safe:getItemWithID() return item end
+    end)
+    check("source unavailable", function(f) function f.inventory:getItemWithID() error("unloaded") end end)
+    check("replaced", function(f) f.locations[10] = {index = 0} end)
+    check("not opened", function(f) function f.safe:isExplored() return false end end)
+    check("rerouted", function(f, op, item)
+        f.safe.items, f.source.items, item.source = {}, {item}, f.source
+        op.destination = f.source
+    end)
+end)
+
+test("a cancelled action alone says nothing; a verified replacement object does", function()
+    local f = fixture()
+    function f.player:getPlayerNum() return 9 end
+    local log = require("SecondNature/Core/Runtime/Log").module("logistics")
+    log:setLevel("normal")
+    local item = f:item(f.inventory, 35)
+    assert(f.recovery:prepare(f:item(f.source, 25)))
+    local first = assert(f.recovery:next("stage"))
+    assert(not f.recovery:settle(first, false, "Cancelled"))
+    assert(#log:recent(10, " gear.location ", f.player) == 0)
+
+    local retry = assert(f.recovery:next("stage"))
+    assert(f.recovery:allows(retry))
+    assert(remove(f.inventory.items, item))
+    item.source = nil
+    local replica = f:item(f.safe, 35, {fullType = item.fullType})
+    replica.id = item.id
+    assert(f.recovery:settle(retry, false, "Late cancellation"))
+    assert(not f.recovery:settle(retry, true))
+    assert(#log:recent(10, " gear.location ", f.player) == 1)
+    assert(f:run("restore") and f.inventory:contains(replica))
+    assert(#log:recent(10, " gear.location ", f.player) == 2)
 end)
 
 test("a receipt keeps every worn slot and protects later additions inside its bag or endpoint", function()
@@ -337,7 +397,7 @@ test("missing nested contents are reported and the bag still comes back", functi
 end)
 
 test("gear that is gone is skipped so the rest can be recovered", function()
-    local f = fixture()
+    local f = fixture(true)
     local bag = f:item(f.inventory, 45, {bag = true, equippedWeight = 35, slot = "Back"})
     local loose = f:item(f.inventory, 14)
     local heavy = f:item(f.source, 40)
@@ -430,7 +490,7 @@ test("false native success cannot retire an unobserved personal transfer", funct
 end)
 
 test("two-hand equipment returns to both original hands in one native operation", function()
-    local f = fixture()
+    local f = fixture(true)
     local personal = f:item(f.inventory, 20, {primary = true, secondary = true})
     local heavy = f:item(f.source, 40)
     assert(f.recovery:prepare(heavy) and f:run("stage") and f:run("restore"))
@@ -441,7 +501,7 @@ test("two-hand equipment returns to both original hands in one native operation"
 end)
 
 test("recovery restores reduced-weight bags before loose items to preserve hard headroom", function()
-    local f = fixture()
+    local f = fixture(true)
     local loose = f:item(f.inventory, 19)
     local bag = f:item(f.inventory, 40, {bag = true, equippedWeight = 30, slot = "Back"})
     local heavy = f:item(f.source, 40)
@@ -453,7 +513,7 @@ test("recovery restores reduced-weight bags before loose items to preserve hard 
 end)
 
 test("staging reserves extra loose roots when raw bag retrieval needs more headroom", function()
-    local f = fixture()
+    local f = fixture(true)
     local bag = f:item(f.inventory, 45, {bag = true, equippedWeight = 35, slot = "Back"})
     local loose8, loose6 = f:item(f.inventory, 8), f:item(f.inventory, 6)
     local heavy = f:item(f.source, 40)
@@ -464,7 +524,7 @@ test("staging reserves extra loose roots when raw bag retrieval needs more headr
 end)
 
 test("impossible raw readmission rejects staging before any receipt or movement", function()
-    local f = fixture()
+    local f = fixture(true)
     local bag = f:item(f.inventory, 55, {bag = true, equippedWeight = 35, slot = "Back"})
     f:item(f.inventory, 14)
     local heavy = f:item(f.source, 40)
@@ -506,12 +566,65 @@ test("a heavy item inside a bag excludes that bag's ordinary source ancestor", f
 end)
 
 test("reservation accounts for the sum of whole roots in the staging container", function()
-    local f = fixture()
+    local f = fixture(true)
     f:item(f.inventory, 19)
     f:item(f.inventory, 40, {bag = true, equippedWeight = 30, slot = "Back"})
     f.safe.capacity = 50
     local heavy = f:item(f.source, 40)
     assert(not f.recovery:prepare(heavy) and #f.writes == 0 and #f.moves == 0)
+end)
+
+test("a heavy lift cannot put protected possessions in storage", function()
+    local function check(name, mark, properties)
+        local f = fixture()
+        f:item(f.inventory, 25, {slot = "Torso"})
+        local item = f:item(f.inventory, 0.1, properties)
+        if mark then mark(f, item) end
+        assert(f.world:protected(item), name .. " must be protected in ordinary jobs")
+        assert(not f.recovery:prepare(f:item(f.source, 25)), name .. " selected for staging")
+        assert(#f.writes == 0 and #f.moves == 0 and f.inventory:contains(item))
+    end
+    check("key ring", function(f, item)
+        function item:isFakeEquipped(player) return player == f.player end
+    end, {bag = true, fullType = "Base.KeyRing"})
+    check("held", nil, {primary = true})
+    check("worn", nil, {bag = true, slot = "Back"})
+    check("Keep", function(f, item) f.world.state.keep[tostring(item.id)] = true end)
+    check("Keep every", function(f, item) f.world.state.keepTypes[item.fullType] = true end)
+    check("unreadable", function(f, item) function item:isFakeEquipped() error("cannot check") end end)
+    check("favorite", function(f, item) function item:isFavorite() return true end end)
+    check("nested Keep", function(f, item)
+        local bag = f:item(item.bag, 2, {bag = true})
+        local child = f:item(bag.bag, 1)
+        f.world.state.keep[tostring(child.id)] = true
+    end, {bag = true})
+end)
+
+test("a lighter eligible item can still make room, and Keep never prevents its return", function()
+    local f = fixture()
+    f:item(f.inventory, 24.8, {slot = "Torso"})
+    local ring = f:item(f.inventory, 0.2, {bag = true})
+    function ring:isFakeEquipped() return true end
+    local bag = f:item(f.inventory, 0.15, {bag = true})
+    local child = f:item(bag.bag, 0.05)
+    assert(f.recovery:prepare(f:item(f.source, 25)))
+    assert(f.world:protected(bag) and f.recovery:isProtected(child))
+    assert(f:run("stage") and f.safe:contains(bag) and f.inventory:contains(ring))
+    f.world.state.keep[tostring(bag.id)] = true
+    assert(f:run("restore") and f.inventory:contains(bag) and bag.bag:contains(child))
+end)
+
+test("a new protection between planning and native admission still wins", function()
+    local f = fixture()
+    local bag = f:item(f.inventory, 35, {bag = true})
+    local child = f:item(bag.bag, 1)
+    assert(f.recovery:prepare(f:item(f.source, 25)))
+    local op = assert(f.recovery:next("stage"))
+    assert(f.recovery:allows(op))
+    function child:isFavorite() return true end
+    assert(not f.recovery:allows(op), "A queued transfer cannot carry a newly favored child away")
+    assert(not f.recovery:settle(op, false, "Cancelled"))
+    assert(f:run("restore") and #f.moves == 0 and f.inventory:contains(bag))
 end)
 
 test("attached and force-drop-heavy possessions are retained instead of staged", function()

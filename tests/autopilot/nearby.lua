@@ -321,6 +321,39 @@ assert(find("food").key=="unknown:8:0:0:vehicle:12:0")
 assert(not find("food",10,{["unknown:8:0:0:vehicle:12:0"]=true}))
 print("Nearby discovery and snapshot contracts passed; no native network/pathfinding exercised")
 
+do
+    reset()
+    local Needs = require "SecondNature/Autopilot/SurvivalNeeds"
+    local part = object(square(3,0))
+    local master = object(square(4,0))
+    local alternate = object(square(5,0))
+    part.master, part.water, master.water, alternate.water = master, true, true, true
+    master.amount = 5
+    function master:getFluidAmount() return self.amount end
+
+    local rejected = {}
+    local function scout()
+        return Nearby.find(player, "water", origin, 10, {}, true, rejected)
+    end
+    local first = assert(scout())
+    assert(first.object == part and Nearby.waterObject(player, first) == master,
+        "scouting must retain the access part while drinking uses the master")
+
+    -- The same source identity as Controller's failed hydration receipt.
+    Needs.rejectDryReceipt(rejected, master, now)
+    assert(scout().object == alternate, "no-hydration master rejection must select the other clean-water fixture")
+    now = now + 60000
+    assert(scout().object == part, "the existing first retry delay still ends")
+    Needs.rejectDryReceipt(rejected, master, now)
+    now = now + 60001
+    assert(scout().object == alternate, "two dry receipts suspend the unchanged native fixture")
+    master.amount = 6
+    assert(scout().object == part, "a real refill re-admits the exact master without changing the route")
+    master.tainted = true
+    assert(scout().object == alternate, "clearing backoff must not bypass current water safety")
+end
+print("PASS: world-water scouting honors the master's dry-receipt backoff and a safe refill rearms it")
+
 -- A proven path failure is not a failed sip. Cooldown expiry alone must not
 -- turn the same disconnected rooms back into an opportunity to abandon care.
 do

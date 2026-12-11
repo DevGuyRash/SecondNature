@@ -319,6 +319,19 @@ center.noLoot=false; part.inventory.items={}; part.inventory.explored=false; ref
 assert(find("food").unknown and find("food").part==part, "unknown MP vehicle contents are scoutable")
 assert(find("food").key=="unknown:8:0:0:vehicle:12:0")
 assert(not find("food",10,{["unknown:8:0:0:vehicle:12:0"]=true}))
+do
+    local other=object(square(9,0),{}).containers[1]; other.explored=false
+    refresh()
+    local cached=Nearby.scan(player,origin,10)
+    assert(find("food").part==part)
+    for _, tile in ipairs({area,center}) do
+        tile.noLoot=true
+        assert(find("food").container==other, "cached unknown vehicle stock needs current permission at both ends")
+        tile.noLoot=false
+        assert(find("food").part==part and Nearby.scan(player,origin,10)==cached,
+            "restored permission re-admits the closer car without rebuilding the snapshot")
+    end
+end
 print("Nearby discovery and snapshot contracts passed; no native network/pathfinding exercised")
 
 do
@@ -439,3 +452,22 @@ do
     assert(find("water",10,rejected).container==a,"A real route change re-arms speculative scouting")
 end
 print("PASS: unconfirmed path exhaustion persists; positive stock and navigation changes rearm")
+
+do
+    reset(); client=true
+    local near=square(3,0)
+    local a=object(near,{}).containers[1]
+    local b=object(square(5,0),{}).containers[1]
+    a.explored,b.explored=false,false
+    local cached=Nearby.scan(player,origin,10)
+    assert(find("food").container==a)
+    for _, rule in ipairs({"noLoot","noInteract"}) do
+        near[rule]=true
+        local other=find("food")
+        assert(other and other.unknown and other.container==b, "cached unknown stock must skip the newly denied shelf")
+        near[rule]=false
+        assert(find("food").container==a and Nearby.scan(player,origin,10)==cached,
+            "restored permission re-admits the closer shelf without rebuilding the snapshot")
+    end
+end
+print("PASS: cached unknown stock rechecks permission and considers permitted alternatives without requesting contents")

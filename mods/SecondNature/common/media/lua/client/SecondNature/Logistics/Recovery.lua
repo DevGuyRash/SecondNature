@@ -119,19 +119,23 @@ function Recovery.new(player, world, path)
     local self = setmetatable({player = player, world = world, path = path .. "/recovery", error = err, unreadable = err,
         receipt = document and document.pending and document or nil}, Recovery)
     self.reserved = reservedIdentities(self.receipt)
+    -- Old receipts record intent, not proof of a transfer. Only observations made
+    -- this session can label an item as staged. Recovery itself still survives reload.
+    self.lastStaged = {}
     return self
 end
 
 function Recovery:save(candidate)
     local ok, reason = Schema.save(self.path, candidate or {pending = false}, SPEC)
     if not ok then self.error = "Personal gear recovery could not be saved: " .. tostring(reason); return nil, self.error end
+    if not candidate then self.lastStaged = {} end
     self.receipt, self.error = candidate, nil
     self.reserved = reservedIdentities(candidate)
     return true
 end
 
 -- pending: a receipt exists, so personal gear may be staged somewhere.
--- blocking: gear has really left the player and is still owed back. Callers
+-- blocking: gear may have moved and still needs checking. Callers
 -- should refuse only another heavy lift for it; other work stays safe because
 -- the gear and its container are protected.
 -- items: what the receipt still covers. dropped: what turned out to be gone.
@@ -141,15 +145,21 @@ function Recovery:status()
     if not receipt then
         return {pending = false, blocking = false, phase = "none", count = 0, items = {}, dropped = {}, error = self.error, reason = self.error}
     end
-    local point, items, blocking = receipt.endpoint.point, {}, false
+    local point, items, blocking, seen = receipt.endpoint.point, {}, false, 0
     for _, entry in ipairs(receipt.entries) do
-        items[#items + 1] = {id = entry.id, fullType = entry.fullType, name = entry.name, staged = entry.touched == true}
+        local staged = self.lastStaged[entry.id] == entry.fullType
+        if staged then seen = seen + 1 end
+        items[#items + 1] = {id = entry.id, fullType = entry.fullType, name = entry.name, staged = staged}
         blocking = blocking or entry.touched == true and entry.restored ~= true
     end
-    return {pending = true, blocking = blocking, phase = receipt.phase, count = #receipt.entries, reason = self.error or receipt.reason,
-        error = self.error, items = items, dropped = copy(receipt.dropped or {}),
-        location = receipt.endpointName .. " (" .. point.x .. ", " .. point.y .. ", floor " .. point.z .. ")",
-        point = copy(point)}
+    local location = receipt.endpointName .. " (" .. point.x .. ", " .. point.y .. ", floor " .. point.z .. ")"
+    local reason = receipt.reason
+    if receipt.phase == "staged" then
+        reason = seen > 0 and (seen .. (seen == 1 and " item" or " items") .. " last seen at " .. location)
+            or ("Staging spot: " .. location)
+    end
+    return {pending = true, blocking = blocking, phase = receipt.phase, count = #receipt.entries, reason = self.error or reason,
+        error = self.error, items = items, dropped = copy(receipt.dropped or {}), location = location, point = copy(point)}
 end
 
 -- Gives up on the staged gear without moving anything. Returns the items the
@@ -158,6 +168,7 @@ function Recovery:forget()
     local dropped = self:status().items
     local ok, reason = Schema.save(self.path, {pending = false}, SPEC)
     self.receipt, self.reserved, self.liveEndpoint, self.unreadable = nil, {}, nil, nil
+    self.lastStaged = {}
     self.error = not ok and "Personal gear recovery could not be saved: " .. tostring(reason) or nil
     log:warn("gear.forget", { items = #dropped, saved = ok == true, error = reason }, self.player)
     return dropped, self.error
@@ -224,7 +235,7 @@ end
 
 function Recovery:prepare(blockedItem, candidates)
     if self.unreadable then return nil, self.unreadable end
-    if self.receipt then return nil, "Recover the personal gear already staged before starting another heavy lift" end
+    if self.receipt then return nil, "Finish personal gear recovery before starting another heavy lift" end
     local current, maximum = self.world:carrying()
     local needed = current + math.max(0, blockedItem:getUnequippedWeight()) - maximum
     if needed <= 0.0001 or maximum == math.huge then return nil, "The actual hard carrying limit does not require personal gear staging" end
@@ -442,6 +453,7 @@ function Recovery:next(mode)
     for index, entry in ipairs(candidate.entries) do
         local item, source
         if mode == "stage" or entry.touched then item, source = rootItem(self, entry, endpoint) end
+        if source and source ~= endpoint then self.lastStaged[entry.id] = nil end
         if mode == "stage" and source ~= endpoint then
             entry.touched = true
             if self.player:isEquipped(item) then op = {kind = "gear", mode = "unequip", item = item, source = source}
@@ -475,6 +487,7 @@ function Recovery:next(mode)
             candidate.intent = {index = index, kind = op.kind, mode = op.mode, slot = op.slot, twoHands = op.twoHands}
             local ok, err = self:save(candidate)
             if not ok then return nil, err end
+            if op.kind == "transfer" then self.lastStaged[entry.id] = nil end
             return op
         end
     end
@@ -484,7 +497,7 @@ function Recovery:next(mode)
         if ok then self.liveEndpoint = nil end
         return nil, err, ok == true
     end
-    candidate.phase, candidate.reason = "staged", "Personal gear is safely staged until the heavy load has been delivered"
+    candidate.phase, candidate.reason = "staged", "Gear recovery pending"
     local ok, err = self:save(candidate)
     return nil, err, ok == true
 end
@@ -528,6 +541,7 @@ function Recovery:settle(op, ok, reason)
     if not saved then return nil, err end
     if observed and op.kind == "transfer" then
         -- A location is evidence of this exact move, not a queued action or an attempted settlement.
+        if candidate.phase == "staging" then self.lastStaged[entry.id] = entry.fullType end
         local reasonForMove = candidate.phase == "staging" and "heavy-lift staging" or "heavy-lift recovery"
         log:event("gear.location", {
             itemId = entry.id, itemType = entry.fullType, itemName = entry.name,

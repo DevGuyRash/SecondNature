@@ -1,6 +1,6 @@
--- The job strip over Kit and the ISUI doubles: when it shows (a job that lasts, one that needs the player, gear left in
--- storage), what it says, its buttons, hiding it and bringing it back, and its notes. The app (its status and controls) and the
--- module's UI are doubles; the strip, Kit, Theme and Rows are real. Expected texts are the former strip's wording.
+-- The job strip over Kit and the ISUI doubles: when it shows (a job that lasts, one that needs the player, gear needing
+-- recovery), what it says, its buttons, hiding it and bringing it back, and its notes. The app (its status and controls) and the
+-- module's UI are doubles; the strip, Kit, Theme and Rows are real. The recovery label does not assume a transfer succeeded.
 local S = loadTest and loadTest("core/support.lua") or dofile("tests/core/support.lua")
 local game = S.game()
 local D = S.load("core/ui/doubles.lua")
@@ -122,16 +122,21 @@ clock.ms = clock.ms + 1300
 tick(false)
 eq(bar(), nil, "an ordinary job shows nothing with the strip turned off")
 
--- Gear left in storage ------------------------------------------------------------------------------------------------------------------------------
+-- Gear recovery ------------------------------------------------------------------------------------------------------------------------------
 fixture()
 f.active = false
 f.status = { state = "idle", recovery = { blocking = true, count = 2, location = "the crate" } }
 f.recovery = { blocking = true }
 tick()
 b = bar()
-check(b and b:isVisible(), "gear left behind shows the strip")
+check(b and b:isVisible(), "a pending receipt shows the strip")
 text = drawn(b)
-check(text:find("Gear left in storage", 1, true) and text:find("2 items at the crate", 1, true), "and says where: " .. text)
+check(text:find("Gear recovery pending", 1, true) and text:find("Staging spot: the crate", 1, true), "names the target, not a confirmed move: " .. text)
+f.status.recovery.reason = "Cancelled"
+b.drawnAt = nil
+text = drawn(b)
+check(text:find("Gear recovery pending", 1, true) and text:find("Cancelled", 1, true) and not text:find("in storage", 1, true),
+    "cancellation does not claim the item moved: " .. text)
 check(b.actionButton:isVisible() and b.actionButton.title == "Fetch my gear" and b.forgetButton:isVisible(), "with the way to fetch it, or forget it")
 check(not b.stopButton:isVisible(), "there is nothing to stop")
 press(b.actionButton)

@@ -1232,7 +1232,7 @@ function Jobs:recoverPersonalGear(options)
     self.plan = self.plan or {bins = {}}
     self.view.state, self.view.reason = "running", "Returning to the personal gear staging container."
     self.view.reasons, self.view.skipped = self.view.reasons or {}, self.view.skipped or 0
-    log:event("job.start", { action = "recover-gear", staged = self.recovery:status().location, player = Log.describe.player(self.player) }, self.player)
+    log:event("job.start", { action = "recover-gear", recoveryTarget = self.recovery:status().location, player = Log.describe.player(self.player) }, self.player)
     return true
 end
 

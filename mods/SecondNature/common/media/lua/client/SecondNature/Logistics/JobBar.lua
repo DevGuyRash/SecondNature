@@ -147,8 +147,8 @@ function JobBar:read(status)
         self.label, line, tone = previous.label or "Previous job", "Set aside. Resume it when you are ready.", "dim"
         done, total = previous.done or 0, previous.total or 0
     elseif self.mode == "recovery" then
-        self.label = "Gear left in storage"
-        line = tostring(status.recovery.reason or (tostring(status.recovery.count or 0) .. " items at " .. tostring(status.recovery.location or "a container")))
+        self.label = "Gear recovery pending"
+        line = tostring(status.recovery.reason or ("Staging spot: " .. tostring(status.recovery.location or "a container")))
         tone = "warn"
     else
         self.label = status.label or "Logistics job"

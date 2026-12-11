@@ -647,7 +647,8 @@ function Vitals:tipFor(row)
     local metric, player = row.metric, self.player
     local c = Theme.colors
     local valueColor = row.severity >= 0.25 and row.color or c.text
-    local lines = {{{row.label, c.text}, {"  " .. row.text, valueColor}}}
+    local text = metric.percent and Metrics.text(metric, row.value, row.flipped, player, true) or row.text
+    local lines = {{{row.label, c.text}, {"  " .. text, valueColor}}}
     if metric.about then lines[#lines + 1] = {{metric.about, c.dim}} end
     if metric.moodle then
         local moodles = Safe.read(function() return player:getMoodles() end, nil)
@@ -671,7 +672,7 @@ function Vitals:tipFor(row)
     end
     if row.warn and not metric.band and not metric.calories and not metric.level and not metric.fatal then
         local shown = metric.ideal and (metric.format(metric.ideal + row.warn, player) .. " or " .. metric.format(metric.ideal - row.warn, player))
-            or (row.flipped and metric.percent and Metrics.text(metric, row.warn, true, player)) or metric.format(row.warn, player)
+            or (metric.percent and Metrics.text(metric, row.warn, row.flipped, player, true)) or metric.format(row.warn, player)
         local down = HudSettings.direction(self.playerNum, metric) == "left"
         local side = metric.ideal and "past" or Metrics.warningSide(metric, down)
         lines[#lines + 1] = {{"Counts as a problem " .. side .. " " .. shown .. ".", c.faint}}

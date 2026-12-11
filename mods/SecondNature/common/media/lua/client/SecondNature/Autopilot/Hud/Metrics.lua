@@ -28,6 +28,7 @@ local Safe = require "SecondNature/Core/Lang/Safe"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Num = require "SecondNature/Core/Lang/Num"
 local Tables = require "SecondNature/Core/Lang/Tables"
+local Text = require "SecondNature/Core/Lang/Text"
 
 local Metrics = {}
 
@@ -842,8 +843,11 @@ end
 
 function Metrics.labelFor(metric) return metric.label end
 
-function Metrics.text(metric, value, flipped, player)
-    if metric.percent then return math.floor(Metrics.fraction(metric, value, flipped) * 100 + 0.5) .. "%" end
+function Metrics.text(metric, value, flipped, player, detailed)
+    if metric.percent then
+        local percent = Metrics.fraction(metric, value, flipped) * 100
+        return (detailed and Text.decimal(percent) or math.floor(percent + 0.5)) .. "%"
+    end
     return metric.format(value, player)
 end
 

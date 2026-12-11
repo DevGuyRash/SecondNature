@@ -502,6 +502,18 @@ function Recovery:settle(op, ok, reason)
     if not ok then candidate.phase, candidate.reason = "blocked", reason or "Moving your gear stopped" end
     local saved, err = self:save(candidate)
     if not saved then return nil, err end
+    if observed and op.kind == "transfer" then
+        -- A location is evidence of this exact move, not a queued action or an attempted settlement.
+        local inventory = call(self.player, "getInventory")
+        local reasonForMove = op.source == inventory and "heavy-lift staging"
+            or op.destination == inventory and "heavy-lift recovery" or "personal gear transfer"
+        log:event("gear.location", {
+            itemId = entry.id, itemType = entry.fullType, itemName = entry.name,
+            from = Log.describe.where(op.source), to = Log.describe.where(op.destination),
+            at = Log.describe.point(candidate.endpoint.point), containerKey = candidate.endpointKey,
+            reason = reasonForMove,
+        }, self.player)
+    end
     return ok, reason
 end
 

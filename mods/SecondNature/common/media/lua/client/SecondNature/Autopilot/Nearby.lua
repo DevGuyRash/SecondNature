@@ -558,8 +558,9 @@ function Nearby.find(player, kind, originSquare, radius, rejectedTargets, onlyWo
         end
         if entry.unknown then return true end
         if entry.object then
-            local reject=Needs.supplyRejected(rejectedItems,entry.object)
-            return not reject and Nearby.waterObject(player,entry)~=nil
+            -- Route to the part's tile, but use the master that owns the drink receipt.
+            local object=Nearby.waterObject(player,entry)
+            return object~=nil and not Needs.supplyRejected(rejectedItems,object,now)
         end
         if not Find.permitted(player, entry.square) then return false end
         probe=probe or Supplies.scoutProbe(player,kind,rejectedItems)

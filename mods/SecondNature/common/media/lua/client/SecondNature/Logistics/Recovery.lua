@@ -9,6 +9,7 @@ local Tables = require "SecondNature/Core/Lang/Tables"
 local Num = require "SecondNature/Core/Lang/Num"
 local Schema = require "SecondNature/Core/Data/Schema"
 local Loans = require "SecondNature/Core/Items/Loans"
+local Watch = require "SecondNature/Core/Items/Watch"
 local Recovery = {}
 Recovery.__index = Recovery
 
@@ -242,7 +243,7 @@ function Recovery:prepare(blockedItem, candidates)
         local bag = call(item, "getInventory")
         local worn = wornByItem[item]
         if item ~= blockedItem and attached < 0 and (bag or not worn) and not call(item, "isHumanCorpse")
-            and not call(item, "isForceDropHeavyItem") then
+            and not call(item, "isForceDropHeavyItem") and self.world:stagingProtection(item) == false then
             local raw = math.max(0, item:getUnequippedWeight())
             local equipped = self.player:isEquipped(item)
             local freed = equipped and math.max(0, call(item, "getEquippedWeight") or raw) or raw
@@ -381,6 +382,11 @@ local function dropGone(self, candidate, endpoint, mode)
     return #gone > 0
 end
 
+local function transferMatches(receipt, op, inventory, endpoint)
+    return receipt.phase == "staging" and op.source == inventory and op.destination == endpoint
+        or receipt.phase == "restoring" and op.source == endpoint and op.destination == inventory
+end
+
 function Recovery:allows(op)
     local receipt = self.receipt
     if not receipt or not op or not op.personalRecovery or not op.item then return nil, "This is not a recorded personal gear operation" end
@@ -392,11 +398,16 @@ function Recovery:allows(op)
         or intent.twoHands ~= op.twoHands then
         return nil, "The operation has no matching durable personal gear intent"
     end
+    -- A player can equip, favorite or mark gear Keep while the job is walking.
+    -- Never let a later protection prevent returning an item already put down.
+    if receipt.phase == "staging" then
+        local protected, why = self.world:stagingProtection(op.item)
+        if protected ~= false then return nil, why or "Protection could not be checked" end
+    end
     if #missingContents(self, op.item, entry) > 0 then return nil, "Personal bag contents changed: " .. entry.name end
     local inventory = self.player:getInventory()
     if op.kind == "transfer" then
-        if op.source == inventory and op.destination == endpoint and receipt.phase == "staging" then return true end
-        if op.source == endpoint and op.destination == inventory and receipt.phase == "restoring" then return true end
+        if transferMatches(receipt, op, inventory, endpoint) then return true end
     elseif op.kind == "gear" and op.item:getContainer() == inventory then
         if receipt.phase == "staging" and op.mode == "unequip" then return true end
         if receipt.phase == "restoring" and not heldConflict(self, op.item, entry) then
@@ -478,15 +489,28 @@ function Recovery:next(mode)
     return nil, err, ok == true
 end
 
+-- The game may replace the item object in transit. Re-read the named holder and its
+-- current item; a stale index or a completion callback alone cannot prove the move.
+local function observedTransfer(self, op, entry)
+    local endpoint = self:endpoint()
+    if not endpoint or not transferMatches(self.receipt, op, self.player:getInventory(), endpoint) then return false end
+    if endpoint.isExplored and not endpoint:isExplored() then return false end
+    if op.source:getItemWithID(entry.id) or op.source:contains(op.item) then return false end
+    local current = op.destination:getItemWithID(entry.id)
+    return matches(current, entry) and Watch.holds(op.destination, current)
+end
+
 function Recovery:settle(op, ok, reason)
     if not self.receipt then return nil, "There is no active personal gear recovery receipt" end
     local candidate = copy(self.receipt)
     local intent = candidate.intent
     local entry = intent and candidate.entries[intent.index]
-    if not entry or not matches(op.item, entry) then return nil, "The completed operation does not match its personal gear receipt" end
+    if not entry or not op or intent.kind ~= op.kind or not Safe.try(matches, op.item, entry) then
+        return nil, "The completed operation does not match its personal gear receipt"
+    end
     local observed = false
     if op.kind == "transfer" then
-        observed = matches(op.destination:getItemWithID(entry.id), entry) and not matches(op.source:getItemWithID(entry.id), entry)
+        observed = Safe.try(observedTransfer, self, op, entry) == true
     elseif op.kind == "gear" then
         if op.mode == "unequip" then observed = not self.player:isEquipped(op.item)
         elseif op.mode == "primary" then
@@ -504,9 +528,7 @@ function Recovery:settle(op, ok, reason)
     if not saved then return nil, err end
     if observed and op.kind == "transfer" then
         -- A location is evidence of this exact move, not a queued action or an attempted settlement.
-        local inventory = call(self.player, "getInventory")
-        local reasonForMove = op.source == inventory and "heavy-lift staging"
-            or op.destination == inventory and "heavy-lift recovery" or "personal gear transfer"
+        local reasonForMove = candidate.phase == "staging" and "heavy-lift staging" or "heavy-lift recovery"
         log:event("gear.location", {
             itemId = entry.id, itemType = entry.fullType, itemName = entry.name,
             from = Log.describe.where(op.source), to = Log.describe.where(op.destination),

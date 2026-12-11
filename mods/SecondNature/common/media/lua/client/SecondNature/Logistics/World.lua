@@ -426,9 +426,14 @@ function World:gear(item)
     return (gearOf(self, item, holder ~= nil and holder == inventory, true))
 end
 
+-- Only staging may ignore its own reservation. A whole bag can travel, but its
+-- contents still get their Keep and favorite checks.
+local staging = {hauled = true}
+
 local function guarded(self, item, options)
     asking = "recovery"
-    if self.recovery and self.recovery:isProtected(item) then return true, "Personal gear reserved for recovery" end
+    local recovery = options ~= staging and self.recovery
+    if recovery and recovery:isProtected(item) then return true, "Personal gear reserved for recovery" end
     local id = ask(item, "getID")
     if id and self.state.keep[tostring(id)] then return true, "Keep" end
     if ask(item, "isFavorite") and not (type(options) == "table" and options.allowFavorite == true) then return true, "Favorite" end
@@ -439,6 +444,7 @@ local function guarded(self, item, options)
     local fluid = (receive or consume and not food) and ask(item, "getFluidContainer")
     local holder, inventory = ask(item, "getContainer"), ask(self.player, "getInventory")
     local main = holder ~= nil and holder == inventory
+    if options == staging and (not main or not ask(inventory, "contains", item)) then return true, "Item left inventory" end
     local carried = main or (holder ~= nil and ask(holder, "getOutermostContainer") == inventory)
     -- Keeping every one of a kind holds on to what is carried, and never throws one away. Picking up and sorting the rest goes on.
     local passing = type(options) == "table" and options.passing == true
@@ -465,7 +471,7 @@ local function guarded(self, item, options)
                 return true, "Bag holds a Keep item"
             end
             if ask(child, "isFavorite") then return true, "Bag holds a Favorite item" end
-            if self.recovery and self.recovery:isProtected(child) then return true, "Bag holds personal gear reserved for recovery" end
+            if recovery and recovery:isProtected(child) then return true, "Bag holds personal gear reserved for recovery" end
             pending[#pending + 1] = ask(child, "getInventory")
         end
         cursor = cursor + 1
@@ -481,6 +487,10 @@ function World:protected(item, options)
     local protected, reason = Log.guard("logistics.world.protected", guarded, self, item, options)
     if protected ~= nil then return protected, reason end
     return true, "Protection could not be checked"
+end
+
+function World:stagingProtection(item)
+    return self:protected(item, staging)
 end
 
 -- The contents of a bag that holds anything.

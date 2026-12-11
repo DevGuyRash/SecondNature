@@ -2,6 +2,7 @@ require "Fluids/ISFluidContainer"
 require "Fluids/ISFluidUtil"
 require "Fluids/ISFluidTransferAction"
 local IntakeGuard = require "SecondNature/Autopilot/IntakeGuard"
+local Food = require "SecondNature/Core/Items/Food"
 
 local Handles = require "SecondNature/Autopilot/Handles"
 local Tables = require "SecondNature/Core/Lang/Tables"
@@ -26,7 +27,7 @@ function Fluids.harmless(item)
     -- The stock wild-food callback only reads poison power, checked below.
     local effect = item:getOnEat()
     return (not effect or effect == "" or effect == "RecipeCodeOnEat.consumeWildFoodGeneric")
-        and not item:isRotten() and item:getAge() < item:getOffAgeMax() and not item:isTainted()
+        and not item:isRotten() and Food.beforeSpoilage(item) and not item:isTainted()
         and not item:isPoison() and item:getPoisonPower() <= 0 and item:getFoodSicknessChange() <= 0
         and not item:isAlcoholic()
 end

@@ -1509,6 +1509,9 @@ end
 
 test("nearby care walks, borrows, reads, returns the book and returns home before training", function()
     roaming.enabled=true
+    local logger = require("SecondNature/Core/Runtime/Log").module("autopilot")
+    local level = logger.level
+    logger:setLevel("normal")
     local p=T.playerNew(); p.values.BOREDOM=40; p.sitting=true
     local origin=p:getSquare(); local shelf=T.container(6,0)
     local book=T.add(shelf,T.item("Literature")); p.available={shelf}
@@ -1519,6 +1522,11 @@ test("nearby care walks, borrows, reads, returns the book and returns home befor
     assert(#p.cards==0, "The outing and return are part of the same session")
     assert(shelf:contains(book), "Borrowed literature goes back before the return trip")
     assert(hasHistory(p,"read") and hasHistory(p,"Meditation"))
+    local line = logger:recent(1, " trip.home ", p)[1]
+    logger:setLevel(level)
+    assert(line and line:find("key=6:0:0 ",1,true)
+        and line:find("reason=original-training-tile-reached ",1,true),
+        "original-training-tile-reached must describe the observed home settlement: " .. tostring(line))
     C.stop(p); roaming.enabled=false; nearbyTarget=nil
 end)
 
@@ -2206,6 +2214,9 @@ end)
 
 test("unknown adjacent container inspection does not walk and times out with cooldown", function()
     roaming.enabled=true
+    local logger = require("SecondNature/Core/Runtime/Log").module("autopilot")
+    local level = logger.level
+    logger:setLevel("normal")
     local p=T.playerNew(); p.values.BOREDOM=25
     local shelf=T.container(1,0); p.available={shelf}
     nearbyTarget={square=shelf.square,key="unknown:1:0:0",unknown=true,container=shelf}
@@ -2215,6 +2226,11 @@ test("unknown adjacent container inspection does not walk and times out with coo
     for i=1,6 do T.tick(p) end
     assert(not hasHistory(p,"ISWalkToTimedAction") and not hasHistory(p,"read"))
     assert(hasHistory(p,"Meditation"), "Unavailable optional care must not create endless scouting")
+    local line = logger:recent(1, " trip.home ", p)[1]
+    logger:setLevel(level)
+    assert(line and line:find("key=unknown:1:0:0 ",1,true)
+        and line:find("reason=already-at-original-training-tile ",1,true),
+        "already-at-original-training-tile must describe the observed home settlement: " .. tostring(line))
     C.stop(p); roaming.enabled=false; nearbyTarget=nil
 end)
 

@@ -752,7 +752,7 @@ function Places.importApplyJob(plan)
     local out = { ok = false }
     local list, routes, collections, nextId = {}, {}, {}, Places.nextId
     local byName, checked = {}, {}
-    local phase, i = "list", 1
+    local phase, i, collection = "list", 1, 1
     local files, f, writing, wout = nil, 1, nil, nil
     -- The rows of a list taken up a step at a time.
     local function each(source, fn, over)
@@ -809,12 +809,13 @@ function Places.importApplyJob(plan)
                 rememberPlace(byName, p)
             end, over) then go("collections") end
         elseif phase == "collections" then
-            -- A collection a step (its members are what a step takes up).
-            local c = plan.collections[i]
+            -- A collection can hold 2,000 members. Keep its index while each advances through the members.
+            local c = plan.collections[collection]
             if not c then go("saved") return false end
-            for _, m in ipairs(c.members) do member(m) end
-            collections[#collections + 1] = c
-            i = i + 1
+            if each(c.members, member, over) then
+                collections[#collections + 1] = c
+                collection, i = collection + 1, 1
+            end
         elseif phase == "saved" then
             -- A route from a file is its own saving: it takes none of the other person's ids for a saving or a trip.
             if each(plan.routes, function(r)

@@ -16,7 +16,18 @@ local world = W.install(T, defs, items)
 getTimestampMs = function() return 0 end
 local CraftKit = require "SecondNature/Autopilot/CraftKit"
 local Chain = require "SecondNature/Autopilot/Chain"
+local Work = require "SecondNature/Core/Runtime/Work"
+-- The search for loops is a background job: run frames until it is done.
+local function searchLoops()
+    CraftKit.loops()
+    for _ = 1, 100000 do
+        if not CraftKit.loopsPending() then return end
+        Work.endFrame(); Work.tick(10, 4)
+    end
+    error("the search for loops never finished")
+end
 CraftKit.reset()
+searchLoops()
 local kit = CraftKit.catalog()
 
 local function shell(command)
@@ -243,6 +254,7 @@ test("with the installed recipes the choice follows the level and what is learne
         give(player, "Base.HuntingKnife")
         give(player, "Base.Plank", 8)
         CraftKit.reset()
+        searchLoops()
         return CraftKit.choose({player = player, level = level, cache = {}, plan = {made = {}}, state = {loans = {}}}, "Carving")
     end
     assert(items["Base.HuntingKnife"].tags["base:sharpknife"], "the knife is a sharp knife in the item scripts")
@@ -365,6 +377,7 @@ local optIn = false
 local realOptions = package.loaded["SecondNature/Autopilot/Options"]
 local function pick(player, made, loops, all)
     CraftKit.reset()
+    searchLoops()
     package.loaded["SecondNature/Autopilot/Stations"] = standIn
     package.loaded["SecondNature/Autopilot/Options"] = {craftKeepsakes = function() return optIn end, awayMs = function() return math.huge end}
     local ok, setup, why = pcall(CraftKit.choose, {player = player, level = 1, cache = {}, plan = {made = made or {}, loops = loops}, state = {loans = {}}},

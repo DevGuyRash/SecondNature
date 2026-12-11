@@ -374,8 +374,12 @@ function CraftKit.cycles(recs, options)
         st.first = first + 1
         if pause and pause() then return nil end
     end
+    -- In the same slices as the search (Core/Lang/Sort): the game's table.sort runs out of stack on a long list already in order.
+    st.sorting = st.sorting or Sort.job(found, function(a, b) return a.key < b.key end)
+    while not st.sorting() do
+        if pause and pause() then return nil end
+    end
     found.truncated = st.steps > budget
-    table.sort(found, function(a, b) return a.key < b.key end)
     return found
 end
 

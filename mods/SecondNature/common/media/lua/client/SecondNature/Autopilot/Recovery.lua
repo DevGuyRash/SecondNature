@@ -1097,12 +1097,18 @@ function Recovery.watch(player, state, now)
         -- On the way to it, or already at it.
         local trip = state.excursion
         local busy = trip and trip.kind == kind and state.pending ~= nil or state.supplyKind == kind and state.pending ~= nil
-        local short = since and not busy and not P.available(player, state, kind)
+        local short,waiting
+        if since and not busy then
+            local available
+            available,waiting=P.available(player,state,kind)
+            short=not available
+        end
         -- There is something, and still nothing has happened for a while: a
         -- mask, a menu, a queue that never ends. Say so all the same.
         local stalled = since and now >= since and now - since >= stalledMs
         report(kind, (short or stalled) and (need >= 4 and "dying" or "short") or nil,
-            kind == "water" and (short and "Very thirsty, and nothing safe to drink is within reach." or "Very thirsty, and not getting to drink.")
+            kind == "water" and (short and waiting and "Very thirsty. A recent drink stopped; waiting briefly to retry."
+                or short and "Very thirsty, and nothing safe to drink is within reach." or "Very thirsty, and not getting to drink.")
             or (short and "Very hungry, and there is nothing to eat within reach." or "Very hungry, and not getting to eat."))
     end
     local errors = state.errors

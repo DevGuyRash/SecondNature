@@ -104,7 +104,7 @@ local function readAutomaticEffects(item, kind, opening)
     if food then
         local onEat = item.getOnEat and item:getOnEat()
         local required = item.getRequireInHandOrInventory and item:getRequireInHandOrInventory()
-        if not safeFood(item) or (kind == "food" and not Food.beforeSpoilage(item))
+        if not safeFood(item) or not Food.beforeSpoilage(item)
             or (onEat and onEat ~= "") or (required and required:size() ~= 0) then return end
     end
     if kind == "food" and food then

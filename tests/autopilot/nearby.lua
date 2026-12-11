@@ -315,7 +315,23 @@ part.id="TruckBedOpen"; part.zeroCapacity=true; part.uninstalled=true; refresh()
 part.zeroCapacity=false; part.uninstalled=false; client=true; area.noLoot=true; refresh()
 assert(not find("literature"), "vehicle area safehouse protected")
 area.noLoot=false; center.noLoot=true; refresh(); assert(not find("literature"), "vehicle center safehouse protected")
-center.noLoot=false; part.inventory.items={}; part.inventory.explored=false; refresh()
+center.noLoot=false
+do
+    local other=object(square(9,0),{item({book=true})}).containers[1]
+    refresh()
+    local cached=Nearby.scan(player,origin,10)
+    assert(find("literature").part==part)
+    for _, tile in ipairs({area,center}) do
+        for _, rule in ipairs({"noLoot","noInteract"}) do
+            tile[rule]=true
+            assert(find("literature").container==other, "cached known vehicle stock needs current permission at both ends")
+            tile[rule]=false
+            assert(find("literature").part==part and Nearby.scan(player,origin,10)==cached,
+                "restored permission re-admits known vehicle stock without rebuilding the snapshot")
+        end
+    end
+end
+part.inventory.items={}; part.inventory.explored=false; refresh()
 assert(find("food").unknown and find("food").part==part, "unknown MP vehicle contents are scoutable")
 assert(find("food").key=="unknown:8:0:0:vehicle:12:0")
 assert(not find("food",10,{["unknown:8:0:0:vehicle:12:0"]=true}))

@@ -2367,7 +2367,12 @@ function Controller.yieldUnknownScout(player,state,target,kind)
     if state.tierGoal then
         return (state.tierGoal.kind=="meditation" and meditationGate(player) or yogaAdmission(player)).ready
     end
-    if state.recovery then return not state.recoveryUnknown end
+    if state.recovery then
+        -- A player-selected plan asks for a registered want only when its next step lacks it.
+        -- That request is not speculative care; the ordinary travel, danger and search gates still apply.
+        local planned = state.plan and state.plan.explicit ~= false and Wants.get(kind) ~= nil
+        return not state.recoveryUnknown and not planned
+    end
     -- The scheduler has just considered the selected modes, caps, pins and
     -- native gates. An admissible alternate (including a bridge) counts too.
     return state.cycle and state.cycle.nextKind~=nil

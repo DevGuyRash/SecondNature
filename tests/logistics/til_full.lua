@@ -346,6 +346,30 @@ for _, mp in ipairs({ false, true }) do
         assert(job.state == 'cancelled' and job.reason:find('something else'), job.reason)
     end)
 
+    case('background carried food needs a live age below its spoilage threshold', function()
+        local Inventory = require 'SecondNature/Logistics/NeedsInventory'
+        local opts = { autoConsumeCarried = true }
+        player.hunger = 0.2
+        -- Stock may mark a fertilized egg non-rotten even at the age where eating hurts.
+        local expired = give(Game.item('Base.Egg', { food = { hunger = 0.2, age = 7, rotsAt = 7 } }))
+        local unreadable = give(food(0.2))
+        function unreadable:getOffAgeMax() return nil end
+        local edible = give(Game.item('Base.Food', { food = { hunger = 0.2, age = 6.99, rotsAt = 7 } }))
+        assert(not expired:isRotten() and expired:getAge() == expired:getOffAgeMax())
+        local selected = assert(Inventory.select(player, opts, 'food', Game.world))
+        local function allowed(item)
+            return not item or Inventory.eligible(player, opts, 'food', Game.world, item)
+        end
+        local job = Game.run(start({ selected }, 'food', nil, { automatic = { guard = allowed } }))
+        assert(expired:getContainer() == player.main and near(expired.food.hunger, 0.2),
+            'background intake ate an item at the native spoilage threshold')
+        assert(unreadable:getContainer() == player.main and near(unreadable.food.hunger, 0.2),
+            'background intake ate food whose spoilage threshold was unavailable')
+        assert(selected == edible and job.state == 'finished' and Game.consumed == 1 and near(player.hunger, 0),
+            'the ordinary carried food just below the threshold remains eligible')
+        print('PASS ' .. label .. ' carried-food live age admits only pre-spoilage stock')
+    end)
+
     case('offers nothing when it would do nothing', function()
         local snack = give(food(0.2))
         assert(Full.offers(player, Game.world, { snack }, { kind = 'food' }) == false)

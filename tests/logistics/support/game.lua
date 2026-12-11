@@ -176,6 +176,8 @@ function Item:getHungerChange() return self.food and -self.food.hunger or 0 end
 function Item:getHungChange() return self:getHungerChange() end
 function Item:getThirstChange() return self.food and -(self.food.thirst or 0) or 0 end
 function Item:getBaseHunger() return self.food and -(self.food.base or self.food.hunger) or 0 end
+function Item:getAge() return self.food and self.food.age or 0 end
+function Item:getOffAgeMax() return self.food and self.food.rotsAt or 1000000000 end
 for _, name in ipairs({ "isRotten", "isBurnt", "isFrozen", "isTainted", "isPoison", "isAlcoholic", "isbDangerousUncooked", "isCooked" }) do
     Item[name] = function(self) return self.unsafe == name end
 end

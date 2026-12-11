@@ -1714,3 +1714,54 @@ for _,level in ipairs({0,1,2}) do
     end
 end
 print("PASS a zombie seen only through a window does not stop the walk to an unopened cupboard")
+
+-- An explicit plan held for a missing item may look in an unreplicated MP container. The
+-- contract's loot pane makes the contents visible only when refreshed from genuine reach.
+do
+    local G = loadTest and loadTest("autopilot/chores_game.lua") or assert(loadfile("tests/autopilot/chores_game.lua"))()
+    Perks.Tailoring = {name="Tailoring",getName=function() return "Tailoring" end,
+        getXpForLevel=function() return 100 end,getTotalXpForLevel=function(_,level) return level*100 end}
+    local searchNearby,serverOptions=Options.searchNearby,getServerOptions
+    function getServerOptions() return {getBoolean=function() return false end} end
+    T.client=true
+    for _, mode in ipairs({"scouting-off","known","unknown"}) do
+        newYard()
+        local p=survivor()
+        local origin=p:getSquare()
+        local crate=shelf(6,1,0,mode=="known")
+        local garment=G.clothing(T,{covered={0}})
+        if crate.explored then T.add(crate,garment) end
+        p.available={crate}
+        local refresh=p.lootPage.refreshBackpacks
+        local requested=false
+        p.lootPage.refreshBackpacks=function()
+            if not crate.explored and p:getSquare():canReachTo(crate.square) then
+                crate.explored,requested=true,true
+                T.add(crate,garment)
+            end
+            refresh()
+        end
+        Options.searchNearby=function() return mode~="scouting-off" end
+        assert(C.start(p,"plan",false,"tailoring"))
+        local state=C.stateFor(p)
+        Recovery.setAway(p,state,true)
+        local chose
+        for _=1,45 do
+            T.tick(p)
+            local trip=state.excursion
+            if trip and trip.kind=="garment" and trip.target.container==crate then chose=trip.target end
+            if garment:getContainer()==p:getInventory() then break end
+        end
+        if mode=="scouting-off" then
+            assert(not requested and not chose and p:getSquare()==origin,"scouting off cannot search for a plan's supplies")
+        else
+            assert(chose and (chose.unknown==true)==(mode=="unknown"),mode..": the plan chose the shelf, not its unobserved contents")
+            assert(requested==(mode=="unknown") and garment:getContainer()==p:getInventory(),
+                mode..": the garment arrived through the ordinary loan/transfer only after reaching the shelf")
+        end
+        C.stop(p)
+    end
+    T.client,Options.searchNearby,getServerOptions=false,searchNearby,serverOptions
+    Perks.Tailoring=nil
+end
+print("PASS an explicit MP plan fetches real stock revealed by a permitted adjacent look, not while scouting is off")

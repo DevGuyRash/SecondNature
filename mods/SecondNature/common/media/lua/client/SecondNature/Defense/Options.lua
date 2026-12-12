@@ -60,7 +60,7 @@ tick("killHud", "Show the kill counter", true,
 tick("killStreak", "Show the kill streak on the kill counter", false,
     "Adds your streak to the kill counter: kills in a row with no more than a minute between them. It starts over after a minute without a kill.")
 tick("threatRing", "Show where zombies are around you", true,
-    "Arrows around your character point at the zombies near you, on screen or not: red attacking, orange chasing, yellow searching for you, violet coming to a noise you made, faint grey not yet aware of you but near enough to see you. A number counts how many are that way. Shown with the status line.")
+    "Crescents at your feet: solid red for attacks, solid orange for chasing or closing in, yellow outlines for searches, violet dashes for noise. A chevron points to the nearest threat that way. Counts start at two, excluding faint grey (idle) or blue-grey (busy elsewhere) marks. Needs the status line.")
 tick("allowSprint", "Allow sprinting", true, "Defense sprints only when walking or jogging cannot keep a safe gap.")
 slider("minSprintEndurance", "Endurance reserve before sprinting (percent; below it, only to escape)", 0, 80, 5, 25,
     "Below this, Defense sprints only when jogging would let a zombie reach you within two seconds.")

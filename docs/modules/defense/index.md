@@ -6,9 +6,19 @@ Its picture of the zombies is the core's [threat picture](../../core/index.md#sa
 
 ## What the player sees
 
-- The key (`defense.toggleKey`, Insert by default) takes control at once and gives it back. Holding a movement key (1.5 s by default) or aiming gives it back too. The status line at the top of the screen says what Defense is doing and how to take control back; the threat ring on the ground shows where the zombies are.
+- The key (`defense.toggleKey`, Insert by default) takes control at once and gives it back. Holding a movement key (1.5 s by default) or aiming gives it back too. The status line at the top of the screen says what Defense is doing and how to take control back.
 - Automatic takeover: never, when the player is asleep or away, when busy, sitting or idle (the default), or on any danger. It never takes over while the player drives.
 - Fight back: never, only when cornered, winnable fights (the default), or clear the area.
+
+### Reading the threat ring
+
+With **Show the Defense status line** and **Show where zombies are around you** on, crescents at your feet group zombies by direction, even off screen. The most urgent activity sets the colour and shape for that direction:
+
+- **Solid red:** attacking. **Solid orange:** chasing or closing in.
+- **Yellow outline:** searching. **Violet dashes:** following a noise.
+- **Faint grey:** idle. **Faint blue-grey:** busy elsewhere.
+
+A chevron points to the nearest active threat in that direction, not necessarily the one that set the colour. A number appears for two or more active threats. Faint marks get neither a chevron nor a number and never add to the group count.
 
 ## Kill history
 
@@ -71,5 +81,7 @@ Page `SecondNature`, section Defense, ids `defense.<id>`: `toggleKey`, `autoLeve
 [Kill history](../../data/index.md#defense) belongs to the local player in the current world across survivors. The two Mod Options switches apply to every local player. The HUD remembers each local player's display window. Defense writes its log under `Zomboid/Lua/SecondNature/log/defense/`.
 
 ## Testing
+
+From the repository root with Pillow installed, run `python3 tools/ring_textures.py --check` to verify the seven shipped PNGs without writing. To stage them separately, run `python3 tools/ring_textures.py --output DIR` with an empty directory. The [ring tool](../../../tools/ring_textures.py) generates six masks and copies the original [chevron artwork](../../../mods/SecondNature/common/media/textures/SecondNature/Defense/chevron.png) unchanged. Without arguments it fills missing masks in the mod. Restore a missing chevron from Git; only update its checksum after reviewing a deliberate art change.
 
 `tests/defense/` has the former unit suites on the module, `budget.lua` (the 200-zombie scene), `controller.lua` and `module.lua` (the contract), `rung.lua` (the ladder with Defense on and off: order, hand-over, give-back, moving on when every option is unsafe, with the real planner's judgement of a ring of sprinters); `tests/defense/arena/` the arena (whole fights in a hermetic model of the engine's combat, every scenario at or above its recorded survival: LuaJIT in the portable lane when `luajit` is installed, the game's interpreter in the native lane); `tools/lab/` the Rust lab (`sn-lab`: the game's facts, calibration, tuning, scenarios and real-game sessions). See [testing](../../testing/index.md).

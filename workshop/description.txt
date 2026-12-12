@@ -10,7 +10,7 @@ Looks after your survivor while you play or step away, and trains skills.
 [*][b]Follow player.[/b] Follow another survivor on foot. Walk when close, run to catch up and match their sprint when endurance allows. Move or aim to take over.
 [*][b]Looks ahead.[/b] Shows how long known food and drink last and warns you as you leave.
 [*][b]Danger in degrees.[/b] Care pauses when a zombie gives chase or makes contact, or when you are on fire. With a zombie in view, the survivor can still eat, drink, bandage wounds and finish returning indoors. When you are away, [b]Fight or flee first, then log off[/b] is the default. Defense takes over and Autopilot resumes when danger passes. With Defense off, this setting logs off when zombies come close.
-[*][b]Window and HUD.[/b] Open the window with [b]0[/b] when the key is free. Its tabs are Now, Body, Supplies, Kitchen, Log, Guide, HUD, Settings. Vitals shows trend arrows and optional decimal values beside the bars, on hover or both. The body figure shows wound badges.
+[*][b]Window and HUD.[/b] Open the window with [b]0[/b] when the key is free. Its tabs are Now, Body, Supplies, Kitchen, Log, Guide, HUD, Settings. Vitals shows trend arrows and optional decimal values beside the bars, on hover or both. The body figure shows wound badges. Use the grouped Switch to menu to change jobs in the window or by right-clicking.
 [*][b]Rejoin.[/b] Rejoins your last server after a countdown you can cancel. Not after a ban, a kick that is not a restart, or a wrong password; restart and update kicks are retried.
 [*][b]Carries on.[/b] Resume a job when you load in, or use Stop to end it. Autopilot remembers borrowed care supplies and retries interrupted returns after a reload.
 [/list]

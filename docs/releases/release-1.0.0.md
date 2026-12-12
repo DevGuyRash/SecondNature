@@ -4,7 +4,7 @@ Second Nature brings survivor care, hauling, defense and navigation together in 
 
 ## Autopilot
 
-- Open Autopilot for care, cooking, supplies and training. The default shortcut is **0** when the key is free.
+- Open Autopilot for care, cooking, supplies and training. The default shortcut is **0** when the key is free. While a job runs, **Switch to** groups activities by skill category and chores by where you can do them, both in the window and in the right-click menu.
 - Moderate hunger no longer repeatedly interrupts meditation when there is no food to fetch. Blacksmith training searches for recipes in the background. Sprinting and Nimble practice stay on the chosen line of squares.
 - Choose **Follow player** near another survivor on foot. You walk when close, run to catch up and match a sprint when you have the endurance. Move or aim to take control. If the leader slips out of sight, you stop moving. Follow ends after 2.5 seconds without sight of them.
 - With Lifestyle's Art module enabled, train **Inventing** at a workbench. Inventing, research and production share one XP bar in Skills. Autopilot looks for supplies, uses Lifestyle's actions and leaves special research choices and scrapping to you.

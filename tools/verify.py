@@ -681,7 +681,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                          ("pain-journey", "autopilot/pain_journey.lua"), ("nearby-contracts", "autopilot/nearby.lua"), ("nearby-memory", "autopilot/nearby_memory.lua"), ("scan-autopilot", "autopilot/scan_autopilot.lua"),
                          ("places", "autopilot/places.lua"), ("places-trip", "autopilot/places_trip.lua"),
                          ("outdoors", "autopilot/outdoors.lua"), ("outdoors-trip", "autopilot/outdoors_trip.lua"), ("forecast", "autopilot/forecast.lua"),
-                         ("shared-actions", "autopilot/shared_actions.lua"), ("shelter", "autopilot/shelter.lua"), ("receipt-durable", "autopilot/receipt_durable.lua"), ("receipt-origin", "autopilot/receipt_origin.lua"), ("grid-square", "autopilot/grid_square.lua")) + CORE_SUITES + LOGISTICS_SUITES + LOGISTICS_PLAIN_SUITES + DEFENSE_SUITES:
+                         ("shared-actions", "autopilot/shared_actions.lua"), ("shelter", "autopilot/shelter.lua"), ("receipt-durable", "autopilot/receipt_durable.lua"), ("survivor-state", "autopilot/survivor_state.lua"), ("receipt-origin", "autopilot/receipt_origin.lua"), ("grid-square", "autopilot/grid_square.lua")) + CORE_SUITES + LOGISTICS_SUITES + LOGISTICS_PLAIN_SUITES + DEFENSE_SUITES:
         suite = [lua, "tests/" + script]
         if game and script in ("autopilot/water_sources.lua", "autopilot/fluid_transfers.lua", "autopilot/tier_options.lua", "autopilot/sleep_healing.lua", "autopilot/shared_actions.lua",
                                   "core/data/settings.lua", "core/data/versioned.lua", "core/runtime/boot.lua") + LOGISTICS_GAME_MEDIA:
@@ -789,7 +789,7 @@ def verify(evidence: Path, game: Path | None, lifestyle: Path | None, tag: str |
                                      ("native-nearby-contracts", "autopilot/nearby.lua"), ("native-nearby-memory", "autopilot/nearby_memory.lua"), ("native-scan-autopilot", "autopilot/scan_autopilot.lua"),
                                      ("native-places", "autopilot/places.lua"), ("native-places-trip", "autopilot/places_trip.lua"),
                                      ("native-outdoors", "autopilot/outdoors.lua"), ("native-outdoors-trip", "autopilot/outdoors_trip.lua"),
-                                     ("native-forecast", "autopilot/forecast.lua"), ("native-shared-actions", "autopilot/shared_actions.lua"), ("native-shelter", "autopilot/shelter.lua"), ("native-receipt-durable", "autopilot/receipt_durable.lua"), ("native-receipt-origin", "autopilot/receipt_origin.lua"), ("native-grid-square", "autopilot/grid_square.lua"))\
+                                     ("native-forecast", "autopilot/forecast.lua"), ("native-shared-actions", "autopilot/shared_actions.lua"), ("native-shelter", "autopilot/shelter.lua"), ("native-receipt-durable", "autopilot/receipt_durable.lua"), ("native-survivor-state", "autopilot/survivor_state.lua"), ("native-receipt-origin", "autopilot/receipt_origin.lua"), ("native-grid-square", "autopilot/grid_square.lua"))\
                                      + tuple(("native-" + name, script) for name, script in CORE_SUITES + LOGISTICS_SUITES) \
                                      + tuple(("native-" + name, script) for name, script in DEFENSE_SUITES) \
                                      + (("native-core-body-stock-actions", "core/body/stock_actions.lua"),

@@ -406,29 +406,18 @@ function World:describe(item, id)
         labels = copy(id and self.state.itemLabels[id])}
 end
 
--- Whether the item is the player's own gear: worn, held, a key ring in use or attached to a slot. Items worn by a corpse
--- report themselves as equipped; only the player's own count.
-local function gearOf(self, item, main, own)
-    if ask(self.player, "isEquipped", item) or own and (ask(item, "isEquipped") or ask(item, "isWorn")) then return true, "Equipped" end
-    if item == ask(self.player, "getPrimaryHandItem") or item == ask(self.player, "getSecondaryHandItem") then return true, "Held" end
-    -- A key ring in main inventory counts as worn without being put on.
-    if main and ask(item, "isFakeEquipped", self.player) then return true, "Equipped" end
-    local attached = own and ask(item, "getAttachedSlot")
-    if attached and attached >= 0 then return true, "Attached" end
-    return false
-end
-
 -- Gear of the player's that sits in a carried container (main inventory or a bag in it), for what must never count as
 -- "something I carry" (Smart Take Matching) any more than it may be moved.
 function World:gear(item)
     local inventory = ask(self.player, "getInventory")
     local holder = ask(item, "getContainer")
-    return (gearOf(self, item, holder ~= nil and holder == inventory, true))
+    return Watch.equipmentReason(self.player, item, true, holder ~= nil and holder == inventory, ask) ~= nil
 end
 
 -- Only staging may ignore its own reservation. A whole bag can travel, but its
 -- contents still get their Keep and favorite checks.
-local staging = {hauled = true}
+local staging, setDown, removingBag = {hauled = true}, {hauled = true}, {hauled = true}
+local transit = {hauled = true, passing = true}
 
 local function guarded(self, item, options)
     asking = "recovery"
@@ -455,28 +444,12 @@ local function guarded(self, item, options)
     local receivesInPlace = receive and fluid and main
     local equippedConsumption = consume and main and (food or fluid)
     if not receivesInPlace and not equippedConsumption then
-        local gear, why = gearOf(self, item, main, carried or holder == nil)
-        if gear then return true, why end
+        local reason = Watch.equipmentReason(self.player, item, carried or holder == nil, main, ask, options == removingBag)
+        if reason then return true, reason end
     end
-    if receivesInPlace or not (ask(item, "getCategory") == "Container" or instance(item, "InventoryContainer")) then return false end
-    local pending, seen, cursor = {ask(item, "getInventory")}, {}, 1
-    while pending[cursor] do
-        local contents = not seen[pending[cursor]] and ask(pending[cursor], "getItems")
-        seen[pending[cursor]] = true
-        for index = 0, (contents and ask(contents, "size") or 0) - 1 do
-            if carried and not (type(options) == "table" and options.hauled == true) then return true, "Bag contains items" end
-            local child = ask(contents, "get", index)
-            local childId = ask(child, "getID")
-            if childId and (self.state.keep[tostring(childId)] or keepTypes and keepTypes[tostring(ask(child, "getFullType"))]) then
-                return true, "Bag holds a Keep item"
-            end
-            if ask(child, "isFavorite") then return true, "Bag holds a Favorite item" end
-            if recovery and recovery:isProtected(child) then return true, "Bag holds personal gear reserved for recovery" end
-            pending[#pending + 1] = ask(child, "getInventory")
-        end
-        cursor = cursor + 1
-    end
-    return false
+    if receivesInPlace or not ContainerKey.isBag(item) then return false end
+    local requireEmpty = carried and not (type(options) == "table" and options.hauled == true)
+    return Watch.bagProtection(item, ask, requireEmpty, self.state.keep, keepTypes, recovery)
 end
 
 -- options.hauled: a world bag this job picked up whole may stay full while carried.
@@ -487,6 +460,24 @@ function World:protected(item, options)
     local protected, reason = Log.guard("logistics.world.protected", guarded, self, item, options)
     if protected ~= nil then return protected, reason end
     return true, "Protection could not be checked"
+end
+
+-- A full bag may be set down as a whole, but its contents still have all their protections.
+function World:setDownProtection(item, previewRemoval, action)
+    local holder = call(item, "getContainer")
+    if not ContainerKey.owns(self.player, holder) or call(holder, "contains", item) ~= true then
+        return true, "Item left inventory"
+    end
+    local purpose = action and action._secondNatureDelivery
+    if purpose == "staging" then
+        -- Revalidate the durable receipt against the action the game has now.
+        -- The reservation itself must not forbid the move it was made for.
+        if not self.recovery then return true, "Protection unavailable" end
+        local allowed, reason = self.recovery:allows({kind = "transfer", personalRecovery = true, item = item,
+            source = action.srcContainer, destination = action.destContainer})
+        return allowed ~= true, reason
+    end
+    return self:protected(item, previewRemoval and removingBag or purpose == "transit" and transit or setDown)
 end
 
 function World:stagingProtection(item)

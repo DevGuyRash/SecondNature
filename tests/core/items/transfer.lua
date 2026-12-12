@@ -80,3 +80,34 @@ S.check(Transfer.guard(bare, function() return reachable end) and bare:isValid()
 local dropped = Transfer.drop(me, thing, "square", 0.5, 0.5, 0)
 S.check(not dropped.isPlaceItem, "a drop is not a placement"); S.eq(dropped.flag, false, "and not the 'drop all' flag")
 S.pass("items/transfer")
+
+-- The mod must not park personally equipped or protected gear for convenience. The stock action stays
+-- usable, and taking an item in hand after planning but before the game's validity check is caught.
+do
+    local native = ISDropWorldItemAction.new
+    local gear = {getContainer = function() return me:getInventory() end}
+    local function prepare() return Transfer.place(me, gear, "square", 0, 0, 0) end
+    function gear:isFakeEquipped(owner) return owner == me and self.ring == true end
+    function gear:isFavorite() return self.favorite == true end
+    function gear:getAttachedSlot() return self.slot or -1 end
+    function gear:isWorn() return self.worn == true end
+    function me:getPrimaryHandItem() return self.primary end
+    local action = prepare()
+    S.check(action:isValid())
+    me.primary = gear
+    S.check(not action:isValid(), "do not set down newly held gear")
+    me.primary = nil
+    gear.ring = true
+    S.check(not prepare():isValid(), "leave fake-equipped personal gear alone")
+    gear.ring, gear.worn = false, true
+    S.check(not prepare():isValid(), "worn")
+    gear.worn, gear.slot = false, 0
+    S.check(not prepare():isValid(), "attached")
+    gear.slot, gear.favorite = -1, true
+    S.check(not Transfer.drop(me, gear, "square", 0, 0, 0):isValid(), "a favorite is not dropped either")
+    S.check(ISDropWorldItemAction:new(me, gear, "square"):isValid(), "manual action is unmodified")
+    function gear:isFavorite() error("not readable") end
+    S.check(not prepare():isValid(), "a failed protection read is not permission")
+    S.eq(ISDropWorldItemAction.new, native)
+    S.pass("items/transfer protections")
+end

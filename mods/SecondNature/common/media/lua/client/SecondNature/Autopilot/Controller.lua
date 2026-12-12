@@ -3113,7 +3113,7 @@ local function train(player, state, kind, bridge, course)
         log:event("bags.settled", {"item", placed.name, "at", placed.at, "z", placed.z}, player)
     end
     if state.bagPark then state.bagPark.placed = nil end
-    if fix then return ownBatch(player, state, "parking-bags", "Placing the bag the game dropped, so it is not cleaned up.", fix) end
+    if fix then return ownBatch(player, state, "parking-bags", "Placing the bag the game dropped.", fix) end
     local bags = BagPark.plan(player, kind)
     -- Nothing to set down: Lifestyle takes the bags off, and they go back on after the job.
     if bags and #bags.bags == 0 then

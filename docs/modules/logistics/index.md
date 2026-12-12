@@ -24,7 +24,7 @@ Logistics keeps nothing the core offers: its scans read squares through `Items/F
 | Declaration and settings | `Feature` (the module's install order, the item card's choices), `Options` (the switches, key bindings and window buttons, written once) |
 | Session and entry | `App` (one session per local player: saved state, setups, categories, drivers), `UI` (the one place clicks start work or open a window), `Say` (the short on-screen messages) |
 | The job engine | `Jobs` (planning and execution), `Native` (one stock operation at a time, with the server-settle timing), `Flow` (a request as a series of stock actions), `Feedback` (job result to the end-of-job card), `Carry`, `Pack`, `Condense` (bag arrangement), `Recovery` (personal gear left staged), `Routing`, `Survey` |
-| What is where | `World` (loaded sources and destinations), `Facts`, `Storage` (labelled storage and put-away), `Around` (the words of the "Around here" rows) |
+| What is where | `SetDown` (local item sightings and warnings), `World` (loaded sources and destinations), `Facts`, `Storage` (labelled storage and put-away), `Around` (the words of the "Around here" rows) |
 | Labels and categories | `Labels`, `Categories`, `Catalog`, `Setups` (job requests and presets), `Describe` |
 | Pouring and eating | `Pour`, `PourInventory`, `PourStacks`, `Vessels`, `Fixture`, `WorldFluids`, `Dispenser`, `TillFull`, `Opening`, `AutoNeeds`, `NeedsInventory` |
 | Menus | `Menus`, `MenuRoot` (the shared "Logistics" submenu), `ObjectMenu`, `ItemMenu`, `StorageMenu`, `ConsumeMenu`, `PourMenu`, `DispenserMenu`, `WorldFluidMenu`, `FluidRows` |
@@ -55,6 +55,22 @@ All of it is on the client, under `Zomboid/Lua/SecondNature/logistics/`, through
 | `window-<player number>` | where the Logistics window was left |
 
 The player key (`Owner.player`) is the user and the player number, not the survivor, so labels and setups outlive a survivor's death. Nothing is read or written until the world and player keys are known. The module keeps nothing in a character's mod data and sends nothing to a server.
+
+## Item locations
+
+If you lose a key ring, search the local files `Zomboid/Lua/SecondNature/log/logistics/jsonl/log-*.txt` for `Base.KeyRing` or the item's numeric ID. The game accepts text files, so each line in these files is one JSON object. For example, in the log directory:
+
+```sh
+rg -i 'keyring' jsonl/log-*.txt
+jq -c 'select(.event == "item.location" and .id == 1234)' jsonl/log-*.txt
+```
+
+An `item.location` event gives the local player number `p`, clock and world time, `item` (full type), `id`, `action`, `location`, and the actual tile `x`, `y`, `z`. Storage records include a `container` key. A confirmed replacement by a stock single-player placement retains the previous identity in `originalId` and `originalItem`. For a floor item, `cleanup` reports what the client can verify. `disabled` means timed removal is off. `exempt` means the observed world object ignores sandbox cleanup. `eligible` includes the sandbox age threshold in `removalHours`, and `outside_policy` means the type falls outside the current removal rule. When the evidence is incomplete, `possible` and `placement_requested` distinguish an ordinary drop from a requested placement. A sighting neither predicts a despawn timer nor proves the item is still there. Eligible drops also trigger a cleanup warning. In a large batch the warning card groups extra alerts. If more than 128 arrivals are pending, the log separates unconfirmed entries (`item.location.unobserved`) and overflow counts (`item.location.overflow`) from confirmed sightings. The files rotate independently of the ordinary log. They contain coordinates, so check them before sharing.
+
+- **Evidence.** With Logistics on, a drop, unequip that leaves an item on the floor, or transfer must start with a local carried item. Its matching ID and type must appear at a previously unoccupied eligible destination and be absent from the survivor. The observer checks loaded floor objects and identifiable storage, not a floor-pane listing or an action's success flag. It allows a replacement object with the same identity on a client. A stopped action counts only if already observed. A completed action gets up to five seconds for delayed changes. Repacking, picking up, ambiguous targets and unobserved moves are not recorded. This is not a survey of the world or of other players.
+- **Protection.** Second Nature checks its own set-down actions at planning and at the game's validation calls. Held, worn, attached and fake-equipped items (such as a key ring), Favorites, and Logistics Keep items and types are protected, including Keep and Favorite contents of carried bags. An item already in transit from the world can still finish sorting under the existing Keep-type rule; a specific Keep or Favorite still stops it. A heavy-lift reservation only permits its own matching transfer, and the receipt and protections are checked again. Stock manual actions still work. If a protected set-down is observed, the affected player sees its type, reason and coordinates. A protection added after the game's last validation cannot retract a server operation.
+- **Bag parking is a separate plan.** An activity already designed to remove a specific worn bag and restore it, such as Yoga or making room for a vehicle part, can still preview that bag's placement. A changed slot, hand, Favorite or Keep can veto its removal. The actual placement refuses a bag that is still worn. The parking receipt reserves the bag for restoration; it is not a successful location record. Ordinary placements never take equipment off to make the action pass.
+- **Scope.** The last 128 observations belong to the local survivor for this session; the log is the longer-lived history. A batch is bounded to 128 pending observations. No sightings are added to the Map's permanent supply index. No inventory flags, world cleanup settings or server permissions are changed.
 
 ## Behaviour notes
 

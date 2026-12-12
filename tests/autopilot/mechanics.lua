@@ -405,6 +405,30 @@ test("below 100% a part is worked only when the setting allows its chance, and t
     settings.chance, roll = 100, nil
 end)
 
+-- The slider (#163) lets any whole percent be the line: a part is worked at its own chance and not a percent less.
+test("the lowest chance is the line itself: the 65% tyre is left at 66% and worked at 65%, the 35% brake at 35%", function()
+    reset()
+    local p, w = fixture({level = 0, car = tyreCar})
+    settings.chance = 66
+    start(p, "mechanics")
+    for _ = 1, 20 do step(p) end
+    assert(#W.attempted == 0 and waiting(p) == "No part of this car can be worked with at least a 66% chance of success at this level.", tostring(waiting(p)))
+    stopAll(p)
+    settings.chance, roll = 65, 0
+    VehicleWork.seen = nil
+    start(p, "mechanics")
+    assert(until_(p, function() return attempts("ISInstallVehiclePart") > 0 and allOn(w.car) end, 600), "the tyre came off and went back on")
+    assert(joined(attempted("ISUninstallVehiclePart")) == "TireFrontLeft", "35% is below 65%: " .. joined(attempted("ISUninstallVehiclePart")))
+    stopAll(p)
+    settings.chance, roll = 25, 0
+    VehicleWork.seen = nil
+    start(p, "mechanics")
+    assert(until_(p, function() return attempts("ISUninstallVehiclePart") >= 3 and allOn(w.car) end, 1200), "all three came off and went back on")
+    assert(joined(attempted("ISUninstallVehiclePart")):find("BrakeFrontLeft", 1, true), "35% is above 25%: " .. joined(attempted("ISUninstallVehiclePart")))
+    stopAll(p)
+    settings.chance, roll = 100, nil
+end)
+
 test("below 100% a removal the game's roll failed is not held against the part, and a refit is tried until the part is back on", function()
     reset()
     settings.chance = 50

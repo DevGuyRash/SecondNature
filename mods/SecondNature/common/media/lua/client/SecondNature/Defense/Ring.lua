@@ -9,15 +9,11 @@ local Assess = require "SecondNature/Core/Safety/Assess"
 
 local Ring = ISUIElement:derive("DefenseRing")
 
--- The threat ring: around the survivor on screen, one crescent for each way zombies are, whether they are on screen or
--- not, the way shooters draw where harm comes from (an arc on a ring about the centre, pointing out at its source) and
--- stealth games draw who is onto you. Each crescent spans the zombies of its way and points at the nearest with a
--- chevron on its outer edge; its colour says what the most pressing of them is doing about the survivor
--- (Assess.activity), its thickness how soon the nearest could be at it, its brightness how near; a number beside it how
--- many there are that way. One about to reach the survivor pulses, and the edge of the screen on its side glows; a way
--- newly come under threat sends out a ping once. Idle ones are only a faint thin mark, and only those near enough to see
--- the survivor (Sense's sight radius) or that the survivor can see: one that has not noticed it is no threat yet, but
--- where they stand is where a way out must not lead. All of it is translucent, over the world rather than in front of it.
+-- One crescent per direction around the survivor's feet, even for zombies off screen. Its colour and shape show the
+-- most pressing activity; its thickness and brightness suggest urgency and distance. A chevron points to the nearest
+-- active threat in that direction, with a number for two or more. A direction with only idle zombies or those busy
+-- elsewhere gets a faint mark instead. Neither adds to the count. The ring can pulse, glow at the screen
+-- edge and send out a ping. All of it is translucent, over the world rather than in front of it.
 
 Ring.SECTORS = 12
 Ring.rings = {}
@@ -38,8 +34,8 @@ Ring.ACTIVITY = {
 
 -- How the ring is drawn (geometry and look, not anything about zombies). It lies on the ground about the survivor's feet,
 -- RADIUS tiles out, so it shows as the game's own ground rings do, an ellipse in the isometric view, keeps to the camera's
--- zoom and points along the world's own bearings. The core is this share of a band texture's height (tools/
--- hud_textures.py: 2 * CORE); an arc is laid in strips this many radians long, short enough that their chords read as a
+-- zoom and points along the world's own bearings. The core is this share of a band texture's height (2 * CORE
+-- in tools/ring_textures.py); an arc is laid in strips this many radians long, short enough that their chords read as a
 -- curve; two ways' crescents keep this gap; a crescent is never narrower than this; and the most the ring covers the world
 -- it is drawn over (it is translucent).
 Ring.RADIUS = 1.8
@@ -139,7 +135,8 @@ function Ring:onRightMouseUp() return false end
 function Ring:onMouseMove() return false end
 function Ring:onMouseWheel() return false end
 
--- The ring's textures (media/textures/SecondNature/Defense, made by tools/hud_textures.py, the chevron drawn for it), loaded once.
+-- Loaded once from media/textures/SecondNature/Defense. tools/ring_textures.py generates six masks;
+-- chevron.png is original artwork, copied unchanged when staging the set.
 local textures = {}
 local function texture(name)
     local t = textures[name]

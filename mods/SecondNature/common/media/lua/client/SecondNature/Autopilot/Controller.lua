@@ -6867,11 +6867,12 @@ function Controller.settleResume(player)
     takeRejoin()
 end
 
-function Controller.resumeAfterLoad(player)
+function Controller.resumeAfterLoad(player, waiting)
     local now=Clock.wallMs()
     local at=resumed[player]
     if at==true then return end
     if not at then resumed[player]={at=now,tries=0}; return end
+    if waiting then return end
     if now>=at.at and now-at.at<resumeAfterMs*2^at.tries then return end
     if player:isAsleep() then at.at=now; return end
     if player:isDead() then resumed[player]=true; return end
@@ -6945,14 +6946,15 @@ local function onPlayerUpdate(player)
     -- owed is looked at again the moment the file comes.
     local owedCheck = false
     if receiptsLoaded[player] ~= true and player:isLocalPlayer() then
-        require "SecondNature/Autopilot/Keys"
-        local ready = require("SecondNature/Core/Data/State").restore(player)
+        local ready = Recovery.restore(player)
         -- Reconciling a stale care loan writes the whole receipt. Let the client file win first.
         owedCheck = ready or (receiptsLoaded[player] == nil and not Receipt.owed(player, Receipt.CARE))
         receiptsLoaded[player] = ready and true or receiptsLoaded[player] or Clock.wallMs()
     end
-    -- Bags set down before a reload still go back on, and stay safe meanwhile.
-    if not bagsLoaded[player] and player:isLocalPlayer() then
+    -- A server's world key can take longer to settle than the resume delay. Do not
+    -- consume the one-shot rejoin or act on an older bag receipt in the meantime.
+    local waiting = receiptsLoaded[player] ~= true and require("SecondNature/Autopilot/Keys").waiting(player)
+    if not waiting and not bagsLoaded[player] and player:isLocalPlayer() then
         bagsLoaded[player] = true
         local receipt = not (states[player] and states[player].bagPark) and BagPark.load(player)
         if receipt then stateFor(player).bagPark = receipt end
@@ -6960,7 +6962,7 @@ local function onPlayerUpdate(player)
     -- What an activity changed before a load is owed first, before any job resumes.
     if owedCheck and (Receipt.owed(player) or Receipt.owed(player, Receipt.CARE)) then Runner.resume(player, stateFor(player)) end
     local state = states[player]
-    if resumed[player]~=true and (not state or not state.active) and player:isLocalPlayer() then Controller.resumeAfterLoad(player) end
+    if resumed[player]~=true and (not state or not state.active) and player:isLocalPlayer() then Controller.resumeAfterLoad(player, waiting) end
     -- (Read again: carrying on may have just made the state.)
     if handBacks[player] then Controller.handBack(player,states[player],Clock.wallMs()) end
     if not state or (not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore

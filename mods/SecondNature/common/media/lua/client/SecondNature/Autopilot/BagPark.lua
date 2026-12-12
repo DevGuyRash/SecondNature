@@ -32,7 +32,8 @@ local maxSteps = 6
 -- Item IDs of the bags lying on the floor for us: nothing else may take them,
 -- or what is inside them.
 local placedIds = {}
-local saveKey = "SecondNatureBags"
+require "SecondNature/Autopilot/Keys"
+local State = require "SecondNature/Core/Data/State"
 
 -- Whether Lifestyle will take worn bags off before this kind of session.
 -- At a given rank: Lifestyle's own rule, read from its source at build time.
@@ -265,24 +266,20 @@ local function plain(entry)
     return {id = entry.id, fullType = entry.fullType, slot = entry.slot, at = entry.at, left = entry.left, kept = entry.kept}
 end
 
--- The receipt lives in the survivor's mod data too, so a reload still puts the
--- bags back on and keeps them safe from the fire.
+-- The receipt must survive a quit between taking a bag off and putting it back on.
 function BagPark.save(player, receipt)
-    local data = Safe.read(function() return player:getModData() end, nil)
-    if not data then return end
     local bags = {}
     for _, entry in ipairs(receipt and receipt.bags or {}) do
         -- A bag left on the floor stays known, so what is in it stays safe.
         if not entry.done or entry.left then bags[#bags + 1] = plain(entry) end
     end
     -- carry: set down by Carry for an activity's room, which its own restore picks up again (Controller.restoreBags leaves it).
-    data[saveKey] = #bags > 0 and {bags = bags, carry = receipt.carry} or nil
+    State.set(player, "Bags", #bags > 0 and {bags = bags, carry = receipt.carry} or nil, {now = true})
 end
 
 -- keepLeft: bags already left to the player stay closed (not tried again).
 function BagPark.load(player, keepLeft)
-    local data = Safe.read(function() return player:getModData() end, nil)
-    local saved = data and data[saveKey]
+    local saved = State.get(player, "Bags")
     if type(saved) ~= "table" or type(saved.bags) ~= "table" or #saved.bags == 0 then return nil end
     local receipt = {bags = {}, carry = saved.carry}
     for _, entry in ipairs(saved.bags) do
@@ -342,7 +339,6 @@ function BagPark.queuePlace(player, plan, receipt)
         entries[#entries + 1] = {id = bag.item:getID(), fullType = bag.item:getFullType(), slot = slotName(bag.slot),
             at = {x = square:getX(), y = square:getY(), z = square:getZ()}, settling = true, place = place}
     end
-    for _, action in ipairs(steps) do ISTimedActionQueue.add(action) end
     receipt = BagPark.keep(player, plan, receipt)
     for _, entry in ipairs(entries) do
         forget(receipt, entry.id)
@@ -350,6 +346,7 @@ function BagPark.queuePlace(player, plan, receipt)
         receipt.bags[#receipt.bags + 1] = entry
     end
     BagPark.save(player, receipt)
+    for _, action in ipairs(steps) do ISTimedActionQueue.add(action) end
     return receipt
 end
 

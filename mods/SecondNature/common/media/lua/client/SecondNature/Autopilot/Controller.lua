@@ -85,7 +85,7 @@ Tune.drinkRetryNotice="Waiting briefly before retrying a stopped drink."
 
 local function stateFor(player)
     if not states[player] then
-        states[player] = {player = player, body = Body.of(player), active = false, loans = {}, phase = "idle", message = "Choose a training mode to begin."}
+        states[player] = {player = player, body = Body.of(player), active = false, failures = 0, loans = {}, phase = "idle", message = "Choose a training mode to begin."}
     end
     return states[player]
 end

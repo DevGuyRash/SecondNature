@@ -95,6 +95,15 @@ Events.OnPlayerUpdate.callback(after)
 T.tick(after)
 local loaded = T.add(after.inventory, T.item("Literature"))
 loaded.id = book:getID()
+-- Interrupt the first return before this survivor has started a job.
+local queue = ISTimedActionQueue.getTimedActionQueue(after).queue
+for i = 1, 3 do
+    T.tick(after, false)
+    if queue[1] then break end
+end
+check(queue[1] and queue[1].Type == "ISInventoryTransferAction", "a return was queued")
+queue[1]:stop()
+check(after.inventory:contains(loaded), "the interrupted return left the book in hand")
 for i = 1, 12 do T.tick(after) end
 check(bag:contains(loaded) and after.inventory:contains(copy), "only the borrowed book goes back after a load")
 eq(#T.controller.loans(after), 0, "no live debt remains")

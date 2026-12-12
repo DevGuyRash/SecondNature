@@ -1,3 +1,4 @@
+local LootSearch = require "SecondNature/Logistics/LootSearch"
 local Labels = require "SecondNature/Logistics/Labels"
 local Sort = require "SecondNature/Core/Lang/Sort"
 
@@ -214,7 +215,8 @@ function Graph:matches(id, descriptor)
     return matches(self, id, descriptor, labelSet(descriptor))
 end
 
-function Graph:matchesFilter(filter, descriptor)
+function Graph:matchesFilter(filter, descriptor, item)
+    if filter.query then return LootSearch.matches(filter.query, self, descriptor, item) end
     if filter.all == true then return true end
     for _, fullType in ipairs(filter.types or EMPTY) do
         if descriptor.fullType == fullType then return true end

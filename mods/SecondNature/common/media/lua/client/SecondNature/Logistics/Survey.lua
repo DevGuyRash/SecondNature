@@ -1,3 +1,5 @@
+local LootSearch = require "SecondNature/Logistics/LootSearch"
+local Find = require "SecondNature/Core/Items/Find"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
@@ -75,6 +77,27 @@ function Survey.ofArea(area, limit)
     if (x2 - x1 + 1) * (y2 - y1 + 1) > limit then return nil, "Area is too large; choose at most " .. limit .. " tiles" end
     local self = new({roomsTotal = 1})
     self:rectangle({roomId = "area", roomName = "the marked area", z = area.z}, x1, y1, x2 + 1, y2 + 1)
+    return self
+end
+
+-- Freeze the centre at preview. Group the core disc's contiguous columns into the same
+-- bounded sections used by marked areas so a walk never moves the search radius.
+function Survey.ofRadius(point, radius, outside)
+    if not point or not Num.integer(radius, LootSearch.radius.min, LootSearch.radius.max) then return nil, "Choose a valid search radius" end
+    local self = new({roomsTotal = 1})
+    local room = {roomId = "radius", roomName = outside and "outdoors" or "nearby", z = point.z}
+    local column, top, bottom
+    local function finish()
+        if column then self:rectangle(room, column, top, column + 1, bottom + 1) end
+    end
+    for x, y in Find.disc(point.x, point.y, point.z, radius) do
+        if x ~= column then finish(); column, top = x, y end
+        bottom = y
+    end
+    finish()
+    if outside then
+        for _, section in ipairs(self.sections) do section.outside = true end
+    end
     return self
 end
 

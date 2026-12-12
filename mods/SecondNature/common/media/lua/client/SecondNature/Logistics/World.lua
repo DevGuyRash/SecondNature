@@ -608,12 +608,14 @@ function World:scan(request)
     return self:pass(function() return self:_request(request or {}) end)
 end
 
-local walked = {room = true, floor = true, building = true}
+local walked = {room = true, floor = true, building = true, radius = true, outside = true}
 
 function World:_request(request)
     if walked[request.scope] or request.scope == "area" then
         local survey, err
         if request.scope == "area" then survey, err = Survey.ofArea(request.area, MAX_SQUARES)
+        elseif request.scope == "radius" or request.scope == "outside" then
+            survey, err = Survey.ofRadius(self:point(), request.radius, request.scope == "outside")
         else
             local here, why = Places.around(self.player)
             if not here then return nil, why end
@@ -758,9 +760,14 @@ function World:sourceAnchor(container) return ContainerKey.anchor(self.player, c
 
 function World:resolveSource(anchor) return ContainerKey.resolve(self.player, anchor) end
 
+local function inSection(section, square)
+    if section.outside then return call(square, "isOutside") == true end
+    return not section.room or Places.roomDef(square) == section.room
+end
+
 function World:sectionTarget(section)
     local best = Find.waypoint(self.player, section.x1, section.y1, section.x2, section.y2, section.z, {mode = "loot",
-        only = function(square) return not section.room or Places.roomDef(square) == section.room end,
+        only = function(square) return inSection(section, square) end,
         accept = function(square) return call(square, "getFloor") and call(square, "isFree", false) end})
     if best then return {x = call(best, "getX"), y = call(best, "getY"), z = section.z} end
     return {x = math.floor((section.x1 + section.x2 - 1) / 2), y = math.floor((section.y1 + section.y2 - 1) / 2), z = section.z}
@@ -809,7 +816,10 @@ function World:_section(section)
             room and function(x, y) return call(room, "contains", x, y) ~= false end or nil),
         -- A tile of another room is not this room's.
         only = function(square)
-            if room and Places.roomDef(square) ~= room then missing = missing + 1; return false end
+            if not inSection(section, square) then
+                if room then missing = missing + 1 end
+                return false
+            end
         end,
         visit = function(square) squares[#squares + 1] = square end,
         denied = function() denied = denied + 1 end,

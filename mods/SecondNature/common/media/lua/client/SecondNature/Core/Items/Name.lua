@@ -37,4 +37,17 @@ function Name.ofType(fullType, fallback, nonEmpty)
     return fallback
 end
 
+-- Registry tags are shared by map aliases and loot searches. Preserve the raw spelling for exact searches.
+function Name.tagWords(script, raw)
+    local words = {}
+    for _, tag in ipairs(script:getTags():toArray()) do
+        if raw then raw[#raw + 1] = tostring(tag) end
+        -- "base:BallPeenHammer" (a registry name, namespace first) as "ball peen hammer".
+        local word = string.match(tostring(tag), "([^:]*)$")
+        word = word and string.lower((string.gsub(string.gsub(word, "(%l)(%u)", "%1 %2"), "_", " ")))
+        if word and word ~= "" then words[#words + 1] = word end
+    end
+    return words
+end
+
 return Name

@@ -123,7 +123,7 @@ test("a street that doubles back beside another counts the stretch it covers onc
     eq(Roads.streets[1].overlap, true) eq(Roads.streets[2].overlap, true)
 end)
 
--- The instructions of the busiest step of the overlap scan, and the steps, for A (0,0)-(n,0) and B a line of n one-tile
+-- The instructions of the busiest step of the build, and the steps, for A (0,0)-(n,0) and B a line of n one-tile
 -- segments 1 tile beside it: n stretches for the one pair, each a tile, as one set the whole n (so they overlap).
 local function busiest(n)
     if not T.isPlain then T.skip("counts instructions with the debugger: plain Lua only") end
@@ -131,25 +131,39 @@ local function busiest(n)
     for i = 0, n do pts[#pts + 1] = i pts[#pts + 1] = 1 end
     local raw = { maps = { "Map A", "Map B" }, street("A", 1, { 0, 0, n, 0 }), street("B", 2, pts) }
     local step = Roads.builder(raw)
-    -- The four phases before the scan: 1 + 2 streets, 1 + (1 + n) segments, 1 + 2, 1 + 2 calls.
-    for _ = 1, 3 + (n + 2) + 3 + 3 do eq(step(), false) end
-    -- The busiest step, the steps, and the busiest before the last (the last also starts the search for connected parts).
+    -- Measure the entire build. For the one-unit bound, identify the overlap
+    -- scan by its first comparison, independent of the earlier phases' lengths.
+    local alongside, started = Roads.alongside, false
+    Roads.alongside = function(...)
+        started, Roads.alongside = true, alongside
+        return alongside(...)
+    end
     local most, steps, count, done, scan = 0, 0, 0, false, 0
     debug.sethook(function() count = count + 1 end, "", 1)
     repeat
         count = 0
         done = step()
-        most, steps = math.max(most, count), steps + 1
-        if not done then scan = math.max(scan, count) end
+        local cost = count -- exclude this test's own accounting from both measurements
+        most = math.max(most, cost)
+        if started then steps = steps + 1 end
+        if started and not done then scan = math.max(scan, cost) end
     until done
     debug.sethook()
+    Roads.alongside = alongside
+    eq(started, true, "the overlap scan ran")
     return most, steps, scan
 end
 local note = ""
 
-test("the overlap scan's finish for a pair of thousands of stretches is done in steps of bounded cost", function()
+test("the whole road build including the overlap scan is bounded for thousands of stretches", function()
     local small = busiest(100)
     local large, steps = busiest(4000)
+    -- One straight edge per street, every one-tile interior point of B retained.
+    eq(#Roads.edges, 2)
+    local edge = Roads.edges[2]
+    eq(edge.street.name, "B") eq(#edge.pts, 8002)
+    eq(edge.pts[4001], 2000) eq(edge.pts[4002], 1)
+    eq(Roads.streets[2].length, 4000)
     eq(Roads.streets[1].overlap, true) eq(Roads.streets[2].overlap, true)
     -- 4,000 stretches sorted and merged take thousands of units, so many steps, and no step costs more than the 8,000
     -- instructions a step may (one call costing in proportion to n was 2.39 million).
@@ -162,7 +176,7 @@ test("the overlap scan's finish for a pair of thousands of stretches is done in 
     local _, _, one = busiest(100)
     Roads.OVERLAP_UNITS = units
     eq(one < 200, true, "a step of one unit: " .. one)
-    note = string.format("busiest overlap step %d at 100 stretches and %d at 4,000 (%d units); a step of one unit %d", small, large, units, one)
+    note = string.format("busiest road build step %d at 100 stretches and %d at 4,000 (%d units); a step of one unit %d", small, large, units, one)
 end)
 
 test("same-map crossings and unknown sources do not claim cross-map overlap", function()
@@ -176,9 +190,6 @@ test("dense overlap comparisons yield between bounded batches", function()
     local raw = { maps = { "Map A", "Map B" } }
     for i = 1, 80 do raw[i] = street("Road " .. i, i % 2 + 1, { 0, i % 2, 100, i % 2 }) end
     local step = Roads.builder(raw)
-    -- Four existing phases visit each of the 80 streets/segments once, then
-    -- advance. After those 324 calls the added overlap scan starts.
-    for _ = 1, 324 do eq(step(), false) end
     local alongside, calls, most, steps = Roads.alongside, 0, 0, 0
     Roads.alongside = function(...) calls = calls + 1 return alongside(...) end
     local ok, why = pcall(function()
@@ -186,7 +197,8 @@ test("dense overlap comparisons yield between bounded batches", function()
         repeat
             calls = 0
             done = step()
-            most, steps = math.max(most, calls), steps + 1
+            most = math.max(most, calls)
+            if calls > 0 then steps = steps + 1 end
         until done
     end)
     Roads.alongside = alongside

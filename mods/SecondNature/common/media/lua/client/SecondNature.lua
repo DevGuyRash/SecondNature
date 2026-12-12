@@ -23,4 +23,5 @@ end
 -- One table per feature for state that must survive a Lua reload.
 SecondNature.state = SecondNature.state or {}
 
+require("SecondNature/Core/Runtime/Hooks").begin(SecondNature.state)
 require("SecondNature/Core/Runtime/Boot").install()

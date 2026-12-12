@@ -80,7 +80,7 @@ end
 
 local function detach(entry)
     if entry.active then
-        local source = eventOf(entry.event)
+        local source = entry.source
         if source and type(source.Remove) == "function" then source.Remove(entry.handler) end
         entry.active = false
     end
@@ -106,7 +106,7 @@ function Hooks.on(module, event, fn, id, opts)
         end
     end
     local site = tostring(module) .. ":" .. tostring(event) .. (key and (":" .. key) or ("#" .. nextSerial()))
-    local entry = { event = event, active = false, dead = false }
+    local entry = { event = event, source = source, active = false, dead = false }
     local guard = (opts and opts.rest == false) and Log.guardSteady or Log.guard
     entry.handler = function(...)
         if entry.dead or isOff(module) then return end
@@ -119,6 +119,10 @@ function Hooks.on(module, event, fn, id, opts)
     return entry.handler
 end
 
+local function notifyOff(module, m)
+    for _, change in ipairs(m.lifecycle or {}) do Log.guard(tostring(module) .. ":lifecycle.off:" .. change.id, change.off) end
+end
+
 -- Takes the module's handlers out of their events; its wrappers pass through; later registrations are ignored. What the
 -- module registered with `Hooks.lifecycle` is told (after its handlers are out), so a change that has no handler to remove
 -- (another mod's listener the module had taken over) is put back at once.
@@ -126,7 +130,7 @@ function Hooks.off(module)
     local m = record(module)
     m.off = true
     for _, entry in ipairs(m.handlers) do detach(entry) end
-    for _, change in ipairs(m.lifecycle or {}) do Log.guard(tostring(module) .. ":lifecycle.off:" .. change.id, change.off) end
+    notifyOff(module, m)
 end
 
 -- `Hooks.lifecycle(module, id, off, on)`: `off()` runs when the module is switched off and `on()` when it is switched on
@@ -150,7 +154,7 @@ function Hooks.enable(module)
             local source = eventOf(entry.event)
             if source then
                 source.Add(entry.handler)
-                entry.active = true
+                entry.source, entry.active = source, true
             end
         end
     end
@@ -239,13 +243,12 @@ local function reinstall(owner, name, layer, chain)
     return install(layer.module, owner, name, layer.wrapper, layer, chain, owner[name])
 end
 
-local pending, ticking = {}, nil
+local pending, ticking, tickSource = {}, nil, nil
 
 local function settle()
     if ticking then
-        local tick = eventOf("OnTick")
-        if tick and type(tick.Remove) == "function" then tick.Remove(ticking) end
-        ticking = nil
+        if type(tickSource.Remove) == "function" then tickSource.Remove(ticking) end
+        ticking, tickSource = nil, nil
     end
     local list = pending
     pending = {}
@@ -259,6 +262,27 @@ local function settle()
     end
 end
 
+-- Lua may be reloaded while the game's event lists survive. Retire only this
+-- registry's subscriptions, including handlers already in a dispatch snapshot.
+local function retireEvents(previous)
+    for module, m in pairs(modules) do
+        for _, entry in ipairs(m.handlers) do
+            entry.dead = true
+            detach(entry)
+        end
+        -- Return a listener the module displaced only to the event list it came from.
+        if not m.off and previous == Events then notifyOff(module, m) end
+        m.lifecycle = nil
+    end
+    pending = {}
+    settle()
+end
+
+function Hooks.begin(state)
+    if state.retireEvents and state.retireEvents ~= retireEvents then state.retireEvents(state.events) end
+    state.retireEvents, state.events = retireEvents, Events
+end
+
 local function queue(owner, entry)
     for _, item in ipairs(pending) do
         if item.entry == entry then return end
@@ -268,6 +292,7 @@ local function queue(owner, entry)
         local tick = eventOf("OnTick")
         if tick then
             ticking = function() Log.guard("hooks:settle", settle) end
+            tickSource = tick
             tick.Add(ticking)
         end
     end

@@ -1,6 +1,7 @@
 -- Plan a job: what, from where, to where, with a live look at what would move.
 local Kit = require "SecondNature/Core/UI/Kit"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Tables = require "SecondNature/Core/Lang/Tables"
 local Menu = require "SecondNature/Core/UI/Menu"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Clock = require "SecondNature/Core/Runtime/Clock"
@@ -346,8 +347,7 @@ end
 local ask
 ask = function(page, opts, problem)
     if page.prompt and page.prompt.answer then page.prompt:answer(nil, "closed") end
-    local shown = {}
-    for key, value in pairs(opts) do shown[key] = value end
+    local shown = Tables.shallow(opts)
     shown.player, shown.module = page.win.playerIndex, "logistics"
     if problem then shown.text = opts.text .. "\n\n" .. problem end
     shown.ok = function(value)
@@ -355,8 +355,7 @@ ask = function(page, opts, problem)
         if not why then return end
         page.message:set(why, "bad")
         if page.win.closed then return end
-        local again = {}
-        for key, entry in pairs(opts) do again[key] = entry end
+        local again = Tables.shallow(opts)
         again.default = value
         ask(page, again, why)
     end

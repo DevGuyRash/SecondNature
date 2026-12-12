@@ -95,7 +95,7 @@ end
 local GAME_FILES = { "ISUI/ISButton", "ISUI/ISCollapsableWindow", "ISUI/ISContextMenu", "ISUI/ISInventoryPane", "ISUI/ISLabel",
     "ISUI/ISPanel", "ISUI/ISPanelJoypad", "ISUI/ISRichTextPanel", "ISUI/ISTextEntryBox", "ISUI/ISToolTip", "ISUI/ISToolTipInv",
     "Fluids/ISFluidTransferAction", "Entity/TimedActions/ISHandcraftAction", "TimedActions/ISAddTakeDispenserBottle",
-    "TimedActions/ISClothingExtraAction", "TimedActions/ISDropWorldItemAction", "TimedActions/ISEquipWeaponAction",
+    "TimedActions/ISClothingExtraAction", "TimedActions/ISDropWorldItemAction", "TimedActions/ISDropVehicleItemAction", "TimedActions/ISEquipWeaponAction",
     "TimedActions/ISInventoryTransferUtil", "TimedActions/ISTimedActionQueue", "TimedActions/ISUnequipAction",
     "TimedActions/ISWearClothing", "Vehicles/TimedActions/ISCloseVehicleDoor", "Vehicles/TimedActions/ISEnterVehicle",
     "Vehicles/TimedActions/ISExitVehicle", "Vehicles/TimedActions/ISLockDoors", "Vehicles/TimedActions/ISLockVehicleDoor",

@@ -124,11 +124,27 @@ function Watch.equipmentReason(player, item, own, main, read, removingBag)
     end
 end
 
+-- Keep one bounded traversal for the contents of a bag, including when no
+-- module supplies additional protection rules.
+function Watch.bagProtection(item, read, requireEmpty, keep, keepTypes, recovery)
+    local bag = read(item, "getInventory")
+    if not bag then return false end
+    local scan, reason = {}
+    eachCarried(bag, function(child)
+        if requireEmpty then reason = "Bag contains items"
+        elseif read(child, "isFavorite") then reason = "Bag holds a Favorite item"
+        elseif keep and keep[tostring(read(child, "getID"))] or keepTypes and keepTypes[tostring(read(child, "getFullType"))] then
+            reason = "Bag holds a Keep item"
+        elseif recovery and recovery:isProtected(child) then reason = "Bag holds personal gear reserved for recovery" end
+        return reason ~= nil
+    end, nil, scan)
+    if scan.incomplete then reason = "Protection could not be checked" end
+    return reason ~= nil, reason
+end
+
 function Watch.equipped(player, item)
-    return item == player:getPrimaryHandItem() or item == player:getSecondaryHandItem()
-        or (player.isEquipped and player:isEquipped(item) == true)
-        or (player.isAttachedItem and player:isAttachedItem(item) == true)
-        or (item.isWorn and item:isWorn() == true)
+    local main = Safe.call(player, "getInventory")
+    return Watch.equipmentReason(player, item, true, main ~= nil and Safe.call(item, "getContainer") == main, Safe.call) ~= nil
 end
 
 local Result = {}

@@ -57,6 +57,13 @@ function ISInventoryTransferAction:checkQueueList()
     self.queueList = {self.item, {items = self.merged or {}}}
     return true, nil, "stock"
 end
+-- Build 42 detaches before creating the floor transfer, which may start immediately.
+function ISInventoryPaneContextMenu.dropItem(item, slot)
+    local player = getSpecificPlayer(slot)
+    item.slot = -1
+    ISTimedActionQueue.add(ISInventoryTransferAction:new(player, item, player.main, Game.container("floor")))
+end
+ISDropVehicleItemAction = {Type = "ISDropVehicleItemAction", start = function() end, perform = function() end}
 App.install()
 App.install()
 if App.gameStart then App.gameStart() end
@@ -314,9 +321,67 @@ local delivery = Transfer.move(p, passing, p.main, store, false, "transit")
 check(delivery:isValid(), "the same kind originally taken from the world can finish delivery")
 passing.favorite = true
 check(not delivery:isValid(), "a newly favorited delivery stays with the survivor")
+p, state = survivor(false)
+local attached = p.main:put(Game.item("Base.Flashlight"))
+attached.slot = 2
+function attached:getAttachedSlot() return self.slot end
+ISInventoryPaneContextMenu.dropItem(attached, p:getPlayerNum())
+for _ = 1, 10 do Game.tick(100); App.onPlayerUpdate(p) end
+eq(Locations.recent(p, attached.id)[1].protection, "Attached", "the stock drop detached it before starting")
+local outside = p.main:put(Game.item("Base.Pencil"))
+state.keep[tostring(outside.id)] = true
+local vehicle = setmetatable({item = outside, character = p, dropSquare = p:getCurrentSquare()}, {__index = ISDropVehicleItemAction})
+vehicle:start()
+vehicle.dropSquare = Game.square(12, 10)
+Game.lay(outside, vehicle.dropSquare)
+vehicle:perform()
+eq(Locations.recent(p, outside.id)[1].x, 12, "vehicle moved during the drop")
+eq(Locations.recent(p, outside.id)[1].protection, "Keep")
+local lit = p.main:put(Game.item("Base.CandleLit", {favorite = true}))
+local changed = drop(p, lit)
+changed:start()
+p.main:take(lit)
+changed.item = Game.lay(Game.item("Base.Candle"), p:getCurrentSquare())
+changed:perform()
+eq(Locations.recent(p, changed.item.id)[1].originalId, lit.id, "stock action supplied a new identity")
+local hours, inverse = 24, false
+function getSandboxOptions()
+    return {getOptionByName = function(_, name)
+        return {getValue = function()
+            if name == "HoursForWorldItemRemoval" then return hours end
+            if name == "ItemRemovalListBlacklistToggle" then return inverse end
+        end}
+    end, worldItemRemovalListContains = function(_, kind) return kind == "Base.Note" end}
+end
+local function cleanup(kind, exempt)
+    local item = p.main:put(Game.item(kind))
+    local action = drop(p, item)
+    action:start()
+    Game.lay(item, p:getCurrentSquare())
+    function item.world:isIgnoreRemoveSandbox() return exempt end
+    action:perform()
+    return Locations.recent(p, item.id)[1]
+end
+local alerts = #Toast.queue(0)
+local eligible = cleanup("Base.Note_Blue", false)
+eq(eligible.cleanup, "eligible")
+eq(eligible.removalHours, 24)
+eq(#Toast.queue(0), alerts + 1)
+eq(cleanup("Base.Note", true).cleanup, "exempt")
+eq(cleanup("Base.Folder", false).cleanup, "outside_policy")
+inverse = true
+eq(cleanup("Base.Folder", false).cleanup, "eligible")
+hours = 0
+eq(cleanup("Base.Note", false).cleanup, "disabled")
+local beforeOff = #log()
 Hooks.off("logistics")
+local pack = p.main:put(Game.item("Base.Pack"))
+pack.inside = Game.container("bag", {bag = pack})
+pack.inside:put(Game.item("Base.Socks", {favorite = true}))
+local protected, why = Transfer.protected(p, pack, true)
+check(protected and why == "Bag holds a Favorite item", "core guard still protects nested Favorites with Logistics off")
 local off = p.main:put(Game.item("Base.Off"))
 run(p, drop(p, off))
-eq(#log(), 138, "no tracking when Logistics is disabled")
+eq(#log(), beforeOff, "no tracking when Logistics is disabled")
 eq(#Locations.recent(p), 0, "an inactive module releases its session records")
 S.pass("item locations through local stock-shaped actions, memory, warnings and protected automation")

@@ -149,7 +149,7 @@ GAME_LUA = {
     "ISApplyBandage ISBBQAddFuel ISBBQExtinguish ISBBQLightFromKindle ISBBQLightFromLiterature ISBBQLightFromPetrol "
     "ISBBQToggle ISBaseTimedAction ISButton ISCampingMenu ISCharacterInfo ISChat ISCheckFishingNetAction ISCheckTrapAction "
     "ISCleanBurn ISCloseVehicleDoor ISCollapsableWindow ISComfreyCataplasm ISContextMenu ISCraftingUI ISCurePlantAction "
-    "ISDeviceMediaAction ISDisinfect ISDrinkFluidAction ISDropWorldItemAction ISEatFoodAction ISEjectMagazine ISEntityUI "
+    "ISDeviceMediaAction ISDisinfect ISDrinkFluidAction ISDropVehicleItemAction ISDropWorldItemAction ISEatFoodAction ISEjectMagazine ISEntityUI "
     "ISEquipWeaponAction ISFarmingMenu ISFeedAnimalFromHand ISFitnessAction ISFitnessUI ISFixGenerator ISFluidContainer "
     "ISFluidTransferAction ISGarlicCataplasm ISGiveWaterToAnimal ISGrabItemAction ISHarvestPlantAction ISHealthPanel "
     "ISHutchGrabEgg ISInsertMagazine ISInventoryPage ISInventoryPane ISInventoryPaneContextMenu ISInventoryTransferAction "

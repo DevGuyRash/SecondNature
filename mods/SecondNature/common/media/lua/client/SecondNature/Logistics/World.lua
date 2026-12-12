@@ -447,25 +447,9 @@ local function guarded(self, item, options)
         local reason = Watch.equipmentReason(self.player, item, carried or holder == nil, main, ask, options == removingBag)
         if reason then return true, reason end
     end
-    if receivesInPlace or not (ask(item, "getCategory") == "Container" or instance(item, "InventoryContainer")) then return false end
-    local pending, seen, cursor = {ask(item, "getInventory")}, {}, 1
-    while pending[cursor] do
-        local contents = not seen[pending[cursor]] and ask(pending[cursor], "getItems")
-        seen[pending[cursor]] = true
-        for index = 0, (contents and ask(contents, "size") or 0) - 1 do
-            if carried and not (type(options) == "table" and options.hauled == true) then return true, "Bag contains items" end
-            local child = ask(contents, "get", index)
-            local childId = ask(child, "getID")
-            if childId and (self.state.keep[tostring(childId)] or keepTypes and keepTypes[tostring(ask(child, "getFullType"))]) then
-                return true, "Bag holds a Keep item"
-            end
-            if ask(child, "isFavorite") then return true, "Bag holds a Favorite item" end
-            if recovery and recovery:isProtected(child) then return true, "Bag holds personal gear reserved for recovery" end
-            pending[#pending + 1] = ask(child, "getInventory")
-        end
-        cursor = cursor + 1
-    end
-    return false
+    if receivesInPlace or not ContainerKey.isBag(item) then return false end
+    local requireEmpty = carried and not (type(options) == "table" and options.hauled == true)
+    return Watch.bagProtection(item, ask, requireEmpty, self.state.keep, keepTypes, recovery)
 end
 
 -- options.hauled: a world bag this job picked up whole may stay full while carried.

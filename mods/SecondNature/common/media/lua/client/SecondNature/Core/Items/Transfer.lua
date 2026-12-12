@@ -49,7 +49,8 @@ local function protect(player, item, removingBag, action)
     if read(item, "isFavorite") then return true, "Favorite" end
     local main = read(item, "getContainer") == read(player, "getInventory")
     local reason = Watch.equipmentReason(player, item, true, main, read, removingBag)
-    return reason ~= nil, reason
+    if reason then return true, reason end
+    return Watch.bagProtection(item, read)
 end
 
 function Transfer.protected(player, item, removingBag, action)

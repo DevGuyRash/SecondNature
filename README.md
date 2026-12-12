@@ -103,7 +103,7 @@ HUD settings has five tabs (Stats, Warnings, Layout, Style, Body), with the pane
 
 - **Jobs.** Loot runs and hauling between containers, rooms, buildings, vehicles and the floor, with a plan page, saved setups and a job bar. **F7** shows the job in progress or opens the planner.
 - **Storage.** Labels on containers, where each kind of item belongs, putting things away when the survivor comes home, and remembered bins.
-- **Where did I put it?** [Item locations](docs/modules/logistics/index.md#item-locations) record confirmed set-downs, including the floor tile or storage container. Search `Zomboid/Lua/SecondNature/log/logistics/jsonl/log-*.txt` for the item type or ID. A protected item leaving your inventory this way also gets an on-screen warning. These are last sightings, not a promise the item is still there.
+- **Where did I put it?** With Logistics enabled, [item locations](docs/modules/logistics/index.md#item-locations) record confirmed set-downs, including the floor tile or storage container. Search `Zomboid/Lua/SecondNature/log/logistics/jsonl/log-*.txt` for the item type or ID. A protected item leaving your inventory this way also gets an on-screen warning. These are last sightings, not a promise the item is still there.
 - **Inventory tools.** **Smart Take** on the loot window, **Match** and **Condense** and **Put Away** on the inventory window, and keyboard scrolling of the inventory pane under the pointer (Home, End, Page Up, Page Down).
 - **Item card.** A card for any item with everything the game knows about it, and a "Goes to ..." line from your storage labels.
 - **Pouring and eating.** Pour between vessels, fill from fixtures and dispensers, and eat or drink until full.

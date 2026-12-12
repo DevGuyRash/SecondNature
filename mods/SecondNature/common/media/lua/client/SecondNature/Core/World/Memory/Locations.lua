@@ -3,7 +3,6 @@
 -- Only pending observations keep game objects; history contains plain data.
 local Body = require "SecondNature/Core/Body/Body"
 local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
-local Memory = require "SecondNature/Core/World/Memory"
 local Num = require "SecondNature/Core/Lang/Num"
 local Places = require "SecondNature/Core/World/Places"
 local Safe = require "SecondNature/Core/Lang/Safe"
@@ -27,7 +26,7 @@ local function atTarget(entry)
     if box then
         local player, square = entry.body.character, entry.squares[1]
         if not Places.loaded(square) or ContainerKey.owns(player, box) or not ContainerKey.valid(player, box)
-                or ContainerKey.square(box) ~= square or Memory.keyOf(box) ~= entry.row.container then return nil end
+                or ContainerKey.square(box) ~= square or ContainerKey.of(player, box) ~= entry.row.container then return nil end
         local item = box:getItemWithID(id)
         if not item then return false end
         if Watch.holds(box, item) then return item, square end
@@ -58,7 +57,7 @@ function Locations.expect(player, item, source, squares, box)
     local key
     if box then
         if ContainerKey.owns(player, box) or not ContainerKey.valid(player, box) then return nil end
-        key = Memory.keyOf(box)
+        key = ContainerKey.of(player, box)
         if not key then return nil end
         squares = {ContainerKey.square(box)}
     end
@@ -68,12 +67,42 @@ function Locations.expect(player, item, source, squares, box)
     if atTarget(entry) == false then return entry end
 end
 
+-- IsoGridSquare checks the full type and the part before the first underscore.
+-- A placement request alone cannot establish that the arriving object was exempted.
+local function cleanup(row, item)
+    local exempt = Safe.call(Safe.call(item, "getWorldItem"), "isIgnoreRemoveSandbox")
+    if exempt == true then return "exempt" end
+    local options = Safe.try(getSandboxOptions)
+    local hours = Num.of(Safe.call(Safe.call(options, "getOptionByName", "HoursForWorldItemRemoval"), "getValue"))
+    local inverse = Safe.call(Safe.call(options, "getOptionByName", "ItemRemovalListBlacklistToggle"), "getValue")
+    if hours and hours <= 0 then return "disabled" end
+    if exempt ~= false or not hours or type(inverse) ~= "boolean" then return row.cleanup end
+    local listed = Safe.call(options, "worldItemRemovalListContains", row.item)
+    local base = row.item:match("^([^_]+)_")
+    local family = listed
+    if base then family = Safe.call(options, "worldItemRemovalListContains", base) end
+    if type(listed) ~= "boolean" or type(family) ~= "boolean" then return row.cleanup end
+    if listed ~= inverse or family ~= inverse then
+        row.removalHours = hours
+        return "eligible"
+    end
+    return "outside_policy"
+end
+
 -- Return the observation once, after both sides agree. In MP a replica may replace
 -- the object; in SP a different object with the same ID is not evidence.
-function Locations.confirm(entry, scan)
+function Locations.confirm(entry, scan, replacement)
     local body, row = entry.body, entry.row
     local player = body.character
     if entry.seen or Body.known(player) ~= body or Locations.seat(player) ~= body.num then return nil end
+    -- A stock single-player placement can replace the lit object in the action.
+    -- Accept only that exact replacement, never a nearby object of a similar type.
+    if replacement and replacement ~= entry.item and row.action == "drop" and not Safe.try(isClient) then
+        local id, kind = Num.of(replacement:getID()), replacement:getFullType()
+        if not id or not kind or entry.source:contains(entry.item) then return nil end
+        row.originalId, row.originalItem = row.id, row.item
+        row.id, row.item, entry.item = id, kind, replacement
+    end
     local arrived, square = atTarget(entry)
     if not arrived or Num.of(arrived:getID()) ~= row.id or arrived:getFullType() ~= row.item
             or (arrived ~= entry.item and not Safe.try(isClient)) then return nil end
@@ -81,9 +110,10 @@ function Locations.confirm(entry, scan)
     -- One carried scan for the whole batch, only once something has actually arrived.
     scan = scan or {}
     if not scan.ids then scan.ids = Watch.ids(player, "carried", scan) end
-    if scan.incomplete or scan.ids[row.id] then return nil end
+    if scan.incomplete or scan.ids[row.id] or scan.ids[row.originalId] then return nil end
     row.x, row.y, row.z = Num.of(square:getX()), Num.of(square:getY()), Num.of(square:getZ())
     if not row.x or not row.y or not row.z then return nil end
+    if not entry.box then row.cleanup = cleanup(row, arrived) end
     local history = body.itemLocations or {}
     body.itemLocations, entry.seen = history, true
     history[#history + 1] = Tables.shallow(row)

@@ -3,6 +3,7 @@
 -- it), with this character's skills and traits. Where the game rolls dice the
 -- card says what to expect on average.
 local Links = require "SecondNature/Core/UI/Tooltip/Links"
+local Bait = require "SecondNature/Core/UI/Tooltip/Bait"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
@@ -254,18 +255,10 @@ local function eaten(kind, ctx)
     return clamp((19 - level) / 20, 0, 1)
 end
 
-function F.lure(item)
-    local data, kind = fishing(), fullType(item)
-    if not data or not kind or not data.lure then return nil end
-    if data.lure.All then return data.lure.All[kind] end
-    for _, group in pairs(data.lure) do
-        if type(group) == "table" and group[kind] then return group[kind] end
-    end
-    return nil
-end
+-- Which items are bait, and that cooked food stays on the game's lure list but is no longer bait, is Bait's.
 function F.lureText(item, ctx)
-    if not F.lure(item) then return nil end
-    if instanceof(item, "Food") and call(item, "isCooked") then return "Cooked, no longer fishing bait" end
+    if not Bait.isBait(item) then return nil end
+    if Bait.cooked(item) then return "Cooked, no longer fishing bait" end
     return "used up on " .. F.percentText(eaten(fullType(item), ctx) * 100) .. " of catches"
 end
 

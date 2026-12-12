@@ -19,6 +19,7 @@
 --   default) on the item card, drawn when the card is; "below" on the card when the card is drawn, and in a card of its own
 --   after the game's tooltip when it is not (the item card switched off): the nutrition rows under the game's tooltip; "replace" a
 --   card of its own standing in for the game's tooltip, and no item card for that item: a food tooltip of a module's own.
+--   A result that carries the fish a bait brings in (Tooltip/Bait.rows) says so with `bait = true`; without one, the card adds those rows itself.
 --   Whether a module's rows show at all is the module's: it returns nothing for an item it has nothing to say about. The item
 --   card's own on/off choice does not touch "below" and "replace".
 --   A tone is a palette name (`good`, `warn`, `bad`, `info`, `accent`, `dim`, `faint`, `text`), an accent id of
@@ -133,7 +134,8 @@ function Sections.group(result, title, mode)
     end
     if #rows == 0 then return nil end
     mode = result.mode or mode
-    return { name = title ~= nil and tostring(title) or "", rows = rows, mode = MODES[mode] and mode or "card" }
+    -- `bait` is kept as the result gave it: its rows say which fish a bait brings in (Tooltip/Bait), so the card adds none of its own.
+    return { name = title ~= nil and tostring(title) or "", rows = rows, mode = MODES[mode] and mode or "card", bait = result.bait == true or nil }
 end
 
 local function ordered()

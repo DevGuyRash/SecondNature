@@ -10,6 +10,10 @@ Its picture of the zombies is the core's [threat picture](../../core/index.md#sa
 - Automatic takeover: never, when the player is asleep or away, when busy, sitting or idle (the default), or on any danger. It never takes over while the player drives.
 - Fight back: never, only when cornered, winnable fights (the default), or clear the area.
 
+## Kill history
+
+**Kills** shows how many zombies the game credited to this survivor since joining. Hover for the past 30 minutes, day and week in real time, the current or last fight, earlier fights and the total since tracking began. Click to cycle through those counts. Right-click for a custom window of 1 to 10,080 minutes or to show a streak. A gap of more than a minute ends a streak and separates fights. Hiding the counter leaves counting on. Switching off Defense stops it.
+
 ## The fight-or-flee rung
 
 `Defense/Rung.lua`, registered from `Feature.install` as `defense.fight` (order 200, `control = "defense"`; a switched-off Defense registers nothing and the ladder is Autopilot's alone). It is the ladder's second step: after Autopilot's pause (100), before hiding (300) and logging off (400).
@@ -60,15 +64,11 @@ What the core now does for it: the threat picture and its rules (`Core/Safety`),
 
 ## Settings
 
-Page `SecondNature`, section Defense, ids `defense.<id>`: `toggleKey`, `autoLevel`, `combatLevel`, `rest`, `logLevel`, `swapWeapons`, `salvage`, `markDrops`, `dropBroken`, `holdRelease`, `aimRelease`, `fightTakeover`, `assist`, `hud`, `threatRing`, `allowSprint`, `minSprintEndurance`, `allowSneak`, `closeDoors`, `climb`, `throw`, `windows`, `glassEmergency`, `organize`, `afkSeconds`. The schema is in `Options.lua` and handed over by `Feature.settings`; values are read through `Settings.get` where the settings service exists, and from the defaults until it does. The exact names are in [saved data](../../data/index.md#defense).
+Page `SecondNature`, section Defense, ids `defense.<id>`: `toggleKey`, `autoLevel`, `combatLevel`, `rest`, `logLevel`, `swapWeapons`, `salvage`, `markDrops`, `dropBroken`, `holdRelease`, `aimRelease`, `fightTakeover`, `assist`, `hud`, `killHud`, `killStreak`, `threatRing`, `allowSprint`, `minSprintEndurance`, `allowSneak`, `closeDoors`, `climb`, `throw`, `windows`, `glassEmergency`, `organize`, `afkSeconds`. The schema is in `Options.lua` and handed over by `Feature.settings`; values are read through `Settings.get` where the settings service exists, and from the defaults until it does. The exact names are in [saved data](../../data/index.md#defense).
 
 ## Saved data
 
-None: Defense saves no file, no mod data and no per-character value. Its log is `Zomboid/Lua/SecondNature/log/defense/`.
-
-## Known open bugs
-
-Not fixed by this change: the fight flip-flop, the weapon re-search, and resting with a wound stay issues.
+[Kill history](../../data/index.md#defense) belongs to the local player in the current world across survivors. The two Mod Options switches apply to every local player. The HUD remembers each local player's display window. Defense writes its log under `Zomboid/Lua/SecondNature/log/defense/`.
 
 ## Testing
 

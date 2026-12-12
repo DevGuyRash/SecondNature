@@ -16,16 +16,51 @@ local MERGE = 3
 -- The overlap scan's units a step (Roads.builder): a candidate compared, a grid cell entered, a stretch moved in the sort or
 -- merged. Each is a fixed amount of work: in standard Lua 5.1 a step of one unit costs under 200 instructions, the step's own cost
 -- included, so a step of 40 stays under 8,000 (tests/map/map_provenance.lua asserts both, for 100 and 4,000 stretches of one pair,
--- and prints what it measured). The step that ends the scan also starts the search for connected parts, 40 nodes a step: its
+-- and prints what it measured). The step that ends the scan also starts the search for connected parts: its
 -- cost is in the 8,000 asserted.
 Roads.OVERLAP_UNITS = 40
 
 local function key(cx, cy) return cx * 100000 + cy end
 
-local function cellsOf(x1, y1, x2, y2, pad, fn)
-    local ax, bx = math.floor((math.min(x1, x2) - pad) / CELL), math.floor((math.max(x1, x2) + pad) / CELL)
-    local ay, by = math.floor((math.min(y1, y2) - pad) / CELL), math.floor((math.max(y1, y2) + pad) / CELL)
-    for cx = ax, bx do for cy = ay, by do fn(key(cx, cy)) end end
+local function bounds(x1, y1, x2, y2, pad)
+    if x1 > x2 then x1, x2 = x2, x1 end
+    if y1 > y2 then y1, y2 = y2, y1 end
+    return math.floor((x1 - pad) / CELL), math.floor((x2 + pad) / CELL),
+        math.floor((y1 - pad) / CELL), math.floor((y2 + pad) / CELL)
+end
+
+-- Walk the cells of each segment in column-major order. A diagonal can span
+-- many cells on its own, so keep the position within the segment as well.
+local function indexLine(line, pad, begin, visit)
+    local pts, cum, i, entry = line.pts, line.cum, 0, nil
+    local x, lastX, firstY, lastY, y
+    return function()
+        local left = 96
+        while left > 0 do
+            if not x then
+                i = i + 1
+                local o = i * 2
+                if o >= #pts then
+                    line.length = cum[i]
+                    return true
+                end
+                local ax, ay, bx, by = pts[o - 1], pts[o], pts[o + 1], pts[o + 2]
+                cum[i + 1] = cum[i] + Geom.dist(ax, ay, bx, by)
+                entry = begin(i, ax, ay, bx, by)
+                x, lastX, firstY, lastY = bounds(ax, ay, bx, by, pad)
+                y = firstY
+                left = left - 4
+            end
+            for cy = y, lastY do
+                visit(key(x, cy), entry)
+                left = left - 1
+                if left <= 0 then y = cy + 1 return false end
+            end
+            x, y = x + 1, firstY
+            if x > lastX then x = nil end
+        end
+        return false
+    end
 end
 
 -- The engine uses the same two names to leave railways out of its road zones.
@@ -102,19 +137,15 @@ function Roads.builder(raw)
         streets[s.id] = s
         maxWidth = math.max(maxWidth, s.width)
         if s.map and not usedMaps[s.map] then usedMaps[s.map], mapCount = true, mapCount + 1 end
-        for i = 1, #r.pts / 2 - 1 do
-            local o = (i - 1) * 2
-            local ax, ay, bx, by = r.pts[o + 1], r.pts[o + 2], r.pts[o + 3], r.pts[o + 4]
-            s.cum[i + 1] = s.cum[i] + Geom.dist(ax, ay, bx, by)
+        return indexLine(s, 12, function(i, ax, ay, bx, by)
             local seg = { street = s, i = i, ax = ax, ay = ay, bx = bx, by = by }
             segs[#segs + 1] = seg
-            cellsOf(ax, ay, bx, by, 12, function(k)
-                local list = segGrid[k]
-                if not list then list = {} segGrid[k] = list end
-                list[#list + 1] = seg
-            end)
-        end
-        s.length = s.cum[#s.cum]
+            return seg
+        end, function(k, seg)
+            local list = segGrid[k]
+            if not list then list = {} segGrid[k] = list end
+            list[#list + 1] = seg
+        end)
     end
 
     local function node(x, y)
@@ -215,9 +246,8 @@ function Roads.builder(raw)
                 if not a then return true end
                 if not ox then
                     local pad = (a.street.width + maxWidth) / 2
-                    ox0, ox1 = math.floor((math.min(a.ax, a.bx) - pad) / CELL), math.floor((math.max(a.ax, a.bx) + pad) / CELL)
-                    ox, oy = ox0, math.floor((math.min(a.ay, a.by) - pad) / CELL)
-                    oy1 = math.floor((math.max(a.ay, a.by) + pad) / CELL)
+                    ox0, ox1, oy, oy1 = bounds(a.ax, a.ay, a.bx, a.by, pad)
+                    ox = ox0
                 end
                 if not ol then ol, oj = segGrid[key(ox, oy)] or {}, 1 end
                 local b = ol[oj]
@@ -251,157 +281,217 @@ function Roads.builder(raw)
         return false
     end
 
+    -- Segments were inserted in street order. Only later streets can be
+    -- new crossings, even in a cell holding thousands from the same street.
     local function crossings(sa)
-        local seen = {}
-        cellsOf(sa.ax, sa.ay, sa.bx, sa.by, 0, function(k)
-            for _, sb in ipairs(segGrid[k] or {}) do
-                if sb.street.id > sa.street.id and not seen[sb] then
-                    seen[sb] = true
-                    local x, y, t, u = cross(sa.ax, sa.ay, sa.bx, sa.by, sb.ax, sb.ay, sb.bx, sb.by)
-                    if x then
-                        local n = node(x, y)
-                        cut(sa.street, sa.street.cum[sa.i] + t * (sa.street.cum[sa.i + 1] - sa.street.cum[sa.i]), n)
-                        cut(sb.street, sb.street.cum[sb.i] + u * (sb.street.cum[sb.i + 1] - sb.street.cum[sb.i]), n)
+        local x, lastX, firstY, lastY = bounds(sa.ax, sa.ay, sa.bx, sa.by, 0)
+        local seen, y, j = {}, firstY, 1
+        return function()
+            local units = 48
+            while x <= lastX do
+                local list = segGrid[key(x, y)]
+                if list and list[#list].street.id > sa.street.id then
+                    for i = j, #list do
+                        local sb = list[i]
+                        if sb.street.id > sa.street.id and not seen[sb] then
+                            seen[sb] = true
+                            local px, py, t, u = cross(sa.ax, sa.ay, sa.bx, sa.by, sb.ax, sb.ay, sb.bx, sb.by)
+                            if px then
+                                local n = node(px, py)
+                                cut(sa.street, sa.street.cum[sa.i] + t * (sa.street.cum[sa.i + 1] - sa.street.cum[sa.i]), n)
+                                cut(sb.street, sb.street.cum[sb.i] + u * (sb.street.cum[sb.i + 1] - sb.street.cum[sb.i]), n)
+                                units = units - 6
+                            end
+                        end
+                        units = units - 1
+                        if units <= 0 then j = i + 1 return false end
                     end
                 end
+                j, y = 1, y + 1
+                if y > lastY then x, y = x + 1, firstY end
+                units = units - 1
+                if units <= 0 then return false end
             end
-        end)
+            return true
+        end
     end
 
     local function ends(s)
-        local n = #s.pts
-        for e = 1, 2 do
-            local x, y = s.pts[1], s.pts[2]
-            if e == 2 then x, y = s.pts[n - 1], s.pts[n] end
-            local best, bx, by, bt, bseg = nil, nil, nil, nil, nil
-            for _, seg in ipairs(segGrid[key(math.floor(x / CELL), math.floor(y / CELL))] or {}) do
-                if seg.street ~= s then
-                    local d, px, py, t = Geom.project(x, y, seg.ax, seg.ay, seg.bx, seg.by)
-                    if d <= seg.street.width / 2 + SLACK and (not best or d < best) then best, bx, by, bt, bseg = d, px, py, t, seg end
+        local e, j, x, y, list = 1, 1, nil, nil, nil
+        local best, bx, by, bt, bseg
+        return function()
+            if not list then
+                local i = e == 1 and 1 or #s.pts - 1
+                x, y = s.pts[i], s.pts[i + 1]
+                list = segGrid[key(math.floor(x / CELL), math.floor(y / CELL))] or {}
+                j, best, bseg = 1, nil, nil
+            end
+            for _ = 1, 40 do
+                local seg = list[j]
+                if not seg then
+                    local joined
+                    if bseg then
+                        joined = node(bx, by)
+                        local o = bseg.street
+                        cut(o, o.cum[bseg.i] + bt * (o.cum[bseg.i + 1] - o.cum[bseg.i]), joined)
+                    else
+                        joined = node(x, y)
+                    end
+                    cut(s, e == 1 and 0 or s.length, joined)
+                    e, list = e + 1, nil
+                    return e > 2
                 end
+                if seg.street ~= s then
+                    local r = seg.street.width / 2 + SLACK
+                    if (seg.ax <= x + r or seg.bx <= x + r) and (seg.ax >= x - r or seg.bx >= x - r)
+                        and (seg.ay <= y + r or seg.by <= y + r) and (seg.ay >= y - r or seg.by >= y - r) then
+                        local d, px, py, t = Geom.project(x, y, seg.ax, seg.ay, seg.bx, seg.by)
+                        if d <= r and (not best or d < best) then best, bx, by, bt, bseg = d, px, py, t, seg end
+                    end
+                end
+                j = j + 1
             end
-            local joined
-            if bseg then
-                joined = node(bx, by)
-                local o = bseg.street
-                cut(o, o.cum[bseg.i] + bt * (o.cum[bseg.i + 1] - o.cum[bseg.i]), joined)
-            else
-                joined = node(x, y)
-            end
-            cut(s, e == 1 and 0 or s.length, joined)
+            return false
         end
     end
 
-    local function addEdge(s, from, to, a, b)
+    local function addEdge(s, a, b, pts)
         provenance(s, a)
         provenance(s, b)
-        local pts = { a.x, a.y }
-        for i = 2, #s.cum - 1 do
-            if s.cum[i] > from + 0.5 and s.cum[i] < to - 0.5 then
-                pts[#pts + 1] = s.pts[i * 2 - 1]
-                pts[#pts + 1] = s.pts[i * 2]
-            end
-        end
-        pts[#pts + 1] = b.x
-        pts[#pts + 1] = b.y
-        local cum = { 0 }
-        for i = 2, #pts / 2 do
-            cum[i] = cum[i - 1] + Geom.dist(pts[i * 2 - 3], pts[i * 2 - 2], pts[i * 2 - 1], pts[i * 2])
-        end
-        local edge = { id = #edges + 1, a = a, b = b, street = s, pts = pts, cum = cum, length = cum[#cum] }
+        pts[#pts + 1], pts[#pts + 2] = b.x, b.y
+        local edge = { id = #edges + 1, a = a, b = b, street = s, pts = pts, cum = { 0 } }
         edges[edge.id] = edge
         a.edges[#a.edges + 1] = edge
         if b ~= a then b.edges[#b.edges + 1] = edge end
-        -- A long stretch keeps, for each cell it crosses, which of its segments do, so that what is under a vehicle is found
-        -- among those and not among all of them (Roads.under).
-        local lox, loy, hix, hiy = pts[1], pts[2], pts[1], pts[2]
-        for i = 2, #pts / 2 do
-            local px, py = pts[i * 2 - 1], pts[i * 2]
-            if px < lox then lox = px elseif px > hix then hix = px end
-            if py < loy then loy = py elseif py > hiy then hiy = py end
-        end
-        local ex0, ey0, ex1, ey1 = math.floor(lox / CELL), math.floor(loy / CELL), math.floor(hix / CELL), math.floor(hiy / CELL)
-        if not gx0 then gx0, gy0, gx1, gy1 = ex0, ey0, ex1, ey1
-        else gx0, gy0, gx1, gy1 = math.min(gx0, ex0), math.min(gy0, ey0), math.max(gx1, ex1), math.max(gy1, ey1) end
         local long = #pts / 2 - 1 > Roads.UNDER_INDEX
-        if long then
-            edge.cellSegs = {}
-            -- The cells the stretch's segments cover, as the first and last column and row (Roads.onEdge looks outwards from the
-            -- cell of a point, and starts at the first ring that holds any of them).
-            edge.cx0, edge.cy0, edge.cx1, edge.cy1 = ex0, ey0, ex1, ey1
+        if long then edge.cellSegs = {} end
+        local x0, y0, x1, y1 = a.x, a.y, a.x, a.y
+        local function segment(i, ax, ay, x, y)
+            if x < x0 then x0 = x elseif x > x1 then x1 = x end
+            if y < y0 then y0 = y elseif y > y1 then y1 = y end
+            return i
         end
-        for i = 1, #pts / 2 - 1 do
-            local o = i * 2
-            cellsOf(pts[o - 1], pts[o], pts[o + 1], pts[o + 2], 0, function(k)
-                local list = edgeGrid[k]
-                if not list then list = {} edgeGrid[k] = list end
-                if list[#list] ~= edge then list[#list + 1] = edge end
-                if long then
-                    local segs = edge.cellSegs[k]
-                    if not segs then segs = {} edge.cellSegs[k] = segs end
-                    segs[#segs + 1] = i
-                end
-            end)
-        end
-    end
-
-    local function split(s)
-        Sort.sortBy(s.cuts, function(c) return c.at end)
-        local last = nil
-        for _, c in ipairs(s.cuts) do
-            if last and c.node ~= last.node then
-                addEdge(s, last.at, c.at, last.node, c.node)
-                last = c
-            elseif last and c.at - last.at > 12 then
-                -- A street that loops back to the same junction.
-                local mid = (last.at + c.at) / 2
-                local mx, my = Roads.pointAlong(s.pts, s.cum, mid)
-                local m = node(mx, my)
-                if m ~= last.node then
-                    addEdge(s, last.at, mid, last.node, m)
-                    addEdge(s, mid, c.at, m, c.node)
-                end
-                last = c
-            elseif not last then
-                last = c
+        local index = indexLine(edge, 0, segment, function(k, i)
+            local list = edgeGrid[k]
+            if not list then list = {} edgeGrid[k] = list end
+            if list[#list] ~= edge then list[#list + 1] = edge end
+            if long then
+                local ids = edge.cellSegs[k]
+                if not ids then ids = {} edge.cellSegs[k] = ids end
+                ids[#ids + 1] = i
             end
+        end)
+        return function()
+            if not index() then return false end
+            local ex0, ex1, ey0, ey1 = bounds(x0, y0, x1, y1, 0)
+            if not gx0 then gx0, gy0, gx1, gy1 = ex0, ey0, ex1, ey1
+            else gx0, gy0, gx1, gy1 = math.min(gx0, ex0), math.min(gy0, ey0), math.max(gx1, ex1), math.max(gy1, ey1) end
+            if long then edge.cx0, edge.cy0, edge.cx1, edge.cy1 = ex0, ey0, ex1, ey1 end
+            return true
         end
-        s.cuts = nil
     end
 
-    -- Connected parts, so a destination never snaps only to an isolated track.
+    -- Cuts are in order, so each interior street point is visited just once,
+    -- even on a street split at thousands of junctions.
+    local function byStartCut(a, b) return a.at < b.at end
+    local function split(s)
+        -- With only the two ends, ends() already put them in order.
+        local sort = #s.cuts > 2 and Sort.job(s.cuts, byStartCut)
+        local i, point, last, target, pts, index = 2, 2, s.cuts[1], nil, nil, nil
+        local function indexEdge()
+            if not index() then return false end
+            index = nil
+            if not s.cuts[i] then s.cuts = nil return true end
+            return false
+        end
+        return function()
+            if sort then
+                local done, moves = sort(64, false)
+                if not done then return false end
+                sort, last = nil, s.cuts[1]
+                if moves > 8 then return false end
+            end
+            if index then return indexEdge() end
+            for _ = 1, 40 do
+                if target then
+                    if point >= #s.cum or s.cum[point] >= target.at - 0.5 then
+                        index = addEdge(s, last.node, target.node, pts)
+                        last, target = target, nil
+                        return indexEdge()
+                    end
+                    if s.cum[point] > last.at + 0.5 then
+                        pts[#pts + 1], pts[#pts + 2] = s.pts[point * 2 - 1], s.pts[point * 2]
+                    end
+                    point = point + 1
+                else
+                    local c = s.cuts[i]
+                    if not c then s.cuts = nil return true end
+                    if c.node ~= last.node then
+                        target = c
+                    elseif c.at - last.at > 12 then
+                        -- Split a loop at its midpoint, then revisit its end.
+                        local mid = (last.at + c.at) / 2
+                        local mx, my = Roads.pointAlong(s.pts, s.cum, mid)
+                        local m = node(mx, my)
+                        if m ~= last.node then
+                            target = { at = mid, node = m }
+                            i = i - 1
+                        else
+                            last = c
+                            i = i + 1
+                            return false
+                        end
+                    end
+                    if target then pts = { last.node.x, last.node.y } end
+                    i = i + 1
+                end
+            end
+            return false
+        end
+    end
+
+    -- Flood each connected part in order. Count inspected edges and already
+    -- assigned nodes as well, including the scan after the largest component.
     local part, size, biggest, stack, nextNode = 0, {}, nil, {}, 1
+    local at, edge
     local function finish()
-        for _ = 1, 40 do
-            local at = table.remove(stack)
+        for _ = 1, 128 do
             if at then
-                size[part] = size[part] + 1
-                for _, e in ipairs(at.edges) do
+                local e = at.edges[edge]
+                if e then
                     local o = e.a == at and e.b or e.a
                     if not o.part then o.part = part stack[#stack + 1] = o end
+                    edge = edge + 1
+                else
+                    at = nil
                 end
+            elseif stack[1] then
+                at, edge = table.remove(stack), 1
+                size[part] = size[part] + 1
             else
-                if part > 0 and (not biggest or size[part] > size[biggest]) then biggest = part end
-                while nodes[nextNode] and nodes[nextNode].part do nextNode = nextNode + 1 end
                 local n = nodes[nextNode]
-                if not n then
-                    Roads.nodes, Roads.edges, Roads.streets, Roads.grid, Roads.main, Roads.parts = nodes, edges, streets, edgeGrid, biggest, size
-                    Roads.gridBounds = gx0 and { gx0, gy0, gx1, gy1 } or nil
-                    Roads.maps = maps
-                    Roads.ready = true
-                    return true
+                if not n or not n.part then
+                    if part > 0 and (not biggest or size[part] > size[biggest]) then biggest = part end
+                    if not n then
+                        Roads.nodes, Roads.edges, Roads.streets, Roads.grid, Roads.main, Roads.parts = nodes, edges, streets, edgeGrid, biggest, size
+                        Roads.gridBounds = gx0 and { gx0, gy0, gx1, gy1 } or nil
+                        Roads.maps = maps
+                        Roads.ready = true
+                        return true
+                    end
+                    part = part + 1
+                    size[part] = 0
+                    n.part = part
+                    stack[1] = n
                 end
-                part = part + 1
-                size[part] = 0
-                n.part = part
-                stack[1] = n
+                nextNode = nextNode + 1
             end
         end
         return false
     end
 
     local phases = { { raw, addStreet }, { segs, crossings }, { streets, ends }, { streets, split } }
-    local phase, i = 1, 1
+    local phase, i, current = 1, 1, nil
     return function()
         local p = phases[phase]
         if not p then
@@ -412,8 +502,8 @@ function Roads.builder(raw)
             phase, i = phase + 1, 1
             return false
         end
-        p[2](p[1][i])
-        i = i + 1
+        current = current or p[2](p[1][i])
+        if not current or current() then current, i = nil, i + 1 end
         return false
     end
 end

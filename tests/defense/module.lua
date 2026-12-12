@@ -1,7 +1,7 @@
 -- The Defense module contract (docs/architecture/index.md, rule 4): loading its files registers nothing; switched off it
 -- installs nothing; on, it has exactly the registrations counted below, once however often the game boots, and none of them
 -- prints or writes a file of its own. Expected numbers are counted by hand from the module's own design: its controller's
--- ten events, the readers' three, and what the core's HUD piece and markers add (two ticks, two start handlers, two death
+-- ten events, the independent kill observer, the readers' three, and what the core's HUD piece and markers add (two ticks, two start handlers, two death
 -- handlers, one create-player handler).
 local S = (loadTest and loadTest("core/support.lua")) or assert(loadfile("tests/core/support.lua"))()
 S.game()
@@ -58,7 +58,7 @@ local FeaturesOn, Hooks = boot(true)
 local on = {}
 for k, v in pairs(adds) do on[k] = v end
 eq(FeaturesOn.on("defense"), true, "switched on: " .. tostring(FeaturesOn.status()[3] and FeaturesOn.status()[3].why))
-local expected = { OnPlayerUpdate = 1, OnKeyPressed = 1, OnMouseDown = 1, OnRightMouseDown = 1, OnMouseMove = 1, OnWeaponSwing = 1,
+local expected = { OnPlayerUpdate = 2, OnKeyPressed = 1, OnMouseDown = 1, OnRightMouseDown = 1, OnMouseMove = 1, OnWeaponSwing = 1,
     OnWeaponSwingHitPoint = 1, OnHitZombie = 1, OnZombieDead = 1, OnPlayerDeath = 3, OnContainerUpdate = 1, OnObjectAdded = 1,
     OnObjectAboutToBeRemoved = 1, OnGameStart = 2, OnTick = 2, OnCreatePlayer = 1 }
 for name, count in pairs(expected) do

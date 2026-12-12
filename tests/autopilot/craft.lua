@@ -1150,7 +1150,7 @@ test("moving away does not make an unmade craft: with the loot window on another
     stopAll(p)
 end)
 
-test("the player is told what was set down: a note on the card as the loop goes, and the restore after a Stop says so", function()
+test("the plan notes placement requests, never a successful location on submission", function()
     reset()
     install(tires)
     world.surface = {}
@@ -1162,7 +1162,9 @@ test("the player is told what was set down: a note on the card as the loop goes,
     start(p, "metalworking")
     assert(driveUntil(p, function() return world.crafts >= 2 end, 300), "the loop ran")
     local said = table.concat(C.stateFor(p).plan.notes or {}, " ")
-    assert(said:find("Set down", 1, true) and said:find("beside the survivor", 1, true), "the plan says what it set down: " .. said)
+    assert(said:find("Set down requested", 1, true) and said:find("placement not confirmed", 1, true), "not proof: " .. said)
+    local legacy = require("SecondNature/Autopilot/Carry").differences({placed = {["Base.TestB"] = 1}})
+    assert(legacy[1]:find("placement not confirmed", 1, true), "an old request is not evidence either")
     C.stop(p)
     ISTimedActionQueue.clear(p)
     stopAll(p)

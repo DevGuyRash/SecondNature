@@ -116,10 +116,25 @@ end)
 
 test("vehicle presets use remembered routing and floor presets use the current target", function(app)
     local setup = request("inventory", "vehicle")
-    setup.destination.ref = { oldVehicle = true }
+    setup.destination.ref = {oldVehicle = true}
+    assert(not app:saveSetup("Unidentifiable car", setup), "never redirect a specific choice to the remembered car")
+    setup.destination.ref = nil
     local car = assert(app:saveSetup("Haul to my car", setup))
     local resolved = assert(app:loadSetup(car, { vehicle = { otherVehicle = true } }))
     assert(resolved.destination.kind == "vehicle" and resolved.destination.ref == nil)
+    local vehicle = {getKeyId = function() return 103 end, getScriptName = function() return "Base.Van" end}
+    setup.destination.ref = vehicle
+    local selected = assert(app:saveSetup("Use this van", setup))
+    local Vehicles = require "SecondNature/Core/World/Vehicles"
+    local find = Vehicles.find
+    Vehicles.find = function(keyId, model)
+        assert(keyId == 103 and model == "Base.Van")
+        return vehicle
+    end
+    assert(assert(app:loadSetup(selected, {})).destination.ref == vehicle)
+    Vehicles.find = function() return nil, "unloaded" end
+    assert(not app:loadSetup(selected, {}))
+    Vehicles.find = find
     local floor = assert(app:saveSetup("Drop here", request("inventory", "floor")))
     local clicked = { name = "clicked floor" }
     assert(app:loadSetup(floor, { square = clicked }).destination.ref == clicked)

@@ -85,7 +85,7 @@ Tune.drinkRetryNotice="Waiting briefly before retrying a stopped drink."
 
 local function stateFor(player)
     if not states[player] then
-        states[player] = {player = player, body = Body.of(player), active = false, loans = {}, phase = "idle", message = "Choose a training mode to begin."}
+        states[player] = {player = player, body = Body.of(player), active = false, failures = 0, loans = {}, phase = "idle", message = "Choose a training mode to begin."}
     end
     return states[player]
 end
@@ -827,6 +827,7 @@ local function ownBatch(player, state, phase, message, addActions)
     end
     -- What a receipt covers is on the disk before the action that changes it is queued (Receipt.durable): when the write
     -- failed, nothing is queued and the next try writes it again.
+    Controller.planPoll(player, state)
     if not Receipt.durable(player) then
         log:event("queue.refused", {"phase", phase, "intent", message, "why", "the receipt could not be written"}, player)
         return false
@@ -993,9 +994,8 @@ local function returnBorrowed(player, state)
             log:event("loan.settled", {"item", Describe.item(loan.original), "notice", loan.notice, "left", #state.loans-1}, player)
             state.returnNotice = state.returnNotice or loan.notice
             table.remove(state.loans, index)
+            Runner.keep(player, state)
         elseif action then
-            -- What is about to move is written down first: a save at any instant of the transfer is read from the world.
-            if loan.plan then Controller.planPoll(player, state) end
             return ownBatch(player, state, "returning", "Returning borrowed supplies to their original source.", function()
                 ISTimedActionQueue.add(action)
                 for _, further in ipairs(more or {}) do ISTimedActionQueue.add(further) end
@@ -3113,7 +3113,7 @@ local function train(player, state, kind, bridge, course)
         log:event("bags.settled", {"item", placed.name, "at", placed.at, "z", placed.z}, player)
     end
     if state.bagPark then state.bagPark.placed = nil end
-    if fix then return ownBatch(player, state, "parking-bags", "Placing the bag the game dropped, so it is not cleaned up.", fix) end
+    if fix then return ownBatch(player, state, "parking-bags", "Placing the bag the game dropped.", fix) end
     local bags = BagPark.plan(player, kind)
     -- Nothing to set down: Lifestyle takes the bags off, and they go back on after the job.
     if bags and #bags.bags == 0 then
@@ -5550,7 +5550,10 @@ end
 -- meaningful walking displacement, or forward job progress resets its stall.
 -- Whether a plan's receipt or loans are still owed (an activity changed something, or borrowed it).
 -- (A glass round counts: its own way out runs from Controller.update, even after a Stop.)
-function Controller.planOwes(player,state) return Runner.owes(player,state) or require("SecondNature/Autopilot/GlassLoop").round(player)~=nil end
+function Controller.planOwes(player,state)
+    return (state.waitingLoans and #state.waitingLoans > 0) or Runner.owes(player,state)
+        or require("SecondNature/Autopilot/GlassLoop").round(player)~=nil
+end
 function Controller.planPoll(player,state) if state.loans and #state.loans>0 then Runner.keep(player,state) end end
 
 -- Every update: loans the plan holds are saved as they change, and what a stopped or loaded
@@ -6864,11 +6867,12 @@ function Controller.settleResume(player)
     takeRejoin()
 end
 
-function Controller.resumeAfterLoad(player)
+function Controller.resumeAfterLoad(player, waiting)
     local now=Clock.wallMs()
     local at=resumed[player]
     if at==true then return end
     if not at then resumed[player]={at=now,tries=0}; return end
+    if waiting then return end
     if now>=at.at and now-at.at<resumeAfterMs*2^at.tries then return end
     if player:isAsleep() then at.at=now; return end
     if player:isDead() then resumed[player]=true; return end
@@ -6946,21 +6950,23 @@ function Controller.install()
         -- owed is looked at again the moment the file comes.
         local owedCheck = false
         if receiptsLoaded[player] ~= true and player:isLocalPlayer() then
-            require "SecondNature/Autopilot/Keys"
-            local ready = require("SecondNature/Core/Data/State").restore(player)
-            owedCheck = receiptsLoaded[player] == nil or ready
+            local ready = Recovery.restore(player)
+            -- Reconciling a stale care loan writes the whole receipt. Let the client file win first.
+            owedCheck = ready or (receiptsLoaded[player] == nil and not Receipt.owed(player, Receipt.CARE))
             receiptsLoaded[player] = ready and true or receiptsLoaded[player] or Clock.wallMs()
         end
-        -- Bags set down before a reload still go back on, and stay safe meanwhile.
-        if not bagsLoaded[player] and player:isLocalPlayer() then
+        -- A server's world key can take longer to settle than the resume delay. Do not
+        -- consume the one-shot rejoin or act on an older bag receipt in the meantime.
+        local waiting = receiptsLoaded[player] ~= true and require("SecondNature/Autopilot/Keys").waiting(player)
+        if not waiting and not bagsLoaded[player] and player:isLocalPlayer() then
             bagsLoaded[player] = true
             local receipt = not (states[player] and states[player].bagPark) and BagPark.load(player)
             if receipt then stateFor(player).bagPark = receipt end
         end
         -- What an activity changed before a load is owed first, before any job resumes.
-        if owedCheck and Receipt.owed(player) then Runner.resume(player, stateFor(player)) end
+        if owedCheck and (Receipt.owed(player) or Receipt.owed(player, Receipt.CARE)) then Runner.resume(player, stateFor(player)) end
         local state = states[player]
-        if resumed[player]~=true and (not state or not state.active) and player:isLocalPlayer() then Controller.resumeAfterLoad(player) end
+        if resumed[player]~=true and (not state or not state.active) and player:isLocalPlayer() then Controller.resumeAfterLoad(player, waiting) end
         -- (Read again: carrying on may have just made the state.)
         if handBacks[player] then Controller.handBack(player,states[player],Clock.wallMs()) end
         local current = states[player]

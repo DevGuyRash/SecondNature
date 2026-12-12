@@ -51,6 +51,10 @@ The source and vessel have separate return records. An empty bottle borrowed fro
 
 If no suitable empty vessel is available, the report explains the missing requirement. The loop can continue training through noncritical needs, use another safe supply, or stop when a real blocking condition requires it.
 
+## Returning supplies after a reload
+
+Autopilot records borrowed care supplies before collecting them. After a load or rejoin it returns the exact items still carried to their original bag, floor spot or identifiable fixed container. An unloaded shelf waits until its square loads. A favourite stays with you while marked. If the game replaces a supply, only a replacement identified before the reload can go back. Vehicles, corpses and other sources without a stable receipt remain session-only.
+
 ## Zomboid's automatic drinking
 
 These preferences control Autopilot's care actions. Zomboid's separate **Automatically drink water when thirsty** option can consume carried water before the next care break. Autopilot preserves that option. If you want its care actions to control source selection exclusively, disable the game's automatic drinking option yourself under **Options > Accessibility**. In multiplayer, the server still governs its normal drinking behavior.

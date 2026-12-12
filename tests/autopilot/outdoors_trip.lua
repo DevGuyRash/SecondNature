@@ -1090,13 +1090,17 @@ do
     end
     assert(state.shelter,"sheltering")
     local Supplies=require "SecondNature/Autopilot/Supplies"
-    local returnAction=Supplies.returnAction
-    Supplies.returnAction=function(pl,loan) return T.action(pl,"returnLoan",function() loan.done=true end),nil,false end
-    state.loans[#state.loans+1]={}
+    local bag=T.container()
+    bag.root=p.inventory
+    bag.containingItem=T.add(p.inventory,T.item("InventoryContainer",{inventory=bag}))
+    local book=T.add(bag,T.item("Literature"))
+    local loan=assert(Supplies.loan(p,book))
+    T.remove(bag,book)
+    T.add(p.inventory,book)
+    loan.defer=nil
+    state.loans[#state.loans+1]=loan
     for _=1,10 do T.tick(p) end
-    Supplies.returnAction=returnAction
-    state.loans={}
-    assert(count(p,"returnLoan")>=1 and state.shelter,"a borrowed thing is taken back while it keeps still in the room")
+    assert(bag:contains(book) and state.shelter,"a borrowed thing is taken back while it keeps still in the room")
     C.stop(p)
 end
 print("PASS loan returns do not wait out the shelter hold")
@@ -1876,3 +1880,83 @@ do
     getServerOptions,ArrayList,Options.searchRadius,Options.searchBuildings=serverOptions,lists,radius,buildings
 end
 print("PASS an outdoor plan scouts the next craftable recipe after a miss; permission, reach and stock still gate the transfer")
+
+-- Two other ways a plan asks for supplies: a chore's tool and a part's tool tag.
+-- Start outside at x=11. The only matching tool is across the door at x=14/15.
+do
+    local clothes=loadTest and loadTest("autopilot/chores_game.lua") or assert(loadfile("tests/autopilot/chores_game.lua"))()
+    local cars=loadTest and loadTest("autopilot/vehicle_game.lua") or assert(loadfile("tests/autopilot/vehicle_game.lua"))()
+    local VehicleWork=require "SecondNature/Autopilot/VehicleWork"
+    local lists=ArrayList
+    for _,tag in ipairs({"SCISSORS","SHARP_KNIFE","RIP_CLOTHING_COTTON","RIP_CLOTHING_DENIM","RIP_CLOTHING_LEATHER"}) do ItemTag[tag]=tag end
+    clothes.crafting(T)
+    ArrayList.new=function() local list=lists.new(); list.items=list.values; return list end
+    Options.searchBuildings=function() return true end
+    Options.minChance=function() return 100 end
+    Options.keepBroken=function() return true end
+    Options.repairFirst=function() return false end
+    local function rip(p,crate)
+        -- One beyond the five kept, and denim needs a cutter.
+        for i=1,6 do
+            T.add(p.inventory,clothes.clothing(T,{name="Jeans",fullType="Base.Trousers_Jeans",tags={RIP_CLOTHING_DENIM=true}}))
+        end
+        return T.add(crate,clothes.item(T,"Base.Scissors",{tags={SCISSORS=true}})), "cutter"
+    end
+    local function mechanics(p,crate)
+        local world={cars={},floor={}}
+        cars.install(T,world)
+        cars.equip(T,world,p)
+        p.level,p.xpOf=1,{Mechanics=0,Electricity=0}
+        local level=p.getPerkLevel
+        function p:getPerkLevel(which) return which==Perks.Mechanics and 1 or level(self,which) end
+        local car=cars.car(T,world,{x=12,y=7,parts={"TireFrontLeft","BrakeFrontLeft","SuspensionFrontLeft"}})
+        world.cars={car}
+        local cellOf=getCell
+        function getCell()
+            local cell=cellOf()
+            function cell:getVehicles()
+                return {iterator=function()
+                    local nextCar=car
+                    return {hasNext=function() return nextCar~=nil end, next=function() nextCar=nil; return car end}
+                end}
+            end
+            return cell
+        end
+        cars.tool(T,p.inventory,"Jack","Base.Jack",{})
+        VehicleWork.designate(p,car)
+        return cars.tool(T,crate,"Lug wrench","Base.LugWrench",{["base:lugwrench"]=true}), "vtool:base:lugwrench"
+    end
+    for _,job in ipairs({"rip","mechanics"}) do
+        for _,enabled in ipairs({false,true}) do
+            newYard()
+            World.edge("door",14,7,15,7,0)
+            World.room(World.record(15,4,5,5),"shop",15,4,5,5,0)
+            local p,crate=survivor(),shelf(17,7,0)
+            local origin=World.square(11,7,0)
+            p.square,p.available,p.sitting,p.noXP=origin,{crate},false,true
+            local setup=job=="rip" and rip or mechanics
+            local tool,kind=setup(p,crate)
+            Options.searchNearby=function() return enabled end
+            assert(C.start(p,"plan",false,job))
+            local state=C.stateFor(p)
+            Recovery.setAway(p,state,true)
+            Danger.quietFor(Body.of(p),T.now)
+            quiet(p,200)
+            local chose,entered
+            for i=1,45 do
+                T.tick(p)
+                local trip=state.excursion
+                if trip and trip.target.container==crate and trip.kind==kind then chose=chose or i end
+                if p.square:getX()>=15 then entered=entered or i end
+                if tool:getContainer()==p.inventory then break end
+            end
+            if enabled then
+                assert(chose and entered and chose<=entered and tool:getContainer()==p.inventory, job..": scout into the shop and collect its tool")
+            else
+                assert(not chose and not entered and p.square==origin and crate:contains(tool), job..": no trip with scouting off")
+            end
+            C.stop(p)
+        end
+    end
+end
+print("PASS Rip and Mechanics enter the shop for their own missing tools only with scouting enabled")

@@ -8,7 +8,7 @@
 --                                     modules both declare stays with the first; the second gets nil. A key declared
 --                                     `filed = false` is only mirrored in the mod data (the game saves it with the
 --                                     character, and a server's newer value wins): never written to the file, never
---                                     restored from it. Autopilot's resume job is one.
+--                                     restored from it.
 --   State.get(character, key)         reads the mirror
 --   State.set(character, key, value[, { now = true }])
 --                                     false when nothing changed or the key is not declared; true when it was stored (and,

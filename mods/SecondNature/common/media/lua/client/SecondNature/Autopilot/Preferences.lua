@@ -4,17 +4,15 @@ local Options = require "SecondNature/Autopilot/Options"
 local Num = require "SecondNature/Core/Lang/Num"
 local Preferences = {}
 
+local Keys = require "SecondNature/Autopilot/Keys"
+
 local function saved(player)
-    require "SecondNature/Autopilot/Keys"
-    local State = require "SecondNature/Core/Data/State"
-    local kept = State.get(player, "Preferences")
-    if kept == nil then kept = {}; State.set(player, "Preferences", kept) end
-    return kept
+    return Keys.fields(player, "Preferences") or {}
 end
 
 function Preferences.collectNearby(player)
     local value = saved(player).collectNearby
-    return value == nil or value == true
+    return value == true or (value == nil and not Keys.waiting(player))
 end
 
 -- One question with three answers replaces two overlapping switches: how far
@@ -31,16 +29,14 @@ function Preferences.range(player)
 end
 
 function Preferences.setRange(player, id)
-    saved(player).collectNearby = id ~= "carried"
+    Keys.setField(player, "Preferences", "collectNearby", id ~= "carried")
     Options.setSearchNearby(id == "walk")
 end
 
 -- Body tab cards the player folded away, by card id.
 function Preferences.folded(player, id) return saved(player).folded and saved(player).folded[id] == true end
 function Preferences.setFolded(player, id, folded)
-    local data = saved(player)
-    data.folded = data.folded or {}
-    data.folded[id] = folded and true or nil
+    Keys.setField(player, "Preferences", id, folded == true, "folded")
 end
 
 -- The window's place, in a file on this computer (Core/Data/Store: autopilot/window-<player number>), never character data.

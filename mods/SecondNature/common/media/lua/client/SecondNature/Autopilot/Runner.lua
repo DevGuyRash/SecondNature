@@ -135,7 +135,7 @@ function Runner.admit(player, id, fresh)
         if not ok then return false, reason end
     else
         local perk = def.skills and Perks and Perks[def.skills[1]]
-        if def.skills and not perk then return false, "This skill is not in this version of the game." end
+        if def.skills and not perk and not def.progress then return false, "This skill is not in this version of the game." end
         if def.admit then
             local ok, reason = guarded(player, "admit", def.admit, player, fresh)
             if ok == false then return false, reason end
@@ -170,7 +170,7 @@ local function context(player, state, plan, def, at)
     local panic = 0
     pcall(function() panic = player:getMoodles():getMoodleLevel(MoodleType.PANIC) end)
     return {player = player, state = state, plan = plan, entry = def, now = at, perk = perk,
-        level = perk and player:getPerkLevel(perk) or 0, panic = panic, cache = {},
+        level = Runner.levelOf(player, def) or 0, panic = panic, cache = {},
         -- An action made inside a running action (the insert set) is made the plan's own, so Stop reaches it.
         adopt = function(action) return P.adopt(player, state, action) end,
         -- A chain of actions that makes its next link inside the game's queue asks first: Auto All's own job may have
@@ -638,7 +638,11 @@ local function pendingLoans(state)
         end
     end
     -- A record whose shelf is not in the world yet is unresolved too: not waited for, but never called done.
-    return count, blocked, #(state.waitingLoans or {})
+    local waiting = 0
+    for _, held in ipairs(state.waitingLoans or {}) do
+        if held.record.activity ~= Receipt.CARE then waiting = waiting + 1 end
+    end
+    return count, blocked, waiting
 end
 
 -- Once the receipt is cleared and every loan is back (or stays, with its reason), the one honest sentence about it.
@@ -732,10 +736,10 @@ end
 -- After a load: what the receipts and loans saved are put back into the Controller's lists, so
 -- the restore runs before any job resumes. Returns whether anything is owed.
 function Runner.resume(player, state)
-    if not Receipt.owed(player) then return false end
+    if not Receipt.owed(player) and not Receipt.owed(player, Receipt.CARE) then return false end
     local receipts, live, waiting = Receipt.resume(player, Supplies)
     for _, loan in ipairs(live) do
-        loan.held, loan.defer = true, true
+        if loan.plan then loan.held, loan.defer = true, true end
         state.loans[#state.loans + 1] = loan
         state.loanActivities = state.loanActivities or {}
         state.loanActivities[loan.activity or "reloading"] = true
@@ -745,7 +749,7 @@ function Runner.resume(player, state)
         state.loanActivities = state.loanActivities or {}
         state.loanActivities[held.record.activity or "reloading"] = true
     end
-    state.resumedReceipts = true
+    state.resumedReceipts = Receipt.owed(player)
     log:event("plan.resume", {"loans", #live, "waiting", #waiting}, player)
     return true
 end
@@ -757,13 +761,20 @@ function Runner.retryLoans(player, state)
     local left = {}
     for _, held in ipairs(waiting) do
         local loan, why = Receipt.liveLoan(player, held.record, Supplies)
+        -- A carried bag or its contents may arrive after the survivor. Give the inventory
+        -- the same three seconds as a replacement item before treating it as absent.
+        if why == "missing" and held.record.activity == Receipt.CARE then
+            held.untilMs = held.untilMs or now() + 3000
+            if now() < held.untilMs then why = "waiting" end
+        end
         if loan then
-            loan.held, loan.defer = nil, nil
-            if not Receipt.owed(player, held.record.activity) then loan.held, loan.defer = nil, nil else loan.held, loan.defer = true, true end
+            if loan.plan and Receipt.owed(player, held.record.activity) then loan.held, loan.defer = true, true end
             state.loans[#state.loans + 1] = loan
         elseif why == "missing" then
-            state.restoreNotes = state.restoreNotes or {}
-            state.restoreNotes[#state.restoreNotes + 1] = "Borrowed items stay with you: their shelf could not be found."
+            if held.record.activity ~= Receipt.CARE then
+                state.restoreNotes = state.restoreNotes or {}
+                state.restoreNotes[#state.restoreNotes + 1] = "Borrowed items stay with you: their shelf could not be found."
+            end
             -- Said once; it is not owed any more, so it is no longer kept.
             state.loansSaved = nil
             state.loanActivities = state.loanActivities or {}
@@ -775,7 +786,7 @@ function Runner.retryLoans(player, state)
     state.waitingLoans = left
 end
 
--- Loans the plan made are saved as they change.
+-- Save before a transfer, when a replacement is identified, and when a loan settles.
 function Runner.keep(player, state)
     local signature = ""
     for _, loan in ipairs(state.loans) do
@@ -783,6 +794,12 @@ function Runner.keep(player, state)
             Supplies.pollStock(player, loan)
             local gone = Tables.count(loan.sentGone or {})
             signature = signature .. (loan.count or 0) .. "/" .. #(loan.sent or {}) .. "/" .. gone .. "/" .. #(loan.fetching or {}) .. ";"
+        else
+            state.loanActivities = state.loanActivities or {}
+            state.loanActivities[Receipt.CARE] = true
+            signature = signature .. (loan.pain and "p" or "c")
+            for _, item in ipairs(loan.items) do signature = signature .. "/" .. tostring(item:getID()) end
+            signature = signature .. ";"
         end
     end
     signature = signature .. #(state.waitingLoans or {})
@@ -949,12 +966,12 @@ local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
             return readBooks(player, state, plan, entry, ctx, nil, at)
         end
     end
+    ctx.lastRequested = entry.lastRequested
     local choice, why = chooseMethod(ctx, plan, def)
     if not choice then
         -- Nothing carried will do: ask for what is missing, from a bag, a shelf, a trip.
         local need, reason = nil, why
         if def.need then
-            ctx.lastRequested = entry.lastRequested
             local wanted, why2, limit = guarded(player, "need", def.need, ctx)
             -- A want says what to fetch; with nothing to fetch, the reason a method refused is the better one.
             if wanted then need, reason, plan.fetchLimit = wanted, why2, limit else reason = why or why2 end

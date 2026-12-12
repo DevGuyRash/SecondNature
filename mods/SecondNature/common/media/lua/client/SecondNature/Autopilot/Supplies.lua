@@ -1,10 +1,9 @@
 require "ISUI/ISInventoryPaneContextMenu"
 require "TimedActions/ISInventoryTransferUtil"
 local Clock = require "SecondNature/Core/Runtime/Clock"
-local State = require "SecondNature/Core/Data/State"
 local Capacity = require "SecondNature/Core/Items/Capacity"
 local Find = require "SecondNature/Core/Items/Find"
-require "SecondNature/Autopilot/Keys"
+local Keys = require "SecondNature/Autopilot/Keys"
 local Consumables = require "SecondNature/Autopilot/Consumables"
 local Diet = require "SecondNature/Autopilot/Diet"
 local WaterSources = require "SecondNature/Autopilot/WaterSources"
@@ -32,7 +31,7 @@ local function readingHistory(player, item)
         return data.literatureTitle, last and tonumber(last) or nil
     end
     local key = "item:" .. tostring(item:getID())
-    local history = State.get(player, "ReadHistory")
+    local history = Keys.fields(player, "ReadHistory")
     return key, history and history[key] or nil
 end
 
@@ -805,9 +804,7 @@ end
 function Supplies.markRead(player, item)
     local data = item:hasModData() and item:getModData()
     if data and data.literatureTitle then return end
-    local history = State.get(player, "ReadHistory") or {}
-    history["item:" .. tostring(item:getID())] = getGameTime():getNightsSurvived()
-    State.set(player, "ReadHistory", history)
+    Keys.setField(player, "ReadHistory", "item:" .. tostring(item:getID()), getGameTime():getNightsSurvived())
 end
 
 local function guardStorageAction(player, action, container)
@@ -819,14 +816,14 @@ end
 
 function Supplies.careLoanAllowed(player, loan, worldAllowed)
     if not loan then return true end
-    local origin = loan.origin
-    if not origin then return false end
-    if not loan.floor and origin:getOutermostContainer() == player:getInventory() then return true end
-    if not worldAllowed then return false end
     if loan.floor then
         local square = loan.floor.square
-        return Find.reach(player, square) and Find.permitted(player, square)
+        return worldAllowed and Find.reach(player, square) and Find.permitted(player, square)
     end
+    local origin = loan.origin
+    if not origin then return false end
+    if origin:getOutermostContainer() == player:getInventory() then return true end
+    if not worldAllowed then return false end
     local nearby = containers(player)
     if not nearby or not nearby:contains(origin) then return false end
     local part = Find.partOf(origin)

@@ -2,6 +2,7 @@ require "XpSystem/ISUI/ISSkillProgressBar"
 require "ISUI/ISToolTip"
 local Progress = require "SecondNature/Autopilot/Progress"
 local Wellness = require "SecondNature/Autopilot/WellnessInfo"
+local Theme = require "SecondNature/Core/UI/Theme"
 
 local YogaSkillBar = ISSkillProgressBar:derive("SecondNatureYogaSkillBar")
 local Handles = require "SecondNature/Autopilot/Handles"
@@ -11,9 +12,37 @@ local cellCount = 10
 local filledPath = "media/ui/SkillPanel/SkillUnit_Fill.png"
 local borderPath = "media/ui/SkillPanel/SkillUnit_Border.png"
 
+-- The hidden skills this bar shows, one row each. The pane (SkillsPane) places them; this class draws and explains them.
+--   id        the Lifestyle hidden-skill id, also the stock perk id that hides a row (upstream owns a skill it lists)
+--   read      the one XP reader (Progress); nil when the provider is absent
+--   groups    parent skill groups whose end takes the row, tried first
+--   anchors   perks a row follows when no group matched
+--   extra     the text after a cell's XP line
+local function inventingInfo()
+    return " <LINE><LINE> " .. Theme.t("skillInventingInfo1") .. " <LINE> " .. Theme.t("skillInventingInfo2")
+end
+
+local skills = {
+    {id = "Yoga", name = "Yoga", anchors = {"Meditation"},
+        read = function(player) return Progress.yoga(player) end,
+        extra = function(player, progress, rank) return Wellness.yogaTooltip(player, progress, rank) end},
+    {id = "Inventing", name = "Inventing", groups = {"Crafting"}, anchors = {"Meditation"},
+        read = function(player) local read = Progress.inventing; return type(read) == "function" and read(player) or nil end,
+        extra = inventingInfo},
+}
+local byId = {}
+for _, skill in ipairs(skills) do byId[skill.id] = skill end
+YogaSkillBar.skills = skills
+
+-- A row descriptor names its skill; any other descriptor (or none) is the original Yoga row.
+function YogaSkillBar:skill()
+    local id = self.viewDescriptor and self.viewDescriptor.skill
+    return byId[id] or byId.Yoga
+end
+
 function YogaSkillBar:sample()
     -- Follow the owning pane, including a new local survivor in the same pane.
-    local ok, progress = pcall(Progress.yoga, self.parent.char)
+    local ok, progress = pcall(self:skill().read, self.parent.char)
     self.progress = ok and progress or nil
     self.level = self.progress and self.progress.level or 0
 end
@@ -59,7 +88,7 @@ function YogaSkillBar:getName()
         local ok, label = pcall(self.viewDescriptor.getName, self.viewDescriptor)
         if ok and type(label) == "string" and label ~= "" then return label end
     end
-    return "Yoga"
+    return self:skill().name
 end
 
 function YogaSkillBar:describe(cell)
@@ -77,7 +106,7 @@ function YogaSkillBar:describe(cell)
     else
         state = words.locked or "Locked"
     end
-    return title .. " <LINE> " .. state .. Wellness.yogaTooltip(self.parent.char, p, rank)
+    return title .. " <LINE> " .. state .. self:skill().extra(self.parent.char, p, rank)
 end
 
 function YogaSkillBar:updateTooltip(cell)
@@ -145,7 +174,7 @@ function YogaSkillBar:render()
     tip:setDesiredPosition(x, y)
 end
 
--- Both stock click and joypad A are deliberately inert for a hidden Yoga rank.
+-- Both stock click and joypad A are deliberately inert for a hidden skill's rank.
 function YogaSkillBar:onMouseUp() end
 function YogaSkillBar:activate() end
 

@@ -2,7 +2,8 @@
 -- A find is no item until the game's own forage action picks it up, so the
 -- window shows copies of what the game holds for it, and every transfer out
 -- of that list becomes the forage action: walk there, pick it up. Nothing can
--- be put into the list, crafted from it or used from it.
+-- be put into the list, crafted from it or used from it. What a recipe or a build needs can still be gathered from
+-- the finds: a right click on its ingredient offers the finds that hold it (see "Crafting and building").
 local Watch = require "SecondNature/Core/Items/Watch"
 local Name = require "SecondNature/Core/Items/Name"
 local Transfer = require "SecondNature/Core/Items/Transfer"
@@ -211,11 +212,12 @@ local function copy(original)
 end
 
 -- Bring the list in line with what is spotted now; a find keeps its copies
--- while it lasts, so a selection in the window survives a refresh.
+-- while it lasts, so a selection in the window survives a refresh. The fourth
+-- result is whether the set of finds in the list actually changed.
 function Spotted.sync(playerIndex, player)
     local s = state(playerIndex)
     local finds = collectFinds(player)
-    if sameFinds(finds, s.copies) then return s.container, #finds end
+    if sameFinds(finds, s.copies) then return s.container, #finds, finds, false end
     local current = {}
     for _, find in ipairs(finds) do current[find.id] = find end
     for id, items in pairs(s.copies) do
@@ -244,7 +246,7 @@ function Spotted.sync(playerIndex, player)
             s.copies[find.id] = items
         end
     end
-    return s.container, #finds
+    return s.container, #finds, finds, true
 end
 
 function Spotted.refreshContainers(page, phase)
@@ -840,6 +842,114 @@ function Spotted.tick()
     end
 end
 
+-- Crafting and building ----------------------------------------------------
+
+-- The game's crafting and building windows build every ingredient from one widget class (ISWidgetInput), and read what
+-- the player has again when their panel's dirty flag is set (their own update takes it on its next frame, as after any
+-- pick-up). A right click on an ingredient offers the finds that hold something it takes; choosing one picks up that
+-- find only. Nothing is crafted or placed, and nothing is added to the lists the windows read.
+
+local function refreshIngredients()
+    if ISHandCraftPanel then ISHandCraftPanel.drawDirty = true end
+    if ISBuildPanel then ISBuildPanel.drawDirty = true end
+end
+
+-- Whether the game's own ingredient rule takes this kind of item.
+local function fits(inputScript, item)
+    local script = Safe.call(item, "getScriptItem")
+    return script ~= nil and Safe.call(inputScript, "containsItem", script) == true
+end
+
+-- The finds spotted now that hold something this ingredient takes, nearest first: { id, away, items = all the find's
+-- copies, fits = the ones the ingredient takes }. The finds are read live and the list's copies brought up to date first
+-- (and the loot window told, only when the set of finds actually changed, so its button agrees); a find already on its
+-- way is left out.
+local function ingredientFinds(player, inputScript)
+    local index = player:getPlayerNum()
+    local _, _, finds, synced = Spotted.sync(index, player)
+    if synced then changed() end
+    local copies = state(index).copies
+    local result = {}
+    for _, find in ipairs(nearestFirst(finds)) do
+        local items = copies[find.id]
+        if items and not queued(player, find.id) then
+            local taken = {}
+            for _, item in ipairs(items) do
+                if fits(inputScript, item) then taken[#taken + 1] = item end
+            end
+            if #taken > 0 then result[#result + 1] = { id = find.id, away = find.away, items = items, fits = taken } end
+        end
+    end
+    return result
+end
+
+-- "Twigs x3, Leaves": the names of some items, each once with its count.
+local function itemsText(items)
+    local order, counts = {}, {}
+    for _, item in ipairs(items) do
+        local name = Name.of(item, "item")
+        if not counts[name] then counts[name] = 0; order[#order + 1] = name end
+        counts[name] = counts[name] + 1
+    end
+    for i, name in ipairs(order) do
+        if counts[name] > 1 then order[i] = name .. " x" .. counts[name] end
+    end
+    return table.concat(order, ", ")
+end
+
+-- The chosen find, looked up again now: it must still be spotted and in range, not on its way already, and still hold
+-- something the ingredient takes. It is picked up as every other find is (the walk, the pick-up rules and the server's
+-- checks are the forage action's own), and the windows read the player's items again once its items have arrived. The menu
+-- may stay open while a player slot changes hands, so the survivor that was clicked for must still be the one in that slot;
+-- otherwise nothing is done (Say takes a player number, as a survivor object is not one).
+local function gather(player, index, inputScript, id)
+    if getSpecificPlayer(index) ~= player then return end
+    for _, find in ipairs(ingredientFinds(player, inputScript)) do
+        if find.id == id then
+            -- Done is also called with nothing when the pick-up was cancelled or failed: only items that arrived are new.
+            Spotted.realize(index, find.items, function(real) if real then refreshIngredients() end end)
+            return
+        end
+    end
+    require("SecondNature/Logistics/Say").to(index, "That find is no longer there")
+end
+
+-- Opens the finds menu for an ingredient widget and returns true, or returns false when there is nothing to offer (the
+-- click is then the game's own).
+local function offer(widget)
+    local script, player = widget.inputScript, widget.player
+    -- Only the ingredients a window lets the player work on: not the tooltip's, and not the results it displays.
+    if widget.displayAsOutput or not widget.interactiveMode or Safe.call(widget, "getIsVisible") == false then return false end
+    local index = Safe.call(player, "getPlayerNum")
+    if type(index) ~= "number" or not ResourceType or Safe.call(script, "getResourceType") ~= ResourceType.Item then return false end
+    local entries = {}
+    for _, find in ipairs(ingredientFinds(player, script)) do
+        local extra = #find.items - #find.fits
+        entries[#entries + 1] = {
+            -- One id for every find: Log.guard keeps a record for each site it has seen, so an id per find would never stop growing.
+            id = "spotted.gather",
+            label = "Pick up " .. itemsText(find.fits) .. (extra > 0 and (" and " .. extra .. " more") or ""),
+            icon = "media/ui/Search_Icon_On.png",
+            tooltip = "About " .. math.floor(find.away + 0.5) .. " tiles away. Walks there and picks up all of this find.",
+            run = function() gather(player, index, script, find.id) end,
+        }
+    end
+    if #entries == 0 then return false end
+    return Menu.open(index, entries, { module = "logistics" }, getMouseX(), getMouseY()) ~= nil
+end
+
+-- A right click on the widget's own area, or on one of its pictures and labels: those reach the widget as a click
+-- "outside" it, as its left click does (ISWidgetInput:onMouseDownOutside).
+local function ingredientClick(nextFn, self, ...)
+    if offer(self) then return true end
+    return nextFn(self, ...)
+end
+
+local function ingredientClickBeneath(nextFn, self, ...)
+    if self:isMouseOver() and offer(self) then return true end
+    return nextFn(self, ...)
+end
+
 -- Wrappers (each one function, so putting them in again finds the one already there). A game action that follows a pick-up
 -- and names a copy (wearing, equipping, a hotbar slot) would act on an item that never reaches the player: the find
 -- arrives as the game's own items, so that action is left out.
@@ -923,8 +1033,9 @@ local removeIcon = after(function(_, icon)
     for _, s in pairs(Spotted.byPlayer) do if icon and s.copies[icon.iconID] then changed() return end end
 end)
 
-local function wrap(owner, name, wrapper, id)
-    Hooks.wrap("logistics", owner, name, wrapper, { id = id })
+-- `add`: the game may not define the function at all (it is then the wrapper alone).
+local function wrap(owner, name, wrapper, id, add)
+    Hooks.wrap("logistics", owner, name, wrapper, { id = id, add = add })
 end
 
 -- The game's functions this module wraps. Putting them in again (at game start, once other mods have wrapped theirs) finds
@@ -941,6 +1052,8 @@ function Spotted.hook()
     wrap(ISHotbar, "attachItem", attachItem, "spotted.hotbar")
     wrap(ISSearchManager, "spotIcon", spotIcon, "spotted.spot")
     wrap(ISSearchManager, "removeIcon", removeIcon, "spotted.remove")
+    wrap(ISWidgetInput, "onRightMouseUp", ingredientClick, "spotted.ingredient", true)
+    wrap(ISWidgetInput, "onRightMouseUpOutside", ingredientClickBeneath, "spotted.ingredientBeneath", true)
 end
 
 -- Each list of finds the server sends keeps those finds fresh on the server.

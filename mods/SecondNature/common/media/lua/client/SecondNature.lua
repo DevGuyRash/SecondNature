@@ -15,7 +15,13 @@ function SecondNature.status(character)
     return Control.status(Body.of(character))
 end
 
+-- Confirmed local set-downs, newest first. Optional query: numeric item ID or full type.
+function SecondNature.itemLocations(character, query)
+    return require("SecondNature/Core/World/Memory/Locations").recent(character, query)
+end
+
 -- One table per feature for state that must survive a Lua reload.
 SecondNature.state = SecondNature.state or {}
 
+require("SecondNature/Core/Runtime/Hooks").begin(SecondNature.state)
 require("SecondNature/Core/Runtime/Boot").install()

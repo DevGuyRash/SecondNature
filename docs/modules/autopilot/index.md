@@ -19,7 +19,11 @@ The player-facing behaviour is described in the [guide](guide.md); the [README](
 
 Choose **Follow player** in the Second Nature world menu, then select a nearby player on foot. Follow walks behind them and stops about two tiles away. It runs when they run or pull more than five tiles ahead, and matches their sprint while your endurance allows. It walks to recover below half endurance and waits for 60% before running again.
 
-Move, aim or select **Stop following** to take control. Follow ends when you lose sight of the other player, change floors, encounter an obstruction or need to yield to another action or danger. It does not continue across a disconnect.
+Move, aim or select **Stop following** to take control. Follow pauses when you lose sight of the other player. It ends after 2.5 seconds out of sight or when you change floors, encounter an obstruction or need to yield to another action or danger. It does not continue across a disconnect.
+
+## Invention workbench
+
+With Lifestyle's inventions enabled, choose **Inventing** as a training activity near an invention workbench. Invention, research and production share the Inventing XP bar in Skills. Your active project has priority. On a free bench, Autopilot takes turns between available actions, leaving special and exclusive research choices to you. It uses Lifestyle's actions and costs, so supplies can be used up. It asks the normal supply search for missing materials and tools. Care and danger can interrupt it. It leaves other survivors' projects alone and does not scrap a project.
 
 ## Code
 

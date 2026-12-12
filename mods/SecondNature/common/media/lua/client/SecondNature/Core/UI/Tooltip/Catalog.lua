@@ -1163,7 +1163,9 @@ add { id = "mediaAuthor", group = MEDIA, label = "Author", value = mediaValue("a
 add { id = "mediaStatus", group = MEDIA, label = "Status", value = mediaValue("status") }
 add { id = "mediaProgress", group = MEDIA, label = "Lines heard", value = mediaValue("lines"),
     tone = function(_, item, ctx) return F.mediaInfo(item, ctx).linesTone end }
-add { id = "mediaSkills", group = MEDIA, label = "Teaches", value = mediaValue("teaches"), minor = true }
+-- Only the skills a tape has no experience left in are named here: a record, not an offer.
+add { id = "mediaSkills", group = MEDIA, label = "Teaches", value = mediaValue("teaches"), minor = true,
+    tone = function() return "dim" end }
 add { id = "mediaXP", group = MEDIA, label = "Base XP left", list = true, equal = sameList, value = mediaValue("xp") }
 add { id = "mediaRecipes", group = MEDIA, label = "Recipes left", list = true, equal = sameList, value = mediaValue("recipes") }
 
@@ -1243,6 +1245,7 @@ add { id = "rodHookChance", group = FISH, label = "Fitted hook bite multiplier",
 add { id = "fishBait", group = FISH, label = text("Tooltip_fishing_bait", "Bait"),
     value = F.rodBait, always = true }
 add { id = "lure", group = FISH, label = "As bait", value = F.lureText }
+-- The fish a bait brings in are not a stat: Bait.rows says them, as section rows (Card.withSections).
 add { id = "tackle", group = FISH, label = "On a rod", value = function(item)
     local kind, number = F.tackleValue(item)
     if not number then return nil end

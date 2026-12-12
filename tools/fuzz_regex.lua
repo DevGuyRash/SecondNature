@@ -1,4 +1,4 @@
--- Driver for tools/fuzz_regex.py: runs the shipped Map/Regex module on cases read from
+-- Driver for tools/fuzz_regex.py: runs the shared Core/Lang/Regex module on cases read from
 -- standard input and prints what it answered and how many Lua VM instructions each
 -- call took (counted by a debug hook, not by the module's own accounting).
 --   P <hex pattern>   compile; prints  C ok  or  C no <hex reason>  or  C crash <hex error>
@@ -6,7 +6,7 @@
 --                     R <1|0|nil|crash> <instructions> [hex error]
 -- Standard Lua 5.1, run from the repository root.
 package.path = "mods/SecondNature/common/media/lua/client/?.lua;" .. package.path
-local Regex = require "SecondNature/Map/Regex"
+local Regex = require "SecondNature/Core/Lang/Regex"
 
 local function unhex(s) return (string.gsub(s, "%x%x", function(h) return string.char(tonumber(h, 16)) end)) end
 local function hex(s) return (string.gsub(s, ".", function(c) return string.format("%02x", string.byte(c)) end)) end

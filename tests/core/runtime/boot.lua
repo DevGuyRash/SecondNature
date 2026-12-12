@@ -391,4 +391,61 @@ do
     eq(HudSettings.get(0, "lock"), true, "and the panel stays locked")
     getSpecificPlayer = nil
 end
+-- A loader can replace all Lua modules without clearing Events or the entry
+-- table. Keep another mod on the same event throughout the replacement.
+do
+    local events = runtime({})
+    local oldCalls, freshCalls, otherCalls = 0, 0, 0
+    Events.OnPlayerUpdate.Add(function() otherCalls = otherCalls + 1 end)
+    require "SecondNature"
+    local old = require "SecondNature/Core/Runtime/Hooks"
+    -- A module temporarily owns a foreign listener and has to give it back
+    -- when the new runtime no longer installs that module.
+    local restored, forwarded = 0, 0
+    local function foreign() forwarded = forwarded + 1 end
+    old.on("owner", "OnSave", foreign, "dispatch")
+    old.lifecycle("owner", "listener", function()
+        restored = restored + 1
+        Events.OnSave.Add(foreign)
+    end)
+    local previous = old.on("autopilot", "OnPlayerUpdate", function() oldCalls = oldCalls + 1 end, "controller.update")
+    events.fire("OnPlayerUpdate")
+    eq(oldCalls, 1, "old subscription is live before reload")
+    local function reload()
+        local current = S.fresh("SecondNature/Core/Runtime/Hooks")
+        S.fresh("SecondNature/Core/Runtime/Boot")
+        S.fresh("SecondNature")
+        current.on("autopilot", "OnPlayerUpdate", function() freshCalls = freshCalls + 1 end, "controller.update")
+        return current
+    end
+    local current = reload()
+    eq(restored, 1, "the owner gives back a listener after reload")
+    events.fire("OnSave")
+    eq(forwarded, 1, "the foreign listener receives the first event exactly once")
+    previous()
+    events.fire("OnPlayerUpdate")
+    eq(oldCalls, 1, "old callbacks are inert, even in a dispatch already in progress")
+    eq(freshCalls, 1, "one new delivery")
+    eq(otherCalls, 2, "the other mod kept its registration")
+    eq(events.count("OnPlayerUpdate"), 2, "only the other mod and current callback remain")
+    eq(events.count("OnGameStart"), 1, "one core start handler survives reload")
+    for i = 1, 2 do
+        current.off("autopilot")
+        eq(events.count("OnPlayerUpdate"), 1, "only the other mod remains when off")
+        current.enable("autopilot")
+        eq(events.count("OnPlayerUpdate"), 2, "one handler returns when on")
+    end
+    current.off("autopilot")
+    current.lifecycle("owner", "listener", function() Events.OnSave.Add(foreign) end)
+    local freshEvents = S.events(EVENTS)
+    Events.OnSave.Add(foreign)
+    reload()
+    freshEvents.fire("OnSave")
+    eq(forwarded, 2, "fresh events already have their own listener")
+    current.enable("autopilot")
+    freshEvents.fire("OnPlayerUpdate")
+    eq(freshCalls, 2, "an old, disabled handler cannot return on fresh Events")
+    eq(freshEvents.count("OnGameStart"), 1, "the new start handler stays installed")
+    eq(events.count("OnGameStart"), 0, "old subscriptions detached from their original event")
+end
 S.pass("runtime/boot")

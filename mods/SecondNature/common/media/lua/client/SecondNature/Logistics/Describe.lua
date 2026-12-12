@@ -68,15 +68,40 @@ function Describe.vehicle(vehicle)
     return tostring(call(call(vehicle, "getScript"), "getName") or "vehicle")
 end
 
+-- A container picked as one specific place: a vehicle's storage says whose it is ("Trunk of Pickup Truck"), so two cars'
+-- trunks are told apart. Any other container is named as Describe.container names it.
+function Describe.storage(container)
+    local name = Describe.container(container)
+    local vehicle = call(call(container, "getVehiclePart"), "getVehicle")
+    return vehicle and (name .. " of " .. Describe.vehicle(vehicle)) or name
+end
+
 function Describe.texture(fullType)
     local script = getScriptManager and call(getScriptManager(), "getItem", fullType)
     return script and call(script, "getNormalTexture") or nil
+end
+
+-- A search the player typed, on one line and no longer than `limit` characters (cut on a character, never inside one).
+function Describe.query(text, limit)
+    text = (tostring(text or ""):gsub("%s+", " "))
+    limit = limit or 32
+    if #text <= limit then return text end
+    local cut = math.max(1, limit - 3)
+    while cut > 1 do
+        local byte = text:byte(cut + 1)
+        if not byte or byte < 128 or byte >= 192 then break end
+        cut = cut - 1
+    end
+    return text:sub(1, cut) .. "..."
 end
 
 function Describe.what(filter, category)
     filter = filter or {}
     if filter.all then return "everything" end
     local names = {}
+    if type(filter.query) == "string" and filter.query ~= "" then
+        names[#names + 1] = 'items matching "' .. Describe.query(filter.query) .. '"'
+    end
     for _, id in ipairs(filter.ids or {}) do names[#names + 1] = Describe.category(id, category and category(id)) end
     for _, fullType in ipairs(filter.types or {}) do names[#names + 1] = Describe.type(fullType) end
     if #names == 0 then return "nothing yet" end
@@ -89,17 +114,27 @@ local scopes = { inventory = "what I carry", reach = "within reach", room = "thi
 
 function Describe.from(request)
     if request.scope == "container" then return request.sourceContainer and Describe.container(request.sourceContainer) or "the clicked container" end
+    -- Around the survivor on this floor: "within 10 tiles of me", or only its outdoor tiles.
+    if request.scope == "radius" or request.scope == "outside" then
+        local tiles = tonumber(request.radius)
+        local around = tiles and ("within " .. tiles .. (tiles == 1 and " tile" or " tiles") .. " of me") or "near me"
+        return request.scope == "outside" and ("outdoors " .. around) or around
+    end
     return scopes[request.scope] or "a chosen place"
 end
 
-function Describe.to(request)
+-- `category` (optional) turns a custom label's id into its name, as in Describe.what.
+function Describe.to(request, category)
     local destination = request.destination or {}
     local kind = destination.kind
     if kind == "inventory" then return "my bags" end
     if kind == "floor" then return "the floor" end
-    if kind == "container" then return destination.ref and Describe.container(destination.ref) or "the clicked container" end
+    if kind == "container" then return destination.ref and Describe.storage(destination.ref) or "the clicked container" end
     if kind == "vehicle" then return Describe.vehicle(destination.ref) end
-    if kind == "labels" then return "where it belongs" end
+    if kind == "labels" then
+        if #(destination.labels or {}) > 0 then return "storage for " .. Describe.labels(destination.labels, category) end
+        return "where it belongs"
+    end
     if kind == "matching" then return destination.mode == "displayed" and "the open container" or "matching containers" end
     if kind == "trash" then return "a trash can" end
     return "a destination"
@@ -114,7 +149,7 @@ function Describe.title(request, category)
     if kind == "trash" then return "Throw away " .. what .. " from " .. from end
     if kind == "inventory" then return "Take " .. what .. " from " .. from end
     if kind == "labels" then return "Put away " .. what .. " from " .. from end
-    return "Move " .. what .. " from " .. from .. " to " .. Describe.to(request)
+    return "Move " .. what .. " from " .. from .. " to " .. Describe.to(request, category)
 end
 
 -- A value in a log line: bare when it is one word, else in quotes.
@@ -131,7 +166,9 @@ function Describe.request(request)
     local ok, text = pcall(function()
         local filter, destination = request.filter or {}, request.destination or {}
         local what = filter.all and "everything" or (table.concat(filter.ids or {}, "+") .. " types:" .. table.concat(filter.types or {}, "+"))
+        if type(filter.query) == "string" and filter.query ~= "" then what = what .. " search:" .. filter.query end
         local out = { "what=" .. quote(#what > 400 and (what:sub(1, 400) .. "...") or what), "from=" .. tostring(request.scope) }
+        if request.radius then out[#out + 1] = "radius=" .. tostring(request.radius) end
         if request.sourceContainer then out[#out + 1] = Log.describe.where(request.sourceContainer) end
         if request.sourceContainers then out[#out + 1] = "sources=" .. #request.sourceContainers end
         if request.area then

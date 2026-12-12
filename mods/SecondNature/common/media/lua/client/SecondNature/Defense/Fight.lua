@@ -41,7 +41,7 @@ Fight.SPEED_CHECK_EVERY, Fight.SPEED_TOLERANCE = 10, 0.05
 local log = Journal.say
 
 function Fight.newState()
-    return { stats = {}, struck = {}, struckT = {}, notViable = 0, unreachable = {} }
+    return { stats = {}, struck = {}, notViable = 0, unreachable = {} }
 end
 
 -- Walking up to zombie entry `e` at time t: one that the survivor comes no nearer to for a while
@@ -401,17 +401,12 @@ function Fight.strike(ctl, player, z, name, t)
     end
 end
 
--- A zombie died: if we had been hitting it lately, count the kill. Zombies hit long ago (the game
--- reuses zombie objects) do not count.
-Fight.CREDIT_SECONDS = 10
-
 -- The game reports a blow that landed (OnHitZombie): only zombies actually hit count. What a standing
 -- weapon blow is expected to do this one is kept until the zombie's health shows what it did.
 function Fight.onZombieHit(ctl, zombie)
     local f = ctl.fight
     Sense.struck(ctl.mem, zombie, Sense.now())
     if not f.struck[zombie] then return end
-    f.struckT[zombie] = Sense.now()
     f.blow = nil
     local player, prof = ctl.player, f.prof
     if not player or not prof or prof.unarmed or player:isDoShove() or player:isAimAtFloor() then return end
@@ -439,10 +434,8 @@ function Fight.onZombieDead(ctl, zombie)
     local f = ctl.fight
     local n = f.struck[zombie]
     if not n then return end
-    local recent = (f.struckT[zombie] or -1e9) > Sense.now() - Fight.CREDIT_SECONDS
-    f.struck[zombie], f.struckT[zombie] = nil, nil
+    f.struck[zombie] = nil
     if f.blow and f.blow.zombie == zombie then f.blow = nil end
-    if recent then f.kills = (f.kills or 0) + 1 end
 end
 
 -- Closest approach of zombie z to the segment from (x0, y0) to (x1, y1).

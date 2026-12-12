@@ -103,7 +103,7 @@ local function clearTransient(ctl)
     ctl.fight.waitFor, ctl.plan, ctl.planning = nil, nil, nil
     ctl.fight.arming, ctl.fight.armUntil = nil, nil
     ctl.watch, ctl.blockedT, ctl.motor.noSteerUntil = nil, nil, nil
-    ctl.fight.struck, ctl.fight.struckT, ctl.fight.step = {}, {}, nil
+    ctl.fight.struck, ctl.fight.step = {}, nil
     ctl.fight.approach, ctl.fight.unreachable = nil, {}
 end
 
@@ -523,7 +523,10 @@ end
 local function onPlayerUpdate(player)
     if not player:isLocalPlayer() or player:isDead() then return end
     local ctl = controllerFor(player)
-    if ctl then Controller.step(ctl, player) end
+    if ctl then
+        ctl.fight.kills = require("SecondNature/Defense/KillHistory").session(player)
+        Controller.step(ctl, player)
+    end
 end
 
 local function onKey() Presence.input("key") end

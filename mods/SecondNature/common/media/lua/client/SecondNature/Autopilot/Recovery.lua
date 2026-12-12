@@ -163,17 +163,8 @@ function Recovery.optionalWork(player, state)
     return not essential[state.phase]
 end
 
--- Saved with the survivor, so the job can go on after loading. In multiplayer
--- the server keeps the survivor, so it has to be told.
--- The job to carry on with after loading: Autopilot, or the training, practice
--- or tier job left running ("mode" or "mode:tier"). Kept with the survivor, and
--- cleared only when a job really ends (Stop, done, refused, death), not when the
--- game or the connection closes.
-local resumeKey = Keys.Resume
--- On a server it is also kept on this computer, for this server, account and
--- survivor: the server saves the survivor only now and then, and a server
--- that crashed (the usual reason for a rejoin) comes back with the job from
--- its last save, or none.
+-- The job left running lives with this survivor in the world file. On a server the
+-- last choice is also available before the world key settles, even after a crash.
 Recovery.jobFile = "autopilot/resume"
 
 -- Who the job belongs to on a server: the server, the account and the survivor.
@@ -214,16 +205,44 @@ local function writeJobFile(owner, job, at, hours)
     pcall(Store.save, Recovery.jobFile, {owner = owner, job = job or "", at = tostring(at), hours = string.format("%.3f", hours)})
 end
 
--- When the job was last chosen (real seconds), kept beside it on both copies,
--- so the newer word wins: stopped from another computer, the server's.
-local resumeAtKey = Keys.ResumeAt
+local function saveChoice(player, job, at, hours)
+    -- A dated Stop must win over an older job still present in the mirror.
+    State.set(player, "Resume", job or (at > 0 and "" or nil))
+    State.set(player, "ResumeHours", hours)
+    State.set(player, "ResumeAt", at > 0 and at or nil)
+end
+
+local function sameLife(player, hours)
+    return hoursSurvived(player) + 0.05 >= (tonumber(hours) or 0)
+end
+
+local function lastChoice(player)
+    local owner = Recovery.jobOwner(player)
+    if not owner then return nil end
+    local kept = readJobFile()
+    if kept.owner == owner and sameLife(player, kept.hours)
+            and (tonumber(kept.at) or 0) >= (tonumber(State.get(player, "ResumeAt")) or 0) then return kept end
+end
+
+-- State normally favours the client file. For a job, honour a newer choice from
+-- another computer, and never give a namesake a job from an earlier life.
+function Recovery.restore(player)
+    local job, at = State.get(player, "Resume"), tonumber(State.get(player, "ResumeAt")) or 0
+    if not Keys.restore(player) then return false end
+    if at > (tonumber(State.get(player, "ResumeAt")) or 0) or not sameLife(player, State.get(player, "ResumeHours")) then
+        saveChoice(player, job, at, hoursSurvived(player))
+    end
+    local kept = lastChoice(player)
+    if kept then saveChoice(player, kept.job, tonumber(kept.at) or 0, tonumber(kept.hours) or 0) end
+    return true
+end
+
 function Recovery.rememberJob(player, mode, tier)
     local job = mode and (mode .. (tier ~= nil and (":" .. tostring(tier)) or "")) or nil
-    local at = nowSeconds()
-    State.set(player, "Resume", job)
-    State.set(player, "ResumeAt", at > 0 and at or nil)
+    local at, hours = nowSeconds(), hoursSurvived(player)
+    saveChoice(player, job, at, hours)
     local owner = Recovery.jobOwner(player)
-    if owner then writeJobFile(owner, job, at, hoursSurvived(player)) end
+    if owner then writeJobFile(owner, job, at, hours) end
     -- Before 0.7.7 only Autopilot was kept, under its own key.
     if State.get(player, "Recovery") ~= nil then State.set(player, "Recovery", nil) end
 end
@@ -233,19 +252,9 @@ function Recovery.remember(player, on) Recovery.rememberJob(player, on and "reco
 
 -- mode, tier of the job to carry on with, or nil.
 function Recovery.rememberedJob(player)
-    local data = player:getModData()
-    local value = data[resumeKey]
-    -- This computer's copy wins only for the same owner and life when its
-    -- timestamp is at least as recent as the server's copy.
-    local owner = Recovery.jobOwner(player)
-    if owner then
-        local kept = readJobFile()
-        local keptAt, savedAt = tonumber(kept.at) or 0, tonumber(data[resumeAtKey]) or 0
-        -- The same life: a survivor of the same name made after this one died
-        -- has survived fewer hours than this was written at.
-        local sameLife = hoursSurvived(player) + 0.05 >= (tonumber(kept.hours) or 0)
-        if kept.owner == owner and sameLife and keptAt >= savedAt then value = kept.job end
-    end
+    local value = State.get(player, "Resume")
+    local kept = lastChoice(player)
+    if kept then value = kept.job end
     if type(value) == "string" and value ~= "" then
         local mode, tier = value:match("^([^:]+):?(.*)$")
         return mode, tonumber(tier) or (tier ~= "" and tier or nil)
@@ -468,9 +477,11 @@ end
 -- game does, which needs no loot window to have listed it. No room, or the
 -- game will not move it: held back a while, so something else may serve.
 local function takeAll(player, state, now, entries, message, list, interrupt)
+    local loans = {}
+    for index, entry in ipairs(entries) do loans[index] = P.loanFor(player, state, entry.item) end
     local queued = P.ownBatch(player, state, "firstaid", message, function()
-        for _, entry in ipairs(entries) do
-            local loan = P.loanFor(player, state, entry.item)
+        for index, entry in ipairs(entries) do
+            local loan = loans[index]
             if loan then
                 loan.defer = true
                 state[list] = state[list] or {}
@@ -490,7 +501,10 @@ local function takeAll(player, state, now, entries, message, list, interrupt)
             end
         end
     end)
-    if not queued then FirstAid.forget(player) end
+    if not queued then
+        for _, loan in pairs(loans) do if not loan.held then loan.defer = nil end end
+        FirstAid.forget(player)
+    end
     return queued
 end
 

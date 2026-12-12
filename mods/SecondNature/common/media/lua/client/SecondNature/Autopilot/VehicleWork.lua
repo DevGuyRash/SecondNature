@@ -486,20 +486,6 @@ function VehicleWork.repairFor(player, part)
     return nil, favourite or lacking
 end
 
-local function drainable(full)
-    local script = type(getItem) == "function" and getItem(full) or nil
-    return Safe.try(function() return script:isItemType(ItemType.DRAINABLE) end) == true
-end
-
--- "vfix:<full type>": an item a repair uses up, not a favourite or something in use; many of a kind are borrowed by count, a
--- drainable (a blowtorch) as the item itself.
-Wants.family("vfix", function(param)
-    local label = type(getItemNameFromFullType) == "function" and getItemNameFromFullType(param) or param
-    local whole = not drainable(param)
-    return {label = label, bulk = whole, stock = whole,
-        match = function(_, item) return Safe.call(item, "getFullType") == param and not Chores.inUse(item) end}
-end)
-
 -- ------------------------------------------------------------------ choosing a unit
 
 local function partName(part) return (type(getText) == "function" and getText("IGUI_VehiclePart" .. partId(part))) or partId(part) end
@@ -533,7 +519,7 @@ function VehicleWork.choose(ctx)
                 broken = broken or ("The " .. name .. " is fully broken: left on, and not repaired while a favourite " .. short.favourite
                     .. " is carried (the game's repair could use it).")
             elseif short then
-                fetch = fetch or {want = "vfix:" .. short.type, count = short.count, name = name}
+                fetch = fetch or {want = Chores.material(short.type), count = short.count, name = name}
             else
                 broken = broken or ("The " .. name .. " is fully broken: left on, as the game repairs it only while it is on the car"
                     .. (repaired[unit.sig] and " (one repair was tried)." or "."))

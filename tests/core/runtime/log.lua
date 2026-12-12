@@ -728,3 +728,39 @@ do
     instanceof = nil
     S.pass("describers cover needs with moodles, the player's state and load, food, fluid, objects and trip targets")
 end
+
+do
+    local game, Log = setup()
+    local Json = require "SecondNature/Core/Lang/Json"
+    local logger = Log.module("alpha")
+    logger:setLevel("off")
+    logger:jsonl("hidden", {x = 5})
+    logger:setLevel("normal")
+    logger:jsonl("item.location", {item = "Base.KeyRing", x = 1, y = -2, note = "/home/myname/doc\nmore",
+        event = "fake", seq = 23, p = 98, nested = {unexpected = "object"}}, 1)
+    check(Log.flush())
+    local lines = file(game, "alpha/jsonl", 1)
+    eq(#lines, 1, "no text header and no disabled event")
+    local row = Json.decode(lines[1])
+    eq(row.event, "item.location"); eq(row.item, "Base.KeyRing"); eq(row.x, 1); eq(row.y, -2)
+    eq(row.seq, 1); eq(row.p, 1); eq(row.nested, nil)
+    check(not row.note:find("myname", 1, true))
+    Log.session("next connection")
+    Log.config.lineChars = 64
+    logger:jsonl("oversize", {note = string.rep("a", 100)})
+    check(Log.flush())
+    eq(Json.decode(file(game, "alpha/jsonl", 2)[1]).event, "log.oversize", "never a partial line")
+    game, Log = setup()
+    logger = Log.module("alpha")
+    Log.config.flushLines = 2
+    game.refuse = true
+    for i = 1, 8 do logger:jsonl("item.location", {id = i}) end
+    game.refuse = false
+    check(Log.flush())
+    lines = file(game, "alpha/jsonl", 1)
+    eq(#lines, 5)
+    eq(Json.decode(lines[1]).event, "log.dropped")
+    eq(Json.decode(lines[1]).lines, 4)
+    for i = 2, 5 do eq(Json.decode(lines[i]).id, i + 3) end
+    S.pass("log JSONL is redacted, bounded, rotates, tolerates disk failures and stays readable")
+end

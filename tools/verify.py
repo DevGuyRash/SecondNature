@@ -86,7 +86,7 @@ CORE_SUITES += tuple(("core-world-" + name.replace("_", "-"), "core/world/" + na
 # Logistics: the module's suites under tests/logistics/, in both lanes (stock_pour_stacks reads the game's own Lua and runs with it below).
 LOGISTICS_SUITES = tuple(("logistics-" + name.replace("_", "-"), "logistics/" + name + ".lua") for name in (
     "app", "area_picker", "auto_needs", "auto_put_away", "carry", "categories", "consume_menu", "container_focus", "dispenser",
-    "flow", "game_windows", "job_bar", "job_engine", "jobs", "labels_describe", "matching", "menus", "native",
+    "flow", "game_windows", "job_bar", "job_engine", "jobs", "labels_describe", "locations", "matching", "menus", "native",
     "navigation", "needs_inventory", "object_menu", "places", "pouring", "pour_inventory", "pour_menu", "pour_stacks", "recovery",
     "review", "routing", "selection", "setups", "spotted", "storage_page", "storage_view", "survey", "til_full", "ui_actions",
     "windows", "world", "world_fluids", "app_setups"))

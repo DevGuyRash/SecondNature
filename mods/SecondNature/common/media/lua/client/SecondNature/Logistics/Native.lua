@@ -230,17 +230,9 @@ end
 
 -- The game drops on and around the player's tile.
 local function freezeFloorDestinations(self, op, action)
-    local here, result = self.player:getCurrentSquare(), {}
-    local centerX, centerY, z = here:getX(), here:getY(), here:getZ()
-    local cell = getCell()
-    for dy = -1, 1 do
-        for dx = -1, 1 do
-            local x, y = centerX + dx, centerY + dy
-            local square = cell:getGridSquare(x, y, z)
-            if square and action:canDropOnFloor(square) then
-                result[#result + 1] = {x = x, y = y, z = z}
-            end
-        end
+    local result = {}
+    for _, square in ipairs(Transfer.floorDestinations(self.player, action)) do
+        result[#result + 1] = {x = square:getX(), y = square:getY(), z = square:getZ()}
     end
     op.floorDestinations = result
 end
@@ -908,8 +900,11 @@ function Native:begin(op)
             end
             op.item, state.entries = items[1], entries
             local actions = {}
+            -- A staging reservation belongs to this operation only. A through
+            -- delivery never exempts discarding something the survivor keeps.
+            local delivery = op.personalRecovery and "staging" or op.passing and not op.target and "transit" or nil
             for index, item in ipairs(items) do
-                actions[index] = Transfer.move(self.player, item, op.source, op.destination)
+                actions[index] = Transfer.move(self.player, item, op.source, op.destination, false, delivery)
             end
             if op.destinationPoint then freezeFloorDestinations(self, op, actions[1]) end
             local accepted, refusal, refusalCode = submit(self, state, actions[1], function() return transferred(self, state) end, "done")

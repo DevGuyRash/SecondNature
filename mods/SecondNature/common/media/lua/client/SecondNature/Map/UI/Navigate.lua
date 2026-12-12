@@ -32,7 +32,7 @@ local function giveWay(make, name, width, font, compact, bare)
     -- The name can contain more than one byte or code unit per character.
     -- Let the theme choose the boundary and recheck the translated whole.
     local part = Theme.fit(name, width - Theme.width(make(""), font), font)
-    if part ~= "" and part ~= "..." then
+    if part ~= "" then
         local line = make(part)
         if Theme.width(line, font) <= width then return line end
     end

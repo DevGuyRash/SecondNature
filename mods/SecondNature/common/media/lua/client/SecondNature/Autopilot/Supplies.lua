@@ -819,14 +819,14 @@ end
 
 function Supplies.careLoanAllowed(player, loan, worldAllowed)
     if not loan then return true end
-    local origin = loan.origin
-    if not origin then return false end
-    if not loan.floor and origin:getOutermostContainer() == player:getInventory() then return true end
-    if not worldAllowed then return false end
     if loan.floor then
         local square = loan.floor.square
-        return Find.reach(player, square) and Find.permitted(player, square)
+        return worldAllowed and Find.reach(player, square) and Find.permitted(player, square)
     end
+    local origin = loan.origin
+    if not origin then return false end
+    if origin:getOutermostContainer() == player:getInventory() then return true end
+    if not worldAllowed then return false end
     local nearby = containers(player)
     if not nearby or not nearby:contains(origin) then return false end
     local part = Find.partOf(origin)

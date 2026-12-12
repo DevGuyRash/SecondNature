@@ -69,6 +69,9 @@ function Feature.install(core)
     Marker.install()
     Hud.install()
     Hud.piece("defense", "status", statusPiece())
+    -- Kill history: counting is installed whatever the counter's setting says; the counter (a HUD piece) is only a view of it.
+    require("SecondNature/Defense/KillHistory").install()
+    require("SecondNature/Defense/KillHud").install()
 
     -- The toggle key is the settings page's own key option: the page handles the press, with the player at the controls.
     Settings.onKey("defense.toggleKey", function(body) Controller.toggleBody(body) end)

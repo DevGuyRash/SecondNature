@@ -4,7 +4,8 @@
 -- Runtime/Work. `Rows.at(folder)` gives the one set of functions for a folder (the same table each time, so that every user of
 -- a folder shares what it remembers about the files it read):
 --   files.loadJob(name, accept)        step, out: `out.rows` is nil when there is no file, `out.damaged` says a row or a
---                                      copy was unusable; `accept(row, false, line)` gives the row to keep or nil
+--                                      copy was unusable. `accept(row, false, line)` gives the row to keep or nil,
+--                                      or a validation step returning false until done, then true and the row or nil.
 --   files.saveJob(name, rows, encode, raw)  step, out: `out.ok`; `encode(row)` may give a different table to write; with
 --                                      `raw` the rows are the lines already
 --   files.load / files.save            the same, run to the end now
@@ -49,11 +50,18 @@ local function build(folder)
                 if raw then return row end
                 return Json.encode(encode and encode(row) or row)
             end,
-            decodeRow = function(line)
-                local value = Json.decode(line)
-                if type(value) ~= "table" then return nil end
-                if accept then return accept(value, false, line) end
-                return value
+            decodeRowJob = function(line)
+                local decode, validate = Json.decoder(line), nil
+                return function()
+                    if validate then return validate() end
+                    local done, value = decode(40)
+                    if not done then return false end
+                    if type(value) ~= "table" then return true, nil end
+                    if accept then value = accept(value, false, line) end
+                    if type(value) ~= "function" then return true, value end
+                    validate = value
+                    return false
+                end
             end,
         }
     end

@@ -2,9 +2,13 @@
 -- what it would replace. Each stat in Catalog reads the game's own numbers
 -- through the methods the item has, so any item with those methods gets the
 -- row, modded ones included; nothing here names an item. Slots finds what
--- an item would replace; Card draws the result.
+-- an item would replace; Card draws the result. The rows' colours by what
+-- matters to the character now are one table here (Stats.rules).
 local Catalog = require "SecondNature/Core/UI/Tooltip/Catalog"
 local Slots = require "SecondNature/Core/UI/Tooltip/Slots"
+local F = require "SecondNature/Core/UI/Tooltip/Formulas"
+local Capacity = require "SecondNature/Core/Items/Capacity"
+local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Num = require "SecondNature/Core/Lang/Num"
 
@@ -62,14 +66,105 @@ local function text(stat, value, item, ctx)
     return Catalog.format(value, stat.unit)
 end
 
--- The colour of a value on its own: how worn a worn thing is, and whether a
--- signed change helps or hurts.
-local function valueTone(stat, value, item, ctx)
-    if stat.tone then return stat.tone(value, item, ctx) end
-    if stat.signed and stat.better and type(value) == "number" and value ~= 0 then
-        return value * stat.better > 0 and "good" or "bad"
+-- The top of a stat's bar: its `bar` (a number, or a function of the item), or with `true` the larger of the two values.
+local function top(stat, mine, other, item, ctx)
+    local size = type(stat.bar) == "function" and stat.bar(item, ctx) or stat.bar
+    if size == true then size = math.max(mine, type(other) == "number" and other or 0) end
+    if type(size) == "number" and size > 0 then return size end
+    return nil
+end
+
+-- What matters now ---------------------------------------------------------
+-- Which rows are coloured by the character's own state, and how: `Stats.rules`, one function for each stat id. A rule is given
+-- the colour the row has on its own (a palette name or nil) and returns the one to show. Three things hold for all of them: a
+-- "warn" or "bad" is never made less (`worse`), so what a food or an item warns of stays; a reading the game cannot give
+-- (`F.moodle` is nil: no character, or a moodle this build lacks) leaves the row as it was; and a rule that fails leaves the row
+-- as it was. The levels are the game's: a moodle's level 1 is the first at which it shows on screen, and what fits is
+-- Core/Items/Capacity's answer, which asks the game's own `hasRoomFor`.
+Stats.LOW = { { 0.25, "bad" }, { 0.5, "warn" } }  -- a share of its condition that is left
+Stats.NEAR = { { 6, "bad" }, { 24, "warn" } }      -- game hours until it spoils
+
+local RANK = { warn = 1, bad = 2 }
+local function worse(a, b) return (RANK[b] or 0) > (RANK[a] or 0) and b or a end
+
+-- The tone of the first step a value is at or under.
+local function step(value, steps)
+    if type(value) ~= "number" then return nil end
+    for _, entry in ipairs(steps) do
+        if value <= entry[1] then return entry[2] end
     end
     return nil
+end
+
+-- A relief is lit while the character feels the need, and plain once it does not.
+local function relieves(moodle)
+    return function(tone, _, _, ctx)
+        if tone == "good" and F.moodle(ctx, moodle) == 0 then return nil end
+        return tone
+    end
+end
+
+-- A cover is lit while the character is feeling what it keeps off.
+local function shelters(moodle)
+    return function(tone, value, _, ctx)
+        if tone == nil and type(value) == "number" and value > 0 and (F.moodle(ctx, moodle) or 0) > 0 then return "good" end
+        return tone
+    end
+end
+
+-- Hours until it goes stale or rots (a frozen one waits, so it is not hurried).
+local function nearing(tone, hours, item)
+    if Catalog.call(item, "isFrozen") then return tone end
+    return worse(tone, step(hours, Stats.NEAR))
+end
+
+-- Picking it up: amber when it would load the character past what it can carry (the Heavy Load moodle rises), red when the
+-- game would refuse it. Only for what is not yet carried; `value` is the weight the row shows. A character with no inventory to
+-- ask is left alone: Capacity.fits answers "room" for it, which is no reason to paint the row red.
+local function pickup(tone, weight, item, ctx)
+    local chr = ctx.chr
+    if not chr or type(weight) ~= "number" or weight <= 0 or not Catalog.call(chr, "getInventory") then return tone end
+    if ContainerKey.owns(chr, Catalog.call(item, "getContainer")) then return tone end
+    local fits, why = Capacity.fits(chr, weight, true)
+    if fits then return tone end
+    return worse(tone, why == "room" and "bad" or "warn")
+end
+
+-- What this character has read through is a record now.
+local function finished(tone, _, item, ctx) return F.readThrough(item, ctx) and "dim" or tone end
+
+-- Condition runs low: the share it has left, as the condition row's bar draws it (`share`, below). The hits rows count the same
+-- condition down, so each takes the share of the one it belongs to.
+local WEAR = { condition = "condition", genericCondition = "genericCondition", clothingCondition = "clothingCondition",
+    headCondition = "headCondition", hitsLeft = "condition", headHitsLeft = "headCondition", fishLineCondition = "fishLineCondition" }
+local function wearing(tone, _, _, _, share) return worse(tone, step(share, Stats.LOW)) end
+
+local hunger, thirst = relieves("HUNGRY"), relieves("THIRST")
+Stats.rules = {
+    hunger = hunger, drinkHunger = hunger,
+    thirst = thirst, drinkThirst = thirst,
+    pain = relieves("PAIN"),
+    insulation = shelters("HYPOTHERMIA"),
+    stale = nearing, rotten = nearing,
+    weight = pickup, stackWeight = pickup,
+    xpBoost = finished, currentBookBoost = finished, savedBookBoost = finished,
+}
+for id in pairs(WEAR) do Stats.rules[id] = wearing end
+
+-- The colour of a value on its own: whether a signed change helps or hurts, what the stat itself says, and then what matters to
+-- the character now. A row without a rule costs one lookup.
+local function valueTone(stat, value, item, ctx, share)
+    local tone
+    if stat.tone then
+        tone = stat.tone(value, item, ctx)
+    elseif stat.signed and stat.better and type(value) == "number" and value ~= 0 then
+        tone = value * stat.better > 0 and "good" or "bad"
+    end
+    local rule = Stats.rules[stat.id]
+    if not rule then return tone end
+    local ok, result = pcall(rule, tone, value, item, ctx, share)
+    if ok then return result end
+    return tone
 end
 
 -- How full a bar is reads as health for what wears out or runs down, in the
@@ -130,11 +225,10 @@ end
 local function bar(stat, mine, other, item, ctx)
     if stat.gauge then return stat.gauge(mine, other) end
     if not stat.bar or type(mine) ~= "number" then return nil end
-    local top = type(stat.bar) == "function" and stat.bar(item, ctx) or stat.bar
-    if top == true then top = math.max(mine, type(other) == "number" and other or 0) end
-    if type(top) ~= "number" or top <= 0 then return nil end
-    local share = mine / top
-    return { value = share, other = type(other) == "number" and other / top or nil, tone = stat.health and Stats.level(share) or nil }
+    local size = top(stat, mine, other, item, ctx)
+    if not size then return nil end
+    local share = mine / size
+    return { value = share, other = type(other) == "number" and other / size or nil, tone = stat.health and Stats.level(share) or nil }
 end
 
 -- The item's name on its card.
@@ -176,6 +270,8 @@ function Stats.card(item, chr, opts)
         end
     end
     local groups, byName, changes, folded, major = {}, {}, {}, 0, false
+    -- The share each condition has left, from its bar (a condition comes before the hits rows that count it down).
+    local left = {}
     for _, stat in ipairs(Catalog.stats) do
         local value, other = mine[stat], theirs[stat]
         local shown = not neutral(stat, value) or (compared and not neutral(stat, other) and matches(item, stat.kind, itemKind))
@@ -184,11 +280,17 @@ function Stats.card(item, chr, opts)
             local otherValue = other == nil and stat.zero or other
             local changed = compared and not same(value, otherValue, stat) and not Stats.readsSame(stat, value, otherValue, item, ctx, against)
             -- Standing in for the game's tooltip, which writes every line, the card folds nothing.
-            if compared and not changed and not opts.all and not opts.standalone and not stat.always then
+            local folds = compared and not changed and not opts.all and not opts.standalone and not stat.always
+            -- The bar is worked out once; a condition's is kept for its hits rows even when its own row folds.
+            local wear = WEAR[stat.id]
+            local drawn = (not folds or wear == stat.id) and bar(stat, value, compared and otherValue or nil, item, ctx) or nil
+            if wear == stat.id and drawn then left[wear] = drawn.value end
+            if folds then
                 folded = folded + 1
             else
                 local label = type(stat.label) == "function" and stat.label(item, ctx) or stat.label
-                local row = { label = label, text = text(stat, value, item, ctx), wrap = stat.wrap, valueTone = valueTone(stat, value, item, ctx) }
+                local row = { label = label, text = text(stat, value, item, ctx), wrap = stat.wrap, bar = drawn,
+                    valueTone = valueTone(stat, value, item, ctx, left[wear]) }
                 if stat.list and type(value) == "table" then
                     -- A long list shows its first few until Shift is held.
                     local items = value
@@ -208,7 +310,6 @@ function Stats.card(item, chr, opts)
                         changes[#changes + 1] = { stat = stat, gain = g, weight = stat.weight, mine = value, other = otherValue }
                     end
                 end
-                row.bar = bar(stat, value, compared and otherValue or nil, item, ctx)
                 if not stat.minor then major = true end
                 local name = type(stat.group) == "function" and stat.group(item) or stat.group
                 local group = byName[name]

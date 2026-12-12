@@ -91,11 +91,11 @@ end
 -- A craft's products go into the main inventory (Actions.addOrDropItem drops one only past the inventory's own capacity, 50), so a
 -- craft can load the survivor far past getMaxWeight. A heavy product of a recipe that can be done from the floor (and that no
 -- carried-only recipe needs next, CraftKit's rec.setDown) is therefore set down on the survivor's square as soon as it is carried,
--- placed with the game's own ISDropWorldItemAction (never dropped, which world cleanup would take); the next step takes it from the
+-- placed with the game's own ISDropWorldItemAction (world cleanup still applies); the next step takes it from the
 -- floor. A square holds 50 of weight (ISDropWorldItemAction:isValid), checked again when each product is placed.
 --
 -- The activity's receipt (Receipt, under its own id) says what is owed: {kinds, before (ids the survivor carried that are its own),
--- pending (products promised by queued crafts that have not been seen), placed (kind -> how many were set down)}. A product is a
+-- pending (products promised by queued crafts that have not been seen), requested (kind -> how many placement requests)}. A product is a
 -- carried item of those kinds whose id is not in `before`: exact, so the survivor's own items of the same kinds are left alone. It is
 -- cleared only when nothing is pending and nothing owed is carried.
 -- A product is heavy when it alone is more than this share of what the survivor can carry.
@@ -232,7 +232,8 @@ function Carry.owedItems(player, id)
     for index = 0, items and items:size() - 1 or -1 do
         local item = items:get(index)
         local kind = Safe.read(function() return item:getFullType() end, nil)
-        if kind and record.kinds[kind] and not (record.before or {})[key(item)] and not Chores.guarded(item) then found[#found + 1] = item end
+        if kind and record.kinds[kind] and not (record.before or {})[key(item)] and not Chores.guarded(item)
+                and not Transfer.protected(player, item) then found[#found + 1] = item end
     end
     return found
 end
@@ -258,20 +259,22 @@ end
 
 -- Sets products down on the first square around the survivor that can take each (the game refuses an item once the square would hold
 -- more than 50, so it is asked again here, at the moment of placing): `queue(action)` puts each place action in the queue. What no
--- square can take stays owed. The receipt says what was set down. Returns how many were queued.
+-- square can take stays owed. The receipt counts requests, not confirmed locations. Returns how many were queued.
 function Carry.setDownItems(player, id, items, queue)
     local squares, added, record, queued = Carry.squares(player), {}, receipt(player, id), 0
     for _, item in ipairs(items) do
         local weight = weightOf(item)
         for _, square in ipairs(squares) do
             if Capacity.onFloor(square) + (added[square] or 0) + weight <= Capacity.FLOOR then
+                local action = placeAction(player, item, square)
+                if Transfer.refused(action) then break end
                 added[square] = (added[square] or 0) + weight
-                queue(placeAction(player, item, square))
+                queue(action)
                 queued = queued + 1
                 if record then
-                    record.placed = record.placed or {}
+                    record.requested = record.requested or {}
                     local kind = Safe.read(function() return item:getFullType() end, "")
-                    record.placed[kind] = (record.placed[kind] or 0) + 1
+                    record.requested[kind] = (record.requested[kind] or 0) + 1
                 end
                 break
             end
@@ -390,26 +393,27 @@ function Carry.restoreMade(ctx, record, options)
     return nil
 end
 
--- What the restore tells the player: the products set down are on the square (a note on the card, and what the restore says).
+-- Older receipts also counted submissions (under "placed"). Neither is proof.
+-- Confirmed, searchable locations come from observing the actual movement.
 function Carry.differences(record)
     local parts = {}
-    for kind, count in pairs(record and record.placed or {}) do
+    for kind, count in pairs(record and (record.requested or record.placed) or {}) do
         local name = Name.ofType(kind)
         parts[#parts + 1] = count .. " " .. name
     end
     table.sort(parts)
     if #parts == 0 then return {} end
-    return {"Set down on the square beside the survivor, too heavy to carry: " .. table.concat(parts, ", ") .. "."}
+    return {"Set down requested beside the survivor (too heavy to carry, placement not confirmed): " .. table.concat(parts, ", ") .. "."}
 end
 
--- A plan's own note about what was set down by the batch that just ended, once.
+-- A plan's note about the placement requests of the batch that just ended, once.
 function Carry.noteSetDown(ctx)
     local record = receipt(ctx.player, ctx.entry.id)
     local texts = ctx.plan and record and Carry.differences(record) or {}
     if #texts == 0 then return end
     ctx.plan.notes = ctx.plan.notes or {}
     for _, text in ipairs(texts) do ctx.plan.notes[#ctx.plan.notes + 1] = text end
-    record.placed = nil
+    record.requested, record.placed = nil, nil
     require("SecondNature/Autopilot/Receipt").save(ctx.player, ctx.entry.id, record)
 end
 

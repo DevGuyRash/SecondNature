@@ -3,6 +3,7 @@
 -- it), with this character's skills and traits. Where the game rolls dice the
 -- card says what to expect on average.
 local Links = require "SecondNature/Core/UI/Tooltip/Links"
+local Bait = require "SecondNature/Core/UI/Tooltip/Bait"
 local Sort = require "SecondNature/Core/Lang/Sort"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
@@ -29,6 +30,26 @@ function F.percentText(value)
 end
 local clamp = Num.clamp
 F.has, F.call, F.number, F.clamp = has, call, number, clamp
+
+-- The level the game shows for a moodle ("HUNGRY", "PAIN", ...: its MoodleType names), 0 when it shows none; nil when there is no
+-- reading (no character, a moodle this build lacks), so a caller keeps what it had. The one reader of moodles: it works on any ctx
+-- table, whoever made it, and keeps what it read in `ctx.moodles`, made on first use.
+function F.moodle(ctx, name)
+    local cache = ctx.moodles
+    if not cache then
+        cache = {}
+        ctx.moodles = cache
+    end
+    local level = cache[name]
+    if level == nil then
+        local chr = ctx.chr
+        local kind = MoodleType and MoodleType[name] or nil
+        -- A missing reading is remembered as false (0 is a reading, and `x and false or y` could never store false).
+        level = chr and kind and number(call(call(chr, "getMoodles"), "getMoodleLevel", kind)) or false
+        cache[name] = level
+    end
+    return level or nil
+end
 
 local function fullType(item) return call(item, "getFullType") end
 -- The game's lookup throws, and logs the error even when caught, for a type
@@ -234,18 +255,10 @@ local function eaten(kind, ctx)
     return clamp((19 - level) / 20, 0, 1)
 end
 
-function F.lure(item)
-    local data, kind = fishing(), fullType(item)
-    if not data or not kind or not data.lure then return nil end
-    if data.lure.All then return data.lure.All[kind] end
-    for _, group in pairs(data.lure) do
-        if type(group) == "table" and group[kind] then return group[kind] end
-    end
-    return nil
-end
+-- Which items are bait, and that cooked food stays on the game's lure list but is no longer bait, is Bait's.
 function F.lureText(item, ctx)
-    if not F.lure(item) then return nil end
-    if instanceof(item, "Food") and call(item, "isCooked") then return "Cooked, no longer fishing bait" end
+    if not Bait.isBait(item) then return nil end
+    if Bait.cooked(item) then return "Cooked, no longer fishing bait" end
     return "used up on " .. F.percentText(eaten(fullType(item), ctx) * 100) .. " of catches"
 end
 
@@ -385,6 +398,11 @@ end
 function F.pagesText(value, item)
     return math.floor(value) .. "/" .. math.floor(number(call(item, "getNumberOfPages")) or value) .. " read"
 end
+-- Whether this character has read every page of it.
+function F.readThrough(item, ctx)
+    local read, total = F.pages(item, ctx), number(call(item, "getNumberOfPages"))
+    return read ~= nil and total ~= nil and read >= total
+end
 
 local function readingTag(item, name)
     local tag = ItemTag and ItemTag[name]
@@ -432,8 +450,7 @@ function F.bookNote(item, ctx)
     end
     local levelNote = bookLevelNote(item, chr)
     if levelNote then return levelNote end
-    local read, total = F.pages(item, ctx), number(call(item, "getNumberOfPages"))
-    if read and read == total then return { text = "Finished reading", tone = "good" } end
+    if F.readThrough(item, ctx) then return { text = "Finished reading", tone = "good" } end
     return nil
 end
 
@@ -1126,8 +1143,7 @@ end
 function F.reloadSpeed(item, ctx, rack)
     if not isGun(item) then return nil end
     local chr = ctx.chr
-    local moodles = call(chr, "getMoodles")
-    local panic = not rack and MoodleType and MoodleType.PANIC and get(moodles, "getMoodleLevel", MoodleType.PANIC) or 0
+    local panic = not rack and F.moodle(ctx, "PANIC") or 0
     local speed = 0.8 + (rack and 0.04 or 0.10) * ctx.perk("Reloading") - 0.05 * panic
     local function tagged(method, name)
         local tag = ItemTag and ItemTag[name]

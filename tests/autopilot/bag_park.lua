@@ -31,7 +31,7 @@ package.loaded["SecondNature/Autopilot/Fetch"] = {entry = function(item, contain
     queue = function(_, entry) picked = entry end}
 ISWearClothing = {new = function(_, player, item) return {wear = item, isValid = function() return true end} end}
 ISTransferAction = {GetDropItemOffset = function() return 0.5, 0.5, 0 end}
-ISUnequipAction = {new = function(_, _, bag, _, reason) return {unequip = bag, reason = reason} end}
+ISUnequipAction = {new = function(_, _, bag, _, reason) return {unequip = bag, reason = reason, isValid = function() return true end, isValidStart = function() return true end} end}
 local full = {}
 ISDropWorldItemAction = {new = function(_, _, bag, sq) return {place = bag, sq = sq, isValid = function(self) return not full[self.sq] end} end}
 local queued = {}
@@ -539,3 +539,31 @@ end
 print("PASS two bags set down together are each announced")
 
 print("Bag park PASS")
+
+do
+    local pack = item("InventoryContainer", 1, 20)
+    local player = survivor(0, 10, {{item = pack, slot = "Back"}})
+    carry(player, pack)
+    function pack:isFavorite() return self.favorite end
+    function pack:isWorn() return self.worn end
+    pack.worn = true
+    local plan = BagPark.plan(player, "yoga")
+    queued = {}
+    assert(BagPark.queuePlace(player, plan))
+    assert(#queued == 2 and queued[1]:isValid(), "permit the specific worn bag's planned removal")
+    assert(not queued[2]:isValid(), "never set down a still-worn bag")
+    pack.favorite = true
+    assert(not queued[1]:isValid() and not queued[1]:isValidStart(), "a new Favorite prevents the removal too")
+    pack.favorite, player.worn = false, {}
+    assert(not queued[1]:isValid(), "a different or empty slot cannot be taken off for the stale plan")
+    pack.favorite = true
+    pack.worn = false
+    assert(not queued[2]:isValid(), "the second action also honours a new Favorite")
+    pack.favorite = false
+    assert(queued[2]:isValid(), "once off, the intended placement still works")
+    player.primary = pack
+    assert(not queued[2]:isValid(), "a bag held instead is not parked")
+    queued = {}
+    assert(not BagPark.queuePlace(player, plan) and #queued == 0)
+    print("PASS a planned exercise park can remove the worn bag but cannot override new protections")
+end

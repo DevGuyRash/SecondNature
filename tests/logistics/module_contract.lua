@@ -88,14 +88,14 @@ local Class = {}
 function Class:derive(name) return setmetatable({ Type = name }, { __index = self }) end
 for _, n in ipairs({ "ISPanel", "ISButton", "ISCollapsableWindow", "ISToolTip", "ISUIElement", "ISPanelJoypad", "ISLabel",
     "ISRichTextPanel", "ISTextEntryBox", "ISInventoryTransferAction", "ISInventoryPaneContextMenu", "ISRecipeTooltip",
-    "VehicleUtils", "ISTimedActionQueue", "ISHotbar", "ISSearchManager", "ISContextMenu", "ISToolTipInv", "ISInventoryPane" }) do
+    "VehicleUtils", "ISTimedActionQueue", "ISHotbar", "ISSearchManager", "ISContextMenu", "ISToolTipInv", "ISInventoryPane", "ISWidgetInput" }) do
     _G[n] = _G[n] or Class:derive(n)
 end
 -- The game's own Lua files this suite does not run: the module requires exactly these of the game.
 local GAME_FILES = { "ISUI/ISButton", "ISUI/ISCollapsableWindow", "ISUI/ISContextMenu", "ISUI/ISInventoryPane", "ISUI/ISLabel",
     "ISUI/ISPanel", "ISUI/ISPanelJoypad", "ISUI/ISRichTextPanel", "ISUI/ISTextEntryBox", "ISUI/ISToolTip", "ISUI/ISToolTipInv",
     "Fluids/ISFluidTransferAction", "Entity/TimedActions/ISHandcraftAction", "TimedActions/ISAddTakeDispenserBottle",
-    "TimedActions/ISClothingExtraAction", "TimedActions/ISDropWorldItemAction", "TimedActions/ISEquipWeaponAction",
+    "TimedActions/ISClothingExtraAction", "TimedActions/ISDropWorldItemAction", "TimedActions/ISDropVehicleItemAction", "TimedActions/ISEquipWeaponAction",
     "TimedActions/ISInventoryTransferUtil", "TimedActions/ISTimedActionQueue", "TimedActions/ISUnequipAction",
     "TimedActions/ISWearClothing", "Vehicles/TimedActions/ISCloseVehicleDoor", "Vehicles/TimedActions/ISEnterVehicle",
     "Vehicles/TimedActions/ISExitVehicle", "Vehicles/TimedActions/ISLockDoors", "Vehicles/TimedActions/ISLockVehicleDoor",
@@ -119,6 +119,8 @@ game(ISUIElement, "addToUIManager", "ISUIElement.addToUIManager")
 game(ISHotbar, "attachItem", "ISHotbar.attachItem")
 game(ISSearchManager, "spotIcon", "ISSearchManager.spotIcon")
 game(ISSearchManager, "removeIcon", "ISSearchManager.removeIcon")
+game(ISWidgetInput, "onRightMouseUp", "ISWidgetInput.onRightMouseUp")
+game(ISWidgetInput, "onRightMouseUpOutside", "ISWidgetInput.onRightMouseUpOutside")
 game(ISContextMenu, "get", "ISContextMenu.get")
 game(ISContextMenu, "getNew", "ISContextMenu.getNew")
 game(ISToolTipInv, "render", "ISToolTipInv.render")

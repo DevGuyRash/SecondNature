@@ -7,7 +7,8 @@ local log = Log.module("logistics")
 
 -- `who` is a player number or the survivor itself.
 function Say.to(who, text, good)
-    local player = type(who) == "table" and who or (who ~= nil and getSpecificPlayer(who) or nil)
+    local player = who
+    if type(who) == "number" then player = getSpecificPlayer(who) end
     text = tostring(text or "")
     if player and HaloTextHelper then
         local show = good and HaloTextHelper.addGoodText or HaloTextHelper.addBadText

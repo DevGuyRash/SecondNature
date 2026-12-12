@@ -86,7 +86,7 @@ CORE_SUITES += tuple(("core-world-" + name.replace("_", "-"), "core/world/" + na
 # Logistics: the module's suites under tests/logistics/, in both lanes (stock_pour_stacks reads the game's own Lua and runs with it below).
 LOGISTICS_SUITES = tuple(("logistics-" + name.replace("_", "-"), "logistics/" + name + ".lua") for name in (
     "app", "area_picker", "auto_needs", "auto_put_away", "carry", "categories", "consume_menu", "container_focus", "dispenser",
-    "flow", "game_windows", "job_bar", "job_engine", "jobs", "labels_describe", "matching", "menus", "native",
+    "flow", "game_windows", "job_bar", "job_engine", "jobs", "labels_describe", "locations", "matching", "menus", "native",
     "navigation", "needs_inventory", "object_menu", "places", "pouring", "pour_inventory", "pour_menu", "pour_stacks", "recovery",
     "review", "routing", "selection", "setups", "spotted", "storage_page", "storage_view", "survey", "til_full", "ui_actions",
     "windows", "world", "world_fluids", "app_setups"))
@@ -133,7 +133,7 @@ MAP_GAME_SPECS = frozenset(("lab_b3_fixes", "memory", "roads_guidance"))
 # Lua, so it runs only with --game (and its native run takes the game's media folder as the reference root). The arena has
 # its own runners: LuaJIT in the portable lane when luajit is installed, the game's interpreter in the native lane.
 DEFENSE_SUITES = tuple(("defense-" + name.replace("_", "-"), "defense/" + name + ".lua") for name in (
-    "brain", "climb", "combat", "endurance", "gait", "hide_sense", "hide_tactics", "motor", "options", "planner", "ring",
+    "brain", "climb", "combat", "endurance", "gait", "hide_sense", "hide_tactics", "kill_history", "motor", "options", "planner", "ring",
     "rollout", "route", "score", "sim", "sound", "status", "trigger", "budget", "controller", "module", "tactics", "frame", "rung"))
 
 # The item card reads the game and nothing else: its files name no other mod, ask which mods are active, or read a mod's
@@ -141,7 +141,7 @@ DEFENSE_SUITES = tuple(("defense-" + name.replace("_", "-"), "defense/" + name +
 # (The module's own paths, SecondNature/Core/..., are not another mod.)
 CARD_DIR = ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Core/UI"
 CARD_FILES = tuple(CARD_DIR / ("Tooltip/" + name + ".lua") for name in (
-    "Catalog", "Formulas", "Links", "Slots", "Stats", "Card", "Lines", "Sections")) + (CARD_DIR / "Tooltip.lua",)
+    "Bait", "Catalog", "Formulas", "Links", "Slots", "Stats", "Card", "Lines", "Sections")) + (CARD_DIR / "Tooltip.lua",)
 # The four former mods' names. This list is the only place they are written (the checks below, and the tests of those checks,
 # take them from here).
 FORMER_NAMES = ("AutoMindful", "LootBox", "ZedWatch", "KnoxAtlas")
@@ -371,7 +371,7 @@ SSOT_FORBIDDEN = (
     (re.compile(r"getItemDisplayName"), "the name of a kind of item is Name.ofType, of an item Name.of", ("Core/Items/Name.lua",)),
     (re.compile(r":getDisplayName\(\)"), "an item's name is Name.of (a script's or a fluid's own name is read on its own)",
      ("Map/Recipes.lua::thing:getDisplayName()", "Map/Defs.lua::f:getDisplayName()", "Map/Items.lua::script:getDisplayName()",
-      "Autopilot/Treat.lua::script:getDisplayName()", "Autopilot/FoodHover.lua::script:getDisplayName()", "Core/Items/Name.lua")),
+      "Autopilot/Treat.lua::script:getDisplayName()", "Core/Items/Name.lua")),
     (re.compile(r"gsub\(\s*[\"'](?:%\.\?)?0\+\$[\"']|gsub\(\s*[\"']\(%\.[^\"']*\)0\+\$[\"']"), "a number without its trailing zeros is Text.decimal",
      ("Core/Lang/Text.lua", "Core/UI/Tooltip/Formulas.lua::string.format(\"%0\" .. places")),  # Java DecimalFormat's half-even places, zero-padded
     (re.compile(r"for (\w+), (\w+) in pairs\(([\w.]+)\) do ([\w.]+)\[\1\] = \2 end"), "copying or merging fields is Tables.assign or Tables.shallow", ("Core/Lang/Tables.lua",)),

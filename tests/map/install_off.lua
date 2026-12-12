@@ -556,6 +556,20 @@ test("ahead: zoom reacts to a real turn, releases both panels, and never fights 
     end
     at(100)
     eq(worldApi.zoom, 17.5) eq(miniApi.zoom, 17.5)
+    -- The live world panel clamps a requested 18.5 to 18. Only the player can cancel following.
+    local original, requests = worldApi.setZoom, 0
+    function worldApi:setZoom(value)
+        requests = requests + 1
+        original(self, math.min(value, 18))
+    end
+    at(230)
+    eq(worldApi.zoom, 18) eq(miniApi.zoom, 18.5)
+    at(229)
+    eq(requests, 1, "do not keep requesting the unreachable value")
+    at(100)
+    eq(worldApi.zoom, 17.5, "open up again after the turn, even when the panel clamped the close zoom")
+    eq(miniApi.zoom, 17.5)
+    worldApi.setZoom = original
     at(230)
     eq(worldApi.zoom, 18.5) eq(miniApi.zoom, 18.5)
     at(229)

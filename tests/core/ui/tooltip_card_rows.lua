@@ -321,3 +321,63 @@ for _, name in ipairs(names) do
     print("PASS the " .. name .. " card shows no label twice")
 end
 print(count .. " item card archetypes checked")
+
+-- The value colour follows the survivor. Rebuild the same items with and without the game's moodles.
+local levels = {}
+MoodleType = { HUNGRY = "hunger", THIRST = "thirst", PAIN = "pain", HYPOTHERMIA = "cold" }
+f.chr.getMoodles = function() return { getMoodleLevel = function(_, kind) return levels[kind] or 0 end } end
+local function expectTone(item, label, wanted, opts)
+    local model = Stats.card(item, f.chr, opts or { all = true })
+    for _, group in ipairs(model.groups) do
+        for _, row in ipairs(group.rows) do
+            if row.label == label then
+                S.eq(row.valueTone, wanted, label .. " value colour")
+                return
+            end
+        end
+    end
+    error("missing row " .. label)
+end
+local meal, drink, jacket = archetypes.food(), archetypes.drink(), archetypes.clothing()
+meal.getPainReduction = function() return 3 end
+for _, on in ipairs({ false, true }) do
+    local level = on and 1 or 0
+    levels.hunger, levels.thirst, levels.pain, levels.cold = level, level, level, level
+    local relief = on and "good" or nil
+    expectTone(meal, "Hunger", relief)
+    expectTone(drink, "Thirst", relief)
+    expectTone(meal, "Pain relief", relief)
+    expectTone(jacket, "Insulation", relief)
+end
+meal.getThirstChange = function() return 0.1 end
+expectTone(meal, "Thirst", "bad")
+-- Age one day, stale after two. At 1.75 days six hours remain. Frozen food has no active countdown.
+expectTone(meal, "Stale in", "warn")
+meal.getAge = function() return 1.75 end
+expectTone(meal, "Stale in", "bad")
+meal.isFrozen = function() return true end
+expectTone(meal, "Stale after thawing", nil)
+jacket.getCondition = function() return 5 end
+expectTone(jacket, "Condition", "warn")
+jacket.getCondition = function() return 2 end
+expectTone(jacket, "Condition", "bad")
+local rod = archetypes.rod()
+rod:getModData().fishing_LineCondition = 0.25
+expectTone(rod, "Line condition", "bad")
+expectTone(rod, "Condition", nil)
+local book = archetypes.book()
+expectTone(book, "Max book XP boost", nil)
+f.chr.getAlreadyReadPages = function() return 300 end
+expectTone(book, "Max book XP boost", "dim")
+-- Carrying 9 of 10, with a hard inventory limit of 15. A single unit fits exactly, two strain, seven cannot fit.
+local inventory = { hasRoomFor = function(_, player, weight) return player == f.chr and 9 + weight <= 15 end }
+f.chr.getInventory = function() return inventory end
+f.chr.getInventoryWeight = function() return 9 end
+f.chr.getMaxWeight = function() return 10 end
+book.getUnequippedWeight = function() return 1 end
+expectTone(book, "Weight", nil)
+expectTone(book, "Stack encumbrance", "warn", { all = true, stackWeight = 2 })
+expectTone(book, "Stack encumbrance", "bad", { all = true, stackWeight = 7 })
+book.getContainer = function() return inventory end
+expectTone(book, "Stack encumbrance", nil, { all = true, stackWeight = 7 })
+print("PASS item card value colours follow the character and the item")

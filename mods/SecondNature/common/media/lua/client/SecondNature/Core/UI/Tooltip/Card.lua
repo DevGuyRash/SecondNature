@@ -13,6 +13,8 @@ local Sections = require "SecondNature/Core/UI/Tooltip/Sections"
 local Catalog = require "SecondNature/Core/UI/Tooltip/Catalog"
 local F = require "SecondNature/Core/UI/Tooltip/Formulas"
 local Lines = require "SecondNature/Core/UI/Tooltip/Lines"
+local Bait = require "SecondNature/Core/UI/Tooltip/Bait"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 
 local Card = { MIN = 220, MAX = 420, VALUE = 170, GAP = 4, BAR = 3, CACHE_MS = 500 }
@@ -390,17 +392,44 @@ function Card.withLines(model, found, item)
     return model
 end
 
+-- A group of bait rows without the "cooked" note, which the card's own "As bait" row says; nil when that was all of it. The
+-- group a section gave is kept as it is (it is kept for the next read), so a changed one is a copy.
+local function unsaid(group)
+    local rows = {}
+    for _, row in ipairs(group.rows) do
+        if not (row.plain and row.text == Bait.COOKED) then rows[#rows + 1] = row end
+    end
+    if #rows == #group.rows then return group end
+    if #rows == 0 then return nil end
+    return { name = group.name, rows = rows, mode = group.mode, bait = group.bait }
+end
+
 -- What modules add (UI/Tooltip `section`), after the card's own rows: a model for an item the card has nothing to say
 -- about is made when a section has something to say about it. The rows that go "below" the game's tooltip join the card when it
--- is drawn.
+-- is drawn. A bait's fish (Tooltip/Bait) are the card's own when no section gives them (its group is marked `bait`), so they
+-- show with Autopilot off, and once when a section does. Only the groups that join this card count as giving them: a
+-- "replace" group is drawn instead of the card, and when it cannot be, this card is what is left to say them.
 function Card.withSections(model, item, chr, ctx)
     local read = Sections.read(item, chr, ctx)
-    if #read.card + #read.below == 0 then return model end
+    local given = false
+    for _, mode in ipairs({ read.card, read.below }) do
+        for _, group in ipairs(mode) do given = given or group.bait == true end
+    end
+    local groups = {}
+    local function take(group)
+        if group and group.bait then group = unsaid(group) end
+        if group then groups[#groups + 1] = group end
+    end
+    for _, group in ipairs(read.card) do take(group) end
+    for _, group in ipairs(read.below) do take(group) end
+    -- Bait.rows is nil for anything but a bait (a lookup kept per item type), so other items cost nothing more here.
+    local own = not given and Safe.read(function() return Bait.rows(chr, item) end, nil) or nil
+    if own then take(Sections.group({ rows = own, bait = true }, Catalog.text("Tooltip_fishing_bait", "Bait"), "card")) end
+    if #groups == 0 then return model end
     if not model then
         model = { title = Stats.title(item, chr), summary = {}, notes = {}, groups = {}, folded = 0, compared = false }
     end
-    for _, group in ipairs(read.card) do model.groups[#model.groups + 1] = group end
-    for _, group in ipairs(read.below) do model.groups[#model.groups + 1] = group end
+    for _, group in ipairs(groups) do model.groups[#model.groups + 1] = group end
     return model
 end
 

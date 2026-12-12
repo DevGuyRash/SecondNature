@@ -33,7 +33,10 @@
 -- numbers (zero, negative and fractional too) and booleans.
 -- A row codec is a table `{ encodeRow = function(row) -> line, decodeRow = function(line) -> row or nil }`: the value is an
 -- array of rows, encoded and written a few lines per step. A line must have no line break and not be "#end". A line that
--- decodeRow does not accept is not lost: it is counted in `info.bad` and kept in a damaged file before the next save.
+-- a decoder does not accept is not lost: it is counted in `info.bad` and kept in a damaged file before the next save.
+--
+-- A codec for large rows can supply decodeRowJob(line) instead of decodeRow. Its step returns false while reading,
+-- then true and the row (nil for a rejected line). Only one row is in progress at a time.
 --
 -- When neither row copy is whole, the rows of the longer copy that decode on their own are used (`info.salvaged`); both copies
 -- are kept before they are written over.
@@ -447,7 +450,8 @@ end
 
 local function codecOf(codec)
     if codec == nil or codec == "tagged" then return { tagged = true } end
-    if type(codec) == "table" and type(codec.encodeRow) == "function" and type(codec.decodeRow) == "function" then return codec end
+    if type(codec) == "table" and type(codec.encodeRow) == "function"
+        and (type(codec.decodeRowJob) == "function" or type(codec.decodeRow) == "function") then return codec end
     return nil
 end
 
@@ -488,6 +492,12 @@ end
 local function decoder(state)
     local codec, candidates = state.codec, state.candidates
     local at, slot, i, rows, bad, tried = 0, nil, 0, nil, nil, false
+    local pending
+    local function readRow(line)
+        if not codec.decodeRowJob then return true, codec.decodeRow(line) end
+        pending = pending or codec.decodeRowJob(line)
+        return pending()
+    end
     local function adopt(value, badLines)
         state.current = { which = slot.which, revision = slot.revision, bad = badLines, value = value,
             body = codec.tagged and slot.lines[2] or nil, salvaged = slot.salvaged }
@@ -521,13 +531,16 @@ local function decoder(state)
             end
             return false
         end
-        local over = Work.slice(16)
+        -- The stepped codec already spent its own budget. Never combine the
+        -- tail of one large row with the first slice of the next.
+        local over = not codec.decodeRowJob and Work.slice(16)
         while i < slot.count do
-            i = i + 1
-            local line = slot.lines[i + 1]
-            local ok, row = pcall(codec.decodeRow, line)
+            local line = slot.lines[i + 2]
+            local ok, done, row = pcall(readRow, line)
+            if ok and not done then return false end
+            pending, i = nil, i + 1
             if ok and row ~= nil then rows[#rows + 1] = row else bad[#bad + 1] = line end
-            if over() then return false end
+            if not over or over() then return false end
         end
         adopt(rows, #bad > 0 and bad or nil)
         return true

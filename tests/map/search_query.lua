@@ -72,7 +72,7 @@ test("patterns are regular expressions, case ignored, classes kept apart", funct
     eq(#titles("/^(nails|hammer)$/"), 2) eq(titles("/sl.dge|xyz/")[1], "Sledgehammer") eq(#titles("/a{3}/"), 0) eq(#titles("/a$^/"), 0)
 end)
 test("a pattern too slow for some names gives no answer rather than half of one", function()
-    local Regex = require "SecondNature/Map/Regex"
+    local Regex = require "SecondNature/Core/Lang/Regex"
     eq(Regex.compile("\\b(\\w*\\w*){10}!"):matches(string.rep("abc def ", 8)), nil)
     index()
     local step = Items.builder(list({ item(string.rep("abc def ", 8), "Base.Long", "Tool"), item("Hammer", "Base.HammerX", "Tool") }))
@@ -81,7 +81,7 @@ test("a pattern too slow for some names gives no answer rather than half of one"
     eq(problem, "slow") eq(#rows, 0)
 end)
 test("a pattern built to explode is still quick", function()
-    local Regex = require "SecondNature/Map/Regex"
+    local Regex = require "SecondNature/Core/Lang/Regex"
     -- The clock is plain Lua's (Kahlua has none): there the patterns are only run, and each must end.
     local began = T.isPlain and os.clock() or 0
     for _, p in ipairs({ "(a*)*b", "(a|aa)+$b", ".*.*.*.*.*z", "(a?){30}a{30}", "(((((){50}){50}){50}){50})", "[aeiou][a-z ]{24}q", "(.*)(.*)(.*)(.*)[^ab]c", "\\b(a*)*\\bz" }) do
@@ -93,7 +93,7 @@ end)
 -- Found by tools/fuzz_regex.py; every answer below is Python's re.search with
 -- re.IGNORECASE | re.ASCII on the same pattern and text.
 test("fuzz find: a range keeps the case it was written in", function()
-    local Regex = require "SecondNature/Map/Regex"
+    local Regex = require "SecondNature/Core/Lang/Regex"
     local function m(p, t) return assert(Regex.compile(p), p):matches(string.lower(t)) end
     -- It was lower-cased at both ends: [@-Z] became @ to z and took in [ \ ] ^ _ and `.
     eq(m("[@-Z]", "_"), false) eq(m("[@-Z]", "["), false) eq(m("[@-Z]", "q"), true, "a capital in the range")
@@ -104,7 +104,7 @@ test("fuzz find: a range keeps the case it was written in", function()
     eq(m("[\\WN]", "D"), false) eq(m("[\\WN]", "n"), true) eq(m("EB\\[?D?[\\WN]", "WNWNEBD"), false)
 end)
 test("fuzz find: what other engines read differently is refused, not guessed", function()
-    local Regex = require "SecondNature/Map/Regex"
+    local Regex = require "SecondNature/Core/Lang/Regex"
     -- a*+ is possessive in Java and Python (no match for a*+a on aaa); a** and a??? are errors there.
     for _, p in ipairs({ "a*+", "a**", "a{2}{3}", "a???" }) do
         local r, why = Regex.compile(p)
@@ -119,7 +119,7 @@ test("fuzz find: what other engines read differently is refused, not guessed", f
     eq(Regex.compile("[a-z\\s-]"):matches("-"), true, "a hyphen last is a hyphen")
 end)
 test("fuzz find: every character costs, so a long text cannot take longer", function()
-    local Regex = require "SecondNature/Map/Regex"
+    local Regex = require "SecondNature/Core/Lang/Regex"
     -- No match is possible before the end, and each character costs at least one of the
     -- BUDGET units: twice as many characters as units is too slow to answer, by either path.
     local long = string.rep("q", 2 * Regex.BUDGET)

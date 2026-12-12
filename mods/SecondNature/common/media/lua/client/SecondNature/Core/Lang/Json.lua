@@ -157,7 +157,7 @@ function Json.encoder(v)
     return step, function() return table.concat(out) end
 end
 
-local function fail(at, what) return { problem = what .. " at " .. tostring(at) } end
+local function fail(at, what) return what .. " at " .. tostring(at) end
 
 local function skip(s, i)
     local _, e = string.find(s, "^[ \n\r\t]*", i)
@@ -166,66 +166,36 @@ end
 
 local UNESC = { b = "\b", f = "\f", n = "\n", r = "\r", t = "\t", ['"'] = '"', ["\\"] = "\\", ["/"] = "/" }
 
-local function readString(s, i)
-    local parts, from = {}, i + 1
-    local at = from
-    while true do
-        local c = string.find(s, '["\\]', at)
-        if not c then return nil, i, fail(i, "unterminated string") end
-        if string.sub(s, c, c) == '"' then
-            parts[#parts + 1] = string.sub(s, from, c - 1)
-            return table.concat(parts), c + 1
-        end
+-- Read until the closing quote or one escape. Ordinary strings take one
+-- substring and no table; only an escaped string needs to keep pieces.
+local function readString(s, i, parts)
+    local from = parts and parts.from or i + 1
+    local c = string.find(s, '["\\]', from)
+    if not c then return nil, i, fail(i, "unterminated string") end
+    if string.sub(s, c, c) == '"' then
+        if not parts then return string.sub(s, from, c - 1), c + 1 end
         parts[#parts + 1] = string.sub(s, from, c - 1)
-        local e = string.sub(s, c + 1, c + 1)
-        if e == "u" then
-            local code = tonumber(string.sub(s, c + 2, c + 5), 16)
-            if not code then return nil, i, fail(c, "bad escape") end
-            parts[#parts + 1] = code < 128 and string.char(code) or "?"
-            from = c + 6
-        elseif UNESC[e] then
-            parts[#parts + 1] = UNESC[e]
-            from = c + 2
-        else
-            return nil, i, fail(c, "bad escape")
-        end
-        at = from
+        return table.concat(parts), c + 1
     end
+    parts = parts or {}
+    if c > from then parts[#parts + 1] = string.sub(s, from, c - 1) end
+    local e = string.sub(s, c + 1, c + 1)
+    if e == "u" then
+        local code = tonumber(string.sub(s, c + 2, c + 5), 16)
+        if not code then return nil, i, fail(c, "bad escape") end
+        parts[#parts + 1] = code < 128 and string.char(code) or "?"
+        parts.from = c + 6
+    elseif UNESC[e] then
+        parts[#parts + 1] = UNESC[e]
+        parts.from = c + 2
+    else
+        return nil, i, fail(c, "bad escape")
+    end
+    return nil, i, nil, parts
 end
 
-local read
-read = function(s, i, depth)
-    if depth > 40 then return nil, i, fail(i, "too deep") end
-    i = skip(s, i)
-    local c = string.sub(s, i, i)
-    if c == '"' then return readString(s, i) end
-    if c == "{" or c == "[" then
-        local object = c == "{"
-        local close = object and "}" or "]"
-        local out, n = {}, 0
-        i = skip(s, i + 1)
-        if string.sub(s, i, i) == close then return out, i + 1 end
-        while true do
-            local key, value, problem
-            if object then
-                i = skip(s, i)
-                if string.sub(s, i, i) ~= '"' then return nil, i, fail(i, "expected key") end
-                key, i, problem = readString(s, i)
-                if problem then return nil, i, problem end
-                i = skip(s, i)
-                if string.sub(s, i, i) ~= ":" then return nil, i, fail(i, "expected :") end
-                i = i + 1
-            end
-            value, i, problem = read(s, i, depth + 1)
-            if problem then return nil, i, problem end
-            if object then out[key] = value else n = n + 1 out[n] = value end
-            i = skip(s, i)
-            local d = string.sub(s, i, i)
-            if d == close then return out, i + 1 end
-            if d ~= "," then return nil, i, fail(i, "expected , or " .. close) end
-            i = i + 1
-        end
-    end
+local function scalar(s, i, c, parts)
+    if c == '"' then return readString(s, i, parts) end
     if string.sub(s, i, i + 3) == "true" then return true, i + 4 end
     if string.sub(s, i, i + 4) == "false" then return false, i + 5 end
     if string.sub(s, i, i + 3) == "null" then return nil, i + 4 end
@@ -233,6 +203,71 @@ read = function(s, i, depth)
     local n = e and tonumber(string.sub(s, i, e))
     if not n then return nil, i, fail(i, "unexpected character") end
     return n, e + 1
+end
+
+-- One unit reads a value, key, escape or closing delimiter. The partial
+-- tree stays private until the entire line passes. A frame with a key is
+-- waiting for its value, including when a string spans several steps.
+function Json.decoder(s)
+    local stack, i, root, parts = {}, 1, nil, nil
+    return function(units)
+        if type(s) ~= "string" then return true, nil, "not a string" end
+        for _ = 1, units do
+            local parent = stack[#stack]
+            local at = skip(s, i)
+            local c = string.sub(s, at, at)
+            if parent and not parent.key then
+                if c == parent.close then
+                    stack[#stack], i = nil, at + 1
+                else
+                    if parent.count > 0 and not parts then
+                        if c ~= "," then return true, nil, fail(at, "expected , or " .. parent.close) end
+                        i = at + 1
+                    else
+                        i = at
+                    end
+                    if parent.close == "}" then
+                        i = skip(s, i)
+                        if string.sub(s, i, i) ~= '"' then return true, nil, fail(i, "expected key") end
+                        local problem
+                        parent.key, i, problem, parts = readString(s, i, parts)
+                        if problem then return true, nil, problem end
+                        if not parts then
+                            i = skip(s, i)
+                            if string.sub(s, i, i) ~= ":" then return true, nil, fail(i, "expected :") end
+                            i = i + 1
+                        end
+                    else
+                        parent.key = parent.count + 1
+                    end
+                end
+            else
+                if #stack > 40 then return true, nil, fail(i, "too deep") end
+                local value, problem
+                if c == "{" or c == "[" then
+                    value = {}
+                    stack[#stack + 1] = { value = value, count = 0, close = c == "{" and "}" or "]" }
+                    i = at + 1
+                else
+                    value, i, problem, parts = scalar(s, at, c, parts)
+                    if problem then return true, nil, problem end
+                end
+                if not parts then
+                    if parent then
+                        parent.value[parent.key] = value
+                        parent.key, parent.count = nil, parent.count + 1
+                    else
+                        root = value
+                    end
+                end
+            end
+            if not stack[1] and not parts then
+                if skip(s, i) <= #s then return true, nil, fail(i, "trailing text") end
+                return true, root
+            end
+        end
+        return false
+    end
 end
 
 -- Whether JSON text holds a null outside its strings. The decoder drops a null in a list (a Lua table cannot hold nil): a list
@@ -262,11 +297,14 @@ end
 
 -- Returns value, or nil and a message.
 function Json.decode(s)
-    if type(s) ~= "string" then return nil, "not a string" end
-    local value, at, problem = read(s, 1, 0)
-    if problem then return nil, problem.problem end
-    if skip(s, at) <= #s then return nil, "trailing text at " .. tostring(at) end
-    return value
+    local step = Json.decoder(s)
+    while true do
+        local done, value, problem = step(256)
+        if done then
+            if problem then return nil, problem end
+            return value
+        end
+    end
 end
 
 return Json

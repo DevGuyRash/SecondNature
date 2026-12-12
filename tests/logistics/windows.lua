@@ -309,6 +309,52 @@ D.key(Keyboard.KEY_RETURN)
 eq(f.presetName, "Quick loot", "Return saves it under that name")
 check(page.message.content:find("Saved.", 1, true), "and the page says so")
 
+-- A search and an exact trunk must survive all the way to the request.
+fixture()
+host = Main.show(0, "plan")
+page = host.pages.plan
+do
+    local function answer(text)
+        for _, jo in ipairs(D.ui) do
+            if jo.lua.Type == "SecondNatureDialog" and jo.visible then
+                jo.lua.entry:setText(text)
+                D.key(Keyboard.KEY_RETURN)
+                return
+            end
+        end
+        error("expected a planner question")
+    end
+    local trunk, seat = container("Trunk", "trunk"), container("Seat", "seat")
+    local car = {}
+    function car:getPartCount() return 2 end
+    function car:getPartByIndex(index)
+        return {getItemContainer = function() return index == 0 and seat or trunk end,
+            isVehicleTrunk = function() return index == 1 end}
+    end
+    function f.app:knownVehicles() return {car} end
+    function f.app.world:canAccess(c) return c == trunk or c == seat end
+    page.request.scope, page.request.sourceContainer, page.request.sourceLabels = "container", trunk, {"native:Tool"}
+    D.click(page.what, 3, 3); choose("Search...")
+    answer("/[broken/")
+    answer("soap, thread")
+    eq(page.request.filter.query, "soap, thread", "correcting an invalid search")
+    D.click(page.from, 3, 3); choose("Outdoors around me...")
+    answer("6")
+    eq(page.request.radius, 6)
+    eq(page.request.scope, "outside")
+    eq(#page.request.sourceLabels, 0)
+    eq(page.request.sourceContainer, nil)
+    D.click(page.to, 3, 3)
+    local top = menuOf()
+    local exact = D.option(top, "A specific trunk")
+    top:select(exact)
+    local pick = top:getSubMenu(exact.subOption)
+    eq(#pick.options, 1, "only the trunk, not the seat")
+    pick:select(pick.options[1])
+    eq(page.request.destination.ref, trunk)
+    eq(page.request.destination.kind, "container")
+end
+
 -- Every dropdown of the planner gives each option its own real icon, at every level --------------------------------------------------
 fixture()
 host = Main.show(0, "plan")

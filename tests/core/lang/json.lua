@@ -27,4 +27,36 @@ for _, bad in ipairs({ "", "{", '{"a":1', "[1,]", '{"a" 1}', '"open', "nope", "{
     S.eq(value, nil, "damaged text is refused: " .. bad)
     S.check(why, "and says why: " .. bad)
 end
+-- Yield on every value, including while nested. A JSON null occupies its
+-- array index even though it cannot itself be held in a Lua table.
+local decode = Json.decoder(' [null, {"k":[false, 4]}, "end"] ')
+local done, value, err
+repeat
+    done, value, err = decode(1)
+    if not done then S.eq(value, nil, "no partial result") end
+until done
+S.eq(err, nil, "no syntax error")
+S.eq(value[1], nil, "null")
+S.eq(value[2].k[1], false, "nested false")
+S.eq(value[2].k[2], 4, "nested number")
+S.eq(value[3], "end", "array positions preserved")
+local deep, why = Json.decode(string.rep("[", 41) .. "0" .. string.rep("]", 41))
+S.eq(deep, nil, "depth limit")
+S.eq(why, "too deep at 42", "the first value beyond 40 containers")
+
+-- A single quoted name can have hundreds of escapes. Neither an escaped
+-- key nor its value should force a whole string through one small step.
+local quoted = string.rep('\\"', 200)
+local key = string.rep('"', 200)
+local text = Json.decoder('{"a":0,"' .. quoted .. '":"' .. quoted .. '","b":1}')
+local steps = 0
+repeat
+    done, value, err = text(40)
+    steps = steps + 1
+until done or steps > 100
+S.check(done and steps > 1, "a long escaped name spans multiple steps")
+S.eq(err, nil, "escaped strings decoded")
+S.eq(value[key], key, "both strings restored")
+S.eq(value.b, 1, "resume after the quoted text")
+
 S.pass("core lang json")

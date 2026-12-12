@@ -135,7 +135,7 @@ function Runner.admit(player, id, fresh)
         if not ok then return false, reason end
     else
         local perk = def.skills and Perks and Perks[def.skills[1]]
-        if def.skills and not perk then return false, "This skill is not in this version of the game." end
+        if def.skills and not perk and not def.progress then return false, "This skill is not in this version of the game." end
         if def.admit then
             local ok, reason = guarded(player, "admit", def.admit, player, fresh)
             if ok == false then return false, reason end
@@ -170,7 +170,7 @@ local function context(player, state, plan, def, at)
     local panic = 0
     pcall(function() panic = player:getMoodles():getMoodleLevel(MoodleType.PANIC) end)
     return {player = player, state = state, plan = plan, entry = def, now = at, perk = perk,
-        level = perk and player:getPerkLevel(perk) or 0, panic = panic, cache = {},
+        level = Runner.levelOf(player, def) or 0, panic = panic, cache = {},
         -- An action made inside a running action (the insert set) is made the plan's own, so Stop reaches it.
         adopt = function(action) return P.adopt(player, state, action) end,
         -- A chain of actions that makes its next link inside the game's queue asks first: Auto All's own job may have
@@ -949,12 +949,12 @@ local function runMethodEntry(player, state, plan, entry, def, at, fetchOnly)
             return readBooks(player, state, plan, entry, ctx, nil, at)
         end
     end
+    ctx.lastRequested = entry.lastRequested
     local choice, why = chooseMethod(ctx, plan, def)
     if not choice then
         -- Nothing carried will do: ask for what is missing, from a bag, a shelf, a trip.
         local need, reason = nil, why
         if def.need then
-            ctx.lastRequested = entry.lastRequested
             local wanted, why2, limit = guarded(player, "need", def.need, ctx)
             -- A want says what to fetch; with nothing to fetch, the reason a method refused is the better one.
             if wanted then need, reason, plan.fetchLimit = wanted, why2, limit else reason = why or why2 end

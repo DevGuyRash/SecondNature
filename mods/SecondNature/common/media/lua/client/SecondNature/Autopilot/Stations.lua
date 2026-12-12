@@ -42,7 +42,7 @@ end
 -- Every station in the roaming circle, on the floors the circle covers, that the survivor may use (not in another's safehouse):
 -- {object, bench, recipes, title, square, x, y, z}. The circle of a running plan stays where the plan first looked (its roaming
 -- origin when it roams, else where it stood then), so walking to one station never brings another, further one into the circle.
-function Stations.near(player, state)
+function Stations.near(player, state, kind, identify)
     local plan = state and state.plan
     local origin = plan and (plan.roam and plan.roam.origin or plan.stationOrigin)
     if not origin then
@@ -50,13 +50,13 @@ function Stations.near(player, state)
         if plan and origin then plan.stationOrigin = {x = origin.x, y = origin.y, z = origin.z} end
     end
     if not origin then return {} end
-    return Roam.cached("stations", player, origin, Stations.lookMs, function()
+    return Roam.cached(kind or "stations", player, origin, Stations.lookMs, function()
         local list = {}
         Roam.squares(origin, function(square, x, y, z, inside)
             if not inside then return end
             local objects = Safe.read(function() return square:getObjects() end)
             for index = 0, objects and Num.of(objects:size(), 0) - 1 or -1 do
-                local station = Stations.of(objects:get(index))
+                local station = (identify or Stations.of)(objects:get(index))
                 if station and Find.permitted(player, square, "interact") then
                     station.square, station.x, station.y, station.z = square, x, y, z
                     list[#list + 1] = station

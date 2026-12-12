@@ -203,7 +203,7 @@ GAME_OTHER = {
 }
 # What other mods define. Each is read only to find out whether that mod is there (behind a nil test) or to call into it.
 OTHER_MODS = {
-    "AutoAll HiddenSkills LSApplyPerfumeAction LSHygiene LSMoodleManager LSMovObjs LSUtil LuaBuddy PerfumeContextMenu "
+    "AutoAll HiddenSkills InventionsMenu LSGetContextOptions LSInv LSResearchMenu LSProductionMenu LSApplyPerfumeAction LSHygiene LSMoodleManager LSMovObjs LSUtil LuaBuddy PerfumeContextMenu "
     "ToiletContextMenu ToiletGroundContextMenu ZenWellnessContextMenu":
         "globals of the Lifestyle, Auto All and Lua Buddy mods, read for their presence (an absent mod leaves them nil)",
     "InventoryItemFactory":

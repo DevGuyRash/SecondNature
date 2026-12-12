@@ -9,16 +9,32 @@ local function sample(level, current, required, total)
         total=total, capped=capped}
 end
 
-function Progress.yoga(player)
+local function hidden(player, name)
     if not player or not HiddenSkills or not HiddenSkills.getSkill then return nil end
-    local yoga = HiddenSkills.getSkill(player, "Yoga")
-    if type(yoga) ~= "table" then return nil end
-    local level, current, required = yoga[1], yoga[2], yoga[3]
+    local values = HiddenSkills.getSkill(player, name)
+    if type(values) ~= "table" then return nil end
+    local level, current, required = values[1], values[2], values[3]
     if type(level) ~= "number" or level < 0 or level > 10 or level ~= math.floor(level) then return nil end
     if level == 10 then return sample(level, 0, 0) end
     if type(current) ~= "number" or not (current >= 0 and current-current == 0)
         or type(required) ~= "number" or not (required > 0 and required-required == 0) then return nil end
     return sample(level, current, required)
+end
+
+function Progress.yoga(player) return hidden(player, "Yoga") end
+
+-- Art and Wellness are independent. Lifestyle filters and caches its own active contexts.
+function Progress.inventions()
+    local bench = InventionsMenu and InventionsMenu.workbench
+    if not bench or not LSGetContextOptions then return end
+    local contexts = LSGetContextOptions(0, "contextCGTable") or {}
+    for _, entry in ipairs(contexts) do
+        if entry.contextname == bench then return contexts end
+    end
+end
+
+function Progress.inventing(player)
+    if Progress.inventions() then return hidden(player, "Inventing") end
 end
 
 -- Any game perk: level, XP into it and XP it needs.

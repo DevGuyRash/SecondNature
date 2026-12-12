@@ -1122,5 +1122,7 @@
   "UI_SecondNature_map_rememberedMembersCountOne": "%1 remembered container or vehicle in a collection",
   "UI_SecondNature_map_unsavedPlacesCount": "%1 places in collections that are not saved here",
   "UI_SecondNature_map_unsavedPlacesCountOne": "%1 place in a collection that is not saved here",
-  "UI_SecondNature_map_profilesExportAskOne": "Export %1 settings profile to a new file? It holds the profile's name and settings, nothing seen or saved in any world. The date it was saved can go too."
+  "UI_SecondNature_map_profilesExportAskOne": "Export %1 settings profile to a new file? It holds the profile's name and settings, nothing seen or saved in any world. The date it was saved can go too.",
+  "UI_SecondNature_skillInventingInfo1": "One skill for inventing, research and production at the invention workbench.",
+  "UI_SecondNature_skillInventingInfo2": "Lifestyle owns this XP; Second Nature only shows it."
 }

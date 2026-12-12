@@ -203,6 +203,11 @@ local function choresLast(list)
     return first
 end
 
+-- Whether an entry shows in the list right now: its own offer, where it has one.
+local function offered(entry, status)
+    return not entry.offer or entry.offer(status)
+end
+
 function Jobs.list(player, status)
     local list = {}
     local gates = Controller.gates(player)
@@ -213,7 +218,8 @@ function Jobs.list(player, status)
         for _, row in ipairs(rows) do
             if row.entry.needs == "lifestyle" then
                 if wellness == nil then wellness = row.reason end
-            elseif row.ok then addEntry(list, player, status, row)
+            elseif row.ok then
+                if offered(row.entry, status) then addEntry(list, player, status, row) end
             -- Cooking's own refusal (its setting, level 10) is not the missing-Lifestyle sentence.
             elseif not missing and row.entry.id ~= "cooking" then missing = row.reason end
         end
@@ -222,7 +228,7 @@ function Jobs.list(player, status)
     end
     for _, row in ipairs(rows) do
         local entry = row.entry
-        if entry.kind ~= "job" and (not entry.offer or entry.offer(status)) then addEntry(list, player, status, row, gates[entry.id]) end
+        if entry.kind ~= "job" and offered(entry, status) then addEntry(list, player, status, row, gates[entry.id]) end
     end
     local tiers, reachable = {}, {}
     for _, entry in ipairs(Registry.tierModes()) do

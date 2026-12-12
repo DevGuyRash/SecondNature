@@ -2,6 +2,8 @@
 -- job runner and the controllers that borrow the survivor (pouring, Til Full), and the job drivers' frame. Saved data
 -- goes through Core/Data (Schema over Store, under the owner keys); settings are Options; log lines go to the module's
 -- logger. Registrations are made by `App.install()` only.
+local Vehicles = require "SecondNature/Core/World/Vehicles"
+local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
 local Categories = require "SecondNature/Logistics/Categories"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Catalog = require "SecondNature/Logistics/Catalog"
@@ -674,7 +676,14 @@ function Instance:resolveSetup(setup, context)
         request.sourceContainer = context.sourceContainer or context.container
         if not request.sourceContainer then return nil, "Right-click a source container to use this saved setup" end
     end
-    if request.destination.kind == "container" then
+    local dest = request.destination
+    if dest.kind == "vehicle" and dest.keyId then
+        dest.ref, err = Vehicles.find(dest.keyId, dest.model)
+        if not dest.ref then return nil, err end
+    elseif dest.kind == "container" and dest.storage then
+        dest.ref, err = ContainerKey.resolve(self.player, dest.storage)
+        if not dest.ref then return nil, err end
+    elseif dest.kind == "container" then
         request.destination.ref = context.targetContainer or context.container
         if not request.destination.ref then return nil, "Right-click a destination container to use this saved setup" end
     elseif request.destination.kind == "floor" then

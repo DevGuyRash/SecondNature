@@ -128,4 +128,26 @@ test("the module's switches have the former defaults", function()
     assert(count == 38, "37 switches and the clicked-container switch, got " .. count)
 end)
 
+test("a saved search preserves both matching and reach, invalid searches never widen to all", function()
+    local value = request("radius", "vehicle")
+    value.radius, value.filter = 12, {query = "/^base[.]soap$/"}
+    local saved = assert(Setups.request(Setups.copy(value)))
+    assert(saved.radius == 12 and saved.filter.query == value.filter.query and saved.destination.kind == "vehicle")
+    value.destination.ref = {getKeyId = function() return 27 end, getScriptName = function() return "Base.Van" end}
+    local selected = assert(Setups.request(value))
+    local again = assert(Setups.request(selected))
+    assert(not again.destination.ref and again.destination.keyId == 27 and again.destination.model == "Base.Van")
+    value.destination.ref = {}
+    assert(not Setups.request(value), "an unidentifiable vehicle cannot be saved as My vehicle")
+    value.destination.ref = nil
+    for _, bad in ipairs({"", "  ", "apple,,pear", "/[x/", "/unfinished", "//"}) do
+        value.filter.query = bad
+        assert(not Setups.request(value), bad)
+    end
+    value.filter = {query = "apple", all = true}
+    assert(not Setups.request(value))
+    value.filter = {query = "apple"}
+    for _, bad in ipairs({0, 1.5, 31}) do value.radius = bad; assert(not Setups.request(value)) end
+end)
+
 print(passed .. " setup validation cases passed")

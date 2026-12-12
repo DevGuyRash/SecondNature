@@ -1,4 +1,5 @@
 -- Every item the running game defines, grouped by the name players see.
+local Name = require "SecondNature/Core/Items/Name"
 local Log = require "SecondNature/Core/Runtime/Log"
 local log = Log.module("map")
 local Items = { ready = false, groups = {}, byName = {}, byType = {}, blocks = {}, building = {}, tagError = nil }
@@ -13,16 +14,7 @@ Items.BLOCK = 200
 -- registers them in camel case, as ItemTag.BALL_PEEN_HAMMER's "BallPeenHammer"). Nil when
 -- the game would not give them, which is said once in the log and kept in Items.tagError.
 local function tagWords(script, st)
-    local ok, out = pcall(function()
-        local words = {}
-        for _, tag in ipairs(script:getTags():toArray()) do
-            -- "base:BallPeenHammer" (a registry name, namespace first) as "ball peen hammer".
-            local word = string.match(tostring(tag), "([^:]*)$")
-            word = word and string.lower((string.gsub(string.gsub(word, "(%l)(%u)", "%1 %2"), "_", " ")))
-            if word and word ~= "" then words[#words + 1] = word end
-        end
-        return words
-    end)
+    local ok, out = pcall(Name.tagWords, script)
     if not ok then
         if not st.tagError then
             st.tagError = tostring(out)

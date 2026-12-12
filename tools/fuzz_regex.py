@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Fuzzes the Map module's own pattern matcher (Map/Regex.lua) against Python's re module.
+"""Fuzzes the shared pattern matcher (Core/Lang/Regex.lua) against Python's re module.
 
   python3 tools/fuzz_regex.py [--seed N] [--count N] [--long]
 
 verify runs it as the check `map-regex-fuzz` with the defaults (a seeded run of 300 patterns, a few seconds); the long run,
 `--count 8000 --long --seed N`, is on demand.
 
-Patterns are generated, seeded and reproducible, from the syntax Map/Regex.lua documents
+Patterns are generated, seeded and reproducible, from the syntax Core/Lang/Regex.lua documents
 (literals, ., [...] and [^...], \\d \\w \\s \\D \\W \\S \\t, \\b, ^ $, ( ) (?: ), |, * + ?
 {m} {m,} {m,n}, lazy ?, \\ before punctuation), and half of them are then mutated one
 to three characters at a time into anything at all. Each is compiled by the shipped

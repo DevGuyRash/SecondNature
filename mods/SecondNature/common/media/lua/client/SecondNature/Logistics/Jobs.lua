@@ -191,16 +191,16 @@ local function protectionFor(request) return request.destination.kind == "trash"
 local function matchesSelection(graph, request, descriptor, item, player)
     if request.only and not request.only[tostring(item:getID())] then return false end
     local leave = request.excludeUnwanted == true or request.destination.kind == "inventory"
-    return graph:matchesFilter(request.filter, descriptor) and not (leave and item.isUnwanted and item:isUnwanted(player))
+    return graph:matchesFilter(request.filter, descriptor, item) and not (leave and item.isUnwanted and item:isUnwanted(player))
 end
 
 local function validate(request)
     if type(request) ~= "table" or type(request.filter) ~= "table" or type(request.destination) ~= "table" then
         return nil, "Choose what to move, where to look, and a destination"
     end
-    local valid, err = Setups.request(request)
+    local valid, err = Setups.request(request, true)
     if not valid then return nil, err end
-    if not valid.filter.all and #valid.filter.ids == 0 and #valid.filter.types == 0 then return nil, "Select at least one category or item type" end
+    if not valid.filter.all and not valid.filter.query and #valid.filter.ids == 0 and #valid.filter.types == 0 then return nil, "Select at least one category or item type" end
     if request.scope == "container" and not request.sourceContainer then return nil, "Choose a source container" end
     if request.scope == "lootPane" and type(request.sourceContainers) ~= "table" then return nil, "Choose the visible loot containers" end
     if request.scope == "labeled" and #valid.sourceLabels == 0 then return nil, "Choose a source label" end

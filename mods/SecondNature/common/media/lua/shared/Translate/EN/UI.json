@@ -1148,5 +1148,7 @@
   "UI_SecondNature_defense_killsSetLookback": "Set your own lookback...",
   "UI_SecondNature_defense_killsStreakToggle": "Show the kill streak",
   "UI_SecondNature_defense_killsAsk": "How many minutes back should the counter look? Whole minutes, 1 to %1.",
-  "UI_SecondNature_defense_killsAskAgain": "That is not a number of minutes. Whole minutes, 1 to %1."
+  "UI_SecondNature_defense_killsAskAgain": "That is not a number of minutes. Whole minutes, 1 to %1.",
+  "UI_SecondNature_skillInventingInfo1": "One skill for inventing, research and production at the invention workbench.",
+  "UI_SecondNature_skillInventingInfo2": "Lifestyle owns this XP; Second Nature only shows it."
 }

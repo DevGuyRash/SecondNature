@@ -82,6 +82,31 @@ function H.run()
   assert(w.char==char and w.perks==perks and w.perks.Wellness==list and #list==2 and ISSkillProgressBar.new==new)
   local count=#w.children;H.render(w);assert(#w.children==count and #w.progressBars==4 and bars(w)==b,"Repeated render duplicated or replaced stable bars")
  end)
+ H.check("Inventing and Yoga have separate bars for a single survivor",function()
+  local saved,provider,options=HiddenSkills,InventionsMenu,LSGetContextOptions
+  InventionsMenu={workbench={}}
+  LSGetContextOptions=function() return {{contextname=InventionsMenu.workbench}} end
+  HiddenSkills={getSkill=function(player,key)
+   if key=="Inventing" then return {4,30,150} end
+   return saved.getSkill(player,key)
+  end}
+  local p=H.player(0)
+  local w=H.pane(p)
+  H.render(w)
+  assert(row(w,"Inventing") and row(w,"Yoga") and #w.progressBars==5, "both rows alongside three real perks")
+  local found=0
+  for _,bar in ipairs(w.progressBars)do
+   if bar.Type=="SecondNatureYogaSkillBar" and bar.viewDescriptor.skill=="Inventing" then
+    bar:sample()
+    assert(bar.progress.level==4 and bar.progress.current==30 and bar.progress.required==150)
+    found=found+1
+   end
+  end
+  assert(found==1,"one Inventing XP bar across all three actions")
+  H.render(w)
+  assert(#w.progressBars==5)
+  HiddenSkills,InventionsMenu,LSGetContextOptions=saved,provider,options
+ end)
  H.check("collapsed, native Yoga, invalid/local-player data do not invent a duplicate row",function()
   for _,kind in ipairs({"collapse","native","missing","foreign","invalid","hidden"})do
    local p=H.player(0);local w=H.pane(p)

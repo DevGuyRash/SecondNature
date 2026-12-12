@@ -201,7 +201,7 @@ end
 do
     local ids = {}
     for _, entry in ipairs(Registry.all()) do ids[#ids + 1] = entry.id end
-    assert(table.concat(ids, ",") == "yoga,meditation,both,meditateTo,yogaTo,recovery,treat,cooking,reloading,fitness,strength,sprinting,nimble,aimwalk,bodymind,tailoring,carving,knapping,masonry,carpentry,maintenance,electrical,butchering,metalworking,smithing,glassmaking,pottery,mechanics,firstaid,mend,rip,open,repack,sterilise,fill-magazines,read-magazines,generator,haul,nets,traps,crops,animals,wash,media,mining", table.concat(ids, ","))
+    assert(table.concat(ids, ",") == "yoga,meditation,both,meditateTo,yogaTo,recovery,treat,cooking,reloading,fitness,strength,sprinting,nimble,aimwalk,bodymind,tailoring,carving,knapping,masonry,carpentry,maintenance,electrical,butchering,metalworking,smithing,glassmaking,pottery,mechanics,firstaid,inventing,mend,rip,open,repack,sterilise,fill-magazines,read-magazines,generator,haul,nets,traps,crops,animals,wash,media,mining", table.concat(ids, ","))
     for id, rgb in pairs(oldColors) do
         assert(same(Registry.color(id), rgb[1], rgb[2], rgb[3], 1), "colour of " .. id)
         assert(Registry.icon(id) == oldIcons[id], "icon of " .. id)
@@ -371,7 +371,7 @@ end
 do
     local seen = {}
     for _, row in ipairs(Registry.startable(p)) do seen[#seen + 1] = row.entry.id end
-    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,cooking,reloading,fitness,strength,sprinting,bodymind,tailoring,carving,knapping,masonry,carpentry,maintenance,electrical,butchering,metalworking,smithing,glassmaking,pottery,mechanics,firstaid,mend,rip,open,repack,sterilise,fill-magazines,read-magazines,generator,haul,nets,traps,crops,animals,wash,media,mining,norun,stub,counted", "declaration order: " .. table.concat(seen, ","))
+    assert(table.concat(seen, ",") == "yoga,meditation,both,recovery,cooking,reloading,fitness,strength,sprinting,bodymind,tailoring,carving,knapping,masonry,carpentry,maintenance,electrical,butchering,metalworking,smithing,glassmaking,pottery,mechanics,firstaid,inventing,mend,rip,open,repack,sterilise,fill-magazines,read-magazines,generator,haul,nets,traps,crops,animals,wash,media,mining,norun,stub,counted", "declaration order: " .. table.concat(seen, ","))
     local list = Jobs.list(p, C.status(p))
     local order = {}
     for _, row in ipairs(list) do order[#order + 1] = row.id end

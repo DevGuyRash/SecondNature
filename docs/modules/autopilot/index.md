@@ -15,6 +15,10 @@ The player-facing behaviour is described in the [guide](guide.md); the [README](
 - [Lifestyle: Hobbies upstream notes](upstream.md)
 - HUD screenshots in [hud/](hud/)
 
+## Invention workbench
+
+With Lifestyle's inventions enabled, choose **Inventing** as a training activity near an invention workbench. Invention, research and production share the Inventing XP bar in Skills. Your active project has priority. On a free bench, Autopilot takes turns between available actions, leaving special and exclusive research choices to you. It uses Lifestyle's actions and costs, so supplies can be used up. It asks the normal supply search for missing materials and tools. Care and danger can interrupt it. It leaves other survivors' projects alone and does not scrap a project.
+
 ## Code
 
 The module's Lua is under `mods/SecondNature/common/media/lua/client/SecondNature/Autopilot/` (its former name is gone from the code; see the [merge status](../../architecture/index.md#status-of-the-merge)). The engine is `Controller.lua` (one state machine per survivor), `Recovery.lua` (the care chain), `Runner.lua` (plans), `Registry.lua` and `Activities/` (one declaration per activity). Its rungs of the core's safety ladder (pause, hide, log off, with the exposure table, the hiding room and the note after a log-off) are `Shelter.lua`, registered on `Core/Safety/Ladder` from `install`; its danger readings and outdoor quiet memory are `Core/Safety/Danger`.

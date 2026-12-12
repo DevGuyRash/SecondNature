@@ -29,7 +29,7 @@ function Settings.refresh(page)
         rows[#rows + 1] = { kind = "head", text = group[1] }
         for _, entry in ipairs(group[2]) do
             local name = entry[1]
-            rows[#rows + 1] = { key = name, title = entry[2], sub = entry[4], check = Options.get(name) == true,
+            rows[#rows + 1] = { key = name, title = entry[2], wrap = true, lines = entry[4] and { entry[4] }, check = Options.get(name) == true,
                 flip = function()
                     local ok = Options.set(name, not Options.get(name))
                     page.message:set(ok and "" or "That setting could not be changed.", ok and "dim" or "bad")

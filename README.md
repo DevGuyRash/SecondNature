@@ -11,7 +11,7 @@ Second Nature is one Project Zomboid Build 42 client mod that looks after your s
 
 ## Install
 
-1. Subscribe to [Second Nature](https://steamcommunity.com/sharedfiles/filedetails/?id=3847462147). For Yoga and Meditation, also subscribe to [Lifestyle: Hobbies](https://steamcommunity.com/sharedfiles/filedetails/?id=3403870858); everything else works without it, except Autopilot's toilet and hygiene care.
+1. Subscribe to [Second Nature](https://steamcommunity.com/sharedfiles/filedetails/?id=3847462147). For Yoga, Meditation, Mindfulness, Inventing or Autopilot's toilet and hygiene care, also subscribe to [Lifestyle: Hobbies](https://steamcommunity.com/sharedfiles/filedetails/?id=3403870858) and enable the corresponding features.
 2. Enable **Second Nature** for your game and restart the client.
 3. For a manual installation, delete any existing `mods/SecondNature` folder in your Zomboid user folder first (old files would load beside the new ones), then copy `mods/SecondNature` into its `mods` directory. Linux normally uses `~/Zomboid/mods/SecondNature`.
 
@@ -34,7 +34,7 @@ Everything is on one page: **Options > Mods > Second Nature**.
 
 Autopilot looks after needs while you play or are away (the [Autopilot guide](docs/modules/autopilot/guide.md) has every detail): it eats, drinks, treats wounds, rests, sleeps, keeps warm and clean, cooks when only raw food is left, and fetches what it needs from nearby containers and returns what it borrowed. Danger comes in degrees: chased, touched or on fire, it stays hands off; a zombie only in view, it stays where it is but still eats, drinks and bandages. A job you left running starts again when you load in or rejoin (**Carry on after loading**, on by default). A job ends on **Stop**, on death, or when it cannot continue (the Log tab says why).
 
-**Zombies while you are away.** By default (**If zombies come while you are away: Log off**), when zombies come close while you are away, the survivor leaves the game safely: it saves and quits in single player and disconnects on a server, and a note is shown when you load again. You can choose **Hide first, then log off** (it shuts itself in a room with a door if that looks safe) or **Keep still only** (it never logs off). If you are present it never logs you off: it pauses and warns.
+**Zombies while you are away.** The default is **Fight or flee first, then log off**. Defense takes over and Autopilot resumes work when danger passes. If Defense cannot keep the survivor safe or is off, Autopilot logs off when zombies come close. You can also choose **Log off**, **Hide first, then log off** or **Keep still only**. While you are present, Autopilot pauses and warns you.
 
 ### Start a job
 
@@ -129,7 +129,7 @@ Map keeps its data on your computer, sends nothing to a server and reads no acco
 
 ## Lifestyle: Hobbies, multiplayer and your data
 
-- **Lifestyle: Hobbies is optional.** It is needed for Yoga and Meditation training, the Mindfulness features, and Autopilot's toilet and hygiene care. No Lifestyle files are bundled. Tested on 42.22.2 with Lifestyle 0.4.0.3.
+- **Lifestyle: Hobbies is optional.** Enable Wellness for Yoga, Meditation and Mindfulness, Art for the invention workbench and the relevant care features for toilet and hygiene routines. No Lifestyle files are bundled. Tested on 42.22.2 with Lifestyle 0.4.0.3.
 - **Client side.** Servers that do not list Second Nature are fine; see Install for the one shared file.
 - **Saved data and logs** are on your computer, in `Zomboid/Lua/SecondNature/` (settings are in the game's `Zomboid/Lua/ModOptions.ini`). Each module keeps its files in its own folder there; logs are under `log/<module>/`, and Autopilot's are still `autopilot/log-N.txt`. Second Nature sends nothing of its own to a server. The one thing shared is a marker on a stove Autopilot is cooking on, so two players on a server do not both switch it. A copy of each survivor's values is also kept in the game's save, as mod data the mod never transmits. If something goes wrong, the **Log** tab's **Copy report** puts the current state and recent events on the clipboard.
 

@@ -27,7 +27,7 @@ local log = Log.module("core")
 local Watch = {}
 local MAX_CONTAINERS, MAX_ITEMS = 128, 8192
 
-local function eachCarried(main, visit, id)
+local function eachCarried(main, visit, id, scan)
     local queue, seen, count = { main }, { [main] = true }, 0
     for _, holder in ipairs(queue) do
         local list = holder:getItems()
@@ -43,13 +43,18 @@ local function eachCarried(main, visit, id)
         for index = 0, size - 1 do
             local item = list:get(index)
             count = count + 1
-            if count > MAX_ITEMS then return nil end
+            if count > MAX_ITEMS then
+                if scan then scan.incomplete = true end
+                return nil
+            end
             if item then
                 if check and check(item, holder) then return item, holder end
                 local inside = item.getInventory and item:getInventory()
-                if inside and not seen[inside] and #queue < MAX_CONTAINERS then
-                    seen[inside] = true
-                    queue[#queue + 1] = inside
+                if inside and not seen[inside] then
+                    if #queue < MAX_CONTAINERS then
+                        seen[inside] = true
+                        queue[#queue + 1] = inside
+                    elseif scan then scan.incomplete = true end
                 end
             end
         end
@@ -104,6 +109,19 @@ end
 
 function Watch.holds(container, item)
     return container ~= nil and item ~= nil and item:getContainer() == container and container:contains(item) == true
+end
+
+-- The equipment boundary for set-downs. Only our own items report useful worn/attached
+-- status (an item on a body can say it is worn). A planned bag removal may preview the worn
+-- bag before it comes off, but never borrow a hand, hotbar or fake-equipped personal item.
+function Watch.equipmentReason(player, item, own, main, read, removingBag)
+    if item == read(player, "getPrimaryHandItem") or item == read(player, "getSecondaryHandItem") then return "Held" end
+    if main and read(item, "isFakeEquipped", player) then return "Equipped" end
+    local attached = own and read(item, "getAttachedSlot")
+    if attached and attached >= 0 or read(player, "isAttachedItem", item) then return "Attached" end
+    if not removingBag and (read(player, "isEquipped", item) or own and (read(item, "isEquipped") or read(item, "isWorn"))) then
+        return "Equipped"
+    end
 end
 
 function Watch.equipped(player, item)
@@ -187,12 +205,14 @@ local function main(character, visit)
     end
 end
 
-function Watch.ids(character, where)
+-- Pass a scan table when relying on a negative carried result. If a traversal
+-- bound was reached, lack of an ID is not proof that it left the survivor.
+function Watch.ids(character, where, scan)
     local ids = {}
     local function remember(item) ids[item:getID()] = true end
     if where == "main" then main(character, remember)
     else
-        eachCarried(character:getInventory(), remember)
+        eachCarried(character:getInventory(), remember, nil, scan)
         if where ~= "carried" then Watch.eachNearby(character, remember) end
     end
     return ids

@@ -226,8 +226,8 @@ local function placeAction(player, item, used)
     for _, square in ipairs(candidates) do
         if not used[square] then
             local x, y, z = ISTransferAction.GetDropItemOffset(player, square, item)
-            local action = Transfer.place(player, item, square, x, y, z)
-            if action:isValid() then
+            local action = Transfer.park(player, item, square, x, y, z)
+            if action then
                 used[square] = true
                 return action, square
             end
@@ -330,7 +330,14 @@ function BagPark.queuePlace(player, plan, receipt)
     for _, bag in ipairs(plan.bags) do
         local place, square = placeAction(player, bag.item, used)
         if not place then return nil end
-        steps[#steps + 1] = ISUnequipAction:new(player, bag.item, 50, "place")
+        local item = bag.item
+        local remove = ISUnequipAction:new(player, item, 50, "place")
+        local slot = bag.slot
+        if not Transfer.guard(remove, function()
+            if player.getWornItem and Safe.call(player, "getWornItem", slot) ~= item then return false end
+            return not Transfer.protected(player, item, true)
+        end, true) then return nil end
+        steps[#steps + 1] = remove
         steps[#steps + 1] = place
         entries[#entries + 1] = {id = bag.item:getID(), fullType = bag.item:getFullType(), slot = slotName(bag.slot),
             at = {x = square:getX(), y = square:getY(), z = square:getZ()}, settling = true, place = place}
@@ -411,7 +418,7 @@ function BagPark.settle(player, receipt)
     for _, entry in ipairs(receipt and receipt.bags or {}) do
         -- A kept bag the game dropped after all (as it came off), seen while the
         -- survivor is still beside it: treated as any dropped bag, picked back up
-        -- and placed (or, too heavy for that, its spot told), so the cleanup never takes it.
+        -- and placed (or, too heavy for that, its spot told), to limit the risk of cleanup.
         if entry.kept and not entry.done and not wornState(player, entry) and not player:getInventory():getItemById(entry.id) then
             local _, _, square = findOnFloor(player, entry)
             if square then
@@ -513,7 +520,7 @@ local function step(player, entry, strict)
         -- Only as far as Second Nature looks for supplies: further off, it is the player's call.
         local reach = BagPark.reach and BagPark.reach()
         if square:getZ() ~= here:getZ() or reach and (math.abs(square:getX() - here:getX()) > reach or math.abs(square:getY() - here:getY()) > reach) then
-            return "left", "Your bag is still on the floor at " .. where(square) .. ". Placed items are not cleaned up."
+            return "left", "Your bag is still on the floor at " .. where(square) .. ". Check there before world cleanup."
         end
         return "walk", square
     end
@@ -538,7 +545,7 @@ function BagPark.next(player, receipt)
             entry.attempts = (entry.attempts or 0) + 1
             if kind ~= "done" and kind ~= "manual" and kind ~= "left" and entry.attempts > maxSteps then
                 local _, _, square = findOnFloor(player, entry)
-                if square then kind, detail = "left", "Your bag is still on the floor at " .. where(square) .. ". Placed items are not cleaned up."
+                if square then kind, detail = "left", "Your bag is still on the floor at " .. where(square) .. ". Check there before world cleanup."
                 else kind, detail = "manual", "A bag could not be put back on. Check your equipment." end
             end
             if kind == "left" and entry.kept then

@@ -11,6 +11,7 @@ local Setups = require "SecondNature/Logistics/Setups"
 local Recovery = require "SecondNature/Logistics/Recovery"
 local TillFull = require "SecondNature/Logistics/TillFull"
 local Describe = require "SecondNature/Logistics/Describe"
+local SetDown = require "SecondNature/Logistics/SetDown"
 local Watch = require "SecondNature/Core/Items/Watch"
 local Labels = require "SecondNature/Logistics/Labels"
 local Places = require "SecondNature/Core/World/Places"
@@ -1056,6 +1057,7 @@ end
 -- its own clock inside it.
 function App.onPlayerUpdate(player)
     if not player then return end
+    SetDown.update(player)
     require("SecondNature/Logistics/AutoNeeds").onPlayerUpdate(player)
 end
 
@@ -1072,11 +1074,15 @@ function App.reset()
     App.escapeDown, App.typing = false, false
     -- What was read of the world that is going (the place graph, a warm-up still stepping, the eating clocks) goes with it.
     Places.forget()
+    SetDown.clear()
     require("SecondNature/Logistics/AutoNeeds").forget()
 end
 
 -- The registrations. Only a module that is on makes them (Feature.install).
+function App.gameStart() SetDown.install(App) end
+
 function App.install()
+    SetDown.install(App)
     Hooks.on("logistics", "OnTick", App.tick, "app.tick", { rest = false })
     Hooks.on("logistics", "OnPlayerUpdate", App.onPlayerUpdate, "app.update", { rest = false })
     Hooks.on("logistics", "OnKeyStartPressed", App.onKeyStartPressed, "app.escape")

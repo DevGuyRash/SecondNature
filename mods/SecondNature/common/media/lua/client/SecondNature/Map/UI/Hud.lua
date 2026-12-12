@@ -56,8 +56,15 @@ local function said(frame, character, view)
     local fuel = Vehicles.assess(Body.of(character), view.total)
     local warn = fuel and Fuel.hud(fuel, t) or nil
     local w = math.max(Theme.width(main, m.medium), Theme.width(sub, m.small), warn and Theme.width(warn, m.small) or 0) + 72
+    -- The frame uses whole pixels. A long destination or warning may need another
+    -- line at the half-screen cap; leave the full warning in its own colour.
+    w = Num.clamp(w, 260, screenW * 0.5)
+    local room = math.floor(w) - ARROW_ROOM
+    local details = Navigate.detailLines(sub, room, m.small)
+    local warnings = warn and Navigate.detailLines(warn, room, m.small) or {}
     kept = { view = view, theme = Theme.version, screenW = screenW, vehicle = vehicle, imperial = imperial, main = main, sub = sub, warn = warn,
-        w = Num.clamp(w, 260, screenW * 0.5), h = m.mediumH + m.smallH * (warn and 2 or 1) + 14 }
+        details = details, warnings = warnings,
+        w = w, h = m.mediumH + m.smallH * (#details + #warnings) + 14 }
     frame.tripSaid = kept
     return kept
 end
@@ -80,7 +87,7 @@ local function draw(frame, character, x, y, w, h)
     local kept = said(frame, character, view)
     local m = Theme.metrics()
     local look = frame.look
-    local main, sub, warn = kept.main, kept.sub, kept.warn
+    local main = kept.main
     local angle
     if view.turn and not view.off and not view.waiting then angle = TURN[view.turn.kind] or 0
     else
@@ -105,10 +112,18 @@ local function draw(frame, character, x, y, w, h)
         main = kept.short
     end
     frame:drawText(Theme.fit(main, room, m.medium), x + TEXT_X, y + 5, c.r, c.g, c.b, 1, m.medium)
-    frame:drawText(Theme.fit(sub, room, m.small), x + TEXT_X, y + 6 + m.mediumH, look.muted.r, look.muted.g, look.muted.b, 1, m.small)
-    if warn then
-        local bad = Theme.colors.bad
-        frame:drawText(warn, x + TEXT_X, y + 6 + m.mediumH + m.smallH, bad.r, bad.g, bad.b, 1, m.small)
+    -- A new view can arrive between the frame's measure and draw. Its
+    -- maneuver still fits this width; wait for its own box for the rest.
+    if w < math.floor(kept.w) or h < kept.h then return end
+    local top = y + 6 + m.mediumH
+    for _, line in ipairs(kept.details) do
+        frame:drawText(line, x + TEXT_X, top, look.muted.r, look.muted.g, look.muted.b, 1, m.small)
+        top = top + m.smallH
+    end
+    local bad = Theme.colors.bad
+    for _, line in ipairs(kept.warnings) do
+        frame:drawText(line, x + TEXT_X, top, bad.r, bad.g, bad.b, 1, m.small)
+        top = top + m.smallH
     end
 end
 

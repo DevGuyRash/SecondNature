@@ -257,4 +257,96 @@ test("a row with an explanation opens it as information rows, the whole sentence
     eq(own, true)
 end)
 
+-- Go through the actual tab, layout and draw paths. A pending leg has no daylight
+-- line, so its rules and state used to share one cut-to-fit subtitle.
+test("a long route and the next stop keep their figures above the list even at 1024", function()
+    require("SecondNature/Map/Dusk").env.read = function() return nil end
+    local Route = require "SecondNature/Map/Route"
+    local Trip = require "SecondNature/Map/Trip"
+    local Travel = require "SecondNature/Map/Travel"
+    local Game = require "SecondNature/Map/Game"
+    local a = { id = 1, name = "North Railway Station Passenger Terminal", x = 9354, y = 0, z = 2,
+        locked = true, optional = true, dwell = 10, approach = { x = 9300, y = 0 } }
+    local b = { id = 2, name = "Farm", x = 12000, y = 0, z = 0 }
+    Route.plan = { name = "Morning circuit", active = true, stops = { a, b }, vias = {}, avoid = {}, areas = {} }
+    Route.legs = { { stop = a, length = 9354, startGap = 0, endGap = 0, roads = {}, direct = true },
+        { stop = b, length = 2646, startGap = 0, endGap = 0, roads = {}, direct = true } }
+    Route.length = 12000
+    Route.env.driving = function() return true end
+    Game.steadySpeed = function() return 12 end
+    Travel.interval = function(n) return n * 0.8, n * 1.2 end
+    local map = ISPanel:new(0, 0, 1024, 600)
+    map:initialise() map:instantiate()
+    map.playerNum = 0
+    local dock = Dock:new(map)
+    dock:initialise() map:addChild(dock)
+    local function show(tab)
+        dock:chooseTab(tab)
+        dock:sync()
+        assert(dock.view and dock:tabName() == tab)
+        D.reset()
+        dock:prerender() dock.list:prerender()
+        local parts = {}
+        for _, e in ipairs(D.texts_of(dock)) do
+            assert(e.x + e.w <= dock.width and e.y + e.h <= dock.list.y, "heading outside its box")
+            if e.font == Theme.metrics().small then parts[#parts + 1] = e.text end
+        end
+        return normal(table.concat(parts, " "))
+    end
+    for _, large in ipairs({ false, true }) do
+        size(large)
+        Trip.view = { stop = a, remaining = 8470, seconds = 670, total = 11116, more = 1, direct = true, compass = "E" }
+        local totals = show("plan")
+        assert(totals:find("from earlier trips", 1, true) and totals:find("at this speed, no stops", 1, true), "totals:[" .. totals .. "]")
+        assert(totals:find("plus 10 min at stops", 1, true), totals)
+        eq(show("navigate"), a.name .. " - 8.5 km - 11 min (+1 stop)")
+        Trip.view = nil
+        Route.legs[1].pending = true
+        show("plan")
+        local lines = {}
+        for _, e in ipairs(D.texts_of(dock.list)) do lines[#lines + 1] = e.text end
+        assert(normal(table.concat(lines, " ")):find("vehicle left 55 m away - Working...", 1, true), "the pending state is missing")
+        Route.legs[1].pending = nil
+    end
+    size(false)
+    local skip, more = "UI_SecondNature_map_skipStop", "UI_SecondNature_map_more"
+    local oldSkip, oldMore = strings[skip], strings[more]
+    strings[skip], strings[more] = "Diesen Halt ueberspringen", "Weitere Optionen"
+    show("navigate")
+    strings[skip], strings[more] = oldSkip, oldMore
+    for i = 1, dock.buttonCount do
+        local b = dock.buttons[i]
+        assert(b.x + b.width <= dock.width and b.y >= dock.list.y + dock.list.height - 0.01, b.title)
+    end
+end)
+
+test("a fuel warning never runs past the half-screen strip", function()
+    local Hud = require "SecondNature/Map/UI/Hud"
+    local CoreHud = require "SecondNature/Core/UI/Hud"
+    local Vehicles = require "SecondNature/Map/Vehicles"
+    local Trip = require "SecondNature/Map/Trip"
+    local view = { stop = { name = "Farm" }, direct = true, compass = "E", remaining = 650, seconds = 60, total = 650, more = 0, bearing = 0 }
+    Trip.view = view
+    Trip.current = function() return view end
+    CoreHud.screen = function() return 0, 0, 1024, 600 end
+    Vehicles.assess = function() return { state = "short", tank = 1, capacity = 100, need = { lo = 99 } } end
+    D.font(9, 12) -- a wider face: ten pixels in the large setting
+    Theme.forget() Theme.apply("large", "normal")
+    local frame = ISPanel:new(0, 0, 1024, 600)
+    frame:initialise() frame:instantiate()
+    frame.num, frame.look = 0, { text = Theme.colors.text, muted = Theme.colors.dim }
+    frame.DrawTextureAngle = function() end
+    local player = T.localPlayer()
+    local w, h = Hud.def.size(frame, player)
+    D.reset()
+    Hud.def.draw(frame, player, 0, 0, w, h)
+    local parts = {}
+    for _, e in ipairs(D.texts_of(frame)) do
+        assert(e.x + e.w <= w and e.y + e.h <= h, e.text)
+        parts[#parts + 1] = e.text
+    end
+    assert(normal(table.concat(parts, " ")):find("Fuel: may not reach (needs at least 99%, tank 1%)", 1, true))
+    size(false)
+end)
+
 T.finish()

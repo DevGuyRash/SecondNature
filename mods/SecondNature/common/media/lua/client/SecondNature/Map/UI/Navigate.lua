@@ -29,12 +29,13 @@ local t = Words.t
 local function giveWay(make, name, width, font, compact, bare)
     local whole = make(name)
     if not width or Theme.width(whole, font) <= width then return whole end
-    local lo, hi = 0, #name - 1
-    while lo < hi do
-        local mid = math.ceil((lo + hi) / 2)
-        if Theme.width(make(string.sub(name, 1, mid) .. "..."), font) <= width then lo = mid else hi = mid - 1 end
+    -- The name can contain more than one byte or code unit per character.
+    -- Let the theme choose the boundary and recheck the translated whole.
+    local part = Theme.fit(name, width - Theme.width(make(""), font), font)
+    if part ~= "" then
+        local line = make(part)
+        if Theme.width(line, font) <= width then return line end
     end
-    if lo > 0 or Theme.width(make("..."), font) <= width then return make(string.sub(name, 1, lo) .. "...") end
     local short = compact and compact()
     if short and Theme.width(short, font) <= width then return short end
     return bare or short or make("...")
@@ -55,6 +56,13 @@ function Navigate.openMenu(list, entries, ctx, sx, sy, above)
     ctx.module = "map"
     if ctx.focus == nil then ctx.focus = list end
     return Menu.open(list and list.player or nil, entries, ctx, sx, sy, above)
+end
+
+-- A fixed heading or strip must reserve the same lines it paints. Leave short text
+-- (including its spacing) alone, and flow longer translated text at its actual font.
+function Navigate.detailLines(text, room, font)
+    if Theme.width(text, font) <= room then return { text } end
+    return Theme.wrap(text, room, font)
 end
 
 -- The two lines for the maneuver strip and the view's head: what to do, then where it leads (of the route's follower).

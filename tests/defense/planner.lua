@@ -230,6 +230,46 @@ T.case("a plan made in slices is the plan made at once", function()
     T.eq(sliced.why, whole.why, "why")
 end)
 
+T.case("a fight cannot borrow another exit or ignore the survivor's momentum", function()
+    local Brain = require "SecondNature/Defense/Brain"
+    -- A pair straddles the runner's line, 1.3 ahead and 0.75 to either side. A westward
+    -- retreat reverses the run. The open diagonal lets the survivor leave without reversing.
+    local v = { me = me, prof = axe, level = Combat.WINNABLE, walk = 1.9, run = 3.7, sprint = 4.6,
+        summary = summaryFor({ pursuer(1, 1.8, -0.25, Model.FAST), pursuer(2, 1.8, 1.25, Model.FAST) }),
+        free = true, moving = true, gait = 1, vx = 3.7, vy = 0, goIn = 0, stopIn = 5 }
+    local ctx = { view = v, world = T.world(), interval = 0.8, sprint = true,
+        leaves = function(goal, speed) return Brain.leaves(v, goal, speed) end }
+    local escape = Planner.decide(ctx)
+    T.eq(escape.kind, "go", "leave while the diagonal is open")
+    T.truthy(escape.safe, "unbitten escape")
+
+    -- A plan made while stationary can still be in use after the survivor starts running.
+    v.moving, v.vx = false, 0
+    local fight = Planner.decide(ctx)
+    T.eq(fight.kind, "fight", "can fight from rest")
+    T.truthy(fight.safe and fight.kite and fight.exit, "safe backing route from rest")
+    T.eq(fight.option.exit.c, fight.option.c, "exit along the way backed along")
+    T.eq(fight.option.exit.gait, "run", "back at the forecast jog")
+    T.eq(Brain.positionAction(fight, v).speed, v.run, "back at the jog actually forecast")
+
+    -- The escape owns the next move. Even with time for only the first play, check
+    -- that way out instead of repeating the fight that just predicted a bite.
+    v.moving, v.vx, v.plan, v.routeGoal = true, 3.7, fight, escape
+    local memory, deadline = {}, Brain.deadline
+    Brain.deadline = function() return true end
+    local step = Brain.fightStep(v, memory)
+    local action, _, _, out = Brain.escapeStep(v)
+    Brain.deadline = deadline
+    T.truthy(not step.own and step.out.bites > 0, "abandon the unsafe fight")
+    T.eq(action, nil, "keep following the route")
+    T.eq(out.bites, 0, "leave the pair unbitten")
+
+    v.moving, v.vx = false, 0
+    T.truthy(not Brain.fightStep(v, memory).own, "do not restart an abandoned plan")
+    v.plan = Planner.decide(ctx)
+    T.truthy(Brain.fightStep(v, memory).own, "a fresh plan can fight again")
+end)
+
 T.case("a way out that close combat cannot set off along unbitten is no way out", function()
     -- With fighting off, a shambler six tiles off is walked away from, safe at the worst. Where close combat, asked of
     -- each leading way (`leaves`), finds every move it has bitten, no way is safe; where it can go, the plan is as before.

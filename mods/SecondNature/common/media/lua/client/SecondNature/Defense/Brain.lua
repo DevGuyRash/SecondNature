@@ -656,7 +656,8 @@ function Brain.candidates(state, opts)
         local arrive = g.continues and 0 or g.arrive or Route.THERE
         local f = d > arrive and 1 - arrive / d or 0
         local x, y = me.x + dx * f, me.y + dy * f
-        out[#out + 1] = { { kind = "move", x = x, y = y, speed = speed, route = true } }
+        -- Give the escape a forecast even when the frame ends after just one play.
+        table.insert(out, 1, { { kind = "move", x = x, y = y, speed = speed, route = true } })
         -- ... and that way at a run, where it would sprint (sprinting into a zombie fells the survivor).
         if runs and speed > run + 0.1 then
             local l = math.max(1e-6, dist(x, y, me.x, me.y))
@@ -787,6 +788,7 @@ function Brain.choose(state, opts)
                 end
             end
             for _, second in ipairs(seconds) do
+                if over and over() then break end
                 local c = first({ move, second })
                 if c.score > best.score then
                     settle(c)
@@ -934,39 +936,49 @@ function Brain.positionAction(p, v)
         if Combat.staying(e) or e.down or e.crawling then return { kind = "engage", entry = e, speed = walk } end
         return { kind = "move", x = e.x, y = e.y, speed = walk, entry = e, trigger = true }
     elseif first.kind == "back" and p.back then
-        local fast = false
-        for _, o in ipairs(v.summary.all) do
-            if not o.down and (o.speed or 0) > walk then fast = true end
-        end
-        return { kind = "move", x = p.back.x, y = p.back.y, speed = fast and (v.run or Model.playerPrior.run) or walk, dur = 0.8, retreat = true }
+        return { kind = "move", x = p.back.x, y = p.back.y, speed = p.back.speed, dur = 0.8, retreat = true }
     elseif e then
         return { kind = "ambush", entry = e, dur = 0.6 }
     end
     return { kind = "wait", dur = 0.2 }
 end
 
+-- Stand, meet and back all hand the next move to the same fight at close quarters.
+function Brain.fightMove(v)
+    if not Brain.closeQuarters(v.summary.all, true) then return end
+    local a, why, state, out = Brain.close(v, "fight")
+    if out.bites > 0 then return nil, why, state, out end
+    return a, why, state, out
+end
+
 -- One think step of a fight. `v.plan` is the planner's choice (Planner.decide): the fight is its to start and to
 -- end. Returns { own (the fight owns the turn), action, why, fightWhy (why we fight), mode, over (a fight just ended) }.
 function Brain.fightStep(v, memory)
     local p = v.plan
+    if memory.withdraw ~= p then memory.withdraw = nil end
     if not p or p.kind ~= "fight" then return { own = false, why = p and p.why or "no plan", over = v.fighting } end
     local why = p.why
-    -- With nothing safe the fight is one at arm's length: strike or step when that beats running, and
-    -- otherwise leave moving to the way out and its gait.
-    if not p.safe then
-        if not v.free then return { own = v.fighting, why = why, fightWhy = why } end
-        if not Brain.closeQuarters(v.summary.all) then return { own = false, why = why } end
-        local a, sw, st, out = Brain.close(v, "survive", v.routeGoal)
-        if a.route then return { own = false, why = why, state = st, out = out } end
-        return { own = true, action = a, why = sw, fightWhy = why, mode = "survive", state = st, out = out }
+    if not v.free then return { own = p.safe or v.fighting, why = why, fightWhy = why } end
+    if p.safe then
+        if memory.withdraw and v.routeGoal then return { own = false, why = why } end
+        local a, sw, st, out = Brain.fightMove(v)
+        if a then
+            return { own = true, action = a, why = sw, fightWhy = why, mode = "fight", state = st, out = out }
+        end
+        if not out then
+            return { own = true, action = Brain.positionAction(p, v), why = (p.first and p.first.kind or "wait") .. ": " .. why, fightWhy = why, mode = "position" }
+        end
+        -- This plan has lost its opening. Hand control to escape until the next plan,
+        -- which will judge the fight again from the new position.
+        if v.routeGoal then
+            memory.withdraw = p
+            return { own = false, why = why, state = st, out = out }
+        end
     end
-    if not v.free then return { own = true, why = why, fightWhy = why } end
-    if Brain.closeQuarters(v.summary.all, true) then
-        local a, sw, st, out = Brain.close(v, "fight")
-        return { own = true, action = a, why = sw, fightWhy = why, mode = "fight", state = st, out = out }
-    end
-    -- Farther out: where to be while they come.
-    return { own = true, action = Brain.positionAction(p, v), why = (p.first and p.first.kind or "wait") .. ": " .. why, fightWhy = why, mode = "position" }
+    if not Brain.closeQuarters(v.summary.all) then return { own = false, why = why } end
+    local a, sw, st, out = Brain.close(v, "survive", v.routeGoal)
+    if a.route then return { own = false, why = why, state = st, out = out } end
+    return { own = true, action = a, why = sw, fightWhy = why, mode = "survive", state = st, out = out }
 end
 
 -- One think step while escaping: an action when a strike, shove or step at close quarters

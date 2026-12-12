@@ -391,6 +391,9 @@ def built_or_whole(code: str, text: str, path_folder: str) -> tuple[list, list]:
             key = value[len(PREFIX):]
         elif THEME_CALL.search(before):
             key = value
+        elif path_folder == "Defense" and re.fullmatch(r"kills[A-Z]\w*", value):
+            # KillHud passes its keys through say(), including table-driven and conditional labels.
+            key = "defense_" + value
         elif path_folder == "Map" and MAP_CALLS.search(before):
             key = "map_" + value
         if key is not None:

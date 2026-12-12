@@ -510,6 +510,43 @@ for _, size in ipairs({ { 7, 16, "normal" }, { 10, 22, "large" } }) do
 end
 Theme.forget(); Theme.apply("normal", "normal"); D.font(7, 16)
 
+-- At 44 pixels per row the window must fit the screen and every switch must still explain itself in full.
+fixture()
+D.screen.width, D.screen.height = 1280, 900
+D.font(14, 32)
+Theme.forget()
+host = Main.show(0, "settings")
+window, page = host.window, host.pages.settings
+eq(Theme.metrics().row, 44, "the largest synthetic row")
+check(window.y >= 0 and window.y + window.height <= 900, "Settings stays on screen")
+check(page.list.y + page.list.height <= page.snapshot.y and page.snapshot.y + page.snapshot.height <= page.body.height,
+    "the snapshot button stays below the list and inside the page")
+for _, group in ipairs(Options.groups) do
+    for _, option in ipairs(group[2]) do
+        local i, entry = rowIndex(page.list, option[1])
+        check(entry, "missing switch " .. option[1])
+        page.list:showRow(i)
+        local top = entry.y - page.list.scroll
+        check(top >= 0 and top + entry.h <= page.list.height, "can see the whole row for " .. option[1])
+        D.reset()
+        page.list:prerender()
+        local words = {}
+        for _, line in ipairs(D.texts_of(page.list)) do
+            if line.y >= top and line.y < top + entry.h then
+                check(line.x >= 0 and line.x + line.w <= page.list.width and line.y + line.h <= top + entry.h,
+                    "text fits the row for " .. option[1])
+                words[#words + 1] = line.text
+            end
+        end
+        eq(table.concat(words, " "), option[2] .. (option[4] and " " .. option[4] or ""), "full setting text for " .. option[1])
+    end
+end
+check(page.list.scroll > 0, "the last switch is reached by scrolling")
+local beforeLog = Options.get("detailedLog")
+clickRow(page.list, "detailedLog")
+eq(Options.get("detailedLog"), not beforeLog, "the last switch works below the fold")
+host:close()
+
 -- No other dialogs, no pausing -------------------------------------------------------------------------------------------------------
 local function source(name)
     local path = "mods/SecondNature/common/media/lua/client/SecondNature/Logistics/" .. name .. ".lua"

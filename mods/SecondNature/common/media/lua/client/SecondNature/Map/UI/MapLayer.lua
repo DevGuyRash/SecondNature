@@ -166,7 +166,7 @@ end
 -- one end to the other, drawn so it is not taken for the dashes of country not discovered. Such a frame is not kept to be
 -- drawn again (`map.mapRouteKey`).
 local BOX_STEP = 320      -- points of a leg looked at a step for its box
-local RUNS_STEP = 32      -- places along a leg asked whether they are discovered (Game.known: the setting looked up and a call to the game each; 40 was 8,848 instructions with the real setting's lookup: the GPT review)
+local RUNS_STEP = 22      -- places along a leg asked whether they are discovered (Game.known: the setting looked up and a call to the game each); measured with the real Game.known and Options.get, 32 places took 10,354 instructions on a short dense known diagonal (8,274 unknown), over a step's 8,000, so 22 keeps it inside
 local SIMPLIFY_STEP = 64  -- points begun and distances from a point to a piece measured a step, simplifying a stretch for a zoom
 local STRETCH_STEP = 5    -- pieces of up to STRETCH + 1 points made a step
 local MATCH_STEP = 100    -- stretches of a leg compared a step with those it had (200 took 12,600 instructions)
@@ -214,46 +214,58 @@ local function boxJob(p)
 end
 MapLayer.boxJob = boxJob
 
--- The stretches of a leg the player may see and those through country they have not discovered, of which only the two ends
--- are shown: the leg is looked at every PIECE tiles (and at each of its points), and neighbours share the point where one
--- ends and the next begins. A piece between two places looked at is discovered only if both are: an undiscovered stretch
--- ends at the first discovered place after it, so where discovery begins somewhere along a piece the piece is shown as
--- undiscovered, never as the road (a pocket of undiscovered country narrower than the places looked at, between two
--- discovered ones, is not seen: docs/developing.md). `out.runs` is the list, `out.hidden` whether any of it is
--- undiscovered. Each stretch has the box around its points, and the list those of its groups (boxIn). A stretch begun
--- counts as RUN_UNITS places against the step's RUNS_STEP (a table and its box: by turns at every place, 32 places a step
--- took 11,000 instructions counted as one each).
+-- The stretches of a leg the player may see and those through undiscovered country, of which only the two ends are shown
+-- (`out.runs`; `out.hidden` whether any is undiscovered; each has a box, and boxIn the boxes of its groups). Neighbours
+-- share the boundary place. A whole piece crossing a gap Game.known finds between two discovered places is hidden as a
+-- stretch of its own, without inserting vertices. A stretch begun counts as RUN_UNITS places against the step's RUNS_STEP,
+-- as does each extra probe Game.known reports (its third result), so probes and run starts are charged.
 local RUN_UNITS = 4
 local function runsJob(pts)
     local out, n = {}, #pts / 2
     -- Origin ordinals for the trip cut: a fog boundary belongs to both runs. A long segment can have extra
     -- samples between two trip vertices. Until the first such segment the two numbering systems are identical.
     local runs, run, hiddenAny, sample = {}, nil, false, 0
+    -- The place before, while it is discovered (nil otherwise): the piece to this one is asked about only then.
+    local prevX, prevY
     local function extend(r, x, y)
         r.pts[#r.pts + 1], r.pts[#r.pts + 2] = x, y
         if x < r.x1 then r.x1 = x elseif x > r.x2 then r.x2 = x end
         if y < r.y1 then r.y1 = y elseif y > r.y2 then r.y2 = y end
     end
-    -- Whether a stretch was begun.
-    local function add(x, y, known)
-        sample = sample + 1
-        local begun = false
-        if not run or run.known ~= known then
-            local last = run
-            run = { first = (not last or known) and sample or sample - 1, known = known, pts = {}, lod = {}, x1 = x, y1 = y, x2 = x, y2 = y }
-            if last then
-                if known then extend(last, x, y) end
-                boxIn(runs, #runs, last)
-                local lx, ly = last.pts[#last.pts - 1], last.pts[#last.pts]
-                run.pts[1], run.pts[2] = lx, ly
-                run.x1, run.y1, run.x2, run.y2 = lx, ly, lx, ly
-            end
-            runs[#runs + 1] = run
-            begun = true
-            if last and known then return begun end
+    -- Ends the stretch in progress and begins the next at the place (x, y), which both share: the end of an undiscovered
+    -- stretch is the discovered place that follows it, the start of one is the place before.
+    local function turn(x, y, known)
+        local last = run
+        run = { first = (not last or known) and sample or sample - 1, known = known, pts = {}, lod = {}, x1 = x, y1 = y, x2 = x, y2 = y }
+        if last then
+            if known then extend(last, x, y) end
+            boxIn(runs, #runs, last)
+            local lx, ly = last.pts[#last.pts - 1], last.pts[#last.pts]
+            run.pts[1], run.pts[2] = lx, ly
+            run.x1, run.y1, run.x2, run.y2 = lx, ly, lx, ly
         end
-        extend(run, x, y)
-        if not known then hiddenAny = true end
+        runs[#runs + 1] = run
+    end
+    -- How many stretches were begun. `gap`: undiscovered country lies inside the piece from the place before to this one,
+    -- both discovered.
+    local function add(x, y, known, gap)
+        sample = sample + 1
+        local begun = 0
+        if gap and known and run and run.known then
+            turn(x, y, false)
+            hiddenAny, begun = true, 1
+        end
+        local shared = false
+        if not run or run.known ~= known then
+            shared = run ~= nil and known
+            turn(x, y, known)
+            begun = begun + 1
+        end
+        if not shared then
+            extend(run, x, y)
+            if not known then hiddenAny = true end
+        end
+        if known then prevX, prevY = x, y else prevX, prevY = nil, nil end
         return begun
     end
     local i, p, pieces, ax, ay, bx, by = 2, 0, 0, nil, nil, nil, nil
@@ -276,7 +288,8 @@ local function runsJob(pts)
             p = p + 1
             local f = p / pieces
             local x, y = ax + (bx - ax) * f, ay + (by - ay) * f
-            if add(x, y, Game.known(x, y)) then units = units + RUN_UNITS end
+            local known, gap, probes = Game.known(x, y, prevX, prevY)
+            units = units + RUN_UNITS * add(x, y, known, gap) + (probes or 0)
             if p >= pieces then i = i + 1 end
             units = units + 1
             if units >= RUNS_STEP or over() then return false end

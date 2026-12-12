@@ -1163,7 +1163,9 @@ add { id = "mediaAuthor", group = MEDIA, label = "Author", value = mediaValue("a
 add { id = "mediaStatus", group = MEDIA, label = "Status", value = mediaValue("status") }
 add { id = "mediaProgress", group = MEDIA, label = "Lines heard", value = mediaValue("lines"),
     tone = function(_, item, ctx) return F.mediaInfo(item, ctx).linesTone end }
-add { id = "mediaSkills", group = MEDIA, label = "Teaches", value = mediaValue("teaches"), minor = true }
+-- Only the skills a tape has no experience left in are named here: a record, not an offer.
+add { id = "mediaSkills", group = MEDIA, label = "Teaches", value = mediaValue("teaches"), minor = true,
+    tone = function() return "dim" end }
 add { id = "mediaXP", group = MEDIA, label = "Base XP left", list = true, equal = sameList, value = mediaValue("xp") }
 add { id = "mediaRecipes", group = MEDIA, label = "Recipes left", list = true, equal = sameList, value = mediaValue("recipes") }
 

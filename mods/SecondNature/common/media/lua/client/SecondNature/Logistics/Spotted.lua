@@ -1,8 +1,10 @@
 -- Finds spotted while searching, listed in the loot window.
 -- A find is no item until the game's own forage action picks it up, so the
 -- window shows copies of what the game holds for it, and every transfer out
--- of that list becomes the forage action: walk there, pick it up. Nothing can
--- be put into the list, crafted from it or used from it. What a recipe or a build needs can still be gathered from
+-- of that list becomes the forage action: walk there, pick it up. Nothing is
+-- stored in the list (carried items dragged onto it are offered the floor at the
+-- player's feet instead, see "Depositing"), and nothing can be crafted from it or
+-- used from it. What a recipe or a build needs can still be gathered from
 -- the finds: a right click on its ingredient offers the finds that hold it (see "Crafting and building").
 local Watch = require "SecondNature/Core/Items/Watch"
 local Name = require "SecondNature/Core/Items/Name"
@@ -29,6 +31,7 @@ local lists = setmetatable({}, { __mode = "k" }) -- our containers
 local findOf = setmetatable({}, { __mode = "k" }) -- copy -> find ID
 local asked = {} -- find ID -> when its forage action was made
 local ASK_MS = 1500
+local HEADROOM = 100000 -- weight capacity of the list, far beyond anything a player can carry
 
 function Spotted.owns(container) return container ~= nil and lists[container] == true end
 
@@ -187,6 +190,10 @@ function state(playerIndex)
         s = { container = ItemContainer.new("SecondNatureSpotted", nil, nil), copies = {}, zoneOf = {}, known = {}, near = {}, poolZone = {}, dropped = {} }
         -- Explored as the game's own floor list is, so nothing tries to fill it.
         s.container:setExplored(true)
+        -- Always room for whatever is dragged onto it: the game's drop checks (ISInventoryPane/ISInventoryPage canPutIn,
+        -- and the capacity filter in dropItemsInContainer) test the preview's capacity, and the drop must reach the menu
+        -- below however many finds the list shows. Only this container is changed.
+        Safe.call(s.container, "setCapacity", HEADROOM)
         lists[s.container] = true
         Spotted.byPlayer[playerIndex] = s
     end
@@ -256,7 +263,8 @@ function Spotted.refreshContainers(page, phase)
     local container, count = Spotted.sync(page.player, player)
     if count == 0 then return end
     local button = page:addContainerButton(container, getTexture("media/ui/Search_Icon_On.png"), Spotted.TITLE, Spotted.TIP)
-    button.capacity = container:getMaxWeight()
+    -- The weight bar shows what the finds weigh, not the headroom.
+    button.capacity = math.max(1, math.ceil(Safe.call(container, "getContentsWeight") or 1))
     -- The game's own icon menu renames a container on a tile; this list has none.
     Hooks.wrap("logistics", button, "onRightMouseDown", function() return true end, { instance = true, add = true })
     button.logisticsLabelled = false
@@ -455,6 +463,100 @@ local function transfer(nextFn, self, character, item, source, destination, ...)
     if Spotted.owns(source) then return Spotted.take(character, item, destination) end
     if Spotted.owns(destination) then return ignore(character) end
     return nextFn(self, character, item, source, destination, ...)
+end
+
+-- Depositing -------------------------------------------------------------------
+
+-- Carried items dragged onto the list are never stored in it (the list is a preview of what the ground holds). The only real
+-- place the drop can mean is the floor, so the player is asked first and the items are set down at their feet as the game's
+-- own placement does it (ISDropWorldItemAction, which needs the item in the main inventory, so only that qualifies). Whatever
+-- Logistics' own protection (App:isProtected, which also covers a full bag's contents) or the shared set-down protection
+-- (Transfer.protected) refuses is left where it is. Without a readable Logistics session nothing is put down.
+local function feet(character, item)
+    local square = character:getCurrentSquare()
+    if not square or character:getVehicle() then return nil end
+    local x, y, z = 0.5, 0.5, 0
+    if ISTransferAction and ISTransferAction.GetDropItemOffset then x, y, z = ISTransferAction.GetDropItemOffset(character, square, item) end
+    return square, x, y, z
+end
+
+-- The place actions the game would take now for these items, and why the others cannot go (the first reason).
+local function floorActions(character, items)
+    local actions, why = {}, nil
+    if Hooks.isOff("logistics") then return actions, "Logistics is off" end
+    local app, session = require("SecondNature/Logistics/App").of(character, true)
+    if not app or app.warning then return actions, (not app and session) or "Logistics data is not available" end
+    local index = character:getPlayerNum()
+    -- What the floor can still hold, less the weight of each item accepted in this batch.
+    local room = require("SecondNature/Core/Items/Capacity")
+    local left = room.FLOOR - room.onFloor(character:getCurrentSquare())
+    for _, item in ipairs(items) do
+        local holder = Safe.call(item, "getContainer")
+        if findOf[item] or retired[item] or Spotted.owns(holder) or holder == nil or holder ~= character:getInventory() then
+            why = why or "Only what is in your main inventory can be put down"
+        else
+            local blocked, reason = app:isProtected(item)
+            if not blocked then blocked, reason = Transfer.protected(character, item, false, nil) end
+            local square, x, y, z = feet(character, item)
+            if blocked then
+                why = why or reason or "Protected"
+            elseif not square then
+                why = why or "Cannot put things down here"
+            else
+                local action = Transfer.place(character, item, square, x, y, z)
+                local weight = item:getUnequippedWeight()
+                if weight > left then
+                    why = why or "There is not enough room on the floor here"
+                elseif not Transfer.ready(action) then
+                    why = why or "Cannot put that down here"
+                -- The same survivor, session and protection must still hold at each validation, not only now.
+                elseif Transfer.guard(action, function()
+                    return not Hooks.isOff("logistics") and getSpecificPlayer(index) == character
+                        and holder == character:getInventory()
+                        and require("SecondNature/Logistics/App").of(character, true) == app and not app.warning
+                        and not app:isProtected(item)
+                end, true) then
+                    left = left - weight
+                    actions[#actions + 1] = action
+                else why = why or "Cannot put that down here" end
+            end
+        end
+    end
+    return actions, why
+end
+
+local function putDown(playerIndex, character, items)
+    -- The menu may have stood open while the slot changed hands: nothing is queued for another survivor.
+    if not character or getSpecificPlayer(playerIndex) ~= character or Hooks.isOff("logistics") then return end
+    -- Made again now: things may have changed while it stood open.
+    local actions, why = floorActions(character, items)
+    for _, action in ipairs(actions) do ISTimedActionQueue.add(action) end
+    if #actions < #items and why then require("SecondNature/Logistics/Say").to(playerIndex, why) end
+end
+
+-- The game's transfer onto the list, asked the way the list can answer it. Anything else is the game's own.
+local function deposit(nextFn, self, items, container, ...)
+    if not Spotted.owns(container) then return nextFn(self, items, container, ...) end
+    -- Only a real drag may ask about the floor; Transfer All and any other dispatch onto the list does nothing.
+    if not (ISMouseDrag and ISMouseDrag.dragging and ISMouseDrag.draggingFocus) then return end
+    local playerIndex, character = self.player, getSpecificPlayer(self.player)
+    if not character or type(items) ~= "table" then return end
+    local actions, why = floorActions(character, items)
+    if #actions == 0 then
+        if why then require("SecondNature/Logistics/Say").to(playerIndex, why) end
+        return
+    end
+    local kept = {}
+    for _, action in ipairs(actions) do kept[#kept + 1] = action.item end
+    local name = #kept == 1 and Name.of(kept[1], "item") or (#kept .. " items")
+    local opened = Menu.open(playerIndex, { {
+        id = "spotted.deposit",
+        label = "Put " .. name .. " on the floor at your feet",
+        icon = "media/ui/Search_Icon_On.png",
+        tooltip = "Spotted holds only what you found, so this is the one place to put them: on the ground where you stand.",
+        run = function() putDown(playerIndex, character, kept) end,
+    } }, { module = "logistics" }, getMouseX(), getMouseY())
+    if not opened then log:warn("spotted.deposit.menu", { items = #kept }, character) end
 end
 
 -- Menus --------------------------------------------------------------------
@@ -1042,6 +1144,7 @@ end
 -- the wrappers already there, and puts them back on top when something has been put over them.
 function Spotted.hook()
     wrap(ISInventoryTransferAction, "new", transfer, "spotted.transfer")
+    wrap(ISInventoryPane, "transferItemsByWeight", deposit, "spotted.deposit")
     wrap(ISInventoryPaneContextMenu, "createMenu", menu, "spotted.menu")
     wrap(ISInventoryPaneContextMenu, "getContainers", containersWithoutList, "spotted.containers")
     wrap(ISRecipeTooltip, "getContainers", recipeContainers, "spotted.recipe")

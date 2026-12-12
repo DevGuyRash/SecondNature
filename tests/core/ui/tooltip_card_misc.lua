@@ -28,7 +28,10 @@ function getItemNameFromFullType(key) assert(type(key) == "string" and key:find(
 function getCore()
     return f.core
 end
-function getSpecificPlayer(index) if index == 0 then return f.chr end end
+function getSpecificPlayer(index)
+    if index == 0 then return f.chr end
+    if index == 1 then return f.second end
+end
 function getTimestampMs() return 1000 end
 function isKeyDown(key) return key == Keyboard.KEY_LSHIFT and f.shift == true end
 Keyboard = { KEY_LSHIFT = 42, KEY_RSHIFT = 54 }
@@ -373,7 +376,29 @@ test("both clock classes use ten-minute display buckets and only show a set alar
     end
 end)
 
+test("two viewers of one animal use their own Husbandry without revealing hidden detail", function()
+    f.levels.Husbandry = 3
+    f.stockPlayer = f.chr
+    f.second = obj({ "IsoPlayer" }, { getPerkLevel = function(_, perk) return perk == Perks.Husbandry and 6 or 0 end,
+        getPrimaryHandItem = function() end, getSecondaryHandItem = function() end })
+    local animal = obj({}, {
+        getAgeText = function(_, cheat, level) assert(not cheat); return "age at " .. level end,
+        getHealthText = function(_, cheat, level) assert(not cheat); return "health at " .. level end,
+        getAppearanceText = function(_, cheat) assert(not cheat); return "Thin" end,
+        getStress = 27,
+    })
+    local item = obj({ "AnimalInventoryItem" }, { getAnimal = animal })
+    for _, viewer in ipairs({ { 0, 3 }, { 1, 6 }, { 0, 3 } }) do
+        local model = Card.model(item, viewer[1], nil, true, nil)
+        shows(model, "Age", "age at " .. viewer[2])
+        shows(model, "Health", "health at " .. viewer[2])
+        shows(model, "Appearance", "Thin")
+        assert(not row(model, "Stress") and not row(model, "Acceptance"))
+    end
+end)
+
 test("animal text uses Husbandry and cheat gates, and compass heading uses the carrying player", function()
+    f.levels.Husbandry = 3
     f.words.IGUI_AnimalType_hen, f.words.Tooltip_compass_8 = "Hen", "Compass heading: Northwest."
     f.stockPlayer = obj({ "IsoPlayer" }, { getPerkLevel = function(_, perk) assert(perk == Perks.Husbandry); return 3 end })
     local owner = obj({ "IsoPlayer" }, { getDir = "NW" })

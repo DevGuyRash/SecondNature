@@ -2013,20 +2013,14 @@ local function animalCheat(ctx)
     return ctx.animalCheat
 end
 
-local function husbandry(ctx)
-    local player = getPlayer and getPlayer()
-    if player and Perks and Perks.Husbandry then return get(player, "getPerkLevel", Perks.Husbandry) or 0 end
-    return skill(ctx, "Husbandry")
-end
-
 function F.animalAge(item, ctx)
     local animal = call(item, "getAnimal")
-    if animal then return call(animal, "getAgeText", animalCheat(ctx), husbandry(ctx)) end
+    if animal then return call(animal, "getAgeText", animalCheat(ctx), skill(ctx, "Husbandry")) end
 end
 
 function F.animalHealth(item, ctx)
     local animal = call(item, "getAnimal")
-    if animal then return call(animal, "getHealthText", animalCheat(ctx), husbandry(ctx)) end
+    if animal then return call(animal, "getHealthText", animalCheat(ctx), skill(ctx, "Husbandry")) end
 end
 
 function F.animalAppearance(item, ctx)

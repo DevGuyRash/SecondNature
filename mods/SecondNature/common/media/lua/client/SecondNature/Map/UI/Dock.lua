@@ -819,6 +819,15 @@ function Dock:rebuild()
     else
         view = tripView(who)
     end
+    -- Stop rules can precede an important state (Working, a road not reached).
+    -- The rows with daylight estimates already flow; give the others the same room,
+    -- keeping the original rows, keys and actions for keyboard and mouse alike.
+    if view.trip or view.navigate then
+        for _, row in ipairs(view.rows) do
+            if row.title then row.wrap = true end
+            if row.sub and row.sub ~= "" and not row.lines then row.lines = { row.sub } end
+        end
+    end
     local keep = self.view and self.view.title == view.title
     self.view = view
     self.list.surface = Dock.surfaceOf(view)
@@ -889,7 +898,36 @@ function Dock:layout()
     local top = self.tabStrip.height + 2
     self.top = top
     local head = top + m.mediumH + m.smallH + pad * 2 + 2
-    local foot = self.buttonCount > 0 and m.button + pad * 2 or pad
+    -- The route and Navigate headings have an icon. Keep the maneuver and its
+    -- distance first, and reserve room for all the estimates and their qualifiers.
+    self.routeTitle, self.routeDetail = nil, nil
+    local view = self.view
+    if view and (view.trip or view.navigate) then
+        local room = w - pad - 34
+        local title = view.title
+        if view.fitTitle and Theme.width(title, m.medium) > room - 34 then title = view.fitTitle(room - 34, m.medium) end
+        self.routeTitle = Navigate.detailLines(title, room - 34, m.medium)
+        self.routeDetail = Navigate.detailLines(view.sub, room - 10, m.small)
+        head = head + (#self.routeTitle - 1) * m.mediumH + (#self.routeDetail - 1) * m.smallH
+    end
+    -- A longer translation can push the final action past the panel edge. Use
+    -- spare button padding first; otherwise leave room below the list for it.
+    local buttons, x, offset = {}, pad, 0
+    for i = 1, self.buttonCount do
+        local b = self.buttons[i]
+        local label = Theme.width(b.title, m.small)
+        local bw = math.max(label + 24, 84)
+        if self.routeTitle then
+            b.font = m.small
+            if x + bw > w - pad then
+                if x + label + 2 * pad <= w - pad then bw = w - pad - x
+                elseif x > pad then x, offset = pad, offset + m.button + 6 end
+            end
+        end
+        buttons[i] = { x = x, offset = offset, width = bw }
+        x = x + bw + 6
+    end
+    local foot = self.buttonCount > 0 and offset + m.button + pad * 2 or pad
     local legend = self.map.keyUI and self.map.keyUI:isVisible() and self.map.keyUI:getBottom() + 10 or 60
     local room = self.map.height - legend - 10
     local h = math.min(head + self.list.contentHeight + foot, math.max(math.min(room, self.map.height * 0.55), head + foot + m.row * 2))
@@ -900,12 +938,8 @@ function Dock:layout()
     Kit.place(self.list, 1, head, w - 2, h - head - foot)
     self.list:clamp()
     Kit.place(self.closeButton, w - 26, 6, 20, 20)
-    local x = pad
-    for i = 1, self.buttonCount do
-        local b = self.buttons[i]
-        local bw = math.max(Theme.width(b.title, m.small) + 24, 84)
-        Kit.place(b, x, h - pad - m.button, bw, m.button)
-        x = x + bw + 6
+    for i, pos in ipairs(buttons) do
+        Kit.place(self.buttons[i], pos.x, h - foot + pad + pos.offset, pos.width, m.button)
     end
     self.head = head
 end
@@ -951,11 +985,19 @@ function Dock:prerender()
         self:drawTextureScaledAspect(Theme.icon(view.icon), x, top + 2, 26, 26, 1, accent.r, accent.g, accent.b)
         x = x + 34
     end
-    local title = view.title
-    -- The maneuver line of the Navigate view gives way in the street's name, not the distance.
-    if view.fitTitle and Theme.width(title, m.medium) > self.width - x - 34 then title = view.fitTitle(self.width - x - 34, m.medium) end
-    self:drawText(Theme.fit(title, self.width - x - 34, m.medium), x, top - 2, colors.text.r, colors.text.g, colors.text.b, 1, m.medium)
-    if view.sub then self:drawText(Theme.fit(view.sub, self.width - x - 10, m.small), x, top + m.mediumH, colors.dim.r, colors.dim.g, colors.dim.b, 1, m.small) end
+    if self.routeTitle then
+        for _, line in ipairs(self.routeTitle) do
+            self:drawText(line, x, top - 2, colors.text.r, colors.text.g, colors.text.b, 1, m.medium)
+            top = top + m.mediumH
+        end
+        for _, line in ipairs(self.routeDetail) do
+            self:drawText(line, x, top, colors.dim.r, colors.dim.g, colors.dim.b, 1, m.small)
+            top = top + m.smallH
+        end
+    else
+        self:drawText(Theme.fit(view.title, self.width - x - 34, m.medium), x, top - 2, colors.text.r, colors.text.g, colors.text.b, 1, m.medium)
+        if view.sub then self:drawText(Theme.fit(view.sub, self.width - x - 10, m.small), x, top + m.mediumH, colors.dim.r, colors.dim.g, colors.dim.b, 1, m.small) end
+    end
     self:drawRect(1, self.head - 2, self.width - 2, 1, 0.25, 1, 1, 1)
 end
 

@@ -1771,6 +1771,7 @@ print("PASS an explicit MP plan fetches real stock revealed by a permitted adjac
 do
     local W=loadTest and loadTest("autopilot/craft_world.lua") or assert(loadfile("tests/autopilot/craft_world.lua"))()
     local Kit=require "SecondNature/Autopilot/CraftKit"
+    local Work=require "SecondNature/Core/Runtime/Work"
     local transfer=ISInventoryTransferUtil.newInventoryTransferAction
     local lists,radius,buildings=ArrayList,Options.searchRadius,Options.searchBuildings
     local loot,search,serverOptions=SafeHouse.isSafehouseAllowLoot,Options.searchNearby,getServerOptions
@@ -1830,6 +1831,8 @@ do
         Danger.quietFor(Body.of(p),T.now); quiet(p,200)
         local chose,entered,arrived,home
         for i=1,90 do
+            Work.endFrame()
+            Work.tick(10,4)
             T.tick(p)
             local trip=state.excursion
             if not chose and trip and trip.target.container==crate then

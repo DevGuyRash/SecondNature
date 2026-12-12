@@ -311,7 +311,7 @@ Theme.defaults = {
 function Theme.t(id, ...)
     local key = "UI_SecondNature_" .. tostring(id)
     local text
-    if getTextOrNull and getTextOrNull(key) == nil then text = nil elseif getText then text = getText(key, ...) end
+    if getTextOrNull and getTextOrNull(key, ...) == nil then text = nil elseif getText then text = getText(key, ...) end
     if text == nil or text == key then
         text = Theme.defaults[id]
         if text then

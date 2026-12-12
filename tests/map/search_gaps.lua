@@ -90,7 +90,7 @@ do
     end)
     test("a pattern is charged for its work: a step with a slow one costs about what a step without one does", function()
         if not T.isPlain then T.skip("plain Lua only: counts instructions with debug.sethook") end
-        local Regex = require "SecondNature/Map/Regex"
+        local Regex = require "SecondNature/Core/Lang/Regex"
         index()
         local list = {}
         for i = 1, 60 do
@@ -136,7 +136,7 @@ do
         town2()
     end)
     test("a pattern's work is what its tests took, added up in Regex.work", function()
-        local Regex = require "SecondNature/Map/Regex"
+        local Regex = require "SecondNature/Core/Lang/Regex"
         local before = Regex.work
         local r = Regex.compile("zz")
         local _, a = r:matches("abc")

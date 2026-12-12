@@ -9,6 +9,7 @@ local Registry = require "SecondNature/Autopilot/Registry"
 local Tiers = require "SecondNature/Autopilot/TierTargets"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Look = require "SecondNature/Autopilot/Look"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local log = require("SecondNature/Core/Runtime/Log").module("autopilot")
 local Books = require "SecondNature/Autopilot/Books"
 
@@ -203,6 +204,11 @@ local function choresLast(list)
     return first
 end
 
+-- Whether an entry shows in the list right now: its own offer, where it has one.
+local function offered(entry, status)
+    return not entry.offer or entry.offer(status)
+end
+
 function Jobs.list(player, status)
     local list = {}
     local gates = Controller.gates(player)
@@ -213,7 +219,8 @@ function Jobs.list(player, status)
         for _, row in ipairs(rows) do
             if row.entry.needs == "lifestyle" then
                 if wellness == nil then wellness = row.reason end
-            elseif row.ok then addEntry(list, player, status, row)
+            elseif row.ok then
+                if offered(row.entry, status) then addEntry(list, player, status, row) end
             -- Cooking's own refusal (its setting, level 10) is not the missing-Lifestyle sentence.
             elseif not missing and row.entry.id ~= "cooking" then missing = row.reason end
         end
@@ -222,7 +229,7 @@ function Jobs.list(player, status)
     end
     for _, row in ipairs(rows) do
         local entry = row.entry
-        if entry.kind ~= "job" and (not entry.offer or entry.offer(status)) then addEntry(list, player, status, row, gates[entry.id]) end
+        if entry.kind ~= "job" and offered(entry, status) then addEntry(list, player, status, row, gates[entry.id]) end
     end
     local tiers, reachable = {}, {}
     for _, entry in ipairs(Registry.tierModes()) do
@@ -286,10 +293,82 @@ function Jobs.tierEntries(tiers)
     return out
 end
 
--- Every job not running, as UI/Menu entries for a "Switch to" menu: each with its icon and what it does as its tooltip;
--- one that cannot start now is greyed with why (`disabled`). opts.chores = "submenu" puts the chores in one entry of
--- their own; opts.empty names the line shown when nothing else is listed; opts.unavailable is a line of why some are
--- missing (Jobs.list's second answer).
+-- What a chore's `exposure` (where it leaves the survivor) is called when it gets a submenu of its own inside Chores:
+-- the chores that stay put are the Chores list itself.
+Jobs.exposures = {outdoor = "Outdoors", moving = "On the move"}
+
+-- The game's skill category all of a registry entry's skills belong to (their perk parent): {id, label}, else nil
+-- (a plan of mixed skills, a job with none, or perks the game does not list). Names are the game's, so they are translated.
+local function category(entry)
+    local shared
+    for _, name in ipairs(entry.skills or {}) do
+        local perk = Perks and Perks[name]
+        if not perk then return nil end
+        local info = Safe.read(function() return PerkFactory.getPerk(perk) end, nil) or perk
+        local parent = Safe.read(function() return info:getParent() end, nil)
+        local id = parent ~= nil and parent ~= Perks.None and Safe.read(function() return parent:getId() end, nil)
+        if not id or shared and shared.id ~= tostring(id) then return nil end
+        shared = shared or {id = tostring(id), label = Safe.read(function() return parent:getName() end, nil) or Look.skillName(tostring(id))}
+    end
+    return shared
+end
+
+-- The groups a job sits under, outermost first, from what its registry entry declares: a chore under Chores (and under
+-- its exposure, when it leaves the survivor), a skill under its game category. None for the rest, which stay on top.
+local function groupsOf(job)
+    local entry = Registry.get(job.id)
+    if not entry then return {} end
+    if entry.kind == "chore" then
+        return {{id = "chores", label = "Chores", icon = Look.menuIcon("chores"), keep = true},
+            Jobs.exposures[entry.exposure] and {id = "chores." .. entry.exposure, label = Jobs.exposures[entry.exposure]} or nil}
+    end
+    local found = category(entry)
+    return found and {{id = "category." .. found.id, label = found.label}} or {}
+end
+
+-- Leaves in order, each with its groups, as nested UI/Menu entries. In every list the jobs that sit in no group come first,
+-- then the groups in the order of their first job. A group wears that job's icon unless it names one; a group left with one
+-- entry is that entry (Chores stays a submenu: `keep`).
+local function nest(leaves)
+    local root = {items = {}, byId = {}}
+    for _, leaf in ipairs(leaves) do
+        local node = root
+        for _, group in ipairs(leaf.groups) do
+            local child = node.byId[group.id]
+            if not child then
+                child = {group = group, items = {}, byId = {}}
+                node.byId[group.id], node.items[#node.items + 1] = child, child
+            end
+            node = child
+        end
+        node.items[#node.items + 1] = {entry = leaf.entry}
+    end
+    local function entries(node)
+        local out = {}
+        for _, item in ipairs(node.items) do
+            if not item.group then out[#out + 1] = item.entry end
+        end
+        for _, item in ipairs(node.items) do
+            if item.group then
+                local inside = entries(item)
+                if #inside == 1 and not item.group.keep then out[#out + 1] = inside[1]
+                else
+                    out[#out + 1] = {id = item.group.id, label = item.group.label, icon = item.group.icon or inside[1].icon,
+                        children = function() return inside end}
+                end
+            end
+        end
+        return out
+    end
+    return entries(root)
+end
+
+-- Every job not running, as UI/Menu entries: each with its icon and what it does as its tooltip; one that cannot start now
+-- is greyed with why (`disabled`). By default the list is flat in registry order, and opts.chores = "submenu" puts the
+-- chores in one entry of their own at the end (the idle right-click menu). opts.grouped is the switching controls' list (the
+-- running "Switch to" and the window's Switch): the jobs (Autopilot, a moodle tier) first, then the skills in the groups their
+-- registry entries declare (see groupsOf), then Chores. opts.empty names the line shown when nothing else is listed;
+-- opts.unavailable is a line of why some are missing (Jobs.list's second answer).
 function Jobs.entries(player, status, opts)
     opts = opts or {}
     local jobs, unavailable = Jobs.list(player, status)
@@ -305,13 +384,23 @@ function Jobs.entries(player, status, opts)
                 Jobs.launch(ctx.player, job.mode)
             end}
     end
+    local first, rest = {}, {}
     for _, job in ipairs(jobs) do
         if not job.running then
-            if job.chore and opts.chores == "submenu" then chores[#chores + 1] = entry(job)
+            if opts.grouped then
+                local declared = Registry.get(job.id)
+                local into = (job.id == "tier" or declared and declared.kind == "job") and first or rest
+                into[#into + 1] = {entry = entry(job), groups = groupsOf(job)}
+            elseif job.chore and opts.chores == "submenu" then chores[#chores + 1] = entry(job)
             else out[#out + 1] = entry(job) end
         end
     end
-    if #chores > 0 then out[#out + 1] = {id = "chores", label = "Chores", icon = Look.menuIcon("chores"), children = function() return chores end} end
+    if opts.grouped then
+        for _, leaf in ipairs(rest) do first[#first + 1] = leaf end
+        out = nest(first)
+    elseif #chores > 0 then
+        out[#out + 1] = {id = "chores", label = "Chores", icon = Look.menuIcon("chores"), children = function() return chores end}
+    end
     if unavailable and opts.unavailable ~= false then out[#out + 1] = {id = "unavailable", label = unavailable, icon = "info", disabled = true} end
     if #out == 0 and opts.empty then out[#out + 1] = {id = "empty", label = opts.empty, icon = "info", disabled = true} end
     return out

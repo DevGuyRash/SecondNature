@@ -171,6 +171,11 @@ assert(not queued:isValid(), "Moving an item within the native floor pseudo-cont
 bottle.container=p.inventory;p.inventory.items[#p.inventory.items+1]=bottle
 action=S.returnAction(p,ground)
 assert(action and action.dest==adjacent and action:isValid())
+-- A reload keeps the spot but has no floor pseudo-container from a loot pane.
+ground.origin=nil
+assert(not S.painLoanAllowed(p,ground,false))
+action=S.returnAction(p,ground)
+assert(action and action.dest==adjacent and action:isValid(), "return to the saved floor spot")
 online=true;adjacent.noLoot=true
 assert(not action:isValid() and not S.returnAction(p,ground))
 print("PASS ground-item pickup and return use the original permitted square")

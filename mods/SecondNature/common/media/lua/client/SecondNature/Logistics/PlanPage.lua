@@ -1,12 +1,17 @@
 -- Plan a job: what, from where, to where, with a live look at what would move.
 local Kit = require "SecondNature/Core/UI/Kit"
 local Sort = require "SecondNature/Core/Lang/Sort"
+local Tables = require "SecondNature/Core/Lang/Tables"
 local Menu = require "SecondNature/Core/UI/Menu"
 local Theme = require "SecondNature/Core/UI/Theme"
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Log = require "SecondNature/Core/Runtime/Log"
+local Num = require "SecondNature/Core/Lang/Num"
+local Safe = require "SecondNature/Core/Lang/Safe"
+local Vehicles = require "SecondNature/Core/World/Vehicles"
 local App = require "SecondNature/Logistics/App"
 local Describe = require "SecondNature/Logistics/Describe"
+local LootSearch = require "SecondNature/Logistics/LootSearch"
 local Setups = require "SecondNature/Logistics/Setups"
 local Places = require "SecondNature/Core/World/Places"
 local Around = require "SecondNature/Logistics/Around"
@@ -24,7 +29,8 @@ local function icon(name) return MenuRoot.icon(name) end
 -- Whether the player is on a controller: the area picker needs a mouse, and the page's cards need rows to be reached.
 local function onPad(index) return index ~= nil and Body.onPad(getSpecificPlayer(index), index) end
 
-local slow = { floor = true, building = true, area = true }
+-- Wide places: the preview waits for "Look now" instead of running on every change.
+local slow = { floor = true, building = true, area = true, radius = true, outside = true }
 
 local function blank()
     return { scope = "inventory", includeInventory = false, includeBags = true, filter = { ids = {}, types = {}, all = false },
@@ -106,9 +112,11 @@ function Page.opened(page, context)
     Page.changed(page)
 end
 
+local function searching(filter) return type(filter.query) == "string" and filter.query ~= "" end
+
 local function chosen(request)
     local f = request.filter
-    return f.all or #f.ids > 0 or #f.types > 0
+    return f.all or #f.ids > 0 or #f.types > 0 or searching(f)
 end
 
 -- Cards ------------------------------------------------------------------
@@ -116,8 +124,10 @@ end
 function Page.paint(page)
     local request, filter = page.request, page.request.filter
     local count = #filter.ids + #filter.types
-    local whatTitle = filter.all and "Everything" or (count == 0 and "Choose..." or Describe.what(filter, App.category))
-    local whatDetail = filter.all and "Protected items always stay" or (count == 0 and "Categories or items" or PlanList.plural(count, "selection"))
+    local whatTitle = filter.all and "Everything" or (searching(filter) and "Search")
+        or (count == 0 and "Choose..." or Describe.what(filter, App.category))
+    local whatDetail = filter.all and "Protected items always stay" or (searching(filter) and Describe.query(filter.query, 40))
+        or (count == 0 and "Categories, items or a search" or PlanList.plural(count, "selection"))
     page.what:set(whatTitle, whatDetail, not chosen(request) and "accent" or "text")
     local matching = request.destination.kind == "matching"
     local from = matching and "What I carry" or Describe.from(request)
@@ -126,21 +136,27 @@ function Page.paint(page)
     if request.scope == "area" then
         local a = request.area
         detail = a and (a.x2 - a.x1 + 1) .. " x " .. (a.y2 - a.y1 + 1) .. " tiles, floor " .. a.z or "Not marked yet"
-    elseif request.scope == "labeled" then
-        local names = {}
-        for _, id in ipairs(request.sourceLabels or {}) do names[#names + 1] = App.categoryName(id) end
-        detail = #names > 0 and ("for " .. table.concat(names, ", ")) or "Choose a label"
-    elseif request.scope == "lootPane" then detail = PlanList.plural(#(request.sourceContainers or {}), "container") end
+    elseif request.scope == "labeled" then detail = "Choose a label"
+    elseif request.scope == "lootPane" then detail = PlanList.plural(#(request.sourceContainers or {}), "container")
+    elseif request.scope == "radius" then detail = "Every tile around me, this floor"
+    elseif request.scope == "outside" then detail = "Outdoor tiles only, this floor" end
+    -- Labels narrow whichever source carries them, also when another caller (a saved preset) put them there.
+    local labels = {}
+    for _, id in ipairs(request.sourceLabels or {}) do labels[#labels + 1] = App.categoryName(id) end
+    if #labels > 0 then
+        local only = "only containers labelled " .. table.concat(labels, ", ")
+        detail = request.scope == "labeled" and ("for " .. table.concat(labels, ", ")) or (detail ~= "" and (detail .. ", " .. only) or only)
+    end
     page.from:set(from, detail)
     page.cardText = { what = { whatTitle, whatDetail }, from = { from, detail } }
-    local to = Describe.to(request)
+    local to = Describe.to(request, App.category)
     to = to:sub(1, 1):upper() .. to:sub(2)
     local toDetail = ({ inventory = "Bags first, then main inventory", labels = "Storage that has matching labels", trash = "Deleted for good",
         vehicle = "Trunk first, then seats", matching = "Containers that already hold the same items" })[request.destination.kind] or ""
     if request.destination.kind == "labels" and #(request.destination.labels or {}) > 0 then
         local names = {}
         for _, id in ipairs(request.destination.labels) do names[#names + 1] = App.categoryName(id) end
-        toDetail = "Only storage for " .. table.concat(names, ", ")
+        toDetail = "Only containers labelled " .. table.concat(names, ", ")
     end
     page.to:set(to, toDetail, request.destination.kind == "trash" and "bad" or "text")
     page.cardText.to = { to, toDetail }
@@ -220,7 +236,18 @@ end
 function Page.ready(page)
     local request = copy(page.request)
     if not chosen(request) then return nil, "Choose what to move." end
+    if searching(request.filter) then
+        -- Text from a saved preset is checked again here, as typed text is when it is applied.
+        local matcher, why = LootSearch.compile(request.filter.query)
+        if not matcher then return nil, tostring(why or "That search cannot be used.") end
+    end
     if request.scope == "area" and not request.area then return nil, "Mark the area first." end
+    if request.scope == "radius" or request.scope == "outside" then
+        request.radius = request.radius or LootSearch.radius.default
+        if not Num.integer(request.radius, LootSearch.radius.min, LootSearch.radius.max) then
+            return nil, "Choose a distance from " .. LootSearch.radius.min .. " to " .. LootSearch.radius.max .. " tiles."
+        end
+    end
     if request.scope == "labeled" and #(request.sourceLabels or {}) == 0 then return nil, "Choose which labelled containers to use." end
     if request.scope == "container" and not request.sourceContainer then return nil, "Right-click the container to take from, or choose another source." end
     if request.destination.kind == "container" and not request.destination.ref then return nil, "Choose a destination container." end
@@ -314,11 +341,64 @@ function Page.categoryEntries(categories, isOn, action)
     return entries
 end
 
+-- One question at a time: a new one closes the one still open. Kit.ask closes its dialog before it runs `ok`, so `ok`
+-- returns nothing when it took the answer and the reason when it refused it: the question then opens again with the text as
+-- the player typed it and the reason under the question, so a typo is corrected in place instead of typed afresh.
+local ask
+ask = function(page, opts, problem)
+    if page.prompt and page.prompt.answer then page.prompt:answer(nil, "closed") end
+    local shown = Tables.shallow(opts)
+    shown.player, shown.module = page.win.playerIndex, "logistics"
+    if problem then shown.text = opts.text .. "\n\n" .. problem end
+    shown.ok = function(value)
+        local why = opts.ok(value)
+        if not why then return end
+        page.message:set(why, "bad")
+        if page.win.closed then return end
+        local again = Tables.shallow(opts)
+        again.default = value
+        ask(page, again, why)
+    end
+    page.prompt = Kit.ask(shown)
+end
+
+-- "Search...": words separated by commas, or /pattern/. LootSearch is the judge of the text; nothing changes until it
+-- accepts it, so a cancelled answer leaves the page as it was and a refused one asks again.
+function Page.searchPrompt(page)
+    ask(page, { text = "Search for: words separated by commas, or /pattern/", intent = "plan.search", longest = 200,
+        default = searching(page.request.filter) and page.request.filter.query or "",
+        ok = function(text)
+            local matcher, why = LootSearch.compile(text)
+            if not matcher then return tostring(why or "That search cannot be used.") end
+            page.request.filter = { all = false, ids = {}, types = {}, query = text }
+            page.message:set("")
+            Page.changed(page)
+        end })
+end
+
+-- "Around me": asks how many tiles, then takes the source (scope "radius", or "outside" for outdoor tiles only).
+function Page.radiusPrompt(page, name)
+    local request = page.request
+    local current = request.radius
+    local range = LootSearch.radius
+    ask(page, { text = "How many tiles around you? (" .. range.min .. " to " .. range.max .. ")", intent = "plan.radius", longest = 3,
+        default = tostring(Num.integer(current, range.min, range.max) and current or range.default),
+        ok = function(text)
+            local tiles = text:match("^%d+$") and tonumber(text)
+            if not tiles or not Num.integer(tiles, range.min, range.max) then
+                return "Enter a whole number from " .. range.min .. " to " .. range.max .. "."
+            end
+            Page.setScope(page, name, function(now) now.radius = tiles end)
+            page.message:set("")
+        end })
+end
+
 function Page.whatMenu(page)
     local app = Page.app(page.win)
     local function filter() return page.request.filter end
+    -- Any selection but a search ends the search: a filter is one or the other.
     local function pick(id)
-        filter().all = false
+        filter().all, filter().query = false, nil
         toggle(filter().ids, id)
         Page.changed(page)
     end
@@ -338,7 +418,7 @@ function Page.whatMenu(page)
     end
     Page.dropdown(page, page.what, {
         { id = "all", label = "Everything", icon = icon("all"), checked = function() return filter().all end, run = function()
-            filter().all = not filter().all
+            filter().all, filter().query = not filter().all, nil
             Page.changed(page)
         end },
         { id = "list", label = function() return "My loot list (" .. listCount() .. ")" end, icon = icon("list"), when = function() return listCount() > 0 end, run = function()
@@ -346,6 +426,9 @@ function Page.whatMenu(page)
             page.request.filter = { ids = list.ids, types = list.types, all = false }
             Page.changed(page)
         end },
+        { id = "search", label = "Search...", icon = icon("show"), checked = function() return searching(filter()) end,
+            tooltip = "Words separated by commas match an item's name, type, category or tag. Put a /pattern/ between slashes to match with a regular expression.",
+            run = function() Page.searchPrompt(page) end },
         { id = "custom", label = "My categories", icon = icon("label"), when = function() return #(split()) > 0 end, children = function()
             return Page.categoryEntries((split()), on, pick)
         end },
@@ -383,10 +466,10 @@ local function carriedContainers(playerIndex)
     return result
 end
 
-local function numbered(containers)
+local function numbered(containers, namer)
     local names, counts, seen = {}, {}, {}
     for index, container in ipairs(containers) do
-        local name = Describe.container(container)
+        local name = (namer or Describe.container)(container)
         name = name:sub(1, 1):upper() .. name:sub(2)
         names[index] = name
         counts[name] = (counts[name] or 0) + 1
@@ -408,17 +491,33 @@ function Page.usedLabels(app)
     return used
 end
 
+-- The one way a request changes its source, whoever asks (the From menu, the area picker, the labels, "what I carry" for a
+-- destination that needs it). Moving to another source drops what belonged to the old one: its container, the loot pane's
+-- containers, its labels and its distance (labels another caller set on a source that stays are kept). The
+-- matching-containers destination only works from what I carry, so it gives way; a distance belongs to the two scopes that
+-- use one. `extra(request)` sets what the new source needs.
+function Page.moveScope(request, name, extra)
+    if request.scope ~= name then
+        request.sourceContainer, request.sourceContainers, request.sourceLabels, request.radius = nil, nil, {}, nil
+    end
+    request.scope = name
+    if request.destination.kind == "matching" and name ~= "inventory" then request.destination = { kind = "inventory", labels = {} } end
+    if name ~= "radius" and name ~= "outside" then request.radius = nil end
+    if extra then extra(request) end
+end
+
+-- Takes `name` as the source.
+function Page.setScope(page, name, extra)
+    Page.moveScope(page.request, name, extra)
+    Page.changed(page)
+end
+
 function Page.fromMenu(page)
     local request, app = page.request, Page.app(page.win)
     if not app then return end
     local player = app.player
     local function scope(name, extra)
-        return function()
-            request.scope = name
-            if request.destination.kind == "matching" and name ~= "inventory" then request.destination = { kind = "inventory", labels = {} } end
-            if extra then extra() end
-            Page.changed(page)
-        end
+        return function() Page.setScope(page, name, extra) end
     end
     local function scoped(name) return function() return request.scope == name end end
     local entries = {
@@ -437,6 +536,12 @@ function Page.fromMenu(page)
             return list
         end },
         { id = "reach", label = "Within reach", icon = icon("reach"), checked = scoped("reach"), run = scope("reach") },
+        { id = "radius", label = "Around me...", icon = icon("around"), checked = scoped("radius"),
+            tooltip = "Every tile within a distance of you on this floor, indoors and out. You choose " .. LootSearch.radius.min .. " to " .. LootSearch.radius.max .. " tiles.",
+            run = function() Page.radiusPrompt(page, "radius") end },
+        { id = "outside", label = "Outdoors around me...", icon = icon("move"), checked = scoped("outside"),
+            tooltip = "Like Around me, but only the tiles that are outdoors. You choose " .. LootSearch.radius.min .. " to " .. LootSearch.radius.max .. " tiles.",
+            run = function() Page.radiusPrompt(page, "outside") end },
     }
     local around = Places.around(player)
     for _, row in ipairs(around and Around.rows(around) or {}) do
@@ -446,9 +551,8 @@ function Page.fromMenu(page)
         page.win:setVisible(false)
         local picker, err = AreaPicker.start(page.win.playerIndex, function(area)
             if page.win.closed then return end
-            if area then request.scope, request.area = "area", area end
             page.win:setVisible(true); page.win:bringToTop()
-            Page.changed(page)
+            if area then Page.setScope(page, "area", function(now) now.area = area end) else Page.changed(page) end
         end)
         if not picker then page.win:setVisible(true); page.message:set(err, "bad") end
     end }
@@ -457,9 +561,10 @@ function Page.fromMenu(page)
     entries[#entries + 1] = { id = "labelled", label = "Containers labelled", icon = icon("tag"), when = function() return #Page.usedLabels(app) > 0 end, children = function()
         return Page.categoryEntries(Page.usedLabels(app), function(id) return request.scope == "labeled" and indexOf(request.sourceLabels, id) ~= nil end,
             function(id)
-                if request.scope ~= "labeled" then request.scope, request.sourceLabels = "labeled", {} end
-                toggle(request.sourceLabels, id)
-                Page.changed(page)
+                Page.setScope(page, "labeled", function(now)
+                    now.sourceLabels = now.sourceLabels or {}
+                    toggle(now.sourceLabels, id)
+                end)
             end)
     end }
     Page.dropdown(page, page.from, entries)
@@ -473,7 +578,41 @@ function Page.toMenu(page)
         return function() value.labels = value.labels or {}; request.destination = value; Page.changed(page) end
     end
     local function kind(name) return function() return destination().kind == name end end
-    local function carriedOnly() request.scope, request.includeBags, request.includeInventory = "inventory", true, false end
+    local function carriedOnly()
+        Page.moveScope(request, "inventory", function(now) now.includeBags, now.includeInventory = true, false end)
+    end
+    -- The open containers a destination can be (not the ground, not where the items come from).
+    local function hereChoices()
+        local list = {}
+        for _, container in ipairs(openContainers(page.win.playerIndex)) do
+            if container:getType() ~= "floor" and container ~= request.sourceContainer then list[#list + 1] = container end
+        end
+        return list
+    end
+    -- The trunks of the loaded vehicles the player can use now, found without anything being open: only trunks (never a
+    -- seat or the glove box), each checked as any destination container is.
+    local trunkList
+    local function trunks()
+        if trunkList then return trunkList end
+        trunkList = {}
+        for _, vehicle in ipairs(app:knownVehicles()) do
+            for _, storage in ipairs(Vehicles.storage(vehicle)) do
+                local container = storage.container
+                if Safe.call(storage.part, "isVehicleTrunk") == true and container ~= request.sourceContainer and app.world:canAccess(container) then
+                    trunkList[#trunkList + 1] = container
+                end
+            end
+        end
+        return trunkList
+    end
+    local function containerEntries(containers, names, prefix)
+        local list = {}
+        for index, container in ipairs(containers) do
+            list[#list + 1] = { id = prefix .. index, label = names[index], run = to({ kind = "container", ref = container }),
+                checked = function() return destination().kind == "container" and destination().ref == container end }
+        end
+        return list
+    end
     local entries = {
         { id = "bags", label = "My bags", icon = icon("putMenu"), when = function() return request.scope ~= "inventory" end, checked = kind("inventory"),
             run = function() request.includeInventory = false; to({ kind = "inventory" })() end },
@@ -486,17 +625,23 @@ function Page.toMenu(page)
             end
             return list
         end },
-        { id = "here", label = "A container here", icon = icon("inside"), children = function()
-            local here, list = openContainers(page.win.playerIndex), {}
-            local names = numbered(here)
-            for index, container in ipairs(here) do
-                if container:getType() ~= "floor" and container ~= request.sourceContainer then
-                    list[#list + 1] = { id = "here" .. index, label = names[index], run = to({ kind = "container", ref = container }),
-                        checked = function() return destination().kind == "container" and destination().ref == container end }
-                end
-            end
-            return list
-        end },
+        { id = "here", label = "A container here", icon = icon("inside"),
+            disabled = function()
+                if #hereChoices() == 0 then return "Nothing is open. Open a container in the loot panel and it is listed here. A vehicle's trunk can be picked under A specific trunk." end
+            end,
+            children = function()
+                local here = hereChoices()
+                return containerEntries(here, numbered(here), "here")
+            end },
+        { id = "trunk", label = "A specific trunk", icon = icon("move"),
+            tooltip = "One vehicle's trunk, found without opening it. Nothing goes to its seats or glove box.",
+            disabled = function()
+                if #trunks() == 0 then return "No loaded vehicle's trunk can be used from here. Go close to the vehicle, or open its trunk in the loot panel and pick it under A container here." end
+            end,
+            children = function()
+                local here = trunks()
+                return containerEntries(here, numbered(here, Describe.storage), "trunk")
+            end },
         { id = "belongs", label = "Where it belongs", icon = icon("belongs"), tooltip = "Storage whose labels match each item.", when = function() return app:labelCount() > 0 end,
             checked = function() return destination().kind == "labels" and #(destination().labels or {}) == 0 end, run = to({ kind = "labels" }) },
         { id = "only", label = "Only storage for", icon = icon("label"), when = function() return app:labelCount() > 0 end, children = function()
@@ -551,11 +696,12 @@ function Page.presetMenu(page)
         end }
     end
     entries[#entries + 1] = { id = "save", label = "Save as a preset...", icon = icon("newCategory"), run = function()
-        if page.prompt and page.prompt.answer then page.prompt:answer(nil, "closed") end
-        page.prompt = Kit.ask({ text = "Name this preset", default = "", player = page.win.playerIndex, intent = "plan.preset", module = "logistics",
+        ask(page, { text = "Name this preset", default = "", intent = "plan.preset",
             ok = function(name)
                 local id, err = app:saveSetup(name, page.request)
-                if id then page.presetId = id; page.message:set("Saved. It also appears when you right-click, where it fits.", "good") else page.message:set(err, "bad") end
+                if not id then return tostring(err or "That name cannot be used.") end
+                page.presetId = id
+                page.message:set("Saved. It also appears when you right-click, where it fits.", "good")
             end })
     end }
     if current then

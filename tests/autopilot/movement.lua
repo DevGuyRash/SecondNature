@@ -440,4 +440,90 @@ test("a run that never earns XP is set aside once a thousand-to-one run of misse
     stopAll(p)
 end)
 
+test("following a visible player matches gait, recovers, and cedes control to input or danger", function()
+    local Follow = require "SecondNature/Autopilot/Follow"
+    local Body = require "SecondNature/Core/Body/Body"
+    local Control = require "SecondNature/Core/Body/Control"
+    local Threat = require "SecondNature/Core/Safety/Threat"
+    buildWorld(function() return true end)
+    local p = survivor()
+    local leader = survivor({x = 5.5})
+    function getSpecificPlayer(i) if i == 0 then return p end end
+    function getNumActivePlayers() return 1 end
+    function isClient() return true end
+    local connected = true
+    function getOnlinePlayers()
+        return {size = function() return connected and 1 or 0 end, get = function() return leader end}
+    end
+    function p:getPlayerNum() return 0 end
+    function p:getX() return self.x end
+    function p:getY() return self.y end
+    function p:setForceSprint(on) self.sprinting = on end
+    function p:isSneaking() return false end
+    function p:checkCanSeeClient(other) return other == leader end
+    function leader:isLocalPlayer() return false end
+    function leader:isInvisible() return self.hidden end
+    function leader:isGhostMode() return false end
+    function leader:getDisplayName() return "Sam" end
+    function leader:getX() return self.x end
+    function leader:getY() return self.y end
+    function leader:isRunning() return self.run end
+    function leader:isSprinting() return self.sprint end
+    for x = 0, 20 do squareOf(x, 0).isCanSee = function() return true end end
+    local danger = 0
+    function Threat.level() return danger end
+    local body = Body.of(p)
+    leader.hidden = true
+    assert(#Follow.targets(p) == 0 and not Follow.start(p, leader))
+    leader.hidden = false
+    assert(Follow.start(p, leader))
+    Follow.update(p)
+    assert(Follow.active(p) == "Sam" and p.autoWalk and not p.forceRun and not p.sprinting)
+    leader.run = true
+    Follow.update(p)
+    assert(p.forceRun)
+    leader.run, leader.sprint = false, true
+    Follow.update(p)
+    assert(not p.forceRun and p.sprinting)
+    p.values.ENDURANCE = 0.4
+    Follow.update(p)
+    assert(p.autoWalk and not p.sprinting and not p.forceRun)
+    leader.x, leader.sprint = 10.5, false
+    p.values.ENDURANCE = 0.55
+    Follow.update(p)
+    assert(not p.forceRun)
+    p.values.ENDURANCE = 0.8
+    Follow.update(p)
+    assert(p.forceRun)
+    leader.x = 3.5
+    Follow.update(p)
+    assert(not p.autoWalk and not p.forceRun and Follow.active(p))
+    leader.x, p.aimInput = 8.5, true
+    Follow.update(p)
+    assert(not Follow.active(p) and not Control.owner(body))
+    p.aimInput = false
+    assert(Control.claim(body, "autopilot", "care", "finished"))
+    assert(Follow.start(p, leader))
+    p.cancelInput = true
+    Follow.update(p)
+    assert(not Follow.active(p) and not Control.owner(body))
+    p.cancelInput = false
+    assert(Follow.start(p, leader))
+    Follow.update(p)
+    danger = 2
+    Follow.update(p)
+    assert(not p.autoWalk and not Control.owner(body))
+    danger = 0
+    assert(Follow.start(p, leader))
+    Follow.update(p)
+    assert(Control.claim(body, "defense", "defense", "danger"))
+    Follow.update(p)
+    assert(not Follow.active(p) and Control.owner(body).module == "defense")
+    Control.release(body, "defense")
+    assert(Follow.start(p, leader))
+    world.fire = {["3,0"] = true}
+    Follow.update(p)
+    assert(not Follow.active(p) and not p.autoWalk)
+end)
+
 print("MOVEMENT PASS " .. passes .. " cases")

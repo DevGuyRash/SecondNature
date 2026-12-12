@@ -518,6 +518,21 @@ local function choice(window, rows, id, icon)
         tipRich=entry.help or text[2], run=function() window:openChoiceMenu(id) end}
 end
 
+-- The slider of Options > Mods (a whole percent from 25 to 100) as a row: its value in force, and a menu of steps that sets the
+-- same value through the window's one writer. A value the slider holds between the steps is listed and ticked as it is.
+local function chance(window, rows, id, icon)
+    local text, now = Options.windowText[id], Options.minChance()
+    rows[#rows + 1] = {kind="setting", label=text[1], value=now .. "%", chevron=true, icon=icon, tipRich=text[2],
+        run=function()
+            local entries, current = {}, Options.minChance()
+            for _, percent in ipairs(Options.chanceMenu()) do
+                entries[#entries + 1] = {id=id .. "." .. percent, label=percent == 100 and "100%: never fails" or percent .. "%",
+                    checked=percent == current, run=function() window:setOption(id, percent) end}
+            end
+            window:choose(entries)
+        end}
+end
+
 -- Tones (good, warn, bad, muted) are colours of the same name.
 local tones = colors
 
@@ -642,7 +657,7 @@ function Views.settings(window)
     choice(window, rows, "stationFuel", Theme.game("Item_Charcoal"))
     toggle(window, rows, "craftKeepsakes", Theme.game("Item_Tongs"))
     -- Mechanics: the lowest chance, broken parts left on, and the repair only while they are.
-    choice(window, rows, "mechanicsMinChance", Theme.game("Item_Wrench"))
+    chance(window, rows, "mechanicsMinChancePercent", Theme.game("Item_Wrench"))
     toggle(window, rows, "mechanicsKeepBroken", Theme.game("Item_EngineDoor"))
     if Options.keepBroken() then toggle(window, rows, "mechanicsRepairFirst", Theme.game("Item_BlowTorch")) end
     for _, group in ipairs(Options.minimumGroups()) do

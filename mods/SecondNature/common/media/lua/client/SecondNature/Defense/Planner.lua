@@ -22,6 +22,7 @@ local Model = require "SecondNature/Core/Safety/Model"
 local Rules = require "SecondNature/Core/Safety/Rules"
 local Route = require "SecondNature/Defense/Route"
 local Combat = require "SecondNature/Defense/Combat"
+local Brain = require "SecondNature/Defense/Brain"
 local Assess = require "SecondNature/Core/Safety/Assess"
 local Rollout = require "SecondNature/Defense/Rollout"
 local Sort = require "SecondNature/Core/Lang/Sort"
@@ -599,6 +600,104 @@ local function leavesSafe(out, onward, interval)
     return out.slack >= interval and out.caught > Rollout.HORIZON
 end
 
+-- A play puts itself down between its steps too (`ctx.pause`): one play over the horizon is a stage of its own, and the
+-- budget is a frame's, not a play's. (A function of its own: the game's compiler counts every local a function declares,
+-- two hundred at most in debug mode, and `decide` is at the limit.)
+local function playing(ctx, cast, opt)
+    if ctx.pause and opt.pause == nil then opt.pause = ctx.pause end
+    return Rollout.play(cast, opt)
+end
+
+-- Escape options are already ranked with the other ways out. Keep that order and only ask close
+-- combat about the leading routes. A rejected route must not certify a fight either.
+local function exitsFor(ctx, leaving, pause)
+    local exits = {}
+    local soonest, asked = nil, 0
+    for _, o in ipairs(leaving) do
+        if o.kind == "go" and o.safe then
+            if ctx.leaves and #exits == 0 then
+                if asked < 2 * Planner.REFINE then
+                    local ok, at = ctx.leaves(o.c, o.play.speed)
+                    pause()
+                    asked = asked + 1
+                    if not ok then
+                        o.safe, o.at = false, at or 0
+                        soonest = math.min(soonest or huge, o.at)
+                    end
+                else
+                    o.safe, o.at = false, soonest or 0
+                end
+            end
+            if o.safe then exits[#exits + 1] = o end
+        end
+    end
+    return exits
+end
+
+-- Backing and leaving use the same path and gait when the survivor can outrun the pursuit.
+-- Against faster pursuers the survivor gets no credit for movement or blows before leaving.
+-- That later escape can require a sprint even when the current backing step is a jog.
+local function fightExits(ctx, doom, interval, jogSpeed, exits, breathe, pause)
+    local committed = interval + doom.swing + (Rules.doom.latency or 0) + (Rules.doom.jitter or 0)
+    local outrun = true
+    for i = 1, doom.n do
+        if doom.zv[i] > jogSpeed then outrun = false; break end
+    end
+
+    local function holds(play, o)
+        local test = { path = o.play.path, gait = o.gait, speed = o.play.speed, then_ = o.play.then_,
+            sprintLeast = ctx.sprintLeast or 0, blast = play.blast }
+        if outrun then
+            test.fight, test.meet, test.kite, test.leave, test.hold = true, play.meet, play.kite, committed, play.hold
+        else
+            test.delay = math.max(committed, play.hold or 0)
+        end
+        local out = playing(ctx, doom, test)
+        breathe()
+        return leavesSafe(out, o.c.onward, interval)
+    end
+
+    local function firstExit(play)
+        for k = 1, math.min(Planner.REFINE, #exits) do
+            if holds(play, exits[k]) then return exits[k] end
+        end
+        return nil
+    end
+
+    return function(play, back)
+        if not back then return firstExit(play) end
+        if not outrun then
+            if exits[1] and holds(play, exits[1]) then return exits[1] end
+            return nil
+        end
+        if not back.safe then return nil end
+        if ctx.leaves and back ~= exits[1] then
+            local ok = ctx.leaves(back.c, back.play.speed)
+            pause()
+            if not ok then return nil end
+        end
+        if holds(play, back) then return back end
+        return nil
+    end
+end
+
+-- Only a fight that could win the decision needs the fine forecast. At contact all fight
+-- variants hand control to the same move, so a predicted bite rules out all of them together.
+local function checkFight(v, options, pause)
+    local best = options[1]
+    if not best or not best.safe or best.kind ~= "fight" then return end
+    local action, _, _, out = Brain.fightMove(v)
+    if not out then return end
+    pause()
+    if action then return end
+    for _, o in ipairs(options) do
+        if o.kind == "fight" and o.safe then
+            o.safe, o.at, o.exit = false, out.firstBite or 0, nil
+        end
+    end
+    table.sort(options, Planner.better)
+end
+
 -- Decide. ctx: { view (Brain's view of the moment), world, pois, current (the choice under way), avoid (goals the path
 --   finder failed on: { x, y }), extras (what the game offers here, as options: { name, x, y, z, way, act = { seconds, away,
 --   landing }, fall (its chance to end in one), ... }), risks (what crossing fences may cost: Planner.path), interval (s
@@ -608,14 +707,6 @@ end
 --   fight: first (Rollout's: where to be while they come), back (the point it backs off to), meet, kite
 --   go:    x, y, z, way, gait, speed
 --   extra: extra (the one taken), gait, speed }, and with ctx.explain the list of everything played.
--- A play puts itself down between its steps too (`ctx.pause`): one play over the horizon is a stage of its own, and the
--- budget is a frame's, not a play's. (A function of its own: the game's compiler counts every local a function declares,
--- two hundred at most in debug mode, and `decide` is at the limit.)
-local function playing(ctx, cast, opt)
-    if ctx.pause and opt.pause == nil then opt.pause = ctx.pause end
-    return Rollout.play(cast, opt)
-end
-
 function Planner.decide(ctx)
     if ctx.spot then
         local choice = hide(ctx)
@@ -839,8 +930,7 @@ function Planner.decide(ctx)
                 breathe()
                 local holds
                 if e.kind == "go" then
-                    holds = out.bites == 0 and (e.c.onward == false and out.time + out.slack >= Rollout.HORIZON
-                        or e.c.onward ~= false and out.slack >= interval and out.caught > Rollout.HORIZON)
+                    holds = leavesSafe(out, e.c.onward, interval)
                 else
                     holds = out.bites == 0 and out.slack >= interval and not e.extra.deadly
                 end
@@ -854,28 +944,7 @@ function Planner.decide(ctx)
     -- set off along unbitten is no way out, however the coarse play has it (`leaves`: Brain.leaves). In the game the plan
     -- was to run out of a house, safe by 7.5 s, while close combat found every move it had bitten, and shoved until it
     -- was (run p28, indoor-breach). The leading ways are asked in turn until one holds.
-    if ctx.leaves then
-        local goes = {}
-        for _, o in ipairs(options) do
-            if o.kind == "go" and o.safe then goes[#goes + 1] = o end
-        end
-        table.sort(goes, Planner.better)
-        local held, soonest = false, nil
-        for k = 1, math.min(2 * Planner.REFINE, #goes) do
-            local o = goes[k]
-            local ok, at = ctx.leaves(o.c, speeds[o.gait])
-            pause()
-            if ok then held = true; break end
-            o.safe, o.at = false, at or 0
-            soonest = math.min(soonest or huge, o.at)
-        end
-        -- (Where it can set off along none of the leading ways, the worse ones are no better.)
-        if not held then
-            for _, o in ipairs(goes) do
-                if o.safe then o.safe, o.at = false, soonest or 0 end
-            end
-        end
-    end
+    local exits = exitsFor(ctx, leaving, pause)
 
     -- Fights: standing, walking out to meet, and backing off along the leading ways. A fight is safe when the worst
     -- leaves the survivor unbitten in it, or leaves it a way out: fought on until the next decision has fallen and a
@@ -884,41 +953,13 @@ function Planner.decide(ctx)
     -- counting only to the next decision let it stand to fight two sprinters at once, a way out open as they came, and
     -- be bitten by both (the arena's road horde, and the game's).
     if level > Combat.NEVER and (not v.prof.unarmed or me.canStomp ~= false) then
-        local exits = {}
-        for _, o in ipairs(options) do
-            if o.kind == "go" and o.safe then exits[#exits + 1] = o end
-        end
-        table.sort(exits, Planner.better)
-        local committed = interval + doom.swing + (Rules.doom.latency or 0) + (Rules.doom.jitter or 0)
-        -- With anything in play that a jog does not leave behind (a sprinter), a way out hangs on a sprint begun in time,
-        -- and what the play makes of blows struck meanwhile is not to be trusted with that: the survivor is taken to do
-        -- nothing at all until it leaves. Measured in the arena: trusting it there, 8 of 330 recorded rounds and 19 of
-        -- 660 unseen ones take a bite; never trusting it, one and three, but a fifth fewer zombies are killed.
-        local outrun = true
-        for i = 1, doom.n do
-            if doom.zv[i] > speeds[jog] then outrun = false; break end
-        end
-        local function wayOut(play)
-            for k = 1, math.min(Planner.REFINE, #exits) do
-                local o = exits[k]
-                -- (A throw's hands are busy until it is over and the weapon back, and what is thrown goes off meanwhile.)
-            local test = outrun and { fight = true, meet = play.meet, kite = play.kite, leave = committed, hold = play.hold, blast = play.blast,
-                        path = play.kite and play.path or o.play.path, gait = o.gait, speed = o.play.speed, then_ = o.play.then_, sprintLeast = ctx.sprintLeast or 0 }
-                    or { path = o.play.path, gait = o.gait, speed = o.play.speed, then_ = o.play.then_, sprintLeast = ctx.sprintLeast or 0,
-                        delay = math.max(committed, play.hold or 0), blast = play.blast }
-                local out = playing(ctx, doom, test)
-                breathe()
-                if out.bites == 0 and out.slack >= interval and out.caught > Rollout.HORIZON then return o end
-                -- (Backing off, the way is the one backed off along: there is no other to try.)
-                if play.kite then break end
-            end
-            return nil
-        end
-        local function fight(name, play)
+        pause()
+        local wayOut = fightExits(ctx, doom, interval, speeds[jog], exits, breathe, pause)
+        local function fight(name, play, back)
             play.fight = true
             local rank = Model.GAIT_RANK.walk
             local o
-            local exit = wayOut(play)
+            local exit = wayOut(play, back)
             if exit then
                 -- (With a way out open the whole fight need not be played under the worst: what it usually does ranks it.)
                 local usually = playing(ctx, normal, play)
@@ -933,17 +974,15 @@ function Planner.decide(ctx)
             breathe()
             return o
         end
-        pause()
-        fight("stand", {})
-        fight("meet", { meet = true })
+        fight("stand", {}, nil)
+        fight("meet", { meet = true }, nil)
         local kited = 0
         for _, o in ipairs(gone) do
             if kited >= Planner.KITE_WAYS then break end
             if o.gait == jog then
                 kited = kited + 1
                 -- (Backing off is done at a jog: a zombie within lunge range comes faster than a walk.)
-                local path = Planner.path(me, o.c, o.c.way, speeds[jog], jog, world, speeds[jog])
-                local k = fight("back", { kite = true, meet = true, path = path, gait = jog, speed = speeds[jog] })
+                local k = fight("back", { kite = true, meet = true, path = o.play.path, gait = o.gait, speed = o.play.speed }, o)
                 k.c = o.c
             end
         end
@@ -959,7 +998,7 @@ function Planner.decide(ctx)
                 for _, t in ipairs(Planner.throws(v, doom, normal, world, tw)) do
                     local usually = playing(ctx, normal, t.normalPlay)
                     breathe()
-                    local exit = usually.blastKills > 0 and wayOut(t.doomPlay)
+                    local exit = usually.blastKills > 0 and wayOut(t.doomPlay, nil)
                     if exit then
                         local o = add({ kind = "throw", name = "throw " .. (tw.name or "?"), rank = Model.GAIT_RANK.walk, play = t.normalPlay,
                             doom = usually, normal = usually, safe = true, exit = exit, spends = 1, throw = t.throw,
@@ -980,6 +1019,7 @@ function Planner.decide(ctx)
     pause()
     -- With nothing safe, what each leading option usually comes to decides.
     table.sort(options, Planner.better)
+    if level >= Combat.WINNABLE or #exits == 0 then checkFight(v, options, pause) end
     if options[1] and not options[1].safe then
         for k = 1, math.min(Planner.REFINE * 2, #options) do usual(options[k]) end
         table.sort(options, Planner.better)
@@ -1037,7 +1077,7 @@ function Planner.decide(ctx)
         choice.first = (best.normal and best.normal.first) or best.doom.first
         if best.play.kite then
             local p = best.play.path
-            choice.back = { x = p.x[math.min(p.n, 2)], y = p.y[math.min(p.n, 2)] }
+            choice.back = { x = p.x[math.min(p.n, 2)], y = p.y[math.min(p.n, 2)], speed = best.play.speed }
         end
         choice.why = string.format("%s: %s, %d of %d in %.0fs%s", best.name, best.exit and "a way out stays open" or best.safe and "safe at the worst" or "nothing is safe",
             best.kills, doom.n, best.cleared < huge and best.cleared or Rollout.HORIZON,

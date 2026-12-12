@@ -1803,4 +1803,37 @@ case("emptied labels leave no trace", function(f)
     assert(#world.state.containerLabels["bag:2"] == 2 and #world.state.itemLabels["4"] == 1)
 end)
 
+case("a marked area delivers only matching tags and categories to a separate storage box", function(f)
+    local crate = f.crate(f.square(5, 0), "source")
+    local dest = f.crate(f.square(20, 0), "bin")
+    local tagged = f.item(crate, "Base.Thread")
+    function tagged:getScriptItem()
+        return {getTags = function() return {toArray = function() return {"base:SewingSupply"} end} end}
+    end
+    local meal = f.item(crate, "Base.Soup", {category = "Food"})
+    local keep = f.item(crate, "Base.Apple", {category = "Food", favorite = true})
+    local other = f.item(crate, "Base.Wire")
+    local outside = f.item(f.crate(f.square(6, 0), "near"), "Base.Pear", {category = "Food"})
+    local status = f.run(f.request({kind = "container", ref = dest}, {scope = "area",
+        area = {x1 = 5, y1 = 0, x2 = 5, y2 = 0, z = 0}, filter = {query = "/^(sewing supply|food)$/", types = {}, ids = {}}}))
+    assert(status.state == "finished" and status.done == 2, tostring(status.reason) .. " done=" .. tostring(status.done))
+    assert(dest:contains(tagged) and dest:contains(meal))
+    assert(crate:contains(other) and crate:contains(keep) and not dest:contains(outside))
+end)
+
+case("outdoor search uses the original disc, does not expand after walking or include indoor supplies", function(f)
+    for x = -5, 5 do
+        for y = -5, 5 do
+            local tile = f.square(x, y)
+            function tile:isOutside() return self.x ~= 1 end
+        end
+    end
+    local function apple(x, y) return f.item(f.crate(f.square(x, y), "source"), "Base.Apple") end
+    local a, b, c, d = apple(3, 4), apple(1, 0), apple(4, 4), apple(6, 0)
+    local status = f.run(f.request({kind = "inventory"}, {scope = "outside", radius = 5,
+        filter = {query = "pears, APPLE", types = {}, ids = {}}}))
+    assert(status.state == "finished" and status.done == 1, tostring(status.reason) .. " done=" .. tostring(status.done))
+    assert(f.inventory:contains(a) and not f.inventory:contains(b) and not f.inventory:contains(c) and not f.inventory:contains(d))
+end)
+
 print("PASS " .. passed .. " job engine scenarios")

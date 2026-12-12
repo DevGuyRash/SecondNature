@@ -1,3 +1,7 @@
+local LootSearch = require "SecondNature/Logistics/LootSearch"
+local Vehicles = require "SecondNature/Core/World/Vehicles"
+local ContainerKey = require "SecondNature/Core/Items/ContainerKey"
+local Safe = require "SecondNature/Core/Lang/Safe"
 local Labels = require "SecondNature/Logistics/Labels"
 local Num = require "SecondNature/Core/Lang/Num"
 local Sort = require "SecondNature/Core/Lang/Sort"
@@ -13,7 +17,7 @@ function Setups.copy(request)
     local result = {}
     Tables.assign(result, request)
     local filter, destination = request.filter or {}, request.destination or {}
-    result.filter = { all = filter.all == true, ids = Tables.list(filter.ids), types = Tables.list(filter.types) }
+    result.filter = { query = filter.query, all = filter.all == true, ids = Tables.list(filter.ids), types = Tables.list(filter.types) }
     result.destination = {}
     Tables.assign(result.destination, destination)
     if destination.labels then result.destination.labels = Tables.list(destination.labels) end
@@ -27,7 +31,7 @@ function Setups.copy(request)
 end
 
 local scopes = { inventory = true, container = true, lootPane = true, reach = true, room = true, floor = true,
-    building = true, area = true, labeled = true }
+    building = true, area = true, radius = true, outside = true, labeled = true }
 local destinations = { inventory = true, floor = true, container = true,
     vehicle = true, labels = true, trash = true, matching = true }
 local MAX_ID, MAX_PRESETS = 2147483647, 32
@@ -57,7 +61,7 @@ local function boolean(value, default)
     if type(value) == "boolean" then return value end
 end
 
-function Setups.request(value)
+function Setups.request(value, live)
     if type(value) ~= "table" then return nil, "Choose an action setup to save" end
     local scope = value.scope == nil and "inventory" or value.scope
     local destination = value.destination == nil and { kind = "inventory" } or value.destination
@@ -84,6 +88,39 @@ function Setups.request(value)
     local result = { scope = scope, includeInventory = includeInventory, includeBags = includeBags, excludeUnwanted = excludeUnwanted,
         filter = { ids = ids, types = types, all = all }, sourceLabels = sourceLabels,
         destination = { kind = destination.kind, labels = labels } }
+    -- A specifically chosen car must never turn into the separate My vehicle choice.
+    if not live and destination.kind == "vehicle" then
+        local key, model = destination.keyId, destination.model
+        if destination.ref then
+            key, model = Vehicles.identity(destination.ref)
+            if not key then return nil, "Choose a vehicle with a stable identity" end
+        end
+        if key ~= nil or model ~= nil then
+            if not integer(key) or key < 0 or type(model) ~= "string" or model == "" then return nil, "Invalid vehicle" end
+            result.destination.keyId, result.destination.model = key, model
+        end
+    elseif not live and destination.kind == "container" then
+        local storage = destination.storage
+        if Safe.call(destination.ref, "getVehiclePart") then
+            storage = ContainerKey.of(nil, destination.ref)
+            if not storage then return nil, "Choose vehicle storage with a stable identity" end
+        end
+        if storage ~= nil then
+            local anchor = type(storage) == "string" and ContainerKey.parse(storage)
+            if not anchor or anchor.kind ~= "vehicle" then return nil, "Invalid vehicle storage" end
+            result.destination.storage = storage
+        end
+    end
+    if filter.query ~= nil then
+        if all or #ids > 0 or #types > 0 then return nil, "Use a search or an item selection" end
+        local matcher, why = LootSearch.compile(filter.query)
+        if not matcher then return nil, why end
+        result.filter.query = filter.query
+    end
+    if scope == "radius" or scope == "outside" then
+        if not Num.integer(value.radius, LootSearch.radius.min, LootSearch.radius.max) then return nil, "Choose a valid search radius" end
+        result.radius = value.radius
+    end
     if destination.kind == "matching" then
         local mode = destination.mode == nil and "nearby" or destination.mode
         if mode ~= "displayed" and mode ~= "nearby" then return nil, "Choose displayed or nearby matching containers" end

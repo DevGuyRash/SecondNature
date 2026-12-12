@@ -219,20 +219,32 @@ function Options.craftKeepsakes() return value("craftKeepsakes") == true end
 -- What a failure does, from ISUninstallVehiclePart:complete and ISInstallVehiclePart:complete (B42.22.2): no injury; a failed
 -- removal leaves the part on and takes 5 to 9 condition off it; a failed refit leaves the part in the inventory and, as often as
 -- the chance to fail, takes 5 to 9 condition off it; each failure pays 1 Mechanics XP and does not count as worked.
-Options.chances = {100, 90, 75, 50, 25}
-Options.chanceEntries = {}
-for index, chance in ipairs(Options.chances) do
-    -- (Options > Mods passes its texts through getText, a format string: no percent signs there, so `text` says it in words.)
-    Options.chanceEntries[index] = {label = chance .. "%" .. (chance == 100 and ": never fails" or ""), short = chance .. "%",
-        text = chance .. " percent" .. (chance == 100 and " (never fails)" or "")}
-end
-Options.chanceHelp = "The lowest chance of success at which Mechanics takes a part off and puts it back. Default 100 percent: nothing fails. Below that, "
-    .. "a failed removal leaves the part on the car and takes 5 to 9 condition off it; a failed refit leaves the part in your inventory, "
+-- A slider of whole percents from 25 to 100 in Options > Mods, and the same value in the window. It is a new setting, not the
+-- 0.32.0 choice list `mechanicsMinChance` (a position, 1 to 5): that old id is never read, so a position kept from it can neither
+-- be taken for a percent (1 to 5 would clamp to 25, the lowest) nor lower the default, 100: nothing fails.
+-- (Options > Mods passes its texts through getText, a format string: no percent signs there, so they say it in words.)
+Options.chanceMin, Options.chanceMax = 25, 100
+Options.chanceHelp = "The lowest chance of success, in percent, at which Mechanics takes a part off and puts it back. Default 100: nothing fails. "
+    .. "Below that, a failed removal leaves the part on the car and takes 5 to 9 condition off it; a failed refit leaves the part in your inventory, "
     .. "sometimes takes 5 to 9 condition off it, and is tried again until the part is back on. A failure pays 1 Mechanics XP. It never injures you."
-Options.chanceIndex = combo("mechanicsMinChance", "Mechanics: lowest chance of success", Options.chanceHelp, Options.chanceEntries, 1,
-    function(index) return tostring(Options.chances[index]) end)
-function Options.minChance() return Options.chances[Options.chanceIndex()] end
-Options.windowText.mechanicsMinChance = {"Mechanics: lowest chance", Options.chanceHelp}
+slider("mechanicsMinChancePercent", "Mechanics: lowest chance of success (percent)", Options.chanceMin, Options.chanceMax, 1, Options.chanceMax,
+    Options.chanceHelp)
+-- The chance in force: a whole percent, never under 25 and never over 100; what is not a number is the default.
+function Options.minChance()
+    return Num.clamp(math.floor(Num.of(value("mechanicsMinChancePercent"), Options.chanceMax)), Options.chanceMin, Options.chanceMax)
+end
+-- What the window's menu offers, from sure to bold: a few steps, and the value in force when it is none of them.
+Options.chanceSteps = {100, 90, 80, 75, 70, 60, 50, 40, 30, 25}
+function Options.chanceMenu()
+    local now, out, listed = Options.minChance(), {}, false
+    for _, chance in ipairs(Options.chanceSteps) do
+        if not listed and now > chance then out[#out + 1] = now end
+        listed = listed or now >= chance
+        out[#out + 1] = chance
+    end
+    return out
+end
+Options.windowText.mechanicsMinChancePercent = {"Mechanics: lowest chance", Options.chanceHelp}
 tick("mechanicsKeepBroken", "Mechanics: leave fully broken parts on", true,
     "A fully broken hood, trunk lid or trunk (condition 0) is repaired by the game only while it is on the car; off the car it cannot be repaired. Mechanics leaves such parts on.")
 tick("mechanicsRepairFirst", "Mechanics: repair a fully broken part once first", false,

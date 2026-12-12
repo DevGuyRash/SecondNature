@@ -121,7 +121,7 @@ function Facts:countMatching(container, filter)
     local total = 0
     eachTakeable(self, call(container, "getItems"), function(item)
         if call(item, "isUnwanted", self.player) ~= true
-            and (filter.all or self.graph and self.graph:matchesFilter(filter, self:describe(item))) then total = total + 1 end
+            and (filter.all or self.graph and self.graph:matchesFilter(filter, self:describe(item), item)) then total = total + 1 end
     end)
     return total
 end

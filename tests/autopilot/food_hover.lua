@@ -84,7 +84,7 @@ do
         fishes = {fish("Base.Perch", 0.6, 1, true, true), fish("Base.Gill", 0.3, 1, true, true), fish("Base.Cat", 0.1, 1, true, true, true),
             fish("Base.Pike", 0.9, 5, true, true), fish("Base.Carp", 0.5, 1, false, true), fish("Base.Gar", 0, 1, true, true)}}
     local names = {["Base.Perch"] = "Yellow Perch"}
-    function getScriptManager() return {FindItem = function(_, t) return names[t] and {getDisplayName = function() return names[t] end} end} end
+    function getScriptManager() return {getItem = function(_, t) return names[t] and {getDisplayName = function() return names[t] end} end} end
     Perks = {Fishing = "Fishing"}
     local level = 0
     local angler = {getPerkLevel = function() return level end}

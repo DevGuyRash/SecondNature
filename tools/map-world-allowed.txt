@@ -11,7 +11,6 @@ identity	Items.lua	getFullName	an item script's module.name, not a player's
 identity	Models.lua	getFullName	a vehicle script's module.name, not a player's
 identity	Recipes.lua	getDisplayName	a recipe input or output item's name, not a player's
 identity	Recipes.lua	getFullName	a recipe input or output item's module.name, not a player's
-identity	Game.lua	getOnlinePlayers	Game.others reads only where other players stand and are seen from (getX, getY, the building of their square) and whether they are dead or in a vehicle; no name, id or account is read or kept (Others.lua stores places and times only)
 call	Game.lua	reset	a core Clock timer's :reset() (slow, minute, autosave), not IsoObject or ItemContainer
 call	Game/Streets.lua	addStreetData	a private UIWorldMap the module makes to read the street files; never shown
 call	Game/Streets.lua	setStreetData	the same private map's street editor, to read the junctions

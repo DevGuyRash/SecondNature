@@ -104,6 +104,21 @@ function Chores.inUse(item)
     return nil
 end
 
+-- A repair or workbench cost counts uses for drainables. Borrow a single container
+-- by identity, then check the remaining cost before fetching another.
+Wants.family("material", function(kind)
+    local script = type(getItem) == "function" and getItem(kind) or nil
+    local byUse = Safe.try(function() return script:isItemType(ItemType.DRAINABLE) end) == true
+    return {label = Name.ofType(kind), bulk = not byUse, stock = not byUse, match = function(_, item)
+        if Safe.call(item, "getFullType") ~= kind and Safe.call(item, "getType") ~= kind then return false end
+        return not Chores.inUse(item) and (not byUse or Num.of(Safe.call(item, "getCurrentUses"), 0) > 0)
+    end}
+end)
+
+function Chores.material(kind)
+    return Wants.id("material", kind)
+end
+
 -- Whether a chore must leave this item alone: it is in use (inUse), or in a favourite bag, however deep.
 function Chores.guarded(item)
     local why = Chores.inUse(item)

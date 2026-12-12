@@ -55,6 +55,10 @@ tick("fightTakeover", "Pull me out when overwhelmed in a fight", false,
     "While you fight, Defense only warns. With this on, it takes over if you are nearly surrounded and exhausted or swarmed.")
 tick("assist", "Threat warnings while you play", true, "Show where pursuers are, what is behind you and the safest direction, without taking control.")
 tick("hud", "Show the Defense status line", true, "A short status line at the top of the screen.")
+tick("killHud", "Show the kill counter", true,
+    "A small counter of the zombies you have killed, this session by default. Click it to flip through the past 30 minutes, day and week, this fight, your own lookback and all time; right-click for more, hover for all of them at once. Counting goes on while it is hidden.")
+tick("killStreak", "Show the kill streak on the kill counter", false,
+    "Adds your streak to the kill counter: kills in a row with no more than a minute between them. It starts over after a minute without a kill.")
 tick("threatRing", "Show where zombies are around you", true,
     "Arrows around your character point at the zombies near you, on screen or not: red attacking, orange chasing, yellow searching for you, violet coming to a noise you made, faint grey not yet aware of you but near enough to see you. A number counts how many are that way. Shown with the status line.")
 tick("allowSprint", "Allow sprinting", true, "Defense sprints only when walking or jogging cannot keep a safe gap.")
@@ -122,6 +126,12 @@ end
 function Options.afkMs() return (tonumber(raw("afkSeconds")) or 60) * 1000 end
 
 function Options.toggleKey() ready(); return Settings.key(PREFIX .. "toggleKey") end
+
+-- The kill counter's two switches (read by Defense/KillHud; not part of `values`, which the planner reads: the counter never
+-- reaches combat). `Options.set` is a player's own choice from the counter's menu, saved like one made on the page.
+function Options.killHud() return raw("killHud") == true end
+function Options.killStreak() return raw("killStreak") == true end
+function Options.set(id, value) ready(); return Settings.set(PREFIX .. id, value) end
 
 -- The log level as the core logger reads it: a name.
 function Options.logLevel() return raw("logLevel") or "normal" end

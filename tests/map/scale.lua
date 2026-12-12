@@ -36,7 +36,7 @@ local Roads = require "SecondNature/Map/Roads"
 local Access = require "SecondNature/Map/Access"
 local Journal = require "SecondNature/Map/Journal"
 local Places = require "SecondNature/Map/Places"
-local Regex = require "SecondNature/Map/Regex"
+local Regex = require "SecondNature/Core/Lang/Regex"
 local Route = require "SecondNature/Map/Route"
 
 -- Lua VM instructions run by fn() (including what it calls).

@@ -226,6 +226,15 @@ test("only confirmed, saved transfers log the exact item and its staging locatio
     assert(f.recovery:prepare(heavy))
     local staging = assert(f.recovery:next("stage"))
     assert(staging.item == item and #locations() == 0, "Planning or queuing does not say the item moved")
+    local planned = {_secondNatureDelivery = "staging", srcContainer = f.inventory, destContainer = f.safe, item = item}
+    assert(f.world:setDownProtection(item), "Other jobs cannot touch an item reserved for staging")
+    assert(f.world:setDownProtection(item, false, planned) == false, "An exact recovery authorization must survive the guard")
+    planned.destContainer = f.trash
+    assert(f.world:setDownProtection(item, false, planned), "A different endpoint has no authorization")
+    planned.destContainer = f.safe
+    f.world.state.keep[tostring(item.id)] = true
+    assert(f.world:setDownProtection(item, false, planned), "A late Keep cancels even this exact receipt")
+    f.world.state.keep[tostring(item.id)] = nil
     assert(not f.recovery:settle(staging, true))
     assert(#locations() == 0, "A completion signal and a same-type item do not prove this item moved")
 

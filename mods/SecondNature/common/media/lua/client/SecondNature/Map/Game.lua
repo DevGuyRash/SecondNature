@@ -1,3 +1,4 @@
+local Players = require "SecondNature/Core/Body/Players"
 -- The one place that knows how the pieces meet the running game: live reads for the pure modules (the `env` tables),
 -- the route follower's per-tick looks, the per-player ticks, what the player is told, and the clocks of the periodic work.
 -- The rest of the adapter is in Map/Game/: Build (the index of the world), Load (what is kept, read back and checked),
@@ -382,20 +383,11 @@ end
 function Game.others(body)
     if not isClient() or isGamePaused() or not Options.get("remember") then return end
     local player = body.character
-    local list = getOnlinePlayers()
-    local n = list and list:size() or 0
-    if n == 0 then return end
     local now = getGameTime():getWorldAgeHours()
     local seen, started = 0, 0
-    for i = 0, n - 1 do
-        local p = list:get(i)
-        -- Only a player this one can see, as the map's fog has it: on a square in sight now
-        -- (IsoGridSquare.isCanSee) and seen by the engine's own test (IsoPlayer.checkCanSeeClient:
-        -- the facing cone and the server's options), never one invisible or in ghost mode. One out
-        -- of sight is not noted, which is "not known", never "no one" (Others.near).
-        local sq = p and p:getSquare()
-        if p and p ~= player and not p:isLocalPlayer() and not p:isDead() and not p:getVehicle() and not p:isInvisible() and not p:isGhostMode()
-            and sq and sq:isCanSee(body.num) and player:checkCanSeeClient(p) then
+    for p in Players.others(player) do
+        if not p:isLocalPlayer() and not p:getVehicle() and Players.visible(body, p) then
+            local sq = p:getSquare()
             local building = sq and sq:getBuilding()
             local b = building and World.fromDef(building:getDef()) or nil
             started = started + Others.saw(p:getX(), p:getY(), b and b.id or nil, now)

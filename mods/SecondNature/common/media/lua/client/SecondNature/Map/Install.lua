@@ -471,6 +471,9 @@ end
 
 -- Notice an outside zoom before changing or restoring anything. Once the player takes over a panel,
 -- leave it alone until a new trip or an explicit toggle; never transfer its saved zoom to another panel.
+-- The map may hold a different zoom than the one asked for (it stores 18.5 as 18), so `last` is what the map reports
+-- after our own change, the value an outside change is told apart by; `asked` is the last zoom requested, so a zoom the
+-- map will not take is not requested again every frame.
 local function zoom(state, api, num, speed, view)
     local now = api:getZoomF()
     if not state or state.api ~= api or state.num ~= num then
@@ -478,9 +481,12 @@ local function zoom(state, api, num, speed, view)
     elseif state.last ~= now then state.manual = true end
     if not state.manual then
         local z = zoomFor(state, speed, view)
-        if now ~= z then
+        if now == z then
+            state.asked = z
+        elseif state.asked ~= z then
             api:setZoom(z)
-            state.last = z
+            state.asked = z
+            state.last = api:getZoomF()
         end
     end
     return state

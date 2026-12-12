@@ -17,7 +17,7 @@
 -- counts how many were left out for not having a value. A field that does not apply
 -- (a street has no weight) behaves the same way, but is not counted as missing.
 local Num = require "SecondNature/Core/Lang/Num"
-local Regex = require "SecondNature/Map/Regex"
+local Regex = require "SecondNature/Core/Lang/Regex"
 local Text = require "SecondNature/Core/Lang/Text"
 local Tables = require "SecondNature/Core/Lang/Tables"
 local Query = {}

@@ -46,6 +46,7 @@ local Logger, Trace = {}, {}
 Logger.__index, Trace.__index = Logger, Trace
 local sessionText = ""
 
+local Json = require "SecondNature/Core/Lang/Json"
 local Safe = require "SecondNature/Core/Lang/Safe"
 local Num = require "SecondNature/Core/Lang/Num"
 local Text = require "SecondNature/Core/Lang/Text"
@@ -240,6 +241,7 @@ local function verified(self)
 end
 
 local function header(self)
+    if self.jsonLines then return nil end -- the first line is a record too
     local game, mode = "?", "singleplayer"
     pcall(function() game = tostring(getCore():getVersionNumber()) end)
     pcall(function() if isClient() then mode = "multiplayer client" end end)
@@ -280,7 +282,9 @@ local function flushNow(self)
     if #lines == 0 then return true end
     if self.dropped > 0 then
         self.seq = self.seq + 1
-        table.insert(lines, 1, string.format("%s %s %s #%d W log.dropped lines=%d", clock(), world(), self.id, self.seq, self.dropped))
+        local notice = self.jsonLines and Json.encode({event = "log.dropped", lines = self.dropped})
+            or string.format("%s %s %s #%d W log.dropped lines=%d", clock(), world(), self.id, self.seq, self.dropped)
+        table.insert(lines, 1, notice)
         self.dropped = 0
     end
     if not self.slot and not chooseSlot(self) then return false end
@@ -460,6 +464,36 @@ function Logger:enqueue(line, t)
         self.dropped = self.dropped + 1
     end
     return line
+end
+
+-- Machine-readable evidence uses the same rotation, retry and bounded buffers, but never a plain
+-- header, a split line or an event-name rate limit that would hide individual items in a batch.
+-- The game accepts .txt, so the format is in the directory name instead of the file suffix.
+local function jsonLine(self, name, fields, character)
+    if not self:enabled("normal") then return end
+    local id = self.id .. "/jsonl"
+    local stream = loggers[id]
+    if not stream then
+        stream = newLogger(id)
+        stream.jsonLines, loggers[id] = true, stream
+    end
+    local row = {}
+    for field, v in pairs(fields or {}) do
+        if type(field) == "string" and (type(v) == "string" or type(v) == "number" or type(v) == "boolean") then
+            row[clean(field)] = type(v) == "string" and clean(v) or v
+        end
+    end
+    stream.seq = stream.seq + 1
+    row.event, row.p, row.seq = clean(name), Num.of(keyOf(character)), stream.seq
+    row.clock, row.world = clock(), world()
+    local line, t = Json.encode(row), now()
+    if #line > Log.config.lineChars then line = Json.encode({event = "log.oversize", seq = stream.seq}) end
+    if #line <= Log.config.lineChars then stream:enqueue(line, t) end
+    flushDue(stream, t)
+end
+
+function Logger:jsonl(name, fields, character)
+    Safe.try(jsonLine, self, name, fields, character)
 end
 
 -- The text after the level letter: name, p=, trace= and the fields.

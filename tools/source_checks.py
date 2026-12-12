@@ -149,7 +149,7 @@ GAME_LUA = {
     "ISApplyBandage ISBBQAddFuel ISBBQExtinguish ISBBQLightFromKindle ISBBQLightFromLiterature ISBBQLightFromPetrol "
     "ISBBQToggle ISBaseTimedAction ISButton ISCampingMenu ISCharacterInfo ISChat ISCheckFishingNetAction ISCheckTrapAction "
     "ISCleanBurn ISCloseVehicleDoor ISCollapsableWindow ISComfreyCataplasm ISContextMenu ISCraftingUI ISCurePlantAction "
-    "ISDeviceMediaAction ISDisinfect ISDrinkFluidAction ISDropWorldItemAction ISEatFoodAction ISEjectMagazine ISEntityUI "
+    "ISDeviceMediaAction ISDisinfect ISDrinkFluidAction ISDropVehicleItemAction ISDropWorldItemAction ISEatFoodAction ISEjectMagazine ISEntityUI "
     "ISEquipWeaponAction ISFarmingMenu ISFeedAnimalFromHand ISFitnessAction ISFitnessUI ISFixGenerator ISFluidContainer "
     "ISFluidTransferAction ISGarlicCataplasm ISGiveWaterToAnimal ISGrabItemAction ISHarvestPlantAction ISHealthPanel "
     "ISHutchGrabEgg ISInsertMagazine ISInventoryPage ISInventoryPane ISInventoryPaneContextMenu ISInventoryTransferAction "
@@ -203,7 +203,7 @@ GAME_OTHER = {
 }
 # What other mods define. Each is read only to find out whether that mod is there (behind a nil test) or to call into it.
 OTHER_MODS = {
-    "AutoAll HiddenSkills LSApplyPerfumeAction LSHygiene LSMoodleManager LSMovObjs LSUtil LuaBuddy PerfumeContextMenu "
+    "AutoAll HiddenSkills InventionsMenu LSGetContextOptions LSInv LSResearchMenu LSProductionMenu LSApplyPerfumeAction LSHygiene LSMoodleManager LSMovObjs LSUtil LuaBuddy PerfumeContextMenu "
     "ToiletContextMenu ToiletGroundContextMenu ZenWellnessContextMenu":
         "globals of the Lifestyle, Auto All and Lua Buddy mods, read for their presence (an absent mod leaves them nil)",
     "InventoryItemFactory":
@@ -391,6 +391,9 @@ def built_or_whole(code: str, text: str, path_folder: str) -> tuple[list, list]:
             key = value[len(PREFIX):]
         elif THEME_CALL.search(before):
             key = value
+        elif path_folder == "Defense" and re.fullmatch(r"kills[A-Z]\w*", value):
+            # KillHud passes its keys through say(), including table-driven and conditional labels.
+            key = "defense_" + value
         elif path_folder == "Map" and MAP_CALLS.search(before):
             key = "map_" + value
         if key is not None:

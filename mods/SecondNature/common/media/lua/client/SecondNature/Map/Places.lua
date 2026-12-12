@@ -199,6 +199,10 @@ function Places.aRoute(row)
     return row
 end
 
+local function validMember(m)
+    return type(m) == "table" and type(m.key) == "string" and type(m.kind) == "string"
+end
+
 -- The files saved places are kept in, each with what makes a row usable and what to do
 -- with the rows once read.
 local function files()
@@ -227,8 +231,16 @@ local function files()
         { "routes", function(row) return type(row.name) == "string" and Places.aRoute(row) or nil end, function(rows) Places.routes = rows end },
         { "collections", function(row)
             if type(row.name) ~= "string" or type(row.members) ~= "table" then return nil end
-            for _, m in ipairs(row.members) do if type(m) ~= "table" or type(m.key) ~= "string" or type(m.kind) ~= "string" then return nil end end
-            return row
+            local i = 1
+            return function()
+                for _ = 1, Files.ROWS_STEP do
+                    local m = row.members[i]
+                    if m == nil then return true, row end
+                    if not validMember(m) then return true, nil end
+                    i = i + 1
+                end
+                return false
+            end
         end, function(rows) Places.collections = rows end },
         { "trips", function(row) return type(row.name) == "string" and type(row.done) == "table" and type(row.skipped) == "table" and row or nil end, function(rows)
             Places.progress = {}
@@ -251,7 +263,7 @@ local function files()
     }
 end
 
--- Everything saved, as a job: one file after another, a line a step; then the collections' saved-place members read against the
+-- Everything saved, as a job: one file after another, large rows in steps; then the collections' saved-place members read against the
 -- places, in units of RECONCILE a step: a member or a place looked at is one; a log line is a step of its own, begun only when
 -- nothing else was done in it (encoding it is the dear part; the names in it are cut to SAID characters, so a long one does not
 -- make it dearer). Measured in standard Lua 5.1, every step under the 8,000 a step may cost (tests/spec/export_whitelist.lua:
@@ -726,7 +738,7 @@ function Places.importPlanJob(rows, unreadable)
             elseif t == "collection" then
                 local ok = type(row.name) == "string" and row.name ~= "" and type(row.members) == "table" and #row.members <= 2000
                 for _, m in ipairs(ok and row.members or {}) do
-                    if type(m) ~= "table" or type(m.key) ~= "string" or type(m.kind) ~= "string" or (m.title ~= nil and type(m.title) ~= "string") then ok = false
+                    if not validMember(m) or (m.title ~= nil and type(m.title) ~= "string") then ok = false
                     end
                 end
                 if not ok then plan.bad = plan.bad + 1

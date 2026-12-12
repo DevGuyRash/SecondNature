@@ -63,7 +63,7 @@ function Hauling.carried(player)
     local items = player:getInventory():getItems()
     for index = 0, items:size() - 1 do
         local item = items:get(index)
-        if ids[Chores.idOf(item)] then out[#out + 1] = item end
+        if ids[Chores.idOf(item)] and not Transfer.protected(player, item) then out[#out + 1] = item end
     end
     return out
 end
@@ -204,7 +204,8 @@ local function putDown(player, spots)
     for _, spot in ipairs(spots) do
         local x, y, z = 0.5, 0.5, 0
         if ISTransferAction and ISTransferAction.GetDropItemOffset then x, y, z = ISTransferAction.GetDropItemOffset(player, spot.square, spot.item) end
-        ISTimedActionQueue.add(Transfer.place(player, spot.item, spot.square, x, y, z))
+        local action = Transfer.place(player, spot.item, spot.square, x, y, z)
+        if not Transfer.refused(action) then ISTimedActionQueue.add(action) end
     end
 end
 

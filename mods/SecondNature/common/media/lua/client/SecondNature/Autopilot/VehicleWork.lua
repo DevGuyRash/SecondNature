@@ -1,3 +1,4 @@
+local Players = require "SecondNature/Core/Body/Players"
 -- Mechanics: trained by taking parts off a car the player designated and putting every one back. Only parts whose chance of
 -- success is at least the lowest the player allows (Options.minChance: 100% by default) are touched, from the game's own
 -- VehicleUtils.calculateInstallationSuccess (the number the mechanics window shows), and only while they would still pay XP:
@@ -162,13 +163,8 @@ local function othersNear(player, vehicle) return VehicleWork.near(player, Num.o
 
 -- Another player within the near distance of a point (the game lists those loaded on a client).
 function VehicleWork.near(player, x, y)
-    local ok, list = pcall(function() return getOnlinePlayers and getOnlinePlayers() or nil end)
-    if not ok or not list then return false end
-    for index = 0, Num.of(Safe.call(list, "size"), 0) - 1 do
-        local other = Safe.call(list, "get", index)
-        if other and other ~= player and Safe.call(other, "isDead") ~= true then
-            if Geom.dist2(x, y, Num.of(Safe.call(other, "getX"), 0), Num.of(Safe.call(other, "getY"), 0)) <= VehicleWork.nearTiles * VehicleWork.nearTiles then return true end
-        end
+    for other in Players.others(player) do
+        if Geom.dist2(x, y, Num.of(Safe.call(other, "getX"), 0), Num.of(Safe.call(other, "getY"), 0)) <= VehicleWork.nearTiles * VehicleWork.nearTiles then return true end
     end
     return false
 end
@@ -490,20 +486,6 @@ function VehicleWork.repairFor(player, part)
     return nil, favourite or lacking
 end
 
-local function drainable(full)
-    local script = type(getItem) == "function" and getItem(full) or nil
-    return Safe.try(function() return script:isItemType(ItemType.DRAINABLE) end) == true
-end
-
--- "vfix:<full type>": an item a repair uses up, not a favourite or something in use; many of a kind are borrowed by count, a
--- drainable (a blowtorch) as the item itself.
-Wants.family("vfix", function(param)
-    local label = type(getItemNameFromFullType) == "function" and getItemNameFromFullType(param) or param
-    local whole = not drainable(param)
-    return {label = label, bulk = whole, stock = whole,
-        match = function(_, item) return Safe.call(item, "getFullType") == param and not Chores.inUse(item) end}
-end)
-
 -- ------------------------------------------------------------------ choosing a unit
 
 local function partName(part) return (type(getText) == "function" and getText("IGUI_VehiclePart" .. partId(part))) or partId(part) end
@@ -537,7 +519,7 @@ function VehicleWork.choose(ctx)
                 broken = broken or ("The " .. name .. " is fully broken: left on, and not repaired while a favourite " .. short.favourite
                     .. " is carried (the game's repair could use it).")
             elseif short then
-                fetch = fetch or {want = "vfix:" .. short.type, count = short.count, name = name}
+                fetch = fetch or {want = Chores.material(short.type), count = short.count, name = name}
             else
                 broken = broken or ("The " .. name .. " is fully broken: left on, as the game repairs it only while it is on the car"
                     .. (repaired[unit.sig] and " (one repair was tried)." or "."))

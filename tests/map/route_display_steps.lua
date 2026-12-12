@@ -2410,6 +2410,61 @@ test("a piece where discovery begins part way along is drawn as undiscovered, no
     eq(out.runs[2].known, true) samePts(out.runs[2].pts, { 15, 0, 30, 0 }, "discovered from it")
 end)
 
+test("a narrow discovery gap hides just the crossing piece, including a diagonal corner", function()
+    local saved = WorldMapVisited
+    setAll(false)
+    Game.position = function() return 12, 48, 0 end
+    -- Only the unit [32,64) x [32,64) is unknown. WorldMapVisited.isKnown tests
+    -- [x-1,x+1) by [y-1,y+1), so 32 and 64 see a neighbour, 33 through 63 do not.
+    local calls = 0
+    local visited = { isKnown = function(_, x, y)
+        calls = calls + 1
+        return x <= 32 or x >= 64 or y <= 32 or y >= 64
+    end }
+    WorldMapVisited = { getInstance = function() return visited end }
+    local l = leg({ 12, 48, 28, 48, 68, 48, 85, 48 })
+    Route.legs = { l }
+    local map, to = panel(800, 600), view(2, 48, 48, 0)
+    for frame = 1, 3 do
+        Work.tick(10, 4)
+        map.calls = {}
+        MapLayer.drawRoute(map, to, 2, false, nil)
+        Work.endFrame()
+    end
+    -- x=28..68 projects to 360..440. Solid road on each side, only dashes inside.
+    local left, right, dashes = false, false, 0
+    for _, line in ipairs(map.calls) do
+        if line[1] == 1 then
+            if line[6] == 3 then
+                if line[2] >= 360 and line[4] <= 440 then dashes = dashes + 1 end
+            else
+                eq(line[4] <= 360 or line[2] >= 440, true, "road across fog")
+                if line[2] == 328 and line[4] == 360 then left = true end
+                if line[2] == 440 and line[4] == 474 then right = true end
+            end
+        end
+    end
+    eq(left and right, true, "both discovered sides stay visible")
+    eq(dashes > 1, true, "dashes through the gap")
+    eq(calls <= 8, true, "four endpoints and at most four extra probes")
+    eq(l.runsDone, false, "discovery must be refreshed")
+    eq(l.runs[2].first, 2) eq(l.runs[3].first, 3)
+    -- x+y=67 crosses for just over one tile, 66 touches (33,33) exactly, and 65 stays clear.
+    for _, pts in ipairs({
+        { 30, 37, 37, 30 }, { 37, 30, 30, 37 }, { 48, 64, 48, 32 },
+        { 30, 36, 36, 30 }, { 36, 30, 30, 36 },
+    }) do
+        local step, out = MapLayer.runsJob(pts)
+        finish(step)
+        eq(out.hidden, true)
+        samePts(out.runs[2].pts, pts, "the whole crossing, no extra vertex")
+    end
+    local step, out = MapLayer.runsJob({ 30, 35, 35, 30 })
+    finish(step)
+    eq(out.hidden, false, "a close pass stays visible")
+    WorldMapVisited = saved
+end)
+
 test("a step is bounded when every place begins a stretch, and when an unchanged refresh compares thousands of them", function()
     local savedKnown, savedPos, saved = Game.known, Game.position, getTimestampMs
     getTimestampMs = function() return 5000 end

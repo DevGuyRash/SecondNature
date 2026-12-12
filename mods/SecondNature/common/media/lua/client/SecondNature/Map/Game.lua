@@ -285,10 +285,43 @@ end
 
 function Game.distance(tiles) return Format.distance(tiles, Game.imperial()) end
 
--- Same rule the map itself uses to hide what has not been discovered.
-function Game.known(x, y)
+-- Build 42 WorldMapVisited.isKnown asks whether ANY 32-square unit in [x-1,x+1) by
+-- [y-1,y+1) is known. At a multiple of 32 it sees both neighbours. Along a line
+-- the answer can turn false only when a unit drops out: one square past a boundary
+-- going forward, just below the boundary going back. Check those exits on each axis.
+local UNIT = 32
+local function gapOnAxis(visited, a, b, c, d, vertical, probes)
+    if a == b then return false, probes end
+    local forward = a < b
+    local edge = forward and (math.floor((a - 1) / UNIT) + 1) * UNIT + 1 or math.floor(a / UNIT) * UNIT
+    while (forward and edge < b) or (not forward and edge > b) do
+        local along = forward and edge or edge - 1
+        local cross = c + (edge - a) * (d - c) / (b - a)
+        -- A forward exit happens at the edge itself (even a single corner).
+        -- A reverse exit happens just past it, so advance the other axis too.
+        local other = not forward and d < c and math.ceil(cross) - 1 or math.floor(cross)
+        local x, y = along, other
+        if vertical then x, y = other, along end
+        probes = probes + 1
+        if not visited:isKnown(x, y) then return true, probes end
+        edge = edge + (forward and UNIT or -UNIT)
+    end
+    return false, probes
+end
+
+-- A point on its own, or the end of a route piece starting at a known point.
+-- In the latter case also report any hidden country between two known ends and the extra calls made.
+function Game.known(x, y, ...)
     if Options.get("unexplored") then return true end
-    return WorldMapVisited.getInstance():isKnown(math.floor(x), math.floor(y))
+    local visited = WorldMapVisited.getInstance()
+    if not visited:isKnown(math.floor(x), math.floor(y)) then return false end
+    local ax, ay = ...
+    if ax then
+        local gap, probes = gapOnAxis(visited, ax, x, ay, y, false, 0)
+        if not gap then gap, probes = gapOnAxis(visited, ay, y, ax, x, true, probes) end
+        return true, gap, probes
+    end
+    return true
 end
 
 -- What is discovered stays discovered, so a yes is only asked for once. Returns a

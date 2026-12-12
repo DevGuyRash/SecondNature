@@ -17,6 +17,7 @@ Second Nature brings survivor care, hauling, defense and navigation together in 
 - Press **F7** to plan a job or check its progress. Search by name, category or tag with several terms or a regular expression. Pick a room, floor, building, radius or marked area and deliver the matches to a container, labelled bin or vehicle trunk.
 - Smart Take Matching ignores held, worn and attached gear when deciding what to collect. Bulk moves respect equipment and Favorites. Confirmed set-downs record the item and location in the local log. Logistics warns about protected drops and items subject to sandbox cleanup.
 - When you spot a find while searching, right-click the ingredient in crafting or building to gather it. Check the updated count before you start. Settings descriptions wrap at large text sizes.
+- Drag eligible items from your main inventory onto the **Spotted** tab or list to put them on the floor at your feet. Dismiss the prompt to keep them. The preview itself stores nothing.
 - Item cards use color to flag things like imminent spoilage, low condition and loads that put you over capacity. Bait cards show eligible fish by habitat, Fishing level and reel requirements. Each local player sees animal details according to their own Husbandry skill.
 
 ## Defense

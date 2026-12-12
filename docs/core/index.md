@@ -67,6 +67,8 @@ Change detection, heartbeats and open traces are kept per character, so two loca
 
 ### Hooks
 
+When the entry file runs again with a fresh hook registry and the same `SecondNature.state`, `Hooks.begin` detaches the previous registry's event handlers from their original events. An old callback already copied into an event dispatch does nothing. Other mods keep their handlers. This covers event subscriptions only. A loader replacing the entire Lua environment must reset the events too.
+
 `Hooks.on(module, event, fn)` subscribes a guarded handler. `Hooks.wrap(module, owner, name, wrapper)` wraps a game function; `wrapper(nextFn, ...)` receives the next function in the chain and decides whether to call it:
 
 - A wrapper may consume a call by returning without calling `nextFn` (a click on a map pin, an Escape that closed a window). Return values propagate back through the chain.

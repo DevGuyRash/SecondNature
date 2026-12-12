@@ -481,4 +481,45 @@ eq(game.files[file("flaky", "b")], before[2], "copy b untouched")
 check(Store.save("flaky", { n = 3 }), "once the disk reads again the save works")
 eq(Store.load("flaky").n, 3, "n = 3")
 
+-- Large rows and their validators can both span steps. A damaged tail must
+-- reject the entire row, and the next line must start with an empty decoder.
+do
+    local files = require("SecondNature/Core/Data/Rows").at("history")
+    local key = "shared/history/series"
+    local row = '{"values":[' .. string.rep('{"n":1},', 999) .. '{"n":2}]}'
+    local broken = row:sub(1, -2) .. "!"
+    game.files[file(key, "a")] = "SN|1|1|4|-\n" .. row .. "\n" .. broken .. '\n{"reject":true}\n{"n":3}\n#end'
+    local seen, validations = 0, 0
+    local function accept(r)
+        seen = seen + 1
+        if r.reject then return function() error("bad record") end end
+        if not r.values then return r end
+        return function()
+            validations = validations + 1
+            if validations == 1 then return false end
+            return true, r
+        end
+    end
+    local read, result = files.loadJob("shared/series", accept)
+    local cost, peak, count = 0, 0, 0
+    local measure = debug and debug.sethook
+    if measure then debug.sethook(function() cost = cost + 1 end, "", 1) end
+    repeat
+        cost = 0
+        local done = read()
+        peak = math.max(peak, cost)
+        count = count + 1
+    until done or count > 1000
+    if measure then debug.sethook() end
+    check(count <= 1000, "large rows finish")
+    check(peak <= 8000, "reading a single row stalled a step: " .. peak)
+    eq(seen, 3, "only structurally complete records reach validation")
+    eq(validations, 2, "resume the validation without restarting it")
+    eq(result.info.bad, 2, "broken JSON and failed validation are both retained as damaged")
+    eq(#result.rows, 2, "only good records are published")
+    eq(#result.rows[1].values, 1000, "every member survives")
+    eq(result.rows[1].values[1000].n, 2, "the last member")
+    eq(result.rows[2].n, 3, "resume with the next record")
+end
+
 S.pass("core/data/store")

@@ -827,6 +827,7 @@ local function ownBatch(player, state, phase, message, addActions)
     end
     -- What a receipt covers is on the disk before the action that changes it is queued (Receipt.durable): when the write
     -- failed, nothing is queued and the next try writes it again.
+    Controller.planPoll(player, state)
     if not Receipt.durable(player) then
         log:event("queue.refused", {"phase", phase, "intent", message, "why", "the receipt could not be written"}, player)
         return false
@@ -993,9 +994,8 @@ local function returnBorrowed(player, state)
             log:event("loan.settled", {"item", Describe.item(loan.original), "notice", loan.notice, "left", #state.loans-1}, player)
             state.returnNotice = state.returnNotice or loan.notice
             table.remove(state.loans, index)
+            Runner.keep(player, state)
         elseif action then
-            -- What is about to move is written down first: a save at any instant of the transfer is read from the world.
-            if loan.plan then Controller.planPoll(player, state) end
             return ownBatch(player, state, "returning", "Returning borrowed supplies to their original source.", function()
                 ISTimedActionQueue.add(action)
                 for _, further in ipairs(more or {}) do ISTimedActionQueue.add(further) end
@@ -5550,7 +5550,10 @@ end
 -- meaningful walking displacement, or forward job progress resets its stall.
 -- Whether a plan's receipt or loans are still owed (an activity changed something, or borrowed it).
 -- (A glass round counts: its own way out runs from Controller.update, even after a Stop.)
-function Controller.planOwes(player,state) return Runner.owes(player,state) or require("SecondNature/Autopilot/GlassLoop").round(player)~=nil end
+function Controller.planOwes(player,state)
+    return (state.waitingLoans and #state.waitingLoans > 0) or Runner.owes(player,state)
+        or require("SecondNature/Autopilot/GlassLoop").round(player)~=nil
+end
 function Controller.planPoll(player,state) if state.loans and #state.loans>0 then Runner.keep(player,state) end end
 
 -- Every update: loans the plan holds are saved as they change, and what a stopped or loaded
@@ -6944,7 +6947,8 @@ local function onPlayerUpdate(player)
     if receiptsLoaded[player] ~= true and player:isLocalPlayer() then
         require "SecondNature/Autopilot/Keys"
         local ready = require("SecondNature/Core/Data/State").restore(player)
-        owedCheck = receiptsLoaded[player] == nil or ready
+        -- Reconciling a stale care loan writes the whole receipt. Let the client file win first.
+        owedCheck = ready or (receiptsLoaded[player] == nil and not Receipt.owed(player, Receipt.CARE))
         receiptsLoaded[player] = ready and true or receiptsLoaded[player] or Clock.wallMs()
     end
     -- Bags set down before a reload still go back on, and stay safe meanwhile.
@@ -6954,7 +6958,7 @@ local function onPlayerUpdate(player)
         if receipt then stateFor(player).bagPark = receipt end
     end
     -- What an activity changed before a load is owed first, before any job resumes.
-    if owedCheck and Receipt.owed(player) then Runner.resume(player, stateFor(player)) end
+    if owedCheck and (Receipt.owed(player) or Receipt.owed(player, Receipt.CARE)) then Runner.resume(player, stateFor(player)) end
     local state = states[player]
     if resumed[player]~=true and (not state or not state.active) and player:isLocalPlayer() then Controller.resumeAfterLoad(player) end
     -- (Read again: carrying on may have just made the state.)

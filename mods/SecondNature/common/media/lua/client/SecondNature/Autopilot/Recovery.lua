@@ -468,9 +468,11 @@ end
 -- game does, which needs no loot window to have listed it. No room, or the
 -- game will not move it: held back a while, so something else may serve.
 local function takeAll(player, state, now, entries, message, list, interrupt)
+    local loans = {}
+    for index, entry in ipairs(entries) do loans[index] = P.loanFor(player, state, entry.item) end
     local queued = P.ownBatch(player, state, "firstaid", message, function()
-        for _, entry in ipairs(entries) do
-            local loan = P.loanFor(player, state, entry.item)
+        for index, entry in ipairs(entries) do
+            local loan = loans[index]
             if loan then
                 loan.defer = true
                 state[list] = state[list] or {}
@@ -490,7 +492,10 @@ local function takeAll(player, state, now, entries, message, list, interrupt)
             end
         end
     end)
-    if not queued then FirstAid.forget(player) end
+    if not queued then
+        for _, loan in pairs(loans) do if not loan.held then loan.defer = nil end end
+        FirstAid.forget(player)
+    end
     return queued
 end
 

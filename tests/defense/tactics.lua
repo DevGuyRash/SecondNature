@@ -101,6 +101,37 @@ do
     eq(hops[#hops], false, "and the vault is made")
 end
 
+-- With the best way blocked, equally good alternatives retain cardinal order -------------------------------------------
+do
+    local Readers = require "SecondNature/Defense/Readers"
+    local world, lineClear, goTo, step = Readers.world, Motor.lineClear, Motor.goTo, Fight.step
+    Motor.lineClear = function() return true end
+    Motor.goTo, Fight.step = idle, idle
+    local function detour(zx, zy)
+        local player = survivor()
+        local ctl = controller(player)
+        local snap, s = scene(3)
+        snap.zeds[1].x, snap.zeds[1].y = zx, zy
+        function player:hopFence() return false end
+        function player:canClimbOverWall() return false end
+        -- Only the two perpendicular neighbours are open.
+        local function walkable(_, x, y)
+            if zx == 0.5 then return y == 0.5 end
+            return x == 0.5
+        end
+        Readers.world = function() return { walkable = walkable } end
+        ctl.plan = { kind = "go", x = 8, y = 9, z = 0, gait = "walk", why = "ordinary", madeT = 3 }
+        ctl.goal, ctl.lastPlanT, ctl.moving, ctl.motor.status = ctl.plan, 3, true, "working"
+        ctl.progress = { x = 0.5, y = 0.5, t = 1 }
+        Tactics.decide(ctl, player, snap, s, 3)
+        eq(ctl.goal.why, "unsticking", "the stalled plan was replaced")
+        return ctl.goal
+    end
+    eq(detour(3.5, 0.5).y, -1.5, "north before south when west is blocked")
+    eq(detour(0.5, 3.5).x, 2.5, "east before west when north is blocked")
+    Readers.world, Motor.lineClear, Motor.goTo, Fight.step = world, lineClear, goTo, step
+end
+
 -- A seat is not taken with a pursuer known: a rest plan is dropped before it is carried out ---------------------------------------
 do
     local player = survivor()

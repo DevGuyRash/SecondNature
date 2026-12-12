@@ -1561,7 +1561,7 @@ local function awayOrder(snap, s)
     for _, c in ipairs(CARDINALS) do
         order[#order + 1] = { dir = c.dir, dx = c.dx, dy = c.dy, score = c.dx * ax + c.dy * ay }
     end
-    table.sort(order, function(a, b) return a.score > b.score end)
+    Sort.sort(order, function(a, b) return a.score > b.score end)
     return order
 end
 

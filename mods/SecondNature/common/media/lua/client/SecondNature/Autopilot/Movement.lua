@@ -68,10 +68,14 @@ local function safe(square)
 end
 
 -- Open floor from one square to the next: no wall, door, window, furniture or stairs between, and safe to stand on.
-local function open(from, to)
+function Movement.open(from, to, allowOpenDoor)
     if not from or not to then return false end
     local ok, free = pcall(function()
-        return to:isFree(false) and not to:HasStairs() and not from:isBlockedTo(to) and not from:isDoorTo(to) and not from:isWindowTo(to)
+        if from:isDoorTo(to) then
+            local Access = require "SecondNature/Core/World/Access"
+            if not allowOpenDoor or not Access.open(Access.door(from, to)) then return false end
+        end
+        return to:isFree(false) and not to:HasStairs() and not from:isBlockedTo(to) and not from:isWindowTo(to)
     end)
     return ok and free == true and safe(to)
 end
@@ -86,7 +90,7 @@ local function extent(square, dx, dy, cap)
     local x, y, z, count, here = square:getX(), square:getY(), square:getZ(), 0, square
     while count < cap do
         local nextSquare = squareAt(x + dx * (count + 1), y + dy * (count + 1), z)
-        if not (open(here, nextSquare) and indoors(nextSquare)) then break end
+        if not (Movement.open(here, nextSquare) and indoors(nextSquare)) then break end
         count, here = count + 1, nextSquare
     end
     return count
@@ -139,6 +143,10 @@ Movement.turn = {run = 1.5, aim = 0.7}
 -- The auto-walk action: `legs` legs between the two squares of the line, then done. `want` is "run" or "aim". The walk and
 -- the gait are written through Core/Body/Control, as the owner of the survivor only; its forced aim is the survivor's own,
 -- not the player at the controls (Presence reads Control's aim gait).
+function Movement.interrupted(player, raw)
+    return player:pressedMovement(raw == true) or player:pressedCancelAction()
+end
+
 local function moveClass()
     if Movement.Action then return Movement.Action end
     if not (ISBaseTimedAction and ISBaseTimedAction.derive and Vector2 and Vector2.new) then return nil end
@@ -156,7 +164,7 @@ local function moveClass()
     function class:update()
         local player, line = self.character, self.line
         -- As the stock path action does: the player at the controls ends it.
-        if player:pressedMovement(false) or player:pressedCancelAction() then self:forceStop() return end
+        if Movement.interrupted(player, false) then self:forceStop() return end
         -- Only its owner moves the survivor (Core/Body/Control): when Defense holds it, this walk ends and writes nothing more.
         if not require("SecondNature/Autopilot/Controller").holdsBody(player, "walking") then self:forceStop() return end
         local homing = self.leg > self.legs
@@ -213,15 +221,17 @@ end
 
 -- A run starts at Movement.rested or more and is held until Movement.tired, so the rest between is read from Endurance
 -- itself and survives a save and a load. True while Endurance is below the level a run starts at.
-function Movement.resting(player)
+function Movement.resting(player, unknown)
     local endurance = Endurance.read(player)
-    return endurance ~= nil and endurance < Movement.rested
+    if not endurance then return unknown == true end
+    return endurance < Movement.rested
 end
 
 -- True once Endurance has fallen to where a run stops.
-function Movement.tiredNow(player)
+function Movement.tiredNow(player, unknown)
     local endurance = Endurance.read(player)
-    return endurance ~= nil and endurance <= Movement.tired
+    if not endurance then return unknown == true end
+    return endurance <= Movement.tired
 end
 
 -- The chance a leg of `length` tiles pays XP at `tilesPerSecond`: one roll a real second at 1 in 20 (isRandXp), of which only

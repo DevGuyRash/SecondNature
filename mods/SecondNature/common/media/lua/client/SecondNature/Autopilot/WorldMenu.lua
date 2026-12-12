@@ -19,6 +19,8 @@ local UIMenu = require "SecondNature/Core/UI/Menu"
 local Window = require "SecondNature/Autopilot/Window"
 local Roam = require "SecondNature/Autopilot/Roam"
 local GlassLoop = require "SecondNature/Autopilot/GlassLoop"
+local Follow = require "SecondNature/Autopilot/Follow"
+local Alerts = require "SecondNature/Autopilot/Alerts"
 
 local Handles = require "SecondNature/Autopilot/Handles"
 local Menu = Handles.WorldMenu or {}
@@ -59,6 +61,39 @@ end
 -- with why.
 local function jobEntries(player, status) return Jobs.entries(player, status, {chores = "submenu"}) end
 
+-- Follow (Follow.lua) answers with `ok, message`: a refusal is said on a card, as a job that cannot start is.
+local function followed(player, job, fn, ...)
+    local ok, message = choose(player, job, fn, ...)
+    if not ok then Alerts.notice(player, "Follow", Look.plain(message) or "Could not follow.") end
+    return ok, message
+end
+
+-- Follow player, a submenu of those in sight (not the one already followed), and Stop following while it runs. Nothing is
+-- offered with no one to follow and no follow to stop. Starting waits for a free survivor: not while a job runs or is
+-- being switched. The first person takes the walking icon; the rest take the next free step of the core's ladder.
+local function followEntries(player, status)
+    local following = Follow.active(player)
+    local free = not status.active and not status.switching
+    local choices = {}
+    for index, target in ipairs(free and Follow.targets(player) or {}) do
+        if target.name ~= following then
+            choices[#choices + 1] = {id = "follow." .. index, label = target.name, icon = #choices == 0 and "walk" or nil,
+                tooltip = "Follows " .. target.name .. " on foot and stops if you move or aim yourself.",
+                run = function() followed(player, "follow", Follow.start, player, target.player) end}
+        end
+    end
+    return {
+        {id = "follow", label = "Follow player", icon = "walk", when = function() return #choices > 0 end,
+            tooltip = "Keeps up with another survivor on foot: walks when they walk, runs when they run, and catches up when you fall behind. "
+                .. "Moving or aiming yourself, losing sight of them or an unsafe way stops it.",
+            children = function() return choices end},
+        {id = "followStop", label = following and ("Stop following " .. following) or "Stop following", icon = "close",
+            when = function() return following ~= nil end,
+            tooltip = "Moving or aiming yourself stops it too.",
+            run = function() followed(player, "follow-stop", Follow.stop, player) end},
+    }
+end
+
 -- The glass loop's broken glass (GlassLoop.lua), offered only while the loop is turned on, and the roaming origin (plan 4.9):
 -- where work that roams goes out from and comes back to.
 local function placeEntries(player, worldobjects)
@@ -67,7 +102,7 @@ local function placeEntries(player, worldobjects)
     local glass = Options.glassLoop()
     -- A crate, a tree or the water's edge gives the ground beside it (logs then go into that crate).
     local ground = square and Roam.standable(square)
-    return {
+    local entries = {
         {id = "glassHere", label = "Use this broken glass for First Aid", icon = Look.menuIcon("glassHere"),
             when = function() return glass and square ~= nil and GlassLoop.hasGlass(square) end,
             tooltip = "The glass loop stands here, barefoot, and takes the glass out of your feet, when it is within the search radius on your floor.",
@@ -86,8 +121,10 @@ local function placeEntries(player, worldobjects)
             when = function() return square ~= nil and Controller.roamChosen(player) end,
             tooltip = "Work that roams goes out from where its plan starts again.",
             run = function() choose(player, "roam-start", Controller.resetRoamOrigin, player) end},
-        {id = "window", label = "Show window", icon = "window", run = function() Window.open(player) end},
     }
+    append(entries, followEntries(player, Controller.status(player)))
+    entries[#entries + 1] = {id = "window", label = "Show window", icon = "window", run = function() Window.open(player) end}
+    return entries
 end
 
 local function runningEntries(player, status, worldobjects)

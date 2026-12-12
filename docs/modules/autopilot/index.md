@@ -15,6 +15,12 @@ The player-facing behaviour is described in the [guide](guide.md); the [README](
 - [Lifestyle: Hobbies upstream notes](upstream.md)
 - HUD screenshots in [hud/](hud/)
 
+## Follow a player
+
+Choose **Follow player** in the Second Nature world menu, then select a nearby player on foot. Follow walks behind them and stops about two tiles away. It runs when they run or pull more than five tiles ahead, and matches their sprint while your endurance allows. It walks to recover below half endurance and waits for 60% before running again.
+
+Move, aim or select **Stop following** to take control. Follow ends when you lose sight of the other player, change floors, encounter an obstruction or need to yield to another action or danger. It does not continue across a disconnect.
+
 ## Code
 
 The module's Lua is under `mods/SecondNature/common/media/lua/client/SecondNature/Autopilot/` (its former name is gone from the code; see the [merge status](../../architecture/index.md#status-of-the-merge)). The engine is `Controller.lua` (one state machine per survivor), `Recovery.lua` (the care chain), `Runner.lua` (plans), `Registry.lua` and `Activities/` (one declaration per activity). Its rungs of the core's safety ladder (pause, hide, log off, with the exposure table, the hiding room and the note after a log-off) are `Shelter.lua`, registered on `Core/Safety/Ladder` from `install`; its danger readings and outdoor quiet memory are `Core/Safety/Danger`.

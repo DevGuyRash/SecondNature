@@ -6936,6 +6936,9 @@ end
 
 local bagsLoaded, receiptsLoaded = {}, {}
 
+do
+local Follow = require "SecondNature/Autopilot/Follow"
+
 local function onPlayerUpdate(player)
     -- What was kept in the client file comes back first, before anything reads it (Core/Data/State). On a server the account
     -- name can arrive after the player: until the file is in, the mod data (the server's copy) is what is read, and what is
@@ -6959,6 +6962,8 @@ local function onPlayerUpdate(player)
     if resumed[player]~=true and (not state or not state.active) and player:isLocalPlayer() then Controller.resumeAfterLoad(player) end
     -- (Read again: carrying on may have just made the state.)
     if handBacks[player] then Controller.handBack(player,states[player],Clock.wallMs()) end
+    local current = states[player]
+    Follow.update(player, current and (current.active or current.switchTo or current.releasePending))
     if not state or (not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore
             and not state.bagPark and not state.switchTo and not state.pausedReload and not Controller.planOwes(player, state)) then return end
     if state.errorUntil and state.active and state.recovery and Clock.wallMs()<state.errorUntil then return end
@@ -6984,6 +6989,7 @@ local function onPlayerUpdate(player)
 end
 
 local function releasePausedReloads()
+    Follow.clear()
     for player,state in pairs(states) do
         if state.pausedReload then require("SecondNature/Autopilot/Coexist").finishReload(player,state,false) end
     end
@@ -7008,8 +7014,10 @@ function Controller.install()
             end
         end
     end,"controller.paused",{rest=false})
+    Hooks.lifecycle("autopilot", "follow", Follow.clear)
     Hooks.on("autopilot","OnPlayerUpdate",onPlayerUpdate,"controller.update",{rest=false})
     Hooks.on("autopilot","OnPlayerDeath",function(player)
+        Follow.stop(player)
         -- What was borrowed or changed cannot be put back for the dead.
         Receipt.forget(player)
         if states[player] then
@@ -7026,6 +7034,8 @@ function Controller.install()
         releasePausedReloads()
         states, resumed, bagsLoaded, receiptsLoaded = {}, {}, {}, {}
     end,"controller.start")
+end
+
 end
 
 -- An action a running action made (the insert set) becomes this session's own, as if it had been queued with the batch.

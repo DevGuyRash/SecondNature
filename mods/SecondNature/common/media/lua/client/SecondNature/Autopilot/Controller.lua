@@ -6936,67 +6936,66 @@ end
 
 local bagsLoaded, receiptsLoaded = {}, {}
 
-do
-local Follow = require "SecondNature/Autopilot/Follow"
-
-local function onPlayerUpdate(player)
-    -- What was kept in the client file comes back first, before anything reads it (Core/Data/State). On a server the account
-    -- name can arrive after the player: until the file is in, the mod data (the server's copy) is what is read, and what is
-    -- owed is looked at again the moment the file comes.
-    local owedCheck = false
-    if receiptsLoaded[player] ~= true and player:isLocalPlayer() then
-        require "SecondNature/Autopilot/Keys"
-        local ready = require("SecondNature/Core/Data/State").restore(player)
-        owedCheck = receiptsLoaded[player] == nil or ready
-        receiptsLoaded[player] = ready and true or receiptsLoaded[player] or Clock.wallMs()
-    end
-    -- Bags set down before a reload still go back on, and stay safe meanwhile.
-    if not bagsLoaded[player] and player:isLocalPlayer() then
-        bagsLoaded[player] = true
-        local receipt = not (states[player] and states[player].bagPark) and BagPark.load(player)
-        if receipt then stateFor(player).bagPark = receipt end
-    end
-    -- What an activity changed before a load is owed first, before any job resumes.
-    if owedCheck and Receipt.owed(player) then Runner.resume(player, stateFor(player)) end
-    local state = states[player]
-    if resumed[player]~=true and (not state or not state.active) and player:isLocalPlayer() then Controller.resumeAfterLoad(player) end
-    -- (Read again: carrying on may have just made the state.)
-    if handBacks[player] then Controller.handBack(player,states[player],Clock.wallMs()) end
-    local current = states[player]
-    Follow.update(player, current and (current.active or current.switchTo or current.releasePending))
-    if not state or (not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore
-            and not state.bagPark and not state.switchTo and not state.pausedReload and not Controller.planOwes(player, state)) then return end
-    if state.errorUntil and state.active and state.recovery and Clock.wallMs()<state.errorUntil then return end
-    local ok, message, trace = pcall(Controller.update, player)
-    if not ok then
-        log:error("error", {"where", "Controller.update", "message", message, "trace", trace, "me", Describe.player(player)}, player)
-        local now=Clock.wallMs()
-        if not state.recovery or state.mode=="treat" or player:isDead() then
-            Controller.stop(player,"Second Nature stopped after an error. Use Copy report in the Log tab, or see console.txt.","error")
-            return
-        end
-        -- A survivor left in our hands is not dropped over a bug. Wait longer
-        -- each time, say so, and try again.
-        local errors=state.errors
-        if not errors or now-errors.at>900000 then errors={count=0}; state.errors=errors end
-        errors.count,errors.at=errors.count+1,now
-        state.errorUntil=now+math.min(60000,1000*2^math.min(errors.count-1,6))
-        -- Said in red even though Autopilot carries on after it.
-        Decisions.note(state, "error-logged", "Autopilot waits a while and tries again. Copy report in the Log tab has the details.")
-        pcall(Controller.giveUp,player,"An internal error was logged.","error")
-        pcall(Recovery.errorAlert,player,now,errors.count)
-    end
-end
-
-local function releasePausedReloads()
-    Follow.clear()
-    for player,state in pairs(states) do
-        if state.pausedReload then require("SecondNature/Autopilot/Coexist").finishReload(player,state,false) end
-    end
-end
-
 -- The Controller's events, subscribed when the module installs (never at load), each under its own id.
 function Controller.install()
+    local Follow = require "SecondNature/Autopilot/Follow"
+
+    local function onPlayerUpdate(player)
+        -- What was kept in the client file comes back first, before anything reads it (Core/Data/State). On a server the account
+        -- name can arrive after the player: until the file is in, the mod data (the server's copy) is what is read, and what is
+        -- owed is looked at again the moment the file comes.
+        local owedCheck = false
+        if receiptsLoaded[player] ~= true and player:isLocalPlayer() then
+            require "SecondNature/Autopilot/Keys"
+            local ready = require("SecondNature/Core/Data/State").restore(player)
+            owedCheck = receiptsLoaded[player] == nil or ready
+            receiptsLoaded[player] = ready and true or receiptsLoaded[player] or Clock.wallMs()
+        end
+        -- Bags set down before a reload still go back on, and stay safe meanwhile.
+        if not bagsLoaded[player] and player:isLocalPlayer() then
+            bagsLoaded[player] = true
+            local receipt = not (states[player] and states[player].bagPark) and BagPark.load(player)
+            if receipt then stateFor(player).bagPark = receipt end
+        end
+        -- What an activity changed before a load is owed first, before any job resumes.
+        if owedCheck and Receipt.owed(player) then Runner.resume(player, stateFor(player)) end
+        local state = states[player]
+        if resumed[player]~=true and (not state or not state.active) and player:isLocalPlayer() then Controller.resumeAfterLoad(player) end
+        -- (Read again: carrying on may have just made the state.)
+        if handBacks[player] then Controller.handBack(player,states[player],Clock.wallMs()) end
+        local current = states[player]
+        Follow.update(player, current and (current.active or current.switchTo or current.releasePending))
+        if not state or (not state.active and #state.loans == 0 and not state.releasePending and not state.maskRestore
+                and not state.bagPark and not state.switchTo and not state.pausedReload and not Controller.planOwes(player, state)) then return end
+        if state.errorUntil and state.active and state.recovery and Clock.wallMs()<state.errorUntil then return end
+        local ok, message, trace = pcall(Controller.update, player)
+        if not ok then
+            log:error("error", {"where", "Controller.update", "message", message, "trace", trace, "me", Describe.player(player)}, player)
+            local now=Clock.wallMs()
+            if not state.recovery or state.mode=="treat" or player:isDead() then
+                Controller.stop(player,"Second Nature stopped after an error. Use Copy report in the Log tab, or see console.txt.","error")
+                return
+            end
+            -- A survivor left in our hands is not dropped over a bug. Wait longer
+            -- each time, say so, and try again.
+            local errors=state.errors
+            if not errors or now-errors.at>900000 then errors={count=0}; state.errors=errors end
+            errors.count,errors.at=errors.count+1,now
+            state.errorUntil=now+math.min(60000,1000*2^math.min(errors.count-1,6))
+            -- Said in red even though Autopilot carries on after it.
+            Decisions.note(state, "error-logged", "Autopilot waits a while and tries again. Copy report in the Log tab has the details.")
+            pcall(Controller.giveUp,player,"An internal error was logged.","error")
+            pcall(Recovery.errorAlert,player,now,errors.count)
+        end
+    end
+
+    local function releasePausedReloads()
+        Follow.clear()
+        for player,state in pairs(states) do
+            if state.pausedReload then require("SecondNature/Autopilot/Coexist").finishReload(player,state,false) end
+        end
+    end
+
     local Hooks = require "SecondNature/Core/Runtime/Hooks"
     Hooks.on("autopilot","OnTickEvenPaused",function()
         -- A native inspection panel can open and pause single-player before
@@ -7034,8 +7033,6 @@ function Controller.install()
         releasePausedReloads()
         states, resumed, bagsLoaded, receiptsLoaded = {}, {}, {}, {}
     end,"controller.start")
-end
-
 end
 
 -- An action a running action made (the insert set) becomes this session's own, as if it had been queued with the batch.

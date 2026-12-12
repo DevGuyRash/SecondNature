@@ -279,7 +279,7 @@ end
 
 -- Every other job, each with its icon; one that cannot start now is greyed with why.
 function Host:openSwitchMenu()
-    self:choose(Jobs.entries(self.player, self.status, {unavailable = false, empty = "Nothing else is available now"}))
+    self:choose(Jobs.entries(self.player, self.status, {grouped = true, unavailable = false, empty = "Nothing else is available now"}))
 end
 
 function Host:setRange(id)

@@ -58,7 +58,7 @@ local function fill(menu, player, entries)
 end
 
 -- Every job not running (the chores in a submenu of their own), each with its icon; one that cannot start now is greyed
--- with why.
+-- with why. This is the idle menu's list and keeps the registry's order; only switching groups the jobs (switchEntries).
 local function jobEntries(player, status) return Jobs.entries(player, status, {chores = "submenu"}) end
 
 -- Follow (Follow.lua) answers with `ok, message`: a refusal is said on a card, as a job that cannot start is.
@@ -93,6 +93,9 @@ local function followEntries(player, status)
             run = function() followed(player, "follow-stop", Follow.stop, player) end},
     }
 end
+
+-- The same jobs for the "Switch to" submenu while a job runs, grouped as the window's Switch menu groups them.
+local function switchEntries(player, status) return Jobs.entries(player, status, {grouped = true}) end
 
 -- The glass loop's broken glass (GlassLoop.lua), offered only while the loop is turned on, and the roaming origin (plan 4.9):
 -- where work that roams goes out from and comes back to.
@@ -135,7 +138,7 @@ local function runningEntries(player, status, worldobjects)
             when = function() return status.mode == "recovery" end,
             tooltip = status.away and "Back to small help only." or "Full care from now on, and a warning if something would go wrong.",
             run = function() Controller.setAway(player, not status.away) end},
-        {id = "switch", label = "Switch to", icon = "switch", children = function() return jobEntries(player, status) end},
+        {id = "switch", label = "Switch to", icon = "switch", children = function() return switchEntries(player, status) end},
     }, placeEntries(player, worldobjects))
 end
 

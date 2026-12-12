@@ -20,6 +20,8 @@ Right-click a deployed **yoga mat** for **Train Yoga here**: the survivor walks 
 
 While a job runs Lifestyle hides Wellness, so right-click **your survivor** instead: **Second Nature** then offers **Stop**, **Switch to** and **Show window**. Right-clicking anything else shows nothing from Second Nature. Switching needs no separate Stop. Loading a save or rejoining a server starts no new job, but one that was running resumes (**Carry on after loading**, on by default).
 
+While a job runs, **Switch to** in the right-click menu and the window's **Switch** button offer the same list, in groups: the jobs (**Reach a moodle tier**, **Autopilot**) first, then each skill under the skill category the game files it in (Crafting, Physical and so on, named as the game names them; a category with only one job left is that job), then **Chores**, whose outdoor chores are a submenu of their own. A group wears the picture of its first job, and no two entries in one menu share a picture. The right-click menu when nothing runs keeps its order, with **Chores** last.
+
 If you would rather always see the entry, turn on **Always in the right-click menu** in Settings. A client-only loader that restores Lua without mounting loose images shows built-in game icons instead of Second Nature's artwork.
 
 ## The window

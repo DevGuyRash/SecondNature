@@ -1093,6 +1093,7 @@ assert(native.onSelect == nativeYoga.onAction and native.param1 == nativeYoga an
     "Lifestyle's own action is untouched and still one click")
 local ours = wellness:getSubMenu(wellness.options[2].subOption)
 assert(names(ours) == "Yoga|Meditation|Yoga and Meditation|Cooking|Reloading|Fitness|Strength|Sprinting|Body and mind|Tailoring|Carving|Knapping|Masonry|Carpentry|Maintenance|Electrical|Butchering|Metalworking|Smithing|Glassmaking|Pottery|Mechanics|First Aid|Reach a moodle tier|Autopilot|Chores|Set roaming origin here|Show window", names(ours))
+local idleOrder = names(ours)
 assert(named(ours, "Yoga").toolTip.description == "Level 5, 40 of 100 XP" and not named(ours, "Yoga").notAvailable)
 refuse.meditation = "Not while zombies are nearby."
 context = worldMenu({far}); wellness = context:getSubMenu(context.options[1].subOption); ours = wellness:getSubMenu(wellness.options[2].subOption)
@@ -1100,6 +1101,120 @@ context = worldMenu({far}); wellness = context:getSubMenu(context.options[1].sub
 assert(named(ours, "Meditation").notAvailable and named(ours, "Meditation").toolTip.description == "Not while zombies are nearby."
     and not named(ours, "Meditation").onSelect, "a job that cannot start is shown, greyed, and does nothing when chosen")
 refuse.meditation = nil
+-- The two switching controls, the running world menu's "Switch to" and the window's Switch, group the jobs; the idle menu above
+-- does not. The categories here are an illustrative double of the game's perk tree (a parent per skill, with names to read), not
+-- its exact tree: what is checked is that skills sharing a parent are grouped under it and the rest are placed by what each
+-- declaration says (Activities/*.lua), not what the menu printed. The jobs come first, then the skills by category (a category
+-- with one job left is that job), then Chores, whose outdoor chores are a submenu of their own at the end.
+do
+    local none = {id = "None", name = "None"}
+    local P = {None = none}
+    local function perk(id, name, parent)
+        P[id] = {id = id, name = name, parent = parent and P[parent] or none, getId = function(s) return s.id end,
+            getName = function(s) return s.name end, getParent = function(s) return s.parent end}
+    end
+    for id, name in pairs({Passiv = "Physical", Agility = "Agility", Crafting = "Crafting", Firearm = "Firearm", Combat = "Combat",
+            Survivalist = "Survival", Lifestyle = "Lifestyle"}) do perk(id, name) end
+    local tree = {Passiv = {"Fitness", "Strength"}, Agility = {"Sprinting", "Nimble"}, Firearm = {"Reloading"}, Combat = {"Maintenance"},
+        Survivalist = {"Butchering"}, Lifestyle = {"Yoga", "Meditation"},
+        Crafting = {"Cooking", "Doctor", "Woodwork", "Electricity", "MetalWelding", "Mechanics", "Tailoring", "Carving", "FlintKnapping",
+            "Masonry", "Blacksmith", "Pottery", "Glassmaking"}}
+    for category, skills in pairs(tree) do for _, skill in ipairs(skills) do perk(skill, skill, category) end end
+    Perks = P
+    PerkFactory = {getPerk = function(p) return p end, getPerkName = function(p) return p.name end}
+    local function open()
+        context = worldMenu({far}); wellness = context:getSubMenu(context.options[1].subOption)
+        return wellness:getSubMenu(wellness.options[2].subOption)
+    end
+    local function into(menu, name) return assert(menu:getSubMenu(assert(named(menu, name), name .. " is in " .. names(menu)).subOption), name) end
+    -- Idle is not switching: with the categories readable it is the same flat list in the registry's order, Chores one submenu
+    -- at the end (Outdoors is a group of the switching controls only).
+    local idle = open()
+    assert(names(idle) == idleOrder, names(idle))
+    assert(named(into(idle, "Chores"), "Haul logs") and not named(into(idle, "Chores"), "Outdoors") and named(idle, "Mechanics") and not named(idle, "Crafting"), names(idle))
+    -- The window's Switch button (opened here with nothing running, so every job is on offer).
+    local window = Window.open(player)
+    local function windowSwitch() ISContextMenu.get(); window:openSwitchMenu(); return lastMenu end
+    local grouped = windowSwitch()
+    assert(names(grouped) == "Reach a moodle tier|Autopilot|Body and mind|Lifestyle|Crafting|Reloading|Physical|Sprinting|Maintenance|Butchering|Chores", names(grouped))
+    assert(names(into(grouped, "Lifestyle")) == "Yoga|Meditation|Yoga and Meditation")
+    assert(names(into(grouped, "Physical")) == "Fitness|Strength")
+    assert(names(into(grouped, "Crafting")) == "Cooking|Tailoring|Carving|Knapping|Masonry|Carpentry|Electrical|Metalworking|Smithing|Glassmaking|Pottery|Mechanics|First Aid")
+    local chores = into(grouped, "Chores")
+    assert(names(chores) == "Mend holes|Rip clothes|Open ammo boxes|Pack ammo into boxes|Sterilise dressings|Fill magazines|Read recipe magazines|Wash clothes|Watch and listen|Outdoors", names(chores))
+    assert(names(into(chores, "Outdoors")) == "Fix generators|Haul logs|Fishing nets|Trap rounds|Tend crops|Animal care|Mine deposits")
+    -- Every job is still there, once, whatever its group: the 24 the registry lists besides chores (counting Autopilot, and not
+    -- the choices under "Reach a moodle tier", which are tiers) and its 16 chores.
+    local seen, count = {}, 0
+    local function collect(menu)
+        for _, option in ipairs(menu.options) do
+            if option.name == "Reach a moodle tier" then
+                assert(option.subOption)
+            elseif option.subOption then collect(menu:getSubMenu(option.subOption))
+            elseif option.onSelect and option.name ~= "Set roaming origin here" and option.name ~= "Show window" then
+                assert(not seen[option.name], option.name .. " is offered twice"); seen[option.name] = true; count = count + 1
+            end
+        end
+    end
+    collect(grouped)
+    assert(count == 24 + 16, "jobs offered: " .. count)
+    -- Choosing in a group, or a job left alone in its category, starts that job; a refusal greys it where it sits.
+    choose(named(into(grouped, "Crafting"), "Mechanics")); assert(launches[#launches].mode == "mechanics")
+    choose(named(into(chores, "Outdoors"), "Haul logs")); assert(launches[#launches].mode == "haul")
+    choose(named(grouped, "Reloading")); assert(launches[#launches].mode == "reloading")
+    choose(named(grouped, "Sprinting")); assert(launches[#launches].mode == "sprinting")
+    state.active, state.mode = false, nil
+    refuse.reloading, refuse.mechanics, refuse.haul = "No gun.", "No car.", "No logs."
+    grouped = windowSwitch()
+    assert(named(grouped, "Reloading").notAvailable and named(grouped, "Reloading").toolTip.description == "No gun." and not named(grouped, "Reloading").onSelect)
+    assert(named(into(grouped, "Crafting"), "Mechanics").notAvailable and named(into(grouped, "Crafting"), "Mechanics").toolTip.description == "No car.")
+    assert(named(into(into(grouped, "Chores"), "Outdoors"), "Haul logs").notAvailable)
+    refuse.reloading, refuse.mechanics, refuse.haul = nil, nil, nil
+    grouped = windowSwitch()
+    -- The running world menu's "Switch to" is the same list without the job that runs, and a category left with one job shows it
+    -- by itself (Fitness runs, so Physical is just Strength).
+    player.busy, state.active, state.mode = true, true, "fitness"
+    local function runningSwitch()
+        local menu = worldMenu({here})
+        return into(menu:getSubMenu(menu.options[1].subOption), "Switch to")
+    end
+    local others = runningSwitch()
+    assert(names(others) == "Reach a moodle tier|Autopilot|Body and mind|Lifestyle|Crafting|Reloading|Strength|Sprinting|Maintenance|Butchering|Chores", names(others))
+    assert(names(into(others, "Crafting")) == names(into(grouped, "Crafting")) and names(into(into(others, "Chores"), "Outdoors")) == names(into(chores, "Outdoors")))
+    choose(named(into(others, "Crafting"), "Mechanics")); assert(launches[#launches].mode == "mechanics")
+    choose(named(into(into(others, "Chores"), "Outdoors"), "Haul logs")); assert(launches[#launches].mode == "haul")
+    refuse.reloading, refuse.mechanics = "No gun.", "No car."
+    local refused = runningSwitch()
+    assert(named(refused, "Reloading").notAvailable and not named(refused, "Reloading").onSelect and named(into(refused, "Crafting"), "Mechanics").notAvailable)
+    refuse.reloading, refuse.mechanics = nil, nil
+    others = runningSwitch()
+    player.busy, state.active, state.mode = false, false, nil
+    -- Icons: one to a menu or submenu, each as the job or group asked for it (none is a step of the ladder Menu.give falls back
+    -- to when a picture is taken), the group in its first job's picture and Chores in its own.
+    local ladder = {}
+    for _, step in ipairs(require("SecondNature/Core/UI/Menu").ladder) do ladder[step] = true end
+    local deliberate = {["Reach a moodle tier"] = true, Chores = true, ["Set roaming origin here"] = true, ["Show window"] = true}
+    local function icons(menu, where)
+        local used = {}
+        for _, option in ipairs(menu.options) do
+            local icon = option.iconTexture and option.iconTexture.getName()
+            assert(icon, where .. ": " .. option.name .. " has no icon")
+            assert(not used[icon], where .. ": " .. option.name .. " repeats the icon of " .. tostring(used[icon]))
+            -- (The moodle tier's star, the Chores hammer and the menu's own place entries are ladder steps on purpose, Look.icons.)
+            assert(not ladder[icon] or deliberate[option.name], where .. ": " .. option.name .. " had to take a spare icon, " .. icon)
+            used[icon] = option.name
+            -- (The tiers' own menu, one picture in a tint each, is walked with every other menu below.)
+            if option.subOption and option.name ~= "Reach a moodle tier" then icons(menu:getSubMenu(option.subOption), where .. " > " .. option.name) end
+        end
+    end
+    icons(grouped, "window"); icons(others, "running Switch to")
+    assert(into(grouped, "Crafting").options[1].iconTexture == named(grouped, "Crafting").iconTexture, "a group wears the picture of its first job")
+    Perks, PerkFactory = nil, nil
+    -- Without readable categories the skills are flat again, and nothing is lost.
+    local flat = windowSwitch()
+    assert(not named(flat, "Crafting") and named(flat, "Mechanics") and named(into(flat, "Chores"), "Outdoors"), names(flat))
+end
+passed("the running Switch to and the window's Switch group the jobs by skill category and the chores by where they take the survivor; idle keeps its order")
 WorldMenu.attach(context, player); WorldMenu.attach(context, player)
 assert(#wellness.options == 2, "Never twice")
 choose(named(ours, "Yoga")); assert(launches[#launches].mode == "yoga")

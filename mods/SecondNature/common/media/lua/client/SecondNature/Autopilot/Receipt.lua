@@ -17,7 +17,7 @@ local Keys = require "SecondNature/Autopilot/Keys"
 local Loans = require "SecondNature/Core/Items/Loans"
 local Tables = require "SecondNature/Core/Lang/Tables"
 
-local Receipt = {}
+local Receipt = { CARE = "care" }
 Receipt.key = Keys.Receipt
 -- The shape of the table itself (`v` inside it: receipts and loans, as above). It is not the version of the saved value, which is
 -- Data/State's (version 2 of this key: what its origins are written as) and is kept beside the value, not in it.
@@ -90,13 +90,18 @@ function Receipt.clear(player, activity)
     return write(player, data)
 end
 
--- Whether anything is owed: a receipt of an activity (or this one), or a loan.
+-- A care return must wake the controller on load, but never hold up a training plan.
 function Receipt.owed(player, activity)
     local data = State.get(player, "Receipt")
     if type(data) ~= "table" or data.v ~= Receipt.layout then return false end
-    if activity then return type(data.receipts) == "table" and data.receipts[activity] ~= nil end
-    if type(data.receipts) == "table" and not Tables.isEmpty(data.receipts) then return true end
-    return type(data.loans) == "table" and #data.loans > 0
+    if activity and activity ~= Receipt.CARE then return type(data.receipts) == "table" and data.receipts[activity] ~= nil end
+    if not activity and type(data.receipts) == "table" and not Tables.isEmpty(data.receipts) then return true end
+    if type(data.loans) == "table" then
+        for _, record in ipairs(data.loans) do
+            if (record.activity == Receipt.CARE) == (activity == Receipt.CARE) then return true end
+        end
+    end
+    return false
 end
 
 -- The survivor died: nothing of this can be put back.
@@ -113,7 +118,7 @@ function Receipt.inflight(player, loan) return Loans.inflight(player, loan) end
 -- The saveable record of a plan loan.
 function Receipt.loanRecord(player, loan, activity) return Loans.record(player, loan, activity) end
 
--- Writes the open plan loans of an activity (replacing the ones saved for it). Returns how
+-- Writes the open loans of an activity (replacing the ones saved for it). Returns how
 -- many could not be saved because their origin cannot be identified after a load.
 function Receipt.syncLoans(player, activity, loans, waiting)
     local data = Receipt.read(player)
@@ -127,7 +132,18 @@ function Receipt.syncLoans(player, activity, loans, waiting)
     end
     local unsaved = 0
     for _, loan in ipairs(loans) do
-        if loan.plan and loan.activity == activity then
+        if activity == Receipt.CARE and not loan.plan then
+            -- The game can replace a supply as it is opened or used. Keep each positively
+            -- identified result with the original destination, never a substitute of its type.
+            loan.savedOrigin = loan.savedOrigin or Receipt.origin(player, loan)
+            if loan.savedOrigin then
+                for _, item in ipairs(loan.items) do
+                    local record = Loans.identity(item)
+                    record.activity, record.origin, record.pain = activity, loan.savedOrigin, loan.pain
+                    kept[#kept + 1] = record
+                end
+            else unsaved = unsaved + 1 end
+        elseif loan.plan and loan.activity == activity then
             local record = Receipt.loanRecord(player, loan, activity)
             if record then kept[#kept + 1] = record else unsaved = unsaved + 1 end
         end
@@ -143,7 +159,12 @@ function Receipt.resolveOrigin(player, origin) return Loans.resolve(player, orig
 -- A live loan from a saved record, ready for the Controller's list; nil and why when its origin cannot be found yet. Open loans
 -- from before a load are never deferred: they go back as soon as the restore has run.
 function Receipt.liveLoan(player, record, supplies)
-    return Loans.live(player, record, supplies and supplies.inventoryIDs(player) or nil)
+    local loan, why = Loans.live(player, record, supplies and supplies.inventoryIDs(player) or nil)
+    if loan and record.activity == Receipt.CARE then
+        if not Loans.matches(loan.original, record) then return nil, "missing" end
+        loan.plan, loan.pain, loan.savedOrigin = nil, record.pain, record.origin
+    end
+    return loan, why
 end
 
 -- After loading, before any job resumes: what is owed is put into a list the Controller's

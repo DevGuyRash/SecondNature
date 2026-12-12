@@ -1090,13 +1090,17 @@ do
     end
     assert(state.shelter,"sheltering")
     local Supplies=require "SecondNature/Autopilot/Supplies"
-    local returnAction=Supplies.returnAction
-    Supplies.returnAction=function(pl,loan) return T.action(pl,"returnLoan",function() loan.done=true end),nil,false end
-    state.loans[#state.loans+1]={}
+    local bag=T.container()
+    bag.root=p.inventory
+    bag.containingItem=T.add(p.inventory,T.item("InventoryContainer",{inventory=bag}))
+    local book=T.add(bag,T.item("Literature"))
+    local loan=assert(Supplies.loan(p,book))
+    T.remove(bag,book)
+    T.add(p.inventory,book)
+    loan.defer=nil
+    state.loans[#state.loans+1]=loan
     for _=1,10 do T.tick(p) end
-    Supplies.returnAction=returnAction
-    state.loans={}
-    assert(count(p,"returnLoan")>=1 and state.shelter,"a borrowed thing is taken back while it keeps still in the room")
+    assert(bag:contains(book) and state.shelter,"a borrowed thing is taken back while it keeps still in the room")
     C.stop(p)
 end
 print("PASS loan returns do not wait out the shelter hold")

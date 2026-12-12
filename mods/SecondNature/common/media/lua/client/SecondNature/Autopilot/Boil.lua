@@ -299,13 +299,17 @@ function Boil.step(player, state, now, entry, stove)
             return walkTo(player, state, now, entry, stove, square, "Going for " .. Name.of(first.item, "item") .. " to boil water.")
         end
         entry.fetched = #source.fetch - #missing
+        if source.loan and not source.registered then
+            for _, wanted in ipairs(missing) do
+                if wanted.from == first.from and wanted.item == source.pot then
+                    local loan = P.loanFor(player, state, wanted.item)
+                    if loan then loan.defer, loan.held, source.loan, source.registered = true, true, loan, true end
+                end
+            end
+        end
         return batch(player, state, entry, "Getting what it takes to boil water.", function()
             for _, wanted in ipairs(missing) do
                 if wanted.from == first.from then
-                    if source.loan and wanted.item == source.pot and not source.registered then
-                        local loan = P.loanFor(player, state, wanted.item)
-                        if loan then loan.defer, loan.held, source.loan, source.registered = true, true, loan, true end
-                    end
                     if wanted.world then Fetch.queue(player, wanted) else Supplies.transfer(player, wanted.item) end
                 end
             end

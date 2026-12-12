@@ -452,18 +452,43 @@ end
 
 -- Following a trip -------------------------------------------------------------------
 
--- While a trip is followed, the open map stays on the player until the player drags it
--- (browsing); "Follow me again" in its menu brings it back. Zoom with speed, when on,
--- zooms the map and the minimap out as the vehicle goes faster, a step at a time, and
--- the minimap goes back to the player's own zoom when the trip ends. The follower is the
--- player who set the trip going (`Trip.playerNum`).
-local ZOOM = { { 0, nil }, { 9, 17.5 }, { 17, 16.5 } } -- tiles a second, zoom (nil: the player's)
-local band, mapBand = nil, nil                          -- the minimap's and the world map's steps apart
-local ownMini, ownMap, ownMiniNum = nil, nil, nil       -- the zooms the follower had before a step took them
-local function zoomFor(speed)
-    local z = nil
-    for _, b in ipairs(ZOOM) do if speed >= b[1] then z = b[2] end end
-    return z
+-- The world map follows until dragged. Both panels zoom independently, and only for the follower.
+-- Keep the previous speed steps, using the same tile lead as the trip strip to tighten before a turn.
+local miniZoom, mapZoom
+local function zoomFor(state, speed, view)
+    local ratio = Trip.approach(view)
+    state.close = ratio and ratio <= (state.close and 1.25 or 1)
+    if state.close then return math.max(state.base, 18.5) end
+    if speed >= 9 then
+        local cruise = speed >= 17 and 16.5 or 17.5
+        return view and math.min(state.base, cruise) or cruise
+    end
+    if view and not view.off and not view.waiting and (ratio and ratio > 2 or not view.turn and view.remaining > 2 * Trip.lead(view.driving)) then
+        return math.min(state.base, 17.5)
+    end
+    return state.base
+end
+
+-- Notice an outside zoom before changing or restoring anything. Once the player takes over a panel,
+-- leave it alone until a new trip or an explicit toggle; never transfer its saved zoom to another panel.
+local function zoom(state, api, num, speed, view)
+    local now = api:getZoomF()
+    if not state or state.api ~= api or state.num ~= num then
+        state = { api = api, num = num, base = now, last = now }
+    elseif state.last ~= now then state.manual = true end
+    if not state.manual then
+        local z = zoomFor(state, speed, view)
+        if now ~= z then
+            api:setZoom(z)
+            state.last = z
+        end
+    end
+    return state
+end
+
+local function restore(state, panel, num)
+    if state and not state.manual and panel and panel.mapAPI == state.api and state.num == num and
+        state.last ~= state.base and state.api:getZoomF() == state.last then state.api:setZoom(state.base) end
 end
 
 local function miniOf(num)
@@ -471,27 +496,18 @@ local function miniOf(num)
     return mini and mini.inner and mini.inner.mapAPI and mini.inner or nil
 end
 
-local function giveBackMap()
+local function restoreZoom()
     local map = ISWorldMap_instance
-    if ownMap and map and map.mapAPI then map.mapAPI:setZoom(ownMap) end
-    ownMap = nil
-end
-
-local function giveBackMini()
-    if ownMini then
-        local inner = miniOf(ownMiniNum)
-        if inner then inner.mapAPI:setZoom(ownMini) end
-    end
-    ownMini, ownMiniNum = nil, nil
+    restore(mapZoom, map, map and map.playerNum)
+    if miniZoom then restore(miniZoom, miniOf(miniZoom.num), miniZoom.num) end
+    miniZoom, mapZoom = nil, nil
 end
 
 function Install.follow(map)
     local active = Route.plan and Route.plan.active
     if not active then
         Trip.follow, Trip.playerNum = nil, nil
-        giveBackMini()
-        giveBackMap()
-        band, mapBand = nil, nil
+        restoreZoom()
         return
     end
     if Trip.follow == nil then Trip.follow = true end
@@ -513,26 +529,13 @@ function Install.follow(map)
     local player = body and body.character
     if not player then return end
     if Trip.follow and mine and map.mapAPI then map.mapAPI:centerOn(player:getX(), player:getY()) end
-    if Trip.zoomWithSpeed == false then return end
-    local v = player:getVehicle()
-    local z = zoomFor(v and math.abs(v:getCurrentSpeedKmHour()) / 3.6 or 0)
-    if z ~= band then
-        band = z
-        local inner = miniOf(body.num)
-        if inner then
-            if ownMini == nil then ownMini, ownMiniNum = inner.mapAPI:getZoomF(), body.num end
-            inner.mapAPI:setZoom(z or ownMini)
-        end
-    end
-    -- The world map takes the step when it is open and following, even if the minimap
-    -- took it while the map was closed.
-    if mine and Trip.follow and map.mapAPI and z ~= mapBand then
-        mapBand = z
-        if z then
-            ownMap = ownMap or map.mapAPI:getZoomF()
-            map.mapAPI:setZoom(z)
-        end
-    end
+    if Trip.zoomWithSpeed == false then restoreZoom() return end
+    if (miniZoom and miniZoom.num ~= body.num) or (mapZoom and mapZoom.num ~= body.num) then restoreZoom() end
+    local v, view = player:getVehicle(), Trip.current()
+    local speed = v and math.abs(v:getCurrentSpeedKmHour()) / 3.6 or 0
+    local inner = miniOf(body.num)
+    if inner then miniZoom = zoom(miniZoom, inner.mapAPI, body.num, speed, view) end
+    if mine and Trip.follow and map.mapAPI then mapZoom = zoom(mapZoom, map.mapAPI, body.num, speed, view) end
 end
 
 -- What shows of the map -----------------------------------------------------------
@@ -672,7 +675,7 @@ function Install.run(core)
         Select.clear()
         Picked.clear()
     end
-    -- The minimap follows speed even with the world map closed.
+    -- The minimap follows turns and speed even with the world map closed.
     Game.onFastTick = function()
         if not (ISWorldMap_instance and ISWorldMap_instance:isVisible()) then Install.follow(nil) end
     end
@@ -735,9 +738,7 @@ function Install.off()
         pcall(entry.api.setBoolean, entry.api, "HideUnvisited", entry.was)
     end
     touched, revealed, revealedMap, revealedMinis = {}, nil, nil, {}
-    giveBackMini()
-    giveBackMap()
-    band, mapBand = nil, nil
+    restoreZoom()
     Trip.follow, Trip.playerNum = nil, nil
     local map = ISWorldMap_instance
     if map then

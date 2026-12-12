@@ -45,7 +45,7 @@ Every suite of the four former repositories is carried over, replaced by a bette
 | The Map module's former 64 specs, its fixtures and runner | `tests/map/` (see the Map section); its benchmark is `tools/bench.lua` and its performance specs are `tests/map/perf_*.lua` |
 | Its mutation demonstration (mutated copies of one file at a commit that no longer exists, to show gaps in the specs of that time) | retired: those gaps are closed by `tests/map/review_fixes.lua` and the `lab_*` specs, and a new test must fail without its change |
 | The former mod's migration suites (reading the old mods' saved files and settings) | retired by decision: Second Nature starts clean, with no migration from the former mods, apart from the stored-value formats `tests/core/data/store.lua` still reads |
-| Autopilot's own suites from before the merge | The suites live in `tests/autopilot/`. Four moved to the core, including the saved-values suite by `tests/core/data/state.lua` and `settings.lua`, the stock-queue replay by `tests/core/body/stock_actions.lua`, the completion HUD suite by `tests/core/ui/toast.lua` and `hud.lua`, and the scouting-memory suite by `tests/core/world/hints.lua` and `memory.lua` |
+| Autopilot's own suites from before the merge | `tests/autopilot/`; four were replaced by the core's: the saved-values suite by `tests/core/data/state.lua` and `settings.lua`, the stock-queue replay by `tests/core/body/stock_actions.lua`, the completion HUD suite by `tests/core/ui/toast.lua` and `hud.lua`, and the scouting-memory suite by `tests/core/world/hints.lua` and `memory.lua` |
 | Autopilot's real-game fixture mods | `tests/live/SecondNatureFixture` and `SecondNatureMPFixture` |
 
 ## In the real game

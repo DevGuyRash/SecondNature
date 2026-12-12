@@ -140,4 +140,4 @@ The design above is built and on `main`. The code of the former repositories is 
 | One verify for everything | landed: `tools/verify.py`, with a source check for the old names and for logic that lives once |
 | `imports/` removed | landed |
 
-Open [GitHub issues](https://github.com/DevGuyRash/SecondNature/issues) track remaining work by module.
+Remaining work is tracked in the open issues labelled `roadmap`. The Autopilot suites are under `tests/autopilot/`; see the [testing layout](../testing/index.md#layout).

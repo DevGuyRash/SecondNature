@@ -22,7 +22,7 @@ Right-click the ground, open Lifestyle's Wellness menu and choose Second Nature.
 [*][b]Find and deliver.[/b] Enter several terms or a pattern to match names, tags and categories. Pick a room, floor, building, marked area or radius, then choose a destination such as a trunk.
 [*][b]Item locations.[/b] Confirmed set-downs appear in the local log as item.location. Get a warning for dropped protected items and items eligible for sandbox cleanup. A record tells you where an item went at the time.
 [*][b]Storage.[/b] Labels on containers, where each kind of item belongs, putting things away when you come home, remembered bins.
-[*][b]Inventory tools.[/b] Smart Take, Match, Condense, Put Away, and keyboard scrolling of the pane under the pointer. Smart Take Matching ignores equipped gear. Right-click an ingredient in crafting or building to gather a find spotted while searching.
+[*][b]Inventory tools.[/b] Smart Take, Match, Condense, Put Away, and keyboard scrolling of the pane under the pointer. Smart Take Matching ignores equipped gear. Right-click an ingredient in crafting or building to gather a find spotted while searching. Drag eligible items from your main inventory onto Spotted to put them on the floor at your feet. Dismiss the prompt to keep them.
 [*][b]Item card.[/b] See condition, spoilage and pickup weight warnings. Colors show what helps with your current needs. Bait cards show which fish you can catch by habitat and Fishing level, including reel requirements. Animal details use your own Husbandry skill.
 [*][b]Pouring and eating.[/b] Pour between vessels, fill from fixtures, eat or drink until full.
 [/list]

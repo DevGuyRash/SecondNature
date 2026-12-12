@@ -22,6 +22,7 @@ local function item(fullType, food)
     nextId = nextId + 1
     local i = { id = nextId, fullType = fullType, food = food, poison = 0, detection = 0 }
     function i:getFullType() return self.fullType end
+    function i:getScriptItem() return { getFullName = function() return fullType end } end
     function i:getID() return self.id end
     function i:getContainer() return self.container end
     function i:getWorldItem() return self.world end
@@ -265,7 +266,19 @@ ISInventoryPaneContextMenu = {
 }
 ISRecipeTooltip = { getContainers = function(self) self.containerList = list({ f.main, f.spotted }) end }
 VehicleUtils = { getContainers = function() return { f.main, f.spotted, f.crate } end }
-ISContextMenu = { get = function() return contextMenu() end }
+ISContextMenu = { get = function()
+    local menu = contextMenu()
+    function menu:bringToTop() f.shown = self end
+    return menu
+end }
+function getMouseX() return 120 end
+function getMouseY() return 260 end
+ISToolTip = { new = function()
+    return { initialise = function() end, setVisible = function(self, v) self.visible = v end,
+        setName = function(self, name) self.name = name end }
+end }
+ResourceType = { Item = "item" }
+ISWidgetInput = { onRightMouseUp = function() return "stock" end, onRightMouseUpOutside = function() return "outside" end }
 ISHotbar = { attachItem = function(self, item) self.attached = item end }
 -- The game's events and the runtime's Hooks and Log are the real ones; a handler that fails is logged as a warning, and the
 -- suite fails on any warning a case did not expect (f.quietFaults), as the former suite failed on any swallowed fault.
@@ -924,6 +937,84 @@ test("a refresh between two pick-ups still hands the row only real items", funct
     Spotted.tick()
     assert(f.used and #f.used == 5)
     for _, u in ipairs(f.used) do assert(not u.inSpotted, "Only real items") end
+end)
+
+-- Both vanilla recipe panels make ISWidgetInput for each ingredient. Its InputScript accepts script items.
+local function ingredient(build)
+    local script = { getResourceType = function() return ResourceType.Item end,
+        containsItem = function(_, candidate) return candidate:getFullName() == "Base.Twigs" end }
+    ISHandCraftPanel, ISBuildPanel = {}, {}
+    return setmetatable({ player = f.player, interactiveMode = true, inputScript = script, isBuildMenu = build,
+        getIsVisible = function() return true end, isMouseOver = function(self) return self.over end }, { __index = ISWidgetInput })
+end
+
+test("a crafting ingredient offers matching finds and picks up only the selected whole find", function()
+    local widget = ingredient(false)
+    spot(find("stone", 101, 100, 0, "Base.Stone", 1))
+    assert(widget:onRightMouseUp() == "stock" and not f.shown)
+    Spotted.tick()
+    local refreshes = f.loot.refreshes
+    assert(widget:onRightMouseUp() == "stock")
+    Spotted.tick()
+    assert(f.loot.refreshes == refreshes, "an unchanged list must not reset vanilla's ingredient selections")
+    local a, b = twoFinds()
+    assert(widget:onRightMouseUp() == true)
+    local options = f.shown.options
+    assert(#options == 2 and options[1].name == "Pick up Twigs x2" and options[2].name == "Pick up Twigs x3")
+    assert(options[1].iconTexture and options[2].iconTexture and options[1].iconTexture ~= options[2].iconTexture)
+    choose(f.shown, "Pick up Twigs x2")
+    assert(forages() == "a" and #f.main.items == 0 and not ISHandCraftPanel.drawDirty)
+    land(a)
+    Spotted.settlePending()
+    assert(ISHandCraftPanel.drawDirty and #f.main.items == 2 and f.main.items[1] == a.itemList:get(0))
+    assert(f.zone.forageIcons.b == b)
+end)
+
+if not loadTest then
+    test("an unreachable find can warn a userdata survivor without looking it up as a player number", function()
+        local survivor = newproxy(true)
+        local warned
+        local show = HaloTextHelper.addBadText
+        HaloTextHelper.addBadText = function(who, message) warned = who == survivor and message end
+        require("SecondNature/Logistics/Say").to(survivor, "Cannot reach that find")
+        HaloTextHelper.addBadText = show
+        assert(warned == "Cannot reach that find")
+    end)
+end
+
+test("a building ingredient clicked over a child rechecks the find before walking", function()
+    local widget = ingredient(true)
+    local twigs = find("twigs", 103, 100, 0, "Base.Twigs", 1)
+    spot(twigs)
+    assert(widget:onRightMouseUpOutside() == "outside" and not f.shown)
+    widget.over = true
+    assert(widget:onRightMouseUpOutside() == true)
+    f.px = 150
+    choose(f.shown, "Pick up Twigs")
+    assert(#f.queue.queue == 0 and f.said == "That find is no longer there")
+    f.px = 100.5
+    assert(widget:onRightMouseUpOutside() == true)
+    choose(f.shown, "Pick up Twigs")
+    assert(forages() == "twigs")
+    land(twigs)
+    Spotted.settlePending()
+    assert(ISBuildPanel.drawDirty and f.main.items[1] == twigs.itemList:get(0))
+end)
+
+test("a stale ingredient menu cannot send a replacement survivor or credit a cancelled pickup", function()
+    local widget = ingredient(false)
+    spot(find("twigs", 103, 100, 0, "Base.Twigs", 1))
+    assert(widget:onRightMouseUp() == true)
+    f.players[0] = f.second
+    choose(f.shown, "Pick up Twigs")
+    assert(#f.queue.queue == 0)
+    f.players[0] = f.player
+    assert(widget:onRightMouseUp() == true)
+    choose(f.shown, "Pick up Twigs")
+    assert(forages() == "twigs")
+    f.queue.queue = {}
+    Spotted.settlePending()
+    assert(#f.main.items == 0 and not ISHandCraftPanel.drawDirty and not ISBuildPanel.drawDirty)
 end)
 
 test("crafting, building and vehicle lists never see the list", function()

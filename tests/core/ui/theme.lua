@@ -204,7 +204,14 @@ check(joinedRich:find("heat, <SPACE> ", 1, true) and not joinedRich:find("heat <
 
 -- Translated text -----------------------------------------------------------------------------------------------------------------
 D.texts.UI_SecondNature_hello = "Hello %1, you have %2"
+local originalLookup = getTextOrNull
+getTextOrNull = function(key, first, second)
+    eq(first, "Ann", "the presence probe formats the text too")
+    eq(second, 3)
+    return D.texts[key]
+end
 eq(Theme.t("hello", "Ann", 3), "Hello Ann, you have 3", "UI_SecondNature_<id> with the game's arguments")
+getTextOrNull = originalLookup
 eq(Theme.t("menuWorking"), "Working...", "the core's own strings have an English default until a translation file exists")
 D.texts.UI_SecondNature_menuWorking = "Moment..."
 eq(Theme.t("menuWorking"), "Moment...", "a translation wins over the default")

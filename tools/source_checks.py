@@ -168,11 +168,11 @@ GAME_LUA = {
     "forceDropHeavyItems getCampingFuelMax getJoypadData getPlayerContextMenu getPlayerHotbar getPlayerInfoPanel "
     "getPlayerInventory getPlayerLoot getPlayerMiniMap getPlayerVehicleDashboard isForceDropHeavyItem keyBinding luautils "
     "setJoypadFocus updateJoypadFocus xpSystemText": "globals the game's own Lua defines (media/lua client and shared)",
-    "CancelAction ISAddFluidFromItemAction ISAddTakeDispenserBottle ISClothingExtraAction ISContextManager ISDisassembleMenu ISEnterVehicle "
-    "ISExitVehicle ISFluidContainerMenu ISForageAction ISForageIcon ISHandcraftAction ISHotbar ISInventoryWindowContainerControls "
+    "CancelAction ISAddFluidFromItemAction ISAddTakeDispenserBottle ISBuildPanel ISClothingExtraAction ISContextManager ISDisassembleMenu ISEnterVehicle "
+    "ISExitVehicle ISFluidContainerMenu ISForageAction ISForageIcon ISHandCraftPanel ISHandcraftAction ISHotbar ISInventoryWindowContainerControls "
     "ISInventoryWindowContainerControls_HandlerList ISInventoryWindowControlHandler ISInventoryWindowControlHandler_TransferSameType "
     "ISLockDoors ISLockVehicleDoor ISLootWindowContainerControls ISLootWindowContainerControls_FloorHandlerList "
-    "ISLootWindowContainerControls_HandlerList ISObjectClickHandler ISRecipeTooltip ISSwitchVehicleSeat ISVehicleMenu forageData forageSystem getJoypadFocus":
+    "ISLootWindowContainerControls_HandlerList ISObjectClickHandler ISRecipeTooltip ISSwitchVehicleSeat ISVehicleMenu ISWidgetInput forageData forageSystem getJoypadFocus":
         "defined by the game's own Lua (media/lua), read by Logistics",
 }
 # Game names Defense reads (its close combat, windows, climbs and ring), by what they are; `--game` checks the functions and

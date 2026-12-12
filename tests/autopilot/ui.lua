@@ -650,6 +650,66 @@ for id, value in pairs({searchScope = 1, outdoorTrips = 1, vehicleDistance = 10,
 window:invalidate(true)
 passed("the search rows follow what is left to decide: floor caps for a building, cars and buildings only when going out")
 
+-- Mechanics: the lowest chance of success is a slider of whole percents from 25 to 100 (#163), in Options > Mods and in the window.
+-- Expectations are worked out by hand: the range, the step and the default are what the issue asks (a slider, from 25, never failing
+-- at 100), a menu step is the percent it names, and a stored 1 to 5 is the old five-step list's position, never a percent.
+do
+    local Settings = require "SecondNature/Core/Data/Settings"
+    local CHANCE, label = "autopilot.mechanicsMinChancePercent", "Mechanics: lowest chance"
+    local function slider() return Settings.option(CHANCE) end
+    local function declared(id) for _, entry in ipairs(Options.schema) do if entry.id == id then return entry end end end
+    -- The page: one slider, 25 to 100 in steps of one, 100 by default; the game formats Mod Options texts, so no percent sign.
+    local entry = declared("mechanicsMinChancePercent")
+    assert(entry and entry.kind == "slider" and entry.range[1] == 25 and entry.range[2] == 100 and entry.range[3] == 1 and entry.default == 100)
+    assert(not entry.label:find("%", 1, true) and not entry.tooltip:find("%", 1, true), "no percent sign in the Mod Options text")
+    local option = slider()
+    assert(option and option.type == "slider" and option.min == 25 and option.max == 100 and option.step == 1 and option:getValue() == 100,
+        "the slider the game shows")
+    assert(not declared("mechanicsMinChance") and not Settings.option("autopilot.mechanicsMinChance"), "the five-step list is gone")
+    assert(Options.minChance() == 100 and setting(window, label).value == "100%", "nothing fails by default")
+
+    -- Every whole percent from 25 to 100 reads back as itself, from the slider and from the window's menu alike.
+    for percent = 25, 100 do
+        option:setValue(percent)
+        assert(Options.minChance() == percent, "slider at " .. percent .. " read " .. tostring(Options.minChance()))
+    end
+    -- What a player cannot have set: past the ends, or a value that is no number, is the nearest end or the safe default.
+    option:setValue(24); assert(Options.minChance() == 25)
+    option:setValue(101); assert(Options.minChance() == 100)
+    option:setValue("abc"); assert(Options.minChance() == 100, "text is not a chance")
+    option:setValue(nil); assert(Options.minChance() == 100, "nothing is not a chance")
+    option:setValue(0 / 0); assert(Options.minChance() == 100, "NaN is not a chance")
+
+    -- A position kept from the five-step list (1 to 5, under the old id) is not read as a percent: 1 would be 25 on the slider.
+    for position = 1, 5 do
+        local old = {getValue = function() return position end}
+        PZAPI.ModOptions.settings.SecondNature.options["autopilot.mechanicsMinChance"] = old
+        option:setValue(nil)
+        assert(Options.minChance() == 100, "an old position " .. position .. " left the default")
+    end
+    PZAPI.ModOptions.settings.SecondNature.options["autopilot.mechanicsMinChance"] = nil
+    option:setValue(100)
+
+    -- The window: the row shows the value in force; its menu names ten steps from sure to bold and sets the same value.
+    window:invalidate(true)
+    click(window, setting(window, label))
+    assert(names(lastMenu) == "100%: never fails|90%|80%|75%|70%|60%|50%|40%|30%|25%", names(lastMenu))
+    assert(named(lastMenu, "100%: never fails").checkMark and not named(lastMenu, "50%").checkMark)
+    choose(named(lastMenu, "50%"))
+    assert(Options.minChance() == 50 and option:getValue() == 50 and setting(window, label).value == "50%", "the menu sets the slider's value")
+    -- A value picked on the slider between the steps shows in the row, and is listed and ticked in its place in the menu.
+    option:setValue(62); window:invalidate(true)
+    assert(setting(window, label).value == "62%")
+    click(window, setting(window, label))
+    assert(names(lastMenu) == "100%: never fails|90%|80%|75%|70%|62%|60%|50%|40%|30%|25%", names(lastMenu))
+    assert(named(lastMenu, "62%").checkMark and not named(lastMenu, "60%").checkMark)
+    option:setValue(26); window:invalidate(true); click(window, setting(window, label))
+    assert(names(lastMenu) == "100%: never fails|90%|80%|75%|70%|60%|50%|40%|30%|26%|25%", names(lastMenu))
+    choose(named(lastMenu, "100%: never fails"))
+    assert(Options.minChance() == 100 and option:getValue() == 100 and setting(window, label).value == "100%")
+    passed("Mechanics' lowest chance is a 25 to 100 slider: every whole percent, shown and set alike in the window, the old positions never read")
+end
+
 click(window, setting(window, "Open and close key"))
 assert(window.capturing and window.window.wantsKeys and window.window:isKeyConsumed(50))
 window.window:onKeyRelease(33); assert(window.capturing and setting(window, "Open and close key").value:find("in use", 1, true), "A key another mod uses is refused, visibly")
@@ -1280,6 +1340,13 @@ do
         opened(function() w:openChoiceMenu(id) end, "choice " .. id)
     end
     for _, group in ipairs({"rotation", "capped", "recovery"}) do opened(function() w:openMinimumMenu(group) end, "minimum " .. group) end
+    -- Mechanics' lowest chance, at the default and at a value between the steps (it is listed too).
+    for _, percent in ipairs({100, 62}) do
+        Options.set("mechanicsMinChancePercent", percent)
+        w:show("settings")
+        opened(function() setting(w, "Mechanics: lowest chance").run() end, "chance " .. percent)
+    end
+    Options.set("mechanicsMinChancePercent", 100)
     -- The care entries and the HUD's right-click.
     local CareMenu, Hud = require "SecondNature/Autopilot/CareMenu", require "SecondNature/Autopilot/Hud/Hud"
     local part = {bandaged=function() return true end, getBandageType=function() return "Base.Bandage" end, isBandageDirty=function() return true end}

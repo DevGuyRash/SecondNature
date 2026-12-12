@@ -86,7 +86,7 @@ enabled = false
 data.workCost = {["Base.Wire"] = 5}
 check(not method.choose(ctx))
 local want, _, count = entry.need(ctx)
-eq(want, "workbench:Base.Wire")
+eq(want, "material:Base.Wire")
 eq(count, 3, "scout for the missing three wires")
 ctx.now, complete = 3000, true
 run()
@@ -108,8 +108,25 @@ LSProductionMenu = {new = function()
 end}
 function inv:getItemCount() return 0 end
 check(not method.choose(ctx))
-eq(entry.need(ctx), "workbench:Base.Plank")
-ctx.lastRequested = "workbench:Base.Plank"
-eq(entry.need(ctx), "workbench:Base.ScrapMetal", "try the other toy after looking for planks")
-eq(entry.need(ctx), "workbench:Base.ScrapMetal", "a poll is not a new search")
+eq(entry.need(ctx), "material:Base.Plank")
+ctx.lastRequested = "material:Base.Plank"
+eq(entry.need(ctx), "material:Base.ScrapMetal", "try the other toy after looking for planks")
+eq(entry.need(ctx), "material:Base.ScrapMetal", "a poll is not a new search")
+local savedGet, savedType = getItem, ItemType
+ItemType = {DRAINABLE = "drainable"}
+getItem = function(kind)
+    return {isItemType = function(_, t) return kind == "Base.Glue" and t == ItemType.DRAINABLE end}
+end
+local Chores = require "SecondNature/Autopilot/Chores"
+local Wants = require "SecondNature/Core/Items/Wants"
+local glue = Wants.get(Chores.material("Base.Glue"))
+local bar = Wants.get(Chores.material("Base.IronBar"))
+check(not glue.bulk and not glue.stock, "five uses of glue can come from one borrowed bottle")
+check(bar.bulk and bar.stock, "four whole bars may be collected as a group")
+local uses = 0
+local bottle = {getFullType = function() return "Base.Glue" end, getCurrentUses = function() return uses end}
+check(not glue.match(player, bottle), "an empty container cannot supply a use")
+uses = 5
+check(glue.match(player, bottle))
+getItem, ItemType = savedGet, savedType
 S.pass("Inventing, research and production, hidden progress and scouting")

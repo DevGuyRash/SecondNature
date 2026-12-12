@@ -1,3 +1,4 @@
+local Chores = require "SecondNature/Autopilot/Chores"
 local Body = require "SecondNature/Core/Body/Body"
 local Presence = require "SecondNature/Core/Body/Presence"
 local Stations = require "SecondNature/Autopilot/Stations"
@@ -65,12 +66,6 @@ local function station(ctx)
     return best
 end
 
-Wants.family("workbench", function(kind)
-    return {label = kind, bulk = true, stock = true, match = function(_, item)
-        return item:getFullType() == kind or item:getType() == kind
-    end}
-end)
-
 Wants.family("benchTool", function(tag)
     return {label = tag, match = function(_, item)
         local key = ItemTag and ItemTag[tag]
@@ -102,7 +97,7 @@ local function materials(ctx, cost)
     for kind, count in pairs(cost) do
         if type(kind) == "string" and Num.of(count, 0) > 0 then
             local have = require("SecondNature/Autopilot/WorkbenchMenu").held(player, kind)
-            if have < count then return "workbench:" .. kind, "Looking for " .. kind, count - have end
+            if have < count then return Chores.material(kind), "Looking for " .. kind, count - have end
         end
     end
 end

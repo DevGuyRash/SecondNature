@@ -3,6 +3,7 @@
 Second Nature is one Project Zomboid Build 42 client mod: a shared core and four modules (Autopilot, Logistics, Defense, Map) that a player can switch on or off. Start with the architecture, then go to the part you are working on.
 
 - [Architecture](architecture/index.md): layers, rules, folder layout, load order, how the modules share the core, and the merge status.
+- [Decisions](decisions/index.md): the decisions that shape the mod, with their context and consequences.
 - [Core services](core/index.md): every shared service, its contract and where it came from.
 - [Modules](modules/index.md)
   - [Autopilot](modules/autopilot/index.md): needs care, training, the window and HUD, rejoin.

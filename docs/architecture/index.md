@@ -63,7 +63,7 @@ tools/                                             build, verify, generators, la
 docs/                                              these pages
 ```
 
-Every Lua path starts with `SecondNature/`. The game merges every enabled mod's `media/lua` into one tree, so a Lua file at the same path in two mods silently replaces one with the other. No mod other than this one ships Lua under `SecondNature/`, so a player who still has one of the former mods enabled loses nothing to a collision. The matching module of Second Nature stays off instead, and says so once, so the same game functions are never hooked twice. Translations are the exception to the path rule: the game reads each mod's own `Translate/EN/UI.json`, so every mod ships that path and none replaces another.
+Every Lua path starts with `SecondNature/`. The game merges every enabled mod's `media/lua` into one tree, so a Lua file at the same path in two mods silently replaces one with the other. No mod other than this one ships Lua under `SecondNature/`, so a player who still has one of the former mods enabled loses nothing to a collision. Second Nature does not look for the former mods: running one beside the matching module hooks the same game functions twice. Translations are the exception to the path rule: the game reads each mod's own `Translate/EN/UI.json`, so every mod ships that path and none replaces another.
 
 The game runs every Lua file under `client/` and `shared/` at load, whether or not anything requires it. So a module file only defines its tables at load: it registers nothing and changes no game state until its feature's `install` runs. Modules are required as `require "SecondNature/Core/Items/Find"` or `require "SecondNature/Logistics/Jobs"`, and each returns a local table.
 

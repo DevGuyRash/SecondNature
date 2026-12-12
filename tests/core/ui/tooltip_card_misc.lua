@@ -260,11 +260,60 @@ test("a bait says how much of the catch it is used up on and what it attracts in
     local model = card(food)
     shows(model, "As bait", "used up on 80% of catches")
     shows(model, "Attracts", "Bird")
-    -- The game's habitat, skill and reel limits decide which fish take it, so the card names none.
-    assert(not row(model, "Bait for"))
     function food:isCooked() return true end
     model = card(food)
     shows(model, "As bait", "Cooked, no longer fishing bait")
+end)
+
+test("a bait card follows the viewer's Fishing level and habitat, with or without a section", function()
+    local kind = "Test.Insect"
+    local item = obj({ "Food" }, { getFullType = kind, isCooked = false })
+    Fishing = { lure = { Insect = { [kind] = {} } }, Utils = { skillSizeLimit = { [0] = 1, [4] = 3 } }, fishes = {
+        { itemType = "Test.Dace", maxWeight = 1, isRiver = true, isLake = true, lure = { [kind] = 3 } },
+        { itemType = "Test.Pike", maxWeight = 3, isRiver = true, isPredator = true, lure = { [kind] = 1 } },
+        { itemType = "Test.Carp", maxWeight = 1, isLake = true, lure = { [kind] = 2 } },
+        { itemType = "Test.Gar", maxWeight = 1, isLake = true, lure = { [kind] = 0 } },
+    } }
+    local second = obj({ "IsoPlayer" }, { getPerkLevel = function(_, perk) return perk == Perks.Fishing and 4 or 0 end,
+        getPrimaryHandItem = function() end, getSecondaryHandItem = function() end })
+    local function notes(viewer)
+        local model = Card.withSections(Stats.card(item, viewer), item, viewer, {})
+        local out = {}
+        for _, group in ipairs(model.groups) do
+            for _, entry in ipairs(group.rows) do
+                if entry.plain then out[#out + 1] = entry.text end
+            end
+        end
+        return table.concat(out, " / ")
+    end
+    -- Dace alone at level zero in rivers. At four, 3:1 with Pike. The lake stays 3:2 at both levels.
+    local low = "As bait on a rod with a reel, of the fish you catch at Fishing 0: / Rivers: Dace 100% / Lakes: Dace 60%, Carp 40%"
+    local high = "As bait on a rod with a reel, of the fish you catch at Fishing 4: / Rivers: Dace 75%, Pike 25% (reel) / Lakes: Dace 60%, Carp 40%"
+    S.eq(notes(f.chr), low, "first viewer")
+    S.eq(notes(second), high, "second viewer")
+    S.eq(notes(f.chr), low, "the first viewer keeps their own limits")
+    local Sections = require "SecondNature/Core/UI/Tooltip/Sections"
+    local Bait = require "SecondNature/Core/UI/Tooltip/Bait"
+    Sections.add("test", "fish", function(bait, viewer)
+        return { rows = Bait.rows(viewer, bait), mode = "replace", bait = true }
+    end, {})
+    S.eq(notes(second), high, "the fallback card still lists fish if the replacement cannot draw")
+    Sections.add("test", "fish", function(bait, viewer)
+        local rows = Bait.rows(viewer, bait)
+        table.insert(rows, 1, { note = "Other detail" })
+        return { rows = rows, mode = "below", bait = true }
+    end, {})
+    S.eq(notes(second), "Other detail / " .. high, "one copy alongside other section rows")
+    function item:isCooked() return true end
+    Card.forget()
+    S.eq(notes(second), "Other detail", "no second cooked warning")
+    shows(card(item), "As bait", "Cooked, no longer fishing bait")
+    Sections.remove("test", "fish")
+    Fishing.lure.All = {}
+    Fishing.IsLure = function(id) return Fishing.lure.All[id] ~= nil end
+    assert(not Bait.isBait(item), "the game's index rejected a stale category entry")
+    Fishing.lure.All[kind] = {}
+    assert(Bait.isBait(item), "the game's current answer wins after the index is rebuilt")
 end)
 
 test("seed stage and harvest are distinct, with the stock season gate", function()

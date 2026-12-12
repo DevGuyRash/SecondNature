@@ -1245,6 +1245,7 @@ add { id = "rodHookChance", group = FISH, label = "Fitted hook bite multiplier",
 add { id = "fishBait", group = FISH, label = text("Tooltip_fishing_bait", "Bait"),
     value = F.rodBait, always = true }
 add { id = "lure", group = FISH, label = "As bait", value = F.lureText }
+-- The fish a bait brings in are not a stat: Bait.rows says them, as section rows (Card.withSections).
 add { id = "tackle", group = FISH, label = "On a rod", value = function(item)
     local kind, number = F.tackleValue(item)
     if not number then return nil end

@@ -4,7 +4,8 @@
 -- cooks, what eating it does (hunger, thirst, boredom, unhappiness, stress...), and what eating all of it would do to this
 -- survivor now against the lines where weight starts to rise or fall, where the energy comes from and how it suits the
 -- diet goal. Or the game's tooltip (or the item card) with that last part under it. A bait or lure also lists the fish it
--- brings in. The settings are the section's modes: "Food tooltip" full is "replace", below is "below"; "Nutrition on food"
+-- brings in: those rows are the core's (Core/UI/Tooltip/Bait), which the card adds by itself where this section is not
+-- there. The settings are the section's modes: "Food tooltip" full is "replace", below is "below"; "Nutrition on food"
 -- (always, label only, off) is whether the nutrition rows are there. The card lays the rows out and draws them.
 local Clock = require "SecondNature/Core/Runtime/Clock"
 local Safe = require "SecondNature/Core/Lang/Safe"
@@ -14,6 +15,7 @@ local Options = require "SecondNature/Autopilot/Options"
 
 local Handles = require "SecondNature/Autopilot/Handles"
 local Name = require "SecondNature/Core/Items/Name"
+local Bait = require "SecondNature/Core/UI/Tooltip/Bait"
 local Hover = Handles.FoodHover or {}
 Handles.FoodHover = Hover
 
@@ -154,102 +156,10 @@ function Hover.foodLines(player, item, mode)
     return lines
 end
 
--- What a bait or lure catches, from the game's fishing table (Fishing.fishes,
--- shared/Fishing/fishing_properties.lua). With a bait on the hook the game
--- picks among the fish it can land in that water, each in proportion to how
--- much it likes the bait (Fishing.Fish), so that share is what is shown: for
--- this survivor's Fishing level (heavier fish need more), with a reel (the
--- predators bite only on one). Nil when the item is no bait.
-local baitShown = 3
-
-local function lureTables()
-    local lure = Fishing and Fishing.lure
-    if type(lure) ~= "table" or type(Fishing.fishes) ~= "table" then return nil end
-    return lure
-end
-
--- The fishing table is filled once the game has loaded and not changed
--- after, so what it says is kept per item type (and Fishing level), keyed to
--- the table itself in case another mod swaps it.
-local known = {}
-local function memory(lure)
-    if known.lure ~= lure or known.fishes ~= Fishing.fishes then known = {lure = lure, fishes = Fishing.fishes, bait = {}, catches = {}} end
-    return known
-end
-
-function Hover.isBait(item)
-    local lure = lureTables()
-    local fullType = lure and Safe.read(function() return item:getFullType() end, nil)
-    if not fullType then return false end
-    local seen = memory(lure).bait
-    if seen[fullType] == nil then
-        seen[fullType] = false
-        for name, list in pairs(lure) do
-            if name ~= "All" and type(list) == "table" and list[fullType] then seen[fullType] = true end
-        end
-    end
-    return seen[fullType]
-end
-
-local function fishName(config)
-    local script = Safe.read(function() return getScriptManager():FindItem(config.itemType) end, nil)
-    return script and Safe.read(function() return script:getDisplayName() end, nil) or (tostring(config.itemType):gsub("^.*%.", ""))
-end
-
--- {name, share, predator} sorted by share, for fish living in this water.
-function Hover.catches(item, level, water)
-    local fullType = item:getFullType()
-    local key = fullType .. ":" .. tostring(level) .. ":" .. water
-    local cache = memory(Fishing.lure).catches
-    if not cache[key] then cache[key] = Hover.listCatches(fullType, level, water) end
-    return cache[key]
-end
-
-function Hover.listCatches(fullType, level, water)
-    local limit = Fishing.Utils and Fishing.Utils.skillSizeLimit and Fishing.Utils.skillSizeLimit[level]
-    local list, total = {}, 0
-    for _, config in ipairs(Fishing.fishes) do
-        local liking = config.lure and config.lure[fullType]
-        local lives = water == "river" and config.isRiver or water == "lake" and config.isLake
-        if lives and liking and liking > 0 and (not limit or not config.maxWeight or config.maxWeight <= limit) then
-            list[#list + 1] = {name = fishName(config), liking = liking, predator = config.isPredator == true}
-            total = total + liking
-        end
-    end
-    for _, fish in ipairs(list) do fish.share = fish.liking / total end
-    table.sort(list, function(a, b) if a.share ~= b.share then return a.share > b.share end return a.name < b.name end)
-    return list
-end
-
-local function catchText(list)
-    local parts = {}
-    for index = 1, math.min(baitShown, #list) do
-        local fish = list[index]
-        parts[#parts + 1] = string.format("%s %d%%", fish.name, math.floor(fish.share * 100 + 0.5)) .. (fish.predator and " (reel)" or "")
-    end
-    if #list > baitShown then parts[#parts + 1] = "+" .. (#list - baitShown) .. " more" end
-    return table.concat(parts, ", ")
-end
-
-function Hover.bait(player, item)
-    if not Hover.isBait(item) then return nil end
-    if instanceof(item, "Food") and Safe.read(function() return item:isCooked() end, false) then
-        return {note("Cooked, so it is no longer fishing bait.", "dim")}
-    end
-    local level = Safe.read(function() return player:getPerkLevel(Perks.Fishing) end, 0)
-    local river, lake = Hover.catches(item, level, "river"), Hover.catches(item, level, "lake")
-    local riverText, lakeText = catchText(river), catchText(lake)
-    local lines = {note("As bait on a rod with a reel, of the fish you catch at Fishing " .. level .. ":", "dim")}
-    if riverText == "" and lakeText == "" then
-        lines[#lines + 1] = note("None that you can land yet takes it.", "warn")
-    elseif riverText == lakeText then
-        lines[#lines + 1] = note(riverText, "text")
-    else
-        lines[#lines + 1] = note("Rivers: " .. (riverText ~= "" and riverText or "none"), "text")
-        lines[#lines + 1] = note("Lakes: " .. (lakeText ~= "" and lakeText or "none"), "text")
-    end
-    return lines
-end
+-- What a bait or lure catches (which items are bait, cooked ones not, the fish by the game's own odds at this survivor's
+-- Fishing level) is the core's: Core/UI/Tooltip/Bait. These are the section's names for it.
+function Hover.isBait(item) return Bait.isBait(item) end
+function Hover.bait(player, item) return Bait.rows(player, item) end
 
 -- The food under the pointer a moment ago, for the Body tab's "after" markers.
 function Hover.recent(player)
@@ -598,16 +508,18 @@ end
 function Hover.section(item, player)
     if not item or not player or not (instanceof(item, "Food") or Hover.isBait(item)) then return nil end
     local more = Hover.lines(player, item)
+    -- Marked when the fish rows are in it, so the card does not add them a second time (Sections.group keeps the mark).
+    local bait = more ~= nil and Hover.isBait(item) or nil
     if Hover.replaces(item) then
         local rows = Hover.fullLines(player, item)
         if more and #more > 0 then
             rows[#rows + 1] = {gap = 4}
             for _, row in ipairs(more) do rows[#rows + 1] = row end
         end
-        return {mode = "replace", rows = rows}
+        return {mode = "replace", rows = rows, bait = bait}
     end
     if not more or #more == 0 then return nil end
-    return {mode = "below", rows = more}
+    return {mode = "below", rows = more, bait = bait}
 end
 
 -- The section goes on the core's item card; the card's wrap of the tooltip is the core's. Autopilot does not switch the item

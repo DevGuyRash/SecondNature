@@ -141,7 +141,7 @@ DEFENSE_SUITES = tuple(("defense-" + name.replace("_", "-"), "defense/" + name +
 # (The module's own paths, SecondNature/Core/..., are not another mod.)
 CARD_DIR = ROOT / "mods/SecondNature/common/media/lua/client/SecondNature/Core/UI"
 CARD_FILES = tuple(CARD_DIR / ("Tooltip/" + name + ".lua") for name in (
-    "Catalog", "Formulas", "Links", "Slots", "Stats", "Card", "Lines", "Sections")) + (CARD_DIR / "Tooltip.lua",)
+    "Bait", "Catalog", "Formulas", "Links", "Slots", "Stats", "Card", "Lines", "Sections")) + (CARD_DIR / "Tooltip.lua",)
 # The four former mods' names. This list is the only place they are written (the checks below, and the tests of those checks,
 # take them from here).
 FORMER_NAMES = ("AutoMindful", "LootBox", "ZedWatch", "KnoxAtlas")
@@ -371,7 +371,7 @@ SSOT_FORBIDDEN = (
     (re.compile(r"getItemDisplayName"), "the name of a kind of item is Name.ofType, of an item Name.of", ("Core/Items/Name.lua",)),
     (re.compile(r":getDisplayName\(\)"), "an item's name is Name.of (a script's or a fluid's own name is read on its own)",
      ("Map/Recipes.lua::thing:getDisplayName()", "Map/Defs.lua::f:getDisplayName()", "Map/Items.lua::script:getDisplayName()",
-      "Autopilot/Treat.lua::script:getDisplayName()", "Autopilot/FoodHover.lua::script:getDisplayName()", "Core/Items/Name.lua")),
+      "Autopilot/Treat.lua::script:getDisplayName()", "Core/Items/Name.lua")),
     (re.compile(r"gsub\(\s*[\"'](?:%\.\?)?0\+\$[\"']|gsub\(\s*[\"']\(%\.[^\"']*\)0\+\$[\"']"), "a number without its trailing zeros is Text.decimal",
      ("Core/Lang/Text.lua", "Core/UI/Tooltip/Formulas.lua::string.format(\"%0\" .. places")),  # Java DecimalFormat's half-even places, zero-padded
     (re.compile(r"for (\w+), (\w+) in pairs\(([\w.]+)\) do ([\w.]+)\[\1\] = \2 end"), "copying or merging fields is Tables.assign or Tables.shallow", ("Core/Lang/Tables.lua",)),

@@ -7,14 +7,14 @@ jobs:
   portable:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: sudo apt-get update && sudo apt-get install -y lua5.1
       - run: python3 tools/verify.py
       - name: Check out pinned B42 menu and timed action sources
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: Project-Zomboid-Community-Modding/ProjectZomboid-Vanilla-Lua
           ref: 3b21e63fe4905a0a300a4021d05d01a9bb534729

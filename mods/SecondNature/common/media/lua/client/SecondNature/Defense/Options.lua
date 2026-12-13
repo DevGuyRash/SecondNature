@@ -37,7 +37,7 @@ combo("autoLevel", "Automatic takeover", "Busy/sitting/idle", Options.AUTO_LEVEL
 combo("combatLevel", "Fight back", "Winnable fights", Options.COMBAT_LEVELS,
     "When Defense may fight instead of only running: never (it still shoves off a zombie about to bite), only when cornered, winnable fights (default: one at a time, never when a second could reach you mid-swing), or clear the area.")
 tick("rest", "Sit down to recover endurance when safe", true,
-    "With nothing close, Defense sits on the ground to recover endurance faster, and stands up as soon as anything approaches.")
+    "With nothing close, Defense sits to recover endurance faster. If health keeps falling with an open wound, it checks for a bandage before sitting and while seated. It still gets up for a pursuer.")
 combo("logLevel", "Defense log detail", "normal", Options.LOG_LEVELS,
     "Off writes nothing; normal writes control taken and given back; detailed adds one decision summary per plan and what it equipped, in Zomboid/Lua/SecondNature/log/defense.")
 tick("swapWeapons", "Switch to a better or unbroken weapon", true,

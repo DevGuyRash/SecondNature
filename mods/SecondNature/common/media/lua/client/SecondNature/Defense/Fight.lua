@@ -760,11 +760,9 @@ end
 -- not an escape. Bleeding parts first, then any unbandaged injury. Uses any item the game
 -- accepts as a bandage, from the main inventory or a worn bag (vanilla actions).
 Fight.TREAT_MARGIN = 9       -- s a zombie must still be away once it is done
+local TREAT_RETRY = 3
 
-function Fight.treat(ctl, player, s, t)
-    if t < (ctl.fight.treatRetryT or 0) then return false end
-    if #s.engaged > 0 and s.minTtc < Fight.TREAT_MARGIN then return false end
-    if s.nearest < 6 then return false end
+function Fight.openWound(player)
     local parts = player:getBodyDamage():getBodyParts()
     local part, bleeding
     for i = 0, parts:size() - 1 do
@@ -774,8 +772,23 @@ function Fight.treat(ctl, player, s, t)
             elseif not part and (p:scratched() or p:isCut() or p:bitten() or p:isDeepWounded()) then part = p end
         end
     end
+    return part, bleeding
+end
+
+function Fight.treat(ctl, player, s, t, part, bleeding)
+    local f = ctl.fight
+    if #s.engaged > 0 and s.minTtc < Fight.TREAT_MARGIN then return false end
+    if s.nearest < 6 then return false end
+    -- On a declining rest, a change can bring a dressing before the empty-bag retry. Check once promptly;
+    -- further events (even doors cause them) respect the ordinary action cooldown, as does a queued treatment.
+    local early = t < (f.treatRetryT or 0)
+    if early then
+        local miss = f.noBandage
+        if not part or not miss or miss.revision == Sense.armRevision() or t < miss.recheckT then return false end
+    end
+    if not part then part, bleeding = Fight.openWound(player) end
     if not part then return false end
-    ctl.fight.treatRetryT = t + 3
+    f.treatRetryT, f.noBandage = t + TREAT_RETRY, nil
     local inv = player:getInventory()
     local bandage
     local function look(container)
@@ -793,7 +806,11 @@ function Fight.treat(ctl, player, s, t)
             if item and instanceof(item, "InventoryContainer") then look(item:getInventory()) end
         end
     end
-    if not bandage then ctl.fight.treatRetryT = t + 20; return false end
+    if not bandage then
+        f.treatRetryT = t + 20
+        f.noBandage = { revision = Sense.armRevision(), recheckT = early and t + TREAT_RETRY or t }
+        return false
+    end
     -- The game's own actions, and how long they take.
     local move = bandage:getContainer() ~= inv and Transfer.move(player, bandage, bandage:getContainer(), inv) or nil
     local apply = ISApplyBandage:new(player, player, bandage, part, true)

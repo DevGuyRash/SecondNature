@@ -99,6 +99,8 @@ local function clearTransient(ctl)
     ctl.climb, ctl.tie, ctl.wall, ctl.throw, ctl.throwAt = nil, nil, nil, nil, nil
     ctl.holdGait, ctl.progress, ctl.badGoals, ctl.climbPending = nil, nil, {}, nil
     ctl.hideFailed = nil
+    ctl.restHealth, ctl.lastLossT, ctl.losingHealth = nil, nil, nil
+    if ctl.fight.noBandage then ctl.fight.treatRetryT, ctl.fight.noBandage = nil, nil end
     ctl.lastPlanT = -1e9
     ctl.fight.waitFor, ctl.plan, ctl.planning = nil, nil, nil
     ctl.fight.arming, ctl.fight.armUntil = nil, nil
@@ -370,6 +372,16 @@ local function think(ctl, player, t, s, snap)
     end
     ctl.outOfCar = car == nil
     if ctl.mode == "engaged" then
+        -- One reading per fresh picture, not per frame. Two losses within a plan's lifetime, not one hit or
+        -- low health alone. Keep the signal across identical readings, never across recovery or stale evidence.
+        local prior = ctl.restHealth
+        if not prior or health > prior or (ctl.lastLossT and t - ctl.lastLossT > Tactics.PLAN_MAX_AGE) then
+            ctl.lastLossT, ctl.losingHealth = nil, nil
+        end
+        if prior and health < prior then
+            ctl.losingHealth, ctl.lastLossT = ctl.lastLossT ~= nil, t
+        end
+        ctl.restHealth = health
         local before = ctl.tactic
         Tactics.decide(ctl, player, snap, s, t)
         ctl.used = ctl.used or {}

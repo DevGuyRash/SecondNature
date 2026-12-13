@@ -7,8 +7,8 @@
 -- Lines are buffered and written in batches (a time or size threshold, at
 -- once for a warning or an error, and whenever Log.flush() is called: the
 -- runtime calls it on save, on disconnect and every minute). A session starts
--- in the slot after the previous one, so earlier sessions stay readable until
--- five newer ones have pushed them out.
+-- in the slot after the previous one. Slots hold files rather than sessions:
+-- one busy session can fill several slots and overwrite earlier records.
 --
 -- One line per event, plain text, easy to grep:
 --

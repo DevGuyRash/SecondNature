@@ -79,7 +79,9 @@ Page `SecondNature`, section Defense, ids `defense.<id>`: `toggleKey`, `autoLeve
 
 ## Saved data
 
-[Kill history](../../data/index.md#defense) belongs to the local player in the current world across survivors. The two Mod Options switches apply to every local player. The HUD remembers each local player's display window. Defense writes its log under `Zomboid/Lua/SecondNature/log/defense/`.
+[Kill history](../../data/index.md#defense) belongs to the local player in the current world across survivors. The two Mod Options switches apply to every local player. The HUD remembers each local player's display window.
+
+Defense keeps five rotating files under `Zomboid/Lua/SecondNature/log/defense/`. The number in `index.txt` identifies the last file written. For example, `3` points to `log-3.txt`. A busy session can fill multiple files, so copy the ones you need before they rotate out. **Defense log detail: Off** stops recording new events to these files. Warnings and errors still reach `console.txt`.
 
 ## Testing
 

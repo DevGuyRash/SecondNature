@@ -9,6 +9,7 @@ Its picture of the zombies is the core's [threat picture](../../core/index.md#sa
 - The key (`defense.toggleKey`, Insert by default) takes control at once and gives it back. Holding a movement key (1.5 s by default) or aiming gives it back too. The status line at the top of the screen says what Defense is doing and how to take control back.
 - Automatic takeover: never, when the player is asleep or away, when busy, sitting or idle (the default), or on any danger. It never takes over while the player drives.
 - Fight back: never, only when cornered, winnable fights (the default), or clear the area.
+- With an open wound, two health drops within five seconds put care ahead of resting. When it’s safe and the action queue is free, Defense can queue treatment with a bandage from your inventory or a worn bag. Defense doesn’t force you to stand. The game controls whether you stay seated during the animation. **Health falling, no bandage** means it found none. Defense checks again without cancelling your own rest. Take over to get supplies.
 
 ### Reading the threat ring
 

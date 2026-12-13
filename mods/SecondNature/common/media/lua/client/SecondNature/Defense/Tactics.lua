@@ -285,12 +285,35 @@ local function stopMoving(ctl, player)
     ctl.moving, ctl.goal = false, nil
 end
 
-local function rest(ctl, player, me)
+local function canPack(s)
+    return s.minTtc > Tactics.PACK_MARGIN + 4 and (s.enclosure or 0) < 0.3
+end
+
+local function rest(ctl, player, me, s, t)
     stopMoving(ctl, player)
     ctl.tactic, ctl.holdGait = "rest", "walk"
     ctl.routeGoal, ctl.routeGait = nil, nil
     local f = ctl.fight
     f.waitFor, f.step = nil, nil
+    -- Check even a cached seat before sitting. Defense doesn't force a stand for treatment; the game
+    -- controls the animation. Don't start a new sit or clear somebody else's action while health falls.
+    if ctl.lastLossT then
+        local part, bleeding = Fight.openWound(player)
+        if not part then
+            ctl.lastLossT, ctl.losingHealth = nil, nil
+        elseif ctl.losingHealth then
+            ctl.planWhy = "health falling with an open wound"
+            ctl.tactic = "wound"
+            if canPack(s) and not Actions.occupied(ctl.body, "defense") then
+                if Fight.treat(ctl, player, s, t, part, bleeding) then return end
+                if f.noBandage and f.noBandage.revision == Sense.armRevision() then
+                    ctl.tactic = "noBandage"
+                    ctl.planWhy = ctl.planWhy .. ", no bandage carried"
+                end
+            end
+            return
+        end
+    end
     if not (me.sitting or me.resting) and not Motor.actionBusy(ctl.motor, player) then
         -- A weapon search under way is finished on its feet, once, before the survivor sits: seated it is never armed
         -- (Fight.arm waits for it to stand), and in the game it sat out a long rest holding a broken handle with axes in
@@ -1780,7 +1803,7 @@ function Tactics.decide(ctl, player, snap, s, t)
     ctl.fight.armUntil = nil
     local resting = snap.me.sitting or snap.me.resting
     if not resting then
-        local packing = s.minTtc > Tactics.PACK_MARGIN + 4 and (s.enclosure or 0) < 0.3
+        local packing = canPack(s)
         if not packing then ctl.chore = nil end
         if packing then
             local budget = (#s.engaged == 0) and 1e9 or (s.minTtc - Tactics.PACK_MARGIN)
@@ -1889,7 +1912,7 @@ function Tactics.decide(ctl, player, snap, s, t)
                 go(ctl, player, choice, t)
             end
         elseif choice and choice.kind == "rest" then
-            rest(ctl, player, snap.me)
+            rest(ctl, player, snap.me, s, t)
         else
             ctl.tactic = choice and choice.safe and "lurk" or "hide"
             stopMoving(ctl, player)
@@ -1949,7 +1972,7 @@ function Tactics.decide(ctl, player, snap, s, t)
     local plan = ctl.plan
     if plan then
         ctl.planWhy = plan.why
-        if plan.kind == "rest" then rest(ctl, player, snap.me); return end
+        if plan.kind == "rest" then rest(ctl, player, snap.me, s, t); return end
         ctl.fight.restArmed, ctl.fight.restArmNoted = nil, nil
         if resting then Motor.standUp(player) end
         if plan.kind == "extra" then

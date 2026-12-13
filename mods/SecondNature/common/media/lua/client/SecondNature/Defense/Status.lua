@@ -13,6 +13,7 @@ local Status = {}
 
 local GAIT_WORD = { sneak = "sneaking", walk = "walking", run = "jogging", sprint = "sprinting" }
 local TACTIC_WORD = {
+    wound = "health falling, check wound", noBandage = "health falling, no bandage",
     evade = "evading", hide = "slipping out of sight", lurk = "hiding", standby = "standing guard",
     window = "escaping through a window", organize = "packing bags", shelter = "sheltering inside",
     fight = "fighting", rest = "resting", recover = "on the ground", arm = "equipping", treat = "bandaging", climb = "climbing",
@@ -72,7 +73,8 @@ function Status.parts(ctl, player)
         if kills > 0 then parts[#parts + 1] = kills .. " killed" end
         local hint = Status.releaseHint(opts, Num.of(player:getPlayerNum()))
         if hint then parts[#parts + 1] = hint end
-        return parts, { 0.55, 0.9, 1 }, hint ~= nil
+        local wounded = ctl.tactic == "wound" or ctl.tactic == "noBandage"
+        return parts, wounded and { 1, 0.85, 0.4 } or { 0.55, 0.9, 1 }, hint ~= nil
     end
     if ctl.assist and pursuing > 0 then
         local behind = 0

@@ -45,7 +45,9 @@ logger.error=function(_,_,fields) error(tostring(fields[2])..": "..tostring(fiel
 local maskTracked
 package.loaded["SecondNature/Autopilot/MaskRestore"]={capture=function(p) return p.mask end,track=function(mask,batch) maskTracked=#batch; return mask end}
 package.loaded["SecondNature/Core/Safety/Danger"]={read=function(body) return body.character.danger or "clear" end}
-package.loaded["SecondNature/Autopilot/Supplies"]={choose=function(_,kind,nearby) assert(nearby==false,"Only what is carried"); return entry and entry.kind==kind and entry or nil end,
+package.loaded["SecondNature/Autopilot/Supplies"]={ready=function(_,kinds)
+    for _,kind in ipairs(kinds) do if entry and entry.kind==kind then return entry,kind end end
+end,
     rejectScoutIntake=function(_,item) rejected=item end}
 local intake
 package.loaded["SecondNature/Autopilot/Consumables"]={restoredThreshold=1e-6,consume=function(p) if intake then intake(p) end end}
@@ -203,11 +205,11 @@ do
 end
 -- When not to.
 do
-    for _,case in ipairs({"engaged","aim","unready"}) do
+    for _,case in ipairs({"engaged","aim","unready","nearby"}) do
         local p,state=survivor(),{rejected={},active=true,recovery=true}
         ISTimedActionQueue.add(work(p,"chop1"))
         p.moodles.hungry,p.stats.HUNGER=3,.6
-        entry={kind="food",owned=true,item={getID=function() return 9 end},description={needsOpening=case=="unready" or nil}}
+        entry={kind="food",owned=case~="nearby",item={getID=function() return 9 end},description={needsOpening=case=="unready" or nil}}
         if case=="engaged" then p.danger="engaged" elseif case=="aim" then p.aim=true end
         assert(not consider(p,state) and names(p)=="chop1",case)
     end

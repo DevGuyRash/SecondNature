@@ -108,7 +108,7 @@ end
 
 -- holder: also count opening tools in this container, for judging stock that
 -- is still some steps away.
-function Consumables.inspect(player, item, includeNearby, holder)
+function Consumables.inspect(player, item, includeNearby, holder, readyOnly)
     local description = {food = false, water = false, needsOpening = false,
         outputTypes = {}, hungerRelief = 0, thirstRelief = 0, hungerEffect = 0, thirstEffect = 0, calories = 0}
     local food = instanceof(item, "Food")
@@ -128,6 +128,7 @@ function Consumables.inspect(player, item, includeNearby, holder)
     end
     description.needsOpening = item:isSealed() or (food and (cantEat == true or item:getOpeningRecipe() ~= nil))
     if description.needsOpening then
+        if readyOnly then return description end -- no preparing an item between other actions
         local recipe, logic, reason = opening(player, item, includeNearby == true, holder)
         if not recipe then
             description.reason = reason

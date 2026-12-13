@@ -364,4 +364,34 @@ test("water reserve preference uses the pool rather than the vessel capacity", f
     assert(choice.transfer.source.item==larger)
     near(choice.reserve,10);near(choice.description.remainingLiters,1);near(choice.transfer.amount,0.4)
 end)
+-- Use the real carried-only selector here; stock_interject covers queue ownership.
+MoodleType.FOOD_EATEN="full"
+package.loaded["TimedActions/ISQueueActionsAction"]=true
+package.loaded["SecondNature/Core/Safety/Danger"]={}
+package.loaded["SecondNature/Autopilot/MaskRestore"]={}
+local Interject=require "SecondNature/Autopilot/Interject"
+test("a ready bite or sip is not hidden by higher-scoring bulk supplies", function()
+    for _,kind in ipairs({"food","water"}) do
+        local player,inventory,nearby=setup(0.2,0.2)
+        for i=1,6 do drink(inventory,0.55,0.5,0.5,5) end
+        drink(inventory,0,0,0,1)
+        local ready=kind=="food" and food(inventory,0.12) or drink(inventory,0.15,0,0.5,0.4)
+        assert(Supplies.choose(player,kind,false,{}).transfer,"ordinary use still permits pouring")
+        function nearby:getItems() error("must not scan the loot pane") end
+        assert(Interject.supply(player,kind,{})==ready,"missed the ready "..kind)
+        assert(not Interject.supply(player,kind,{[ready:getID()]=true}))
+        move(ready,nearby)
+        assert(not Interject.supply(player,kind,{}),"must recheck carried stock")
+    end
+end)
+test("the first unmet need does not cause another inventory walk", function()
+    local player,inventory=setup(0.2,0.2)
+    local bite=food(inventory,0.15)
+    local walks,get=0,inventory.getItems
+    function inventory:getItems() walks=walks+1; return get(self) end
+    local pick,kind=Supplies.ready(player,{"water","food"},{})
+    assert(pick.item==bite and kind=="food" and walks==1)
+    player.critical.full=3
+    assert(not Interject.supply(player,"food",{}) and walks==1)
+end)
 print("SUPPLY POLICY " .. passed .. " PASS; real selectors and portions with explicit game boundaries")

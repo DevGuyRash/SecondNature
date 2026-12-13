@@ -4,7 +4,6 @@
 -- already carried goes between the running action and the next, through the
 -- game's own "add after". Nothing is cancelled, replaced or reordered.
 require "TimedActions/ISQueueActionsAction"
-local Clock = require "SecondNature/Core/Runtime/Clock"
 local Actions = require "SecondNature/Core/Body/Actions"
 local Body = require "SecondNature/Core/Body/Body"
 local Consumables = require "SecondNature/Autopilot/Consumables"
@@ -19,7 +18,7 @@ local Tables = require "SecondNature/Core/Lang/Tables"
 local Interject = {}
 -- Whose a bite is (Core/Body/Actions): Autopilot's, but not a batch of its session's, so its own Stop never clears it.
 Interject.OWNER = "autopilot.interject"
-local retryMs, confirmMs, blockedRetryMs, tries = 20000, 10000, 60000, 6
+local retryMs, confirmMs, blockedRetryMs = 20000, 10000, 60000
 -- From the third moodle of hunger or thirst, with Take over for severe needs on,
 -- a bite or sip is retried promptly: waiting a minute is how a survivor starves.
 local severeLevel, severeRetryMs, severeBlockedMs = 3, 5000, 10000
@@ -28,22 +27,24 @@ local function stat(player, kind)
     return player:getStats():get(kind == "water" and CharacterStat.THIRST or CharacterStat.HUNGER)
 end
 
--- Only what is on the survivor and ready: no walking, opening or pouring in
--- the middle of someone else's work. The best supply may not be ready; the next
--- one may be.
-function Interject.supply(player, kind, rejected)
-    if kind == "food" and player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN) >= 3 then return nil end
-    local skipped = {}
-    Tables.assign(skipped, rejected)
-    for _ = 1, tries do
-        local entry = Supplies.choose(player, kind, false, skipped)
-        local item = entry and entry.item
-        if not item then return nil end
-        local d = entry.description
-        if entry.owned and not entry.transfer and not (d and (d.needsOpening or d.needsVessel)) then return item end
-        if entry.transfer and entry.transfer.source.item then skipped[entry.transfer.source.item:getID()] = Clock.wallMs() + 1000 end
-        skipped[item:getID()] = Clock.wallMs() + 1000
+-- Carry no item across the queue boundary. The chooser looks again
+-- when it actually gets its turn, including if the carried items have changed.
+local function ready(player, kinds, rejected)
+    local allowed = {}
+    for _, kind in ipairs(kinds) do
+        if kind == "water" or (kind == "food" and player:getMoodles():getMoodleLevel(MoodleType.FOOD_EATEN) < 3) then
+            allowed[#allowed + 1] = kind
+        end
     end
+    if #allowed == 0 then return nil end
+    local entry, kind = Supplies.ready(player, allowed, Tables.shallow(rejected))
+    local d = entry and entry.description
+    if d and entry.owned and not entry.transfer and not d.needsOpening and not d.needsVessel then return entry.item, kind end
+end
+
+function Interject.supply(player, kind, rejected)
+    local item = ready(player, {kind}, rejected)
+    return item
 end
 
 -- Whether a need this serious may be met more urgently (the controller sets
@@ -161,10 +162,7 @@ function Interject.consider(player, state, queue, now, minLevel)
     local kinds = due(player, minLevel)
     if #kinds == 0 then return nil end
     state.interjectNext = now + (Interject.severe(player, state) and severeRetryMs or retryMs)
-    local kind
-    for _, candidate in ipairs(kinds) do
-        if not kind and Interject.supply(player, candidate, state.rejected) then kind = candidate end
-    end
+    local _, kind = ready(player, kinds, state.rejected)
     if not kind then
         log:change("interject.none", table.concat(kinds), {"needs", table.concat(kinds, " "), "behind", Describe.action(head)}, player)
         return nil

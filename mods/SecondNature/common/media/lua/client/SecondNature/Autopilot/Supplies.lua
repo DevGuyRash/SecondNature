@@ -224,7 +224,7 @@ end
 
 -- wanted: ids of registered wants (Wants.lua). Every item that satisfies one is listed
 -- under result.wanted[id], with where it lies, beside what the rest of the scan reads.
-local function scanSupplies(player, includeNearby, useNearbyTools, wanted)
+local function scanSupplies(player, includeNearby, useNearbyTools, wanted, readyOnly)
     if useNearbyTools == nil then useNearbyTools = includeNearby end
     local wants = Wants.resolve(wanted)
     local result = {food = {}, water = {}, literature = {}, pain = {}, vessels = {}, waterSources = {}, wanted = {},
@@ -247,12 +247,14 @@ local function scanSupplies(player, includeNearby, useNearbyTools, wanted)
     local nearby = includeNearby and containers(player) or nil
     local function visit(container, owned, recurse, floor)
         if not container or visited[container] then return end
+        if readyOnly and container ~= inventory and container:getOutermostContainer() ~= inventory then return end
         visited[container] = true
         local items = container:getItems()
         for index = 0, items:size() - 1 do
             local item = items:get(index)
             local world = floor and item:getWorldItem()
-            if not floor or (world and Find.reach(player, world:getSquare())) then
+            local current = not readyOnly or (item and item:getContainer() == container and not item:getWorldItem())
+            if current and (not floor or (world and Find.reach(player, world:getSquare()))) then
                 local entry = {item = item, owned = owned}
                 local hits = #wants > 0 and Wants.matching(player, item, wants)
                 for _, id in ipairs(hits or {}) do
@@ -267,14 +269,20 @@ local function scanSupplies(player, includeNearby, useNearbyTools, wanted)
                         result.painBlocked = (result.painBlocked or 0) + 1
                     end
                 else
-                    local consumable = Consumables.inspect(player, item, useNearbyTools)
+                    local consumable = Consumables.inspect(player, item, useNearbyTools, nil, readyOnly)
                     entry.description = consumable
-                    if Fluids.emptyVessel(item) and (owned or useNearbyTools) then result.vessels[#result.vessels + 1] = entry end
+                    if not readyOnly and Fluids.emptyVessel(item) and (owned or useNearbyTools) then
+                        result.vessels[#result.vessels + 1] = entry
+                    end
                     if consumable.needsVessel then
-                        if not worldFluids[consumable.fluid] then bulk[#bulk + 1] = entry end
+                        if not readyOnly and not worldFluids[consumable.fluid] then bulk[#bulk + 1] = entry end
                     else
                         if consumable.food then result.food[#result.food + 1] = entry end
-                        if consumable.water then result.water[#result.water + 1] = entry end
+                        if consumable.water then
+                            -- Ranking fills in a need-specific plan. A ready scan may rank both lists.
+                            if readyOnly and consumable.food then entry = Tables.shallow(entry) end
+                            result.water[#result.water + 1] = entry
+                        end
                     end
                     if Fluids.container(item) and consumable.reason and not consumable.needsVessel and not consumable.unsafeFluid then
                         result.fluidReason = result.fluidReason or consumable.reason
@@ -282,7 +290,7 @@ local function scanSupplies(player, includeNearby, useNearbyTools, wanted)
                     if consumable.needsOpening and consumable.reason and instanceof(item, "Food") then
                         result.openingReason = consumable.reason
                     end
-                    local reading = readingState(player, item)
+                    local reading = not readyOnly and readingState(player, item)
                     if reading == "cooldown" then
                         local key = owned and "cooldownLiterature" or "nearbyCooldownLiterature"
                         result[key] = result[key] + 1
@@ -293,7 +301,7 @@ local function scanSupplies(player, includeNearby, useNearbyTools, wanted)
                     end
                 end
             end
-            if recurse and instanceof(item, "InventoryContainer") then visit(item:getInventory(), owned, true) end
+            if current and recurse and instanceof(item, "InventoryContainer") then visit(item:getInventory(), owned, true) end
         end
     end
     visit(inventory, true, true)
@@ -657,11 +665,7 @@ function Supplies.scoutedStock(player,kind,container,rejected)
     return false
 end
 
--- explain, when given, receives one line per candidate: its score or the
--- reason it was not eligible. It never changes the choice.
-function Supplies.choose(player, kind, includeNearby, rejected, worldOnly, exactContainer, explain)
-    if exactContainer and (not includeNearby or worldOnly) then return nil end
-    local scan = Supplies.scan(player, includeNearby)
+local function choose(scan, player, kind, includeNearby, rejected, worldOnly, exactContainer, explain)
     local function note(entry, why, candidate)
         if not explain or #explain >= 8 then return end
         local plan = candidate and candidate.plan
@@ -753,6 +757,24 @@ function Supplies.choose(player, kind, includeNearby, rejected, worldOnly, exact
         end
     end
     return best, retryWaiting
+end
+
+-- explain, when given, receives one line per candidate: its score or the
+-- reason it was not eligible. It never changes the choice.
+function Supplies.choose(player, kind, includeNearby, rejected, worldOnly, exactContainer, explain)
+    if exactContainer and (not includeNearby or worldOnly) then return nil end
+    local scan = Supplies.scan(player, includeNearby)
+    return choose(scan, player, kind, includeNearby, rejected, worldOnly, exactContainer, explain)
+end
+
+-- Rank only carried items that can be used without opening or pouring.
+-- Share the walk across the requested needs, never across decisions.
+function Supplies.ready(player, kinds, rejected)
+    local scan = Supplies.scan(player, false, false, nil, true)
+    for _, kind in ipairs(kinds) do
+        local entry = choose(scan, player, kind, false, rejected)
+        if entry then return entry, kind end
+    end
 end
 
 -- The best place to fetch a want from, among what the scan sees: one entry

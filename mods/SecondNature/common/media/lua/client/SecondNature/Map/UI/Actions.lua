@@ -182,6 +182,93 @@ local function one(entry) trace({ entry }) return entry end
 
 -- Opening menus ------------------------------------------------------------
 
+-- A road menu has one owner: the displayed map. Charge the work to the
+-- scheduler's first slice, as the map does for drawing. Yield after at most
+-- four nearest-road steps even on a coarse clock. Keep the cursor, not a
+-- queued front job that could monopolize the next tick.
+local LOOK = "menu.road"
+local function advance(job)
+    local left, ok = 4, true
+    Work.now(LOOK, function()
+        left = left - 1
+        return job.step() or left == 0
+    end, nil, function() ok = false end)
+    if Work.busy(LOOK) then Work.cancel(LOOK) end
+    return ok
+end
+
+-- The game reuses the menu and even the option tables. Only our unique
+-- entry, still the option's target, identifies this particular opening.
+local function owns(r)
+    for i, option in ipairs(r.menu.options) do
+        if option.target == r.wait then r.slot = i return true end
+    end
+    return false
+end
+
+function Actions.cancelRoadMenu(focus)
+    local r = Actions.roadWait
+    if not r or (focus and focus ~= r.ctx.focus) then return end
+    Actions.roadWait = nil
+    if not owns(r) then return end
+    Menu.remove(r.menu, r.slot)
+    if #r.menu.options > 0 then Menu.resize(r.menu)
+    elseif r.menu:isVisible() then
+        -- closeAll returns controller focus to the origin; never take it
+        -- back from a different panel that now owns it.
+        local pad = JoypadState and JoypadState.players[r.ctx.playerIndex + 1]
+        if pad and pad.focus ~= r.menu then r.menu:hideAndChildren() else r.menu:closeAll() end
+    end
+end
+
+function Actions.tickRoadMenu()
+    local r = Actions.roadWait
+    if not r or r.frame == Work.frame then return true end
+    local map, menu, num = r.map, r.menu, r.ctx.playerIndex
+    if not owns(r) or not menu:isVisible() or menu ~= getPlayerContextMenu(num)
+        or (r.pad and (not JoypadState or JoypadState.players[num + 1] ~= r.pad or r.pad.focus ~= menu))
+        or ISWorldMap_instance ~= map or not map:isVisible() or map.playerNum ~= num or Select.characterOf(num) ~= r.viewer
+        or map:getAbsoluteX() ~= r.x or map:getAbsoluteY() ~= r.y or map.width ~= r.w or map.height ~= r.h
+        or not Options.get("search") or not Roads.ready or Roads.edges ~= r.edges
+        or r.epoch ~= require("SecondNature/Map/Index").epoch or not r.current()
+        or not advance(r.job) then return false end
+    r.frame = Work.frame
+    if r.job.hits then
+        r.finish(r.job.hits[1])
+        Actions.roadWait = nil
+        Menu.remove(menu, r.slot)
+        Menu.fill(menu, r.entries, r.ctx)
+        Menu.resize(menu)
+    end
+    return true
+end
+
+-- A pin, a building or a small lookup still opens immediately. Never
+-- replace an existing native menu: developers get our entries appended.
+function Actions.roadMenu(map, sx, sy, r)
+    Actions.cancelRoadMenu()
+    local num = r.ctx.playerIndex
+    local function show(entries)
+        if not r.append then return Menu.open(num, entries, r.ctx, sx, sy) end
+        local menu = getPlayerContextMenu(num)
+        Menu.fill(menu, entries, r.ctx)
+        return menu
+    end
+    if not r.job then return show(r.entries) end
+    if not advance(r.job) then return end
+    if r.job.hits then r.finish(r.job.hits[1]) return show(r.entries) end
+    r.wait = { id = "looking", label = Theme.t("menuWorking"), info = true, icon = "info" }
+    r.menu = show({ r.wait })
+    if not r.menu or not owns(r) then return end
+    local pad = JoypadState and JoypadState.players[num + 1]
+    if not r.append and pad and pad.focus == r.menu then r.pad = pad end
+    r.epoch = require("SecondNature/Map/Index").epoch
+    r.frame, r.edges, r.viewer, r.map = Work.frame, Roads.edges, Select.characterOf(num), map
+    r.x, r.y, r.w, r.h = map:getAbsoluteX(), map:getAbsoluteY(), map.width, map.height
+    Actions.roadWait = r
+    return r.menu
+end
+
 -- How many menus Actions.open has opened. The game's context menu is one object per player, filled again for every menu,
 -- ours or not; each fill starts by emptying its `options`, so the number put in `options` is there only while that menu is
 -- the one on screen.

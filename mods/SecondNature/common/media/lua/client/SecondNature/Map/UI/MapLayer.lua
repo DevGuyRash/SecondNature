@@ -2175,8 +2175,9 @@ function MapLayer.hitTest(x, y)
     return nil
 end
 
--- Everything the menu needs to know about a point on the map.
-function MapLayer.context(map, x, y)
+-- One projection for both radii. The first nearest hit of the wider search
+-- is also the first of the narrower one if in reach (same cells, same ties).
+function MapLayer.contextJob(map, x, y)
     local wx, wy = map.mapAPI:uiToWorldX(x, y), map.mapAPI:uiToWorldY(x, y)
     local ctx = { surface = "map", x = wx, y = wy, focus = map }
     ctx.target = MapLayer.hitTest(x, y)
@@ -2185,15 +2186,39 @@ function MapLayer.context(map, x, y)
         local b = World.at(wx, wy)
         if b then ctx.target = Targets.building(b) end
     end
-    if not ctx.target then
-        if Roads.ready and ctx.known then
-            -- Easier to hit when zoomed out, never wider than the road looks.
-            local edge, hit = Roads.at(wx, wy, math.max(4, 10 / map.mapAPI:getWorldScale()))
-            ctx.road = edge and Game.known(hit.x, hit.y) and edge or nil
+    local request = { ctx = ctx }
+    if ctx.target then return request end
+    if not ctx.known then
+        ctx.target = { kind = "point", name = Words.t("unexplored"), x = wx, y = wy, z = 0, icon = "map_target" }
+    elseif not Roads.ready then
+        ctx.target = Targets.pointAt(wx, wy, nil)
+    else
+        local api = map.mapAPI
+        local scale = api:getWorldScale()
+        -- Easier to hit when zoomed out. A nearby road can still name a point without being hit.
+        local reach = math.max(4, 10 / scale)
+        request.job = Roads.nearJob(wx, wy, 1, math.max(reach, Targets.POINT_REACH))
+        request.current = function()
+            return api == map.mapAPI and scale == api:getWorldScale() and wx == api:uiToWorldX(x, y) and wy == api:uiToWorldY(x, y)
+                and not (map.symbolsUI and map.symbolsUI.currentTool) and Game.known(wx, wy)
+                and not MapLayer.hitTest(x, y) and not (World.ready and World.at(wx, wy))
         end
-        ctx.target = ctx.known and Targets.point(wx, wy) or { kind = "point", name = Words.t("unexplored"), x = wx, y = wy, z = 0, icon = "map_target" }
+        request.finish = function(hit)
+            ctx.road = hit and hit.d <= reach and Game.known(hit.x, hit.y) and hit.edge or nil
+            ctx.target = Targets.pointAt(wx, wy, hit)
+        end
     end
-    return ctx
+    return request
+end
+
+-- Callers that need the whole answer at once; the installed menus use the job.
+function MapLayer.context(map, x, y)
+    local request = MapLayer.contextJob(map, x, y)
+    if request.job then
+        Work.finish(request.job.step)
+        request.finish(request.job.hits[1])
+    end
+    return request.ctx
 end
 
 return MapLayer

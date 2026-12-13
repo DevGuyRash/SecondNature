@@ -25,6 +25,7 @@ jobs:
             /client/TimedActions/ISTimedActionQueue.lua
             /client/TimedActions/WalkToTimedAction.lua
             /shared/TimedActions/ISBaseTimedAction.lua
+            /client/TimedActions/ISQueueActionsAction.lua
             /shared/TimedActions/ISTakePillAction.lua
             /client/ISUI/ISInventoryPaneContextMenu.lua
             /client/ISUI/ISContextMenu.lua
@@ -36,5 +37,6 @@ jobs:
           lua5.1 tests/core/body/stock_actions.lua .stock-aim --kahlua-queue-lookup
           lua5.1 tests/autopilot/stock_aim.lua .stock-aim
           lua5.1 tests/autopilot/stock_pain.lua .stock-aim
+          lua5.1 tests/autopilot/stock_interject.lua .stock-aim
           lua5.1 tests/autopilot/stock_menu.lua .stock-aim
           lua5.1 tests/autopilot/stock_skills_pane.lua .stock-aim

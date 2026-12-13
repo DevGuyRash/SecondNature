@@ -111,6 +111,7 @@ end
 
 -- A tab chosen.
 function Dock:chooseTab(id)
+    Actions.cancelRoadMenu(self.list)
     local last = Select.last
     if id == "explore" then
         if Picked.count() > 0 and not last then Select.picked() elseif last then Select.set(last, "back") end
@@ -165,6 +166,7 @@ end
 -- Closing a card returns to the trip if there is one; closing the trip only
 -- hides it, because clearing a route is a separate, deliberate action.
 function Dock:dismiss(how)
+    Actions.cancelRoadMenu(self.list)
     if Select.current then
         log:detail("dock", { what = "card closed", how = how, title = Select.current.title })
         Select.clear()
@@ -584,6 +586,35 @@ local function memoryView(sel)
 end
 Dock.memoryView = memoryView -- the tests build its rows
 
+-- A fresh layout can recreate the row while the menu waits. Match its
+-- proposal and view, not the row table. Use the same edge to show and
+-- to choose the suggestion, provided its network is still there.
+local function proposalMenu(p, index, sx, sy, list)
+    local Roads = require "SecondNature/Map/Roads"
+    local Travel = require "SecondNature/Map/Travel"
+    local dock, plan, scroll = list.parent, Route.plan, list.scroll
+    local x, y = list:getAbsoluteX(), list:getAbsoluteY()
+    local record, edges, edge = Travel.offs[p.key], Roads.edges, nil
+    local function current()
+        return dock.map.mapDock == dock and dock.list == list and dock:isVisible() and dock:wanted() and dock:tabName() == "plan"
+            and list.player == dock.map.playerNum and list:isVisible() and list.scroll == scroll
+            and list:getAbsoluteX() == x and list:getAbsoluteY() == y and list.rows[index] and list.rows[index].proposal == p.key
+            and Route.plan == plan and record and Travel.offs[p.key] == record and not record.dismissed and record.x == p.x and record.y == p.y
+    end
+    if not current() then return end
+    local entries = explained({ t("offProposalHelp") }, {
+        { id = "soft", icon = "map_arroweast", label = t("road_soft"), when = function() return edge ~= nil, "no road here" end,
+            run = function()
+                if not Roads.ready or Roads.edges ~= edges or not current() then return false end
+                return Actions.edit(t("road_soft") .. "  -  " .. Actions.roadName(Roads.keyOf(edge)), function() return Route.chooseRoad(edge, "soft") end, function() Travel.dismiss(p.key) end)
+            end },
+        { id = "dismiss", icon = "map_x", label = t("offDismiss"), run = function() return current() and Travel.dismiss(p.key) end },
+    })
+    Actions.roadMenu(dock.map, sx, sy, { ctx = dock:context({ surface = "trip" }), entries = entries, current = current,
+        job = Roads.ready and Roads.nearJob(p.x, p.y, 1, 30) or nil,
+        finish = function(hit) edge = hit and hit.edge end })
+end
+
 local function tripView(who)
     local rows, number = {}, 0
     local view, legs = Trip.view, {}
@@ -686,18 +717,9 @@ local function tripView(who)
     end
     -- Where the player keeps leaving the planned way: a proposal, never applied by itself.
     for _, p in ipairs(require("SecondNature/Map/Travel").proposals()) do
-        local Roads = require "SecondNature/Map/Roads"
-        rows[#rows + 1] = { title = t("offProposal", tostring(p.n)), sub = t("offProposalTag"), icon = "map_question", run = function() Actions.centerOn(p.x, p.y) end,
-            menu = function(_, sx, sy, list)
-                Navigate.openMenu(list, explained({ t("offProposalHelp") }, {
-                    { id = "soft", icon = "map_arroweast", label = t("road_soft"), when = function() return Roads.ready and Roads.at(p.x, p.y, 30) ~= nil, "no road here" end,
-                        run = function()
-                            local edge = Roads.at(p.x, p.y, 30)
-                            return Actions.edit(t("road_soft") .. "  -  " .. Actions.roadName(Roads.keyOf(edge)), function() return Route.chooseRoad(edge, "soft") end, function() require("SecondNature/Map/Travel").dismiss(p.key) end)
-                        end },
-                    { id = "dismiss", icon = "map_x", label = t("offDismiss"), run = function() return require("SecondNature/Map/Travel").dismiss(p.key) end },
-                }), { surface = "trip" }, sx, sy, false)
-            end }
+        local index = #rows + 1
+        rows[index] = { proposal = p.key, title = t("offProposal", tostring(p.n)), sub = t("offProposalTag"), icon = "map_question", run = function() Actions.centerOn(p.x, p.y) end,
+            menu = function(_, sx, sy, list) proposalMenu(p, index, sx, sy, list) end }
     end
     for _, key in ipairs(Route.lostRoads()) do
         rows[#rows + 1] = { title = t("roadLost", Actions.roadName(key)), sub = t("roadLostTag"), tone = "bad", icon = "map_exclamation", run = function() Actions.centerOn(key.x, key.y) end,

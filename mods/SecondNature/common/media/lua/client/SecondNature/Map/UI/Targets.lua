@@ -50,13 +50,18 @@ function Targets.building(b)
     return { kind = "building", name = Kinds.title(b), x = b.cx, y = b.cy, z = nil, box = { b.x, b.y, b.x2, b.y2 }, building = b.id, ref = b, icon = Kinds.icon(b) }
 end
 
-function Targets.point(x, y)
-    local edge, hit = nil, nil
-    if Roads.ready then edge, hit = Roads.at(x, y, 60) end
-    -- A street the player has not discovered is not named.
-    if hit and not Game.known(hit.x, hit.y) then edge = nil end
+-- A point's label uses the same nearest hit as the map menu, but its own reach.
+Targets.POINT_REACH = 60
+function Targets.pointAt(x, y, hit)
+    local edge = hit and hit.d <= Targets.POINT_REACH and Game.known(hit.x, hit.y) and hit.edge or nil
     local name = edge and (hit.d < 8 and edge.street.name or t("near", edge.street.name)) or (tostring(math.floor(x)) .. ", " .. tostring(math.floor(y)))
     return { kind = "point", name = name, x = x, y = y, z = nil, icon = "map_target" }
+end
+
+function Targets.point(x, y)
+    local _, hit
+    if Roads.ready then _, hit = Roads.at(x, y, Targets.POINT_REACH) end
+    return Targets.pointAt(x, y, hit)
 end
 
 -- A place from a snapshot pack. Its floor may not be known.

@@ -606,6 +606,82 @@ test("ahead: zoom reacts to a real turn, releases both panels, and never fights 
     boot()
 end)
 
+test("a dense map menu yields, follows the same hit, and lets go when its view or menu goes away", function()
+    switch.map = true
+    boot()
+    Feature.gameStart()
+    Route.clear() Route.resetUndo()
+    showMap()
+    MapLayer.hits = {}
+    local Roads = require "SecondNature/Map/Roads"
+    local pts = {}
+    for i = 0, 1200 do
+        pts[#pts + 1] = 4970 + i / 20
+        pts[#pts + 1] = 5000
+    end
+    Roads.build({ { name = "Center", width = 6, pts = pts } })
+    local edge = assert(Roads.at(5000, 5000, 10))
+    local menu = getPlayerContextMenu(0)
+    local function click()
+        eq(ISWorldMap.onRightMouseUp(map, 600, 450), true)
+        eq(menu:isVisible(), true)
+        eq(#menu.options, 1, "a working label, not a synchronous scan")
+        eq(menu.options[1].onSelect, nil)
+    end
+    local function progress()
+        for _ = 1, 16 do fire("OnTickEvenPaused") fire("OnPostUIDraw") end
+    end
+    click()
+    progress()
+    local ctx = menu.options[1].param1
+    eq(ctx.road, edge)
+    eq(ctx.target.name, "Center")
+    click()
+    local toX = worldApi.uiToWorldX
+    worldApi.uiToWorldX = function() return 5001 end
+    progress()
+    worldApi.uiToWorldX = toX
+    eq(menu:isVisible(), false, "the view moved")
+    click()
+    local pending = menu.options[1]
+    local other = ISContextMenu.get(0, 5, 5):addOption("Other")
+    eq(pending, other, "the option table itself is reused")
+    progress()
+    eq(#menu.options, 1)
+    eq(menu.options[1].name, "Other", "the game reused the menu")
+    click()
+    map:close()
+    showMap()
+    progress()
+    eq(menu:isVisible(), false, "the same map was reopened")
+
+    -- The Plan tab's proposal has the same wait, tied to its own row.
+    local Travel = require "SecondNature/Map/Travel"
+    local stop = { id = 1, name = "End", x = 5100, y = 5000, z = 0 }
+    Route.plan = { active = true, stops = { stop }, vias = {}, avoid = {}, areas = {} }
+    Route.legs = { { stop = stop, length = 120, startGap = 0, endGap = 0, roads = {}, direct = true } }
+    Route.length = 120
+    for _ = 1, Travel.OFF_TIMES do Travel.leftRoute(5000, 5000) end
+    local dock = map.mapDock
+    dock:chooseTab("plan")
+    dock:sync()
+    local index, tag = nil, require("SecondNature/Map/Words").t("offProposalTag")
+    for i, row in ipairs(dock.list.rows) do if row.sub == tag then index = i end end
+    assert(index and dock.list:openMenu(index))
+    eq(#menu.options, 1)
+    dock:chooseTab("navigate")
+    dock:chooseTab("plan")
+    progress()
+    eq(menu:isVisible(), false, "the old tab's answer did not arrive")
+    dock:sync()
+    assert(dock.list:openMenu(index))
+    progress()
+    eq(menu.options[2].target.id, "soft")
+    menu:closeAll()
+    switch.map = false
+    boot()
+end)
+
 test("nothing the module does faulted, except the one wrapper this spec made fail on purpose", function()
     local others, deliberate = {}, 0
     for _, line in ipairs(game.console) do

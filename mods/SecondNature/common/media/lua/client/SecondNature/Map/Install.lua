@@ -165,6 +165,12 @@ end
 -- A key whose press a list took: its release is the list's too, even once the list has let the keyboard go (Escape).
 local held = {}
 
+local function mapMenu(map, x, y, append)
+    local r = MapLayer.contextJob(map, x, y)
+    r.ctx, r.entries, r.append = contextFor(r.ctx, map.playerNum), entries("map"), append
+    Actions.roadMenu(map, x + map:getAbsoluteX(), y + map:getAbsoluteY(), r)
+end
+
 local function wrapMap()
     local map = ISWorldMap
     local function wrap(name, wrapper) Hooks.wrap("map", map, name, wrapper, { id = "map." .. name }) end
@@ -174,6 +180,7 @@ local function wrapMap()
         local shown = ISWorldMap_instance
         if not (shown and shown:isVisible()) or not inGame(shown) then return end
         Log.guard("map.show", function()
+            Actions.cancelRoadMenu()
             attach(shown)
             log:event("map", { what = "opened", player = shown.playerNum })
             Select.refresh()
@@ -192,6 +199,7 @@ local function wrapMap()
 
     wrap("close", function(nextFn, self)
         Log.guard("map.close", function()
+            Actions.cancelRoadMenu()
             if self.mapSearch then self.mapSearch:close() end
             if inGame(self) then log:event("map", { what = "closed", player = self.playerNum }) end
         end)
@@ -223,12 +231,7 @@ local function wrapMap()
         local developer = getDebug() or (isClient() and getAccessLevel() == "admin")
         if editing or result == true and not developer then return result end
         if not inGame(self) or not Options.get("search") then return result end
-        Log.guard("map.menu", function()
-            local ctx = contextFor(MapLayer.context(self, x, y), self.playerNum)
-            -- Developers and admins already have a native menu here; add to it.
-            if developer then Menu.fill(getPlayerContextMenu(self.playerNum), entries("map"), ctx)
-            else Menu.open(self.playerNum, entries("map"), ctx, x + self:getAbsoluteX(), y + self:getAbsoluteY()) end
-        end)
+        Log.guard("map.menu", mapMenu, self, x, y, developer)
         return true
     end)
 
@@ -317,6 +320,7 @@ local function wrapMap()
 
     -- A click on the map itself (not on a list) leaves the keyboard to the map.
     wrap("onMouseDown", function(nextFn, self, x, y)
+        Actions.cancelRoadMenu(self)
         Rows.focused = nil
         return nextFn(self, x, y)
     end)
@@ -326,12 +330,7 @@ local function wrapMap()
         local free = button == Joypad.AButton and not (self.symbolsUI and self.symbolsUI.currentTool) and not self.mouseOverPrintMedia and not self.mouseOverStashMap
             and not (self.stashMapUI and self.stashMapUI:isVisible())
         if free and inGame(self) and Options.get("search") then
-            Log.guard("map.joypad", function()
-                local x, y = self.width / 2, self.height / 2
-                local ctx = contextFor(MapLayer.context(self, x, y), self.playerNum)
-                ctx.focus = self
-                Menu.open(self.playerNum, entries("map"), ctx, x + self:getAbsoluteX(), y + self:getAbsoluteY())
-            end)
+            Log.guard("map.joypad", mapMenu, self, self.width / 2, self.height / 2, false)
             return
         end
         return nextFn(self, button, joypadData)
@@ -593,6 +592,7 @@ end
 -- Settings that change things outside the module's own panels, followed as they change (the page itself tells no one, so
 -- Options.poll looks a few times a second).
 local function onOption(id)
+    if id == "search" or id == "unexplored" then Actions.cancelRoadMenu() end
     if id == "unexplored" then Install.reveal() end
     if id == "containers" then Memory.LIMIT = Options.get("containers") end
 end
@@ -602,6 +602,9 @@ end
 local function onTick()
     Log.guard("map.expire", Install.expire)
     Log.guard("map.options", Options.poll)
+    if Actions.roadWait and not (inGame(ISWorldMap_instance) and Log.guard("map.roadMenu", Actions.tickRoadMenu)) then
+        Actions.cancelRoadMenu()
+    end
 end
 
 -- Installs everything the module puts into the game, once, when a world starts and the module is on.
@@ -678,6 +681,7 @@ function Install.run(core)
 
     -- Slots the module's parts call.
     Game.onStartOver = function()
+        Actions.cancelRoadMenu()
         Select.clear()
         Picked.clear()
     end
@@ -736,6 +740,7 @@ end
 -- changed in the game's own state goes back, and the panels it put on the maps go.
 function Install.off()
     if not bound then return end
+    Actions.cancelRoadMenu()
     Options.unwatch(onOption)
     TripHud.off()
     MapLayer.off()
